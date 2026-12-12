@@ -31,6 +31,8 @@ paused with an alert, idle) and sample files for the G-code check.
   TTS server or any command over SSH.
 - **Failure detection** – alerts of the printers' own detection (Snapmaker U1: spaghetti, objects on the bed,
   residue, tangled filament; Bambu: HMS messages and camera AI) are announced and stored with a camera image.
+- **Independent image recognition** – optionally checks the camera image of every printer while it prints, with a
+  vision-capable AI model or a self-hosted Obico ML API.
 - **G-code check** – before printing, AMPI reads `.gcode` and sliced `.3mf` files and reports a wrong printer
   profile, prints outside the build volume, temperatures outside the material range, cold extrusion, too much
   volumetric flow, missing filament, missing top/bottom layers, truncated files and more. Optional AI review.
@@ -42,7 +44,9 @@ paused with an alert, idle) and sample files for the G-code check.
   locked while a print runs; the AI cannot use the panel.
 - **Rules with automatic reactions** – temperature limits (default: pause and heaters off), deviation from target,
   heating without a print.
-- **Maintenance and statistics** – maintenance plan by print hours and/or days, print history, success rate.
+- **Maintenance and statistics** – maintenance plan by print hours and/or days, print history (SQLite), success rate.
+- **Connections** – webhooks (JSON, ntfy, Discord, Slack), an MCP server for AI clients such as Claude Code, and
+  Prometheus metrics for Grafana.
 
 ![Device panel of a Snapmaker U1 in the Touchscreen lime design](docs/images/device-panel.jpg)
 
@@ -97,6 +101,8 @@ ampi install     start AMPI automatically and add menu/desktop shortcuts (--no-a
 ampi uninstall   remove autostart and shortcuts (your data stays)
 ampi diagnose    write anonymised printer reports (--printer, --host, --replay)
 ampi serve       run the server in the foreground (--host, --port, --data, --open, --log-file, --demo)
+ampi token       show the access token (AMPI creates one when it listens on the network)
+ampi mcp         MCP over stdio for AI clients; connects to the running AMPI
 ```
 
 | System | Autostart | Data folder |
@@ -270,6 +276,71 @@ device* (with a *Listen* button). It is used when the browser speaks – as the 
 cannot be reached. *Automatic* prefers natural voices (e.g. Edge's "Natural" voices), then voices that run on the
 device, and network voices last. Announcements are spoken sentence by sentence, so long texts no longer stall.
 
+## Image recognition
+
+Under **Settings → Image recognition** AMPI checks the camera image of every printer with a camera while it prints –
+independent of the printer's own detection, so it also covers Duet, FlashForge and most Klipper printers.
+
+| Engine | How it works | Notes |
+|---|---|---|
+| AI model | the image goes to the first vision-capable model of your AI providers, which answers in JSON | every check is a request (a local model such as a Qwen-VL in llama.cpp costs nothing); every 60 s or more |
+| Obico ML API | a self-hosted [Obico](https://github.com/TheSpaghettiDetective/obico-server) detection service scores the image, AMPI smooths the scores | `docker run -d -p 3333:3333 ghcr.io/thespaghettidetective/obico-ml-api-cpu:release`; every 10 to 20 s |
+
+The Obico service fetches each image from AMPI itself, under a random address that is valid for one check – enter
+the address under which it reaches AMPI (e.g. `http://192.168.1.50:8770`). It is a separate program under the AGPL;
+AMPI only talks to it over HTTP.
+
+The first five minutes of a print are ignored, the AI engine needs two hits in a row, and each print raises at most
+one alarm. An alarm is announced, stored with the image, sent to webhooks and – if you choose so – pauses the print.
+*Check now* tests the setup with the current image.
+
+## Connections to other programs
+
+### Webhooks
+
+Under **Settings → Webhooks** AMPI sends events to other services: important events, print jobs only, or all.
+
+| Format | For |
+|---|---|
+| JSON | Home Assistant (webhook trigger), Node-RED, own scripts. With a secret AMPI signs the body: `X-AMPI-Signature: sha256=<HMAC-SHA256 of the body>` |
+| ntfy | push messages on the phone, e.g. `https://ntfy.sh/your-topic`; the priority follows the severity |
+| Discord, Slack | the incoming webhook of a channel |
+
+```json
+{"source": "ampi", "event": "print_finished", "severity": "info", "printer_id": "u1", "printer": "U1",
+ "text": "U1: Print finished – box.", "time": "2026-12-12T18:30:00+00:00", "state": {"status": "complete", "progress": 1.0}}
+```
+
+### MCP server for AI clients
+
+AMPI offers its printers to AI clients such as Claude Code or Claude Desktop as an MCP server at `/mcp`. They can
+read status, files, camera images and events, check files, and propose actions. A proposed action waits in AMPI
+until you confirm it there (within 90 seconds), and the G-code check runs before every print start. A monitoring
+token only allows the reading tools.
+
+```
+claude mcp add --transport http ampi http://127.0.0.1:8770/mcp --header "Authorization: Bearer <token>"
+```
+
+For clients that start a local program, `ampi mcp` connects to the running AMPI and takes the token from the local
+configuration, e.g. in Claude Desktop: `{"mcpServers": {"ampi": {"command": "ampi", "args": ["mcp"]}}}`.
+
+### Prometheus and Grafana
+
+`/metrics` delivers printer status, progress, temperatures, fans, alerts and job totals in the Prometheus format;
+the monitoring token is enough.
+
+```yaml
+scrape_configs:
+  - job_name: ampi
+    metrics_path: /metrics
+    authorization: {credentials: "<monitoring token>"}
+    static_configs: [{targets: ["192.168.1.50:8770"]}]
+```
+
+In Grafana add Prometheus as a data source and chart, for example, `ampi_heater_temperature_celsius` or
+`ampi_print_progress_ratio`.
+
 ## Languages and designs
 
 The language switch (DE/EN in the header) applies to the whole AMPI: web UI, announcements, AI answers and speech
@@ -294,8 +365,9 @@ python -m ampi serve --open
 
 Structure: `ampi/printers/` (drivers, pure mapping functions `build_state`/`map_report`), `monitor.py` (rules),
 `hub.py` (central state, WebSocket broadcast, announcements, confirmations), `gcode_check.py` (G-code check, one pass,
-no dependencies), `assistant.py` and `llm/` (AI with tools and fallback chain), `voice.py` (TTS/STT), `records.py`
-(history, maintenance), `i18n.py` + `locales/` (server translations), `installer.py` (autostart, shortcuts, launcher),
+no dependencies), `assistant.py` and `llm/` (AI with tools and fallback chain), `voice.py` (TTS/STT), `records.py` and
+`db.py` (history in SQLite, maintenance), `vision.py` (image recognition), `webhooks.py`, `mcp.py` (MCP server),
+`metrics.py` (Prometheus), `i18n.py` + `locales/` (server translations), `installer.py` (autostart, shortcuts, launcher),
 `web.py` (HTTP API) and `web/` (UI without a build step: `app.js`, `style.css`, `themes.css`, `i18n/`).
 
 Build the installers locally with `pip install -e ".[build]"` and `pyinstaller packaging/ampi.spec --noconfirm`

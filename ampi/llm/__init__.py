@@ -10,6 +10,7 @@ import re
 from typing import Awaitable, Callable, Protocol
 
 ToolRunner = Callable[[str, dict], Awaitable[dict]]
+Image = tuple[bytes, str]          # image data and its media type, e.g. "image/jpeg"
 KINDS = ("openai", "anthropic")
 
 
@@ -23,7 +24,7 @@ class ChatProvider(Protocol):
     cfg: dict
 
     async def chat(self, system: str, history: list[dict], user_text: str,
-                   tools: list[dict] | None, run_tool: ToolRunner) -> str: ...
+                   tools: list[dict] | None, run_tool: ToolRunner, images: list[Image] | None = None) -> str: ...
 
     async def list_models(self) -> list[dict]: ...
 

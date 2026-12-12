@@ -312,5 +312,12 @@
   "{name}: print not started – the G-code check found errors: {errors}": "{name}: Druck nicht gestartet – die G-Code-Prüfung hat Fehler gefunden: {errors}",
   "This access token only allows monitoring.": "Dieses Zugangstoken erlaubt nur das Überwachen.",
   "AMPI is reachable on the network, so it needs an access token.": "AMPI ist im Netzwerk erreichbar und braucht deshalb ein Zugangstoken.",
-  "The monitoring token must differ from the access token.": "Das Überwachungstoken muss sich vom Zugangstoken unterscheiden."
+  "The monitoring token must differ from the access token.": "Das Überwachungstoken muss sich vom Zugangstoken unterscheiden.",
+  "{name}: no camera image.": "{name}: kein Kamerabild.",
+  "Enter the address of the Obico ML API and the address under which it reaches AMPI.": "Trage die Adresse der Obico-ML-API ein und die Adresse, unter der sie AMPI erreicht.",
+  "The Obico ML API answered {status}: {message}": "Die Obico-ML-API antwortete {status}: {message}",
+  "score {score:.2f}": "Wert {score:.2f}",
+  "{name}: the image recognition sees a possible print failure – {reason}": "{name}: Die Bilderkennung sieht einen möglichen Druckfehler – {reason}",
+  "Test message from AMPI": "Testnachricht von AMPI",
+  "Unknown webhook – save the settings first.": "Unbekannter Webhook – bitte zuerst die Einstellungen speichern."
 }

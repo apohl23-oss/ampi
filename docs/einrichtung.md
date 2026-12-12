@@ -140,7 +140,7 @@ Alles Persönliche liegt im **Datenordner**, nie im Programm:
 | Datei | Inhalt |
 |---|---|
 | `config.json` | Druckeradressen, Seriennummern, Zugangscodes, API-Schlüssel, SSH-Ziele, die Zugangstoken der Weboberfläche |
-| `events.jsonl`, `bilder/`, Statistik | dein Druckverlauf und Kamerabilder |
+| `ampi.db`, `bilder/` | deine Ereignisse, Druckhistorie und Statistik (SQLite) und Kamerabilder |
 
 Der Datenordner ist `~/.local/share/ampi` (Linux), `~/Library/Application Support/AMPI` (macOS),
 `%APPDATA%\AMPI` (Windows) oder das, worauf `AMPI_DATA` bzw. `--data` zeigt. Sichere ihn – und halte ihn aus jedem

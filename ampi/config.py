@@ -10,7 +10,7 @@ from .i18n import N_, tr, tr_marked
 from .storage import read_json, slugify, write_json
 
 MASK = "********"
-SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "password"}
+SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "password", "secret", "obico_token"}
 
 DEFAULTS: dict[str, Any] = {
     "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, then the system locale)
@@ -61,6 +61,7 @@ DEFAULTS: dict[str, Any] = {
             "print_cancelled": True,
             "print_error": True,
             "printer_alert": True,
+            "vision_alert": True,
             "printer_offline": True,
             "printer_online": False,
             "milestone": True,
@@ -80,6 +81,19 @@ DEFAULTS: dict[str, Any] = {
     },
     # access_token: full access; read_token: monitoring only (status, camera, history – no control, no settings)
     "server": {"access_token": "", "read_token": ""},
+    # Outgoing webhooks: {id, name, url, enabled, format: json|ntfy|discord|slack, events: important|jobs|all, secret}
+    "webhooks": [],
+    # Independent failure detection on the camera images, while a print runs
+    "vision": {
+        "enabled": False,
+        "backend": "ai",          # ai = a vision-capable model of the AI providers; obico = self-hosted Obico ML API
+        "interval_s": 120,        # seconds between two checks of one printer (Obico: 10–20, AI: 60 or more)
+        "obico_url": "",          # e.g. http://192.168.1.50:3333
+        "obico_token": "",        # only if the ML API was started with ML_API_TOKEN
+        "frame_url": "",          # how the Obico container reaches AMPI, e.g. http://192.168.1.50:8770
+        "sensitivity": 1.0,
+        "action": "none",         # none = announce only; pause = also pause the print
+    },
 }
 
 
@@ -140,6 +154,37 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
         out["model"] = (p.get("model") or "p1").strip().lower()
         # Bambu firmware only accepts control commands in developer mode; in cloud mode only monitor
         out["control"] = bool(p.get("control", False))
+    return out
+
+
+WEBHOOK_FORMATS = ("json", "ntfy", "discord", "slack")
+WEBHOOK_EVENTS = ("important", "jobs", "all")
+
+
+def normalize_webhook(w: dict, existing: set[str]) -> dict:
+    name = (w.get("name") or "Webhook").strip()
+    ident = w.get("id") or slugify(name, "webhook")
+    base, n = ident, 2
+    while ident in existing:
+        ident, n = f"{base}-{n}", n + 1
+    return {"id": ident, "name": name, "url": (w.get("url") or "").strip(), "enabled": bool(w.get("enabled", True)),
+            "format": w.get("format") if w.get("format") in WEBHOOK_FORMATS else "json",
+            "events": w.get("events") if w.get("events") in WEBHOOK_EVENTS else "important",
+            "secret": w.get("secret", "")}
+
+
+def normalize_vision(v: dict) -> dict:
+    out = dict(v)
+    out["backend"] = v.get("backend") if v.get("backend") in ("ai", "obico") else "ai"
+    out["action"] = v.get("action") if v.get("action") in ("none", "pause") else "none"
+    try:
+        out["interval_s"] = min(3600, max(10, int(v.get("interval_s") or 120)))
+        out["sensitivity"] = min(2.0, max(0.5, float(v.get("sensitivity") or 1.0)))
+    except (TypeError, ValueError):
+        out["interval_s"], out["sensitivity"] = 120, 1.0
+    for key in ("obico_url", "frame_url"):
+        out[key] = str(v.get(key) or "").strip().rstrip("/")
+    out["enabled"] = bool(v.get("enabled"))
     return out
 
 
@@ -230,6 +275,12 @@ class Config:
             seen.add(norm["id"])
             printers.append(norm)
         data["printers"] = printers
+        hooks: list[dict] = []
+        for w in data.get("webhooks") or []:
+            if isinstance(w, dict):
+                hooks.append(normalize_webhook(w, {h["id"] for h in hooks}))
+        data["webhooks"] = hooks
+        data["vision"] = normalize_vision(data.get("vision") or {})
         return data
 
     def get(self, *keys: str, default: Any = None) -> Any:

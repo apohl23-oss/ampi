@@ -138,7 +138,7 @@ Everything personal lives in the **data folder**, never in the program:
 | File | Contains |
 |---|---|
 | `config.json` | printer addresses, serial numbers, access codes, API keys, SSH targets, the access tokens of the web UI |
-| `events.jsonl`, `bilder/`, statistics | your print history and camera images |
+| `ampi.db`, `bilder/` | your events, print history and statistics (SQLite) and camera images |
 
 The data folder is `~/.local/share/ampi` (Linux), `~/Library/Application Support/AMPI` (macOS),
 `%APPDATA%\AMPI` (Windows) or whatever `AMPI_DATA` / `--data` points to. Back it up – and keep it out of any

@@ -1331,7 +1331,7 @@ function collectConfig() {
 const EVENT_LABELS = {
   print_started: "Print started", print_finished: "Print finished", print_paused: "Print paused",
   print_resumed: "Print resumed", print_cancelled: "Print cancelled", print_error: "Printer error",
-  printer_alert: "Alert from the printer's failure detection",
+  printer_alert: "Alert from the printer's failure detection", vision_alert: "Image recognition: possible print failure",
   printer_offline: "Printer unreachable", printer_online: "Printer reachable again",
   milestone: "Progress milestones", temp_warning: "Temperature deviation",
   temp_limit: "Temperature limit exceeded", heating_idle: "Heating without a print", maintenance_due: "Maintenance due",
@@ -1568,13 +1568,83 @@ async function renderSettings(reload = true) {
   const server = h("fieldset", {}, h("legend", {}, t("Server")),
     h("div", { class: "fields" },
       field(t("Access token"), "server.access_token", "secret", { hint: t("Full access. Required while AMPI can be reached over the network; AMPI creates one there on its first start (show it with “ampi token”). Empty = no sign-in, only on this computer.") }),
-      field(t("Monitoring token (optional)"), "server.read_token", "secret", { hint: t("Shows status, camera, history and statistics, but allows no control and no settings – for a dashboard or Home Assistant.") })));
+      field(t("Monitoring token (optional)"), "server.read_token", "secret", { hint: t("Shows status, camera, history and statistics, but allows no control and no settings – for a dashboard or Home Assistant.") })),
+    h("p", { class: "hint" }, t("For other programs, with a token as “Authorization: Bearer …”: AI clients (MCP) at {mcp}, Prometheus metrics at {metrics}.", { mcp: `${location.origin}/mcp`, metrics: `${location.origin}/metrics` })));
+
+  // Webhooks: new ones only get their id when saved, so a test saves first and looks the webhook up by index
+  const hooks = c.webhooks || [];
+  const changeHooks = (fn) => () => {
+    S.config = collectConfig();
+    S.config.webhooks = S.config.webhooks || [];
+    fn(S.config.webhooks);
+    renderSettings(false);
+  };
+  const testHook = (i) => async () => {
+    if (!(await saveSettings(true))) return;
+    const hook = (S.config.webhooks || [])[i];
+    if (!hook) return;
+    try {
+      const r = await api(`/api/webhooks/${encodeURIComponent(hook.id)}/test`, { method: "POST" });
+      if (r.ok) toast(t("Test message sent."));
+      else toast(t("The webhook failed: {error}", { error: r.error }), "warn");
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const webhooks = h("fieldset", {}, h("legend", {}, t("Webhooks")),
+    hooks.length ? null : h("p", { class: "muted" }, t("No webhook set up yet.")),
+    hooks.map((w, i) => h("div", { class: "printer-box" },
+      h("div", { class: "fields" },
+        field(t("Name"), `webhooks.${i}.name`),
+        field(t("Address (URL)"), `webhooks.${i}.url`, "text", { placeholder: "https://ntfy.sh/your-topic" }),
+        field(t("Format"), `webhooks.${i}.format`, "select", { options: [["json", t("JSON (Home Assistant, own scripts)")], ["ntfy", "ntfy"], ["discord", "Discord"], ["slack", "Slack"]] }),
+        field(t("Events"), `webhooks.${i}.events`, "select", { options: [["important", t("important events")], ["jobs", t("print jobs only")], ["all", t("all events")]] }),
+        field(t("Secret for the signature (optional)"), `webhooks.${i}.secret`, "secret", { hint: t("JSON only: AMPI signs the body with HMAC-SHA256 in the X-AMPI-Signature header.") }),
+        field(t("Active"), `webhooks.${i}.enabled`, "bool")),
+      h("div", { class: "row", style: "margin-top:8px" },
+        h("button", { class: "plain", type: "button", onclick: testHook(i) }, t("Send test")),
+        h("button", { class: "ghost", type: "button", onclick: changeHooks((list) => list.splice(i, 1)) }, t("Remove webhook"))))),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: changeHooks((list) => list.push({ name: "Webhook", url: "", format: "json", events: "important", secret: "", enabled: true })) }, t("Add webhook"))),
+    h("p", { class: "hint" }, t("AMPI sends the chosen events to other services, e.g. ntfy for push messages on the phone, or Home Assistant.")));
+
+  const cams = Object.values(S.states).filter((s) => s.camera);
+  const visionPrinter = h("select", { "aria-label": t("Printer") }, cams.map((s) => h("option", { value: s.id }, s.name)));
+  const testVision = async () => {
+    if (!visionPrinter.value || !(await saveSettings(true))) return;
+    toast(t("Checking the camera image …"));
+    try {
+      const r = await api(`/api/vision/${encodeURIComponent(visionPrinter.value)}/test`, { method: "POST" });
+      if (r.error) toast(r.error, "warn");
+      else if (r.score !== undefined) toast(t("Score {score} ({boxes} detections).", { score: r.score.toFixed(2), boxes: r.boxes }));
+      else {
+        const vars = { confidence: Math.round(r.confidence * 100), reason: r.reason };
+        toast(r.failure ? t("Possible failure ({confidence} %): {reason}", vars) : t("No failure seen ({confidence} %): {reason}", vars));
+      }
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const vision = h("fieldset", {}, h("legend", {}, t("Image recognition")),
+    h("div", { class: "fields" },
+      field(t("Check camera images while printing"), "vision.enabled", "bool", { wide: true }),
+      field(t("Engine"), "vision.backend", "select", { options: [["ai", t("AI model with image input (AI providers)")], ["obico", t("Obico ML API (self-hosted)")]], onchange: rerender }),
+      field(t("Seconds between checks"), "vision.interval_s", "num", { hint: t("AI: 60 or more, each check is a request. Obico: 10 to 20.") }),
+      field(t("Sensitivity"), "vision.sensitivity", "num", { step: "0.1", hint: t("0.5 to 2. Higher reports earlier, but also gives more false alarms.") }),
+      field(t("Reaction"), "vision.action", "select", { options: [["none", t("announce only")], ["pause", t("pause the print")]] }),
+      ...(c.vision.backend === "obico" ? [
+        field(t("Address of the Obico ML API"), "vision.obico_url", "text", { placeholder: "http://192.168.1.50:3333" }),
+        field(t("Token of the ML API (optional)"), "vision.obico_token", "secret"),
+        field(t("Address under which the ML API reaches AMPI"), "vision.frame_url", "text", { placeholder: "http://192.168.1.50:8770", hint: t("The ML API fetches each image from AMPI itself, under a random address that is valid for one check.") }),
+      ] : [])),
+    cams.length ? h("div", { class: "row" }, visionPrinter, h("button", { class: "plain", type: "button", onclick: testVision }, t("Check now"))) : null,
+    h("p", { class: "hint" }, t("Works for every printer with a camera, independent of the printer's own detection. The first five minutes of a print are ignored, and the AI engine needs two hits in a row.")));
 
   const save = h("div", { class: "savebar" },
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
-  box.replaceChildren(h("div", { class: "settings" }, look, printers, ai, tts, stt, announce, rules, server, save));
+  box.replaceChildren(h("div", { class: "settings" }, look, printers, ai, tts, stt, announce, rules, vision, webhooks, server, save));
 }
 
 async function saveSettings(quiet = false) {

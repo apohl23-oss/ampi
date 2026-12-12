@@ -17,6 +17,7 @@ from pathlib import Path
 from . import i18n
 from .assistant import Assistant
 from .config import Config
+from .db import Database
 from .gcode_check import analyze, summary_for_ai
 from .i18n import tr, tr_marked
 from .model import ACTIVE, SPEED_MODES, PrinterState
@@ -28,12 +29,13 @@ MOTION_ACTIONS = ("jog", "home", "extrude")
 QUIET_ACTIONS = ("jog", "extrude", "set_light")
 from .records import JobLog, Maintenance
 from .speech import sprechtext
-from .storage import append_jsonl, read_jsonl
 from .voice import synthesize
+from .vision import Vision
+from .webhooks import Webhooks
 
 log = logging.getLogger(__name__)
 JOB_EVENTS = ("print_started", "print_finished", "print_cancelled", "print_error")
-IMAGE_EVENTS = ("printer_alert", "print_error")   # a camera image is stored for these events
+IMAGE_EVENTS = ("printer_alert", "print_error", "vision_alert")   # a camera image is stored for these events
 MAX_IMAGES = 300
 PENDING_TTL = 90.0    # seconds an action proposed by the AI stays confirmable
 
@@ -88,10 +90,13 @@ class Hub:
         self.drivers: dict[str, PrinterDriver] = {}
         self.states: dict[str, PrinterState] = {}
         self.monitor = Monitor()
-        self.events_path = data_dir / "events.jsonl"
-        self._trim_event_log()
-        self.events: deque[dict] = deque(read_jsonl(self.events_path, 200), maxlen=200)
-        self.jobs = JobLog(data_dir / "jobs.jsonl")
+        self.db = Database(data_dir / "ampi.db")
+        self.db.import_jsonl(data_dir / "events.jsonl", data_dir / "jobs.jsonl")     # files of earlier versions
+        self.db.prune_events()
+        self.events: deque[dict] = deque(self.db.recent_events(200), maxlen=200)
+        self.jobs = JobLog(self.db)
+        self.webhooks = Webhooks(self)
+        self.vision = Vision(self)
         self.maintenance = Maintenance(data_dir / "maintenance.json")
         self.assistant = Assistant(self)
         self.pending: dict[str, PendingAction] = {}
@@ -103,12 +108,6 @@ class Hub:
         self._tts_lock = asyncio.Lock()
         self._chat_lock = asyncio.Lock()
         self._checks: OrderedDict[str, dict] = OrderedDict()   # G-code check results by file and printer state
-
-    def _trim_event_log(self) -> None:
-        entries = read_jsonl(self.events_path)
-        if len(entries) > 5000:
-            self.events_path.write_text(
-                "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries[-1000:]), encoding="utf-8")
 
     # --- Lifecycle ----------------------------------------------------
     async def start(self) -> None:
@@ -145,6 +144,7 @@ class Hub:
                 for state in list(self.states.values()):
                     self._evaluate(state)
                 now = time.time()
+                self.vision.tick(now)
                 for pid, pending in list(self.pending.items()):
                     if now > pending.expires:
                         self.pending.pop(pid, None)
@@ -181,13 +181,14 @@ class Hub:
 
     # --- Events -------------------------------------------------------
     async def handle_event(self, event: Event, state: PrinterState | None = None) -> None:
-        if event.kind in IMAGE_EVENTS:
+        if event.kind in IMAGE_EVENTS and not event.image:
             event.image = await self._capture(event.printer_id)
         if event.action in PRINTER_ACTIONS:
             event.text += " " + await self._auto_action(event)
         record = event.to_dict()
         self.events.append(record)
-        append_jsonl(self.events_path, record)
+        self.db.add_event(record)
+        self.webhooks.dispatch(record)
         if state is not None and event.kind in JOB_EVENTS:
             job = self.jobs.on_event(event, state)
             if job and job.get("duration_s"):
@@ -212,7 +213,10 @@ class Hub:
             return ""
         if not result or not result[0]:
             return ""
-        body, content_type = result
+        return self.store_image(printer_id, *result)
+
+    def store_image(self, printer_id: str, body: bytes, content_type: str) -> str:
+        """Keeps a camera image under bilder/ (the newest MAX_IMAGES) and returns its file name."""
         name = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{printer_id}" + (".png" if "png" in content_type else ".jpg")
         self.image_dir.mkdir(parents=True, exist_ok=True)
         (self.image_dir / name).write_bytes(body)
@@ -362,7 +366,8 @@ class Hub:
             text = tr("Executed ({source}): {action}", source=source, action=description)
         record = Event(printer_id, driver.state.name, "action", "info", text)
         self.events.append(record.to_dict())
-        append_jsonl(self.events_path, record.to_dict())
+        self.db.add_event(record.to_dict())
+        self.webhooks.dispatch(record.to_dict())
         await self.broadcast({"type": "event", "event": record.to_dict()})
         return tr("Done: {action}.", action=description)
 

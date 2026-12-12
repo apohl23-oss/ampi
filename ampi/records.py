@@ -5,19 +5,23 @@ from __future__ import annotations
 import copy
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .i18n import N_, tr_marked
 from .model import PrinterState
 from .monitor import Event
-from .storage import append_jsonl, read_json, read_jsonl, slugify, write_json
+from .storage import read_json, slugify, write_json
+
+if TYPE_CHECKING:
+    from .db import Database
 
 # Stored result codes of a job (also the keys of the statistics); kept for compatibility with existing data.
 RESULTS = {"print_finished": "fertig", "print_cancelled": "abgebrochen", "print_error": "Fehler"}
 
 
 class JobLog:
-    def __init__(self, path: Path):
-        self.path = path
+    def __init__(self, db: "Database"):
+        self.db = db
         self._running: dict[str, dict] = {}
 
     def on_event(self, event: Event, state: PrinterState) -> dict | None:
@@ -37,27 +41,14 @@ class JobLog:
                   "filament_mm": round(state.filament_used_mm, 1) if state.filament_used_mm else None}
         if record["started"] is None and duration:
             record["started"] = event.ts - duration
-        append_jsonl(self.path, record)
+        self.db.add_job(record)
         return record
 
     def recent(self, limit: int = 50) -> list[dict]:
-        return list(reversed(read_jsonl(self.path, limit)))
+        return self.db.recent_jobs(limit)
 
     def stats(self) -> dict[str, dict]:
-        out: dict[str, dict] = {}
-        for job in read_jsonl(self.path):
-            s = out.setdefault(job.get("printer_id", "?"), {
-                "printer": job.get("printer", ""), "jobs": 0, "fertig": 0, "abgebrochen": 0, "Fehler": 0,
-                "hours": 0.0, "filament_m": 0.0})
-            s["jobs"] += 1
-            s[job.get("result", "fertig")] = s.get(job.get("result", "fertig"), 0) + 1
-            s["hours"] += (job.get("duration_s") or 0) / 3600
-            s["filament_m"] += (job.get("filament_mm") or 0) / 1000
-        for s in out.values():
-            s["hours"] = round(s["hours"], 1)
-            s["filament_m"] = round(s["filament_m"], 1)
-            s["success_rate"] = round(100 * s["fertig"] / s["jobs"]) if s["jobs"] else None
-        return out
+        return self.db.job_stats()
 
 
 # Labels are English source strings; they are stored translated when a printer's record is created.

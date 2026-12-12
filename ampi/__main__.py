@@ -19,7 +19,7 @@ import webbrowser
 
 from . import __version__
 
-COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token")
+COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token", "mcp")
 
 
 def _is_loopback(host: str) -> bool:
@@ -77,6 +77,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     token = sub.add_parser("token", help="show the access token (AMPI creates one when it listens on the network)")
     token.add_argument("--data", help="data folder with config.json (default: user data folder or AMPI_DATA)")
+
+    mcp = sub.add_parser("mcp", help="MCP over stdio for Claude Desktop and other clients (needs a running AMPI)")
+    mcp.add_argument("--url", default=f"http://127.0.0.1:{os.environ.get('AMPI_PORT', '8770')}/mcp",
+                     help="MCP endpoint of the running AMPI (default: %(default)s)")
+    mcp.add_argument("--data", help="data folder with config.json, for the access token")
 
     uninstall = sub.add_parser("uninstall", help="remove autostart and shortcuts (keeps your data)")
     uninstall.add_argument("--dry-run", action="store_true")
@@ -210,6 +215,50 @@ def show_token(args: argparse.Namespace) -> int:
     return 0
 
 
+def mcp_bridge(args: argparse.Namespace) -> int:
+    """MCP over stdio: forwards each JSON-RPC line to the /mcp endpoint of the running AMPI.
+
+    Only JSON-RPC goes to stdout (the stdio transport requires that); messages for people go to stderr."""
+    import json
+    import urllib.error
+    import urllib.request
+
+    if args.data:
+        os.environ["AMPI_DATA"] = args.data
+    from .config import Config
+    from .storage import data_dir
+
+    path = data_dir() / "config.json"
+    token = (Config(path).data.get("server") or {}).get("access_token", "") if path.is_file() else ""
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            mid = json.loads(line).get("id")
+        except (ValueError, AttributeError):
+            mid = None
+        request = urllib.request.Request(args.url, data=line.encode("utf-8"), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=300) as resp:
+                body = resp.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", "replace")
+            if not body.strip().startswith("{"):
+                body = json.dumps({"jsonrpc": "2.0", "id": mid,
+                                   "error": {"code": -32000, "message": f"AMPI answered HTTP {exc.code}"}})
+        except (urllib.error.URLError, OSError) as exc:
+            print(f"AMPI not reachable at {args.url}: {exc}", file=sys.stderr)
+            body = json.dumps({"jsonrpc": "2.0", "id": mid,
+                               "error": {"code": -32000, "message": f"AMPI not reachable: {exc}"}})
+        if body.strip() and mid is not None:
+            print(body.strip(), flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(_normalize_argv(sys.argv[1:] if argv is None else argv))
     if args.command == "serve":
@@ -219,6 +268,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(diagnose(args))
     if args.command == "token":
         sys.exit(show_token(args))
+    if args.command == "mcp":
+        sys.exit(mcp_bridge(args))
     from . import installer
 
     if args.command == "open":

@@ -32,6 +32,8 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 - **Fehlererkennung** – Meldungen der eingebauten Erkennung der Drucker (Snapmaker U1: Spaghetti, Fremdkörper auf
   dem Bett, Reste, verheddertes Filament; Bambu: HMS-Meldungen und Kamera-KI) werden angesagt und mit Kamerabild
   gespeichert.
+- **Unabhängige Bilderkennung** – prüft auf Wunsch während des Drucks das Kamerabild jedes Druckers, mit einem
+  KI-Modell mit Bildeingabe oder einer selbst betriebenen Obico-ML-API.
 - **G-Code-Prüfung** – vor dem Druck liest AMPI `.gcode` und geslicte `.3mf` und meldet falsches Druckerprofil, Druck
   außerhalb des Bauraums, Temperaturen außerhalb des Materialbereichs, kalte Extrusion, zu hohen Volumenstrom,
   fehlendes Filament, fehlende Deck-/Bodenschichten, abgeschnittene Dateien und mehr. Auf Wunsch mit KI-Gutachten.
@@ -43,7 +45,9 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
   und das geladene Filament. Während eines Drucks ist Verfahren gesperrt; die KI kann die Ansicht nicht bedienen.
 - **Regeln mit automatischer Reaktion** – Temperaturgrenzen (Standard: pausieren und Heizungen aus), Abweichung vom
   Sollwert, Heizung ohne Druck.
-- **Wartung und Statistik** – Wartungsplan nach Druckstunden und/oder Tagen, Druckhistorie, Erfolgsquote.
+- **Wartung und Statistik** – Wartungsplan nach Druckstunden und/oder Tagen, Druckhistorie (SQLite), Erfolgsquote.
+- **Anbindungen** – Webhooks (JSON, ntfy, Discord, Slack), ein MCP-Server für KI-Clients wie Claude Code und
+  Prometheus-Metriken für Grafana.
 
 ![Geräteansicht eines Snapmaker U1 im Design Touchscreen Limette](docs/images/device-panel.jpg)
 
@@ -99,6 +103,8 @@ ampi install     Autostart und Startsymbole einrichten (--no-autostart, --no-sho
 ampi uninstall   Autostart und Startsymbole entfernen (deine Daten bleiben)
 ampi diagnose    anonymisierte Druckerberichte schreiben (--printer, --host, --replay)
 ampi serve       Server im Vordergrund starten (--host, --port, --data, --open, --log-file, --demo)
+ampi token       Zugangstoken anzeigen (AMPI legt eines an, sobald es im Netz lauscht)
+ampi mcp         MCP über stdio für KI-Clients; verbindet sich mit dem laufenden AMPI
 ```
 
 | System | Autostart | Datenordner |
@@ -275,6 +281,72 @@ auf diesem Gerät* (mit *Anhören*-Knopf). Sie spricht, wenn der Browser spricht
 Sprachserver nicht erreichbar ist. *Automatisch* bevorzugt natürliche Stimmen (z. B. die „Natural“-Stimmen in Edge),
 dann Stimmen, die auf dem Gerät laufen, und Netzwerkstimmen zuletzt. Ansagen werden satzweise gesprochen, damit lange
 Texte nicht mehr stocken.
+
+## Bilderkennung
+
+Unter **Einstellungen → Bilderkennung** prüft AMPI während des Drucks das Kamerabild jedes Druckers mit Kamera –
+unabhängig von der Erkennung des Druckers, also auch bei Duet, FlashForge und den meisten Klipper-Druckern.
+
+| Verfahren | Wie es arbeitet | Hinweise |
+|---|---|---|
+| KI-Modell | das Bild geht an das erste KI-Modell mit Bildeingabe aus deinen KI-Anbietern, das in JSON antwortet | jede Prüfung ist eine Anfrage (ein lokales Modell wie ein Qwen-VL in llama.cpp kostet nichts); alle 60 s oder seltener |
+| Obico-ML-API | ein selbst betriebener Erkennungsdienst von [Obico](https://github.com/TheSpaghettiDetective/obico-server) bewertet das Bild, AMPI glättet die Werte | `docker run -d -p 3333:3333 ghcr.io/thespaghettidetective/obico-ml-api-cpu:release`; alle 10 bis 20 s |
+
+Der Obico-Dienst holt jedes Bild selbst bei AMPI ab, unter einer zufälligen Adresse, die nur für eine Prüfung gilt –
+trage die Adresse ein, unter der er AMPI erreicht (z. B. `http://192.168.1.50:8770`). Er ist ein eigenes Programm
+unter der AGPL; AMPI spricht mit ihm nur über HTTP.
+
+Die ersten fünf Minuten eines Drucks werden ignoriert, das KI-Verfahren braucht zwei Treffer in Folge, und jeder
+Druck löst höchstens einen Alarm aus. Ein Alarm wird angesagt, mit dem Bild gespeichert, an Webhooks geschickt und –
+wenn du es so einstellst – pausiert den Druck. *Jetzt prüfen* testet die Einrichtung mit dem aktuellen Bild.
+
+## Anbindung an andere Programme
+
+### Webhooks
+
+Unter **Einstellungen → Webhooks** schickt AMPI Ereignisse an andere Dienste: wichtige Ereignisse, nur Druckaufträge
+oder alle.
+
+| Format | Für |
+|---|---|
+| JSON | Home Assistant (Webhook-Auslöser), Node-RED, eigene Skripte. Mit einem Geheimnis signiert AMPI den Inhalt: `X-AMPI-Signature: sha256=<HMAC-SHA256 des Inhalts>` |
+| ntfy | Push-Nachrichten aufs Handy, z. B. `https://ntfy.sh/dein-thema`; die Priorität folgt der Dringlichkeit |
+| Discord, Slack | der eingehende Webhook eines Kanals |
+
+```json
+{"source": "ampi", "event": "print_finished", "severity": "info", "printer_id": "u1", "printer": "U1",
+ "text": "U1: Druck fertig – Box.", "time": "2026-12-12T18:30:00+00:00", "state": {"status": "complete", "progress": 1.0}}
+```
+
+### MCP-Server für KI-Clients
+
+AMPI bietet seine Drucker KI-Clients wie Claude Code oder Claude Desktop als MCP-Server unter `/mcp` an. Sie können
+Status, Dateien, Kamerabilder und Ereignisse lesen, Dateien prüfen und Aktionen vorschlagen. Eine vorgeschlagene
+Aktion wartet in AMPI, bis du sie dort bestätigst (innerhalb von 90 Sekunden), und vor jedem Druckstart läuft die
+G-Code-Prüfung. Ein Überwachungstoken erlaubt nur die lesenden Werkzeuge.
+
+```
+claude mcp add --transport http ampi http://127.0.0.1:8770/mcp --header "Authorization: Bearer <token>"
+```
+
+Für Clients, die ein lokales Programm starten, verbindet sich `ampi mcp` mit dem laufenden AMPI und nimmt das Token
+aus der lokalen Konfiguration, z. B. in Claude Desktop: `{"mcpServers": {"ampi": {"command": "ampi", "args": ["mcp"]}}}`.
+
+### Prometheus und Grafana
+
+`/metrics` liefert Druckerstatus, Fortschritt, Temperaturen, Lüfter, Meldungen und Druckauftrags-Summen im
+Prometheus-Format; das Überwachungstoken genügt.
+
+```yaml
+scrape_configs:
+  - job_name: ampi
+    metrics_path: /metrics
+    authorization: {credentials: "<Überwachungstoken>"}
+    static_configs: [{targets: ["192.168.1.50:8770"]}]
+```
+
+In Grafana Prometheus als Datenquelle anlegen und zum Beispiel `ampi_heater_temperature_celsius` oder
+`ampi_print_progress_ratio` darstellen.
 
 ## Sprachen und Designs
 

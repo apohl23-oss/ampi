@@ -7,10 +7,13 @@ import hmac
 import logging
 import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 from aiohttp import WSMsgType, web
 
 from . import __version__, i18n
+from . import mcp as mcp_server
+from . import metrics
 from .assistant import AIError
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
@@ -52,13 +55,15 @@ def access_level(request: web.Request) -> str:
 
 
 def _read_only_allowed(request: web.Request) -> bool:
+    if request.path == "/mcp":          # the MCP server itself only offers read tools to a monitoring token
+        return True
     return request.method in ("GET", "HEAD") and request.path not in READ_ONLY_DENIED
 
 
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
-    if request.path in PUBLIC_PATHS or request.path.startswith("/static/"):
-        return await handler(request)
+    if request.path in PUBLIC_PATHS or request.path.startswith(("/static/", "/vision/frame/")):
+        return await handler(request)       # frames: random one-time addresses for the Obico ML API
     level = access_level(request)
     if level == "full" or (level == "read" and _read_only_allowed(request)):
         return await handler(request)
@@ -334,6 +339,53 @@ async def image(request: web.Request) -> web.FileResponse:
     return web.FileResponse(path, headers={"Cache-Control": "max-age=86400"})
 
 
+async def metrics_endpoint(request: web.Request) -> web.Response:
+    return web.Response(text=metrics.render(request.app[HUB]), content_type="text/plain",
+                        headers={"X-Content-Type-Version": "0.0.4"})
+
+
+async def mcp_endpoint(request: web.Request) -> web.Response:
+    """MCP over Streamable HTTP: one JSON-RPC message per POST, answered as plain JSON (no SSE stream)."""
+    if request.method != "POST":
+        return web.Response(status=405, headers={"Allow": "POST"})
+    origin = request.headers.get("Origin")
+    if origin and urlparse(origin).netloc != request.host:     # protection against DNS rebinding
+        return web.json_response({"jsonrpc": "2.0", "id": None,
+                                  "error": {"code": -32600, "message": "Origin not allowed"}}, status=403)
+    try:
+        message = await request.json()
+    except ValueError:
+        return web.json_response({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+                                 status=400)
+    status, body = await mcp_server.handle(request.app[HUB], message, access_level(request),
+                                           request.headers.get("MCP-Protocol-Version", ""))
+    return web.json_response(body, status=status) if body is not None else web.Response(status=status)
+
+
+async def vision_frame(request: web.Request) -> web.Response:
+    frame = request.app[HUB].vision.frame(request.match_info["token"])
+    if frame is None:
+        raise web.HTTPNotFound()
+    return web.Response(body=frame[0], content_type=frame[1], headers={"Cache-Control": "no-store"})
+
+
+async def vision_test(request: web.Request) -> web.Response:
+    """One check of the current camera image, without alarm – for setting up the image recognition."""
+    return web.json_response(await request.app[HUB].vision.check(request.match_info["pid"], alert=False))
+
+
+async def webhook_test(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    hook = next((w for w in hub.config.get("webhooks") or [] if w["id"] == request.match_info["id"]), None)
+    if hook is None:
+        raise ValueError(tr("Unknown webhook – save the settings first."))
+    record = {"printer_id": "", "printer_name": "AMPI", "kind": "test", "severity": "info",
+              "text": tr("Test message from AMPI"), "action": "none"}
+    ok = await hub.webhooks.send(hook, record)
+    status = hub.webhooks.status.get(hook["id"]) or {}
+    return web.json_response({"ok": ok, "error": status.get("error", "")})
+
+
 def create_app(hub: Hub, network: bool = False) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=MAX_BYTES + 1024 * 1024)
     app[HUB] = hub
@@ -372,6 +424,11 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/printers/{pid}/files/analyze", printer_file_analyze)
     r.add_post("/api/gcode/review", gcode_review)
     r.add_get("/api/images/{name}", image)
+    r.add_get("/metrics", metrics_endpoint)
+    r.add_route("*", "/mcp", mcp_endpoint)
+    r.add_get("/vision/frame/{token}", vision_frame)
+    r.add_post("/api/vision/{pid}/test", vision_test)
+    r.add_post("/api/webhooks/{id}/test", webhook_test)
 
     async def on_startup(app: web.Application) -> None:
         await app[HUB].start()

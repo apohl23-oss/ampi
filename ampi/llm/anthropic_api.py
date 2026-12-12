@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import json
 
 import anthropic
 
 from ..i18n import tr
-from . import ProviderError, ToolRunner
+from . import Image, ProviderError, ToolRunner
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -40,9 +41,14 @@ class AnthropicProvider:
             raise ProviderError(tr("Claude not reachable: {error}", error=exc)) from exc
 
     async def chat(self, system: str, history: list[dict], user_text: str,
-                   tools: list[dict] | None, run_tool: ToolRunner) -> str:
+                   tools: list[dict] | None, run_tool: ToolRunner, images: list[Image] | None = None) -> str:
         model = await self.resolve_model()
-        messages: list[dict] = [*history, {"role": "user", "content": user_text}]
+        content: str | list[dict] = user_text
+        if images:      # image blocks first, then the question
+            content = [*[{"type": "image", "source": {"type": "base64", "media_type": mime,
+                                                      "data": base64.b64encode(data).decode()}}
+                         for data, mime in images], {"type": "text", "text": user_text}]
+        messages: list[dict] = [*history, {"role": "user", "content": content}]
         params: dict = {
             "model": model,
             "max_tokens": 16000,      # thinking counts too; the answers themselves stay short

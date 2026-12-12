@@ -1,0 +1,168 @@
+"""MCP server (Model Context Protocol) at /mcp, Streamable HTTP with plain JSON answers.
+
+AI clients such as Claude Code or Claude Desktop can read the printers and propose actions. Proposed actions wait in
+AMPI like the assistant's: a person confirms each one with its button there, within 90 seconds; the G-code check
+before every print start applies as well. A monitoring token can only use the read tools.
+
+Speaks the protocol versions with an initialize handshake (2025-03-26 to 2025-11-25). Clients of a newer, handshake-
+free version get the error the specification defines for unsupported versions, with the list of supported ones.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+from typing import TYPE_CHECKING
+
+from . import __version__
+from .assistant import summarize_state
+from .i18n import tr
+
+if TYPE_CHECKING:
+    from .hub import Hub
+
+log = logging.getLogger(__name__)
+
+SUPPORTED = ("2025-11-25", "2025-06-18", "2025-03-26")
+VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
+INSTRUCTIONS = ("AMPI monitors and controls 3D printers. Use the read tools freely. Control tools only propose an "
+                "action: a person has to confirm it in AMPI within 90 seconds, so tell the user to do that.")
+
+_PRINTER = {"printer": {"type": "string", "description": "Printer name or id; may be omitted if there is only one"}}
+_FILE = {"file": {"type": "string", "description": "File name exactly as returned by list_files"}}
+
+
+def _tool(name: str, title: str, description: str, props: dict, required: list[str], read_only: bool) -> dict:
+    schema = {"type": "object", "properties": props, "additionalProperties": False}
+    if required:
+        schema["required"] = required
+    return {"name": name, "title": title, "description": description, "inputSchema": schema,
+            "annotations": {"readOnlyHint": read_only, "destructiveHint": False, "openWorldHint": False}}
+
+
+TOOLS = [
+    _tool("list_printers", "List printers", "All printers with status, progress and time left.", {}, [], True),
+    _tool("get_printer_status", "Printer status", "Detailed status: temperatures, fans, filament, job, alerts, "
+          "maintenance.", _PRINTER, [], True),
+    _tool("list_files", "List print files", "Print files stored on the printer, newest first.", _PRINTER, [], True),
+    _tool("check_file", "Check a print file", "Runs AMPI's G-code check on a file on the printer: printer "
+          "profile, build volume, temperatures, material, flow.", {**_PRINTER, **_FILE}, ["file"], True),
+    _tool("get_camera_image", "Camera image", "The current camera image of the printer.", _PRINTER, [], True),
+    _tool("get_events", "Recent events", "The newest events: print starts and ends, alerts, executed actions.",
+          {"limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}, [], True),
+    _tool("pause_print", "Pause print", "Proposes to pause the print. Needs confirmation in AMPI.", _PRINTER, [],
+          False),
+    _tool("resume_print", "Resume print", "Proposes to resume the print. Needs confirmation in AMPI.", _PRINTER, [],
+          False),
+    _tool("cancel_print", "Cancel print", "Proposes to cancel the print. Needs confirmation in AMPI.", _PRINTER, [],
+          False),
+    _tool("heaters_off", "Heaters off", "Proposes to switch all heaters off. Needs confirmation in AMPI.", _PRINTER,
+          [], False),
+    _tool("set_temperature", "Set temperature", "Proposes a target temperature for a heater (0 = off). Needs "
+          "confirmation in AMPI.", {**_PRINTER, "heater": {"type": "string", "description": "Heater name or id, "
+                                                            "as in get_printer_status"},
+                                    "target": {"type": "number", "minimum": 0, "maximum": 350}},
+          ["heater", "target"], False),
+    _tool("start_print", "Start print", "Proposes to print a file stored on the printer. Needs confirmation in "
+          "AMPI; the G-code check runs before the start.", {**_PRINTER, **_FILE}, ["file"], False),
+]
+CONTROL = {"pause_print": "pause", "resume_print": "resume", "cancel_print": "cancel", "heaters_off": "heaters_off",
+           "set_temperature": "set_temperature", "start_print": "start_print"}
+
+
+def _result(mid, result: dict) -> dict:
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def _error(mid, code: int, message: str, data=None) -> dict:
+    error = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
+    return {"jsonrpc": "2.0", "id": mid, "error": error}
+
+
+def _text(data, is_error: bool = False) -> dict:
+    text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+    result = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    if isinstance(data, dict) and not is_error:
+        result["structuredContent"] = data
+    return result
+
+
+async def handle(hub: "Hub", message, level: str, header_version: str = "") -> tuple[int, dict | None]:
+    """One JSON-RPC message; returns the HTTP status and the answer (None = 202 without body)."""
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+        return 400, _error(None, -32600, "Invalid Request")
+    if "method" not in message:                      # a response or error sent by the client
+        return 202, None
+    method, mid = message["method"], message.get("id")
+    meta = ((message.get("params") or {}).get("_meta") or {}) if isinstance(message.get("params"), dict) else {}
+    requested = meta.get(VERSION_KEY) or (header_version if method != "initialize" else "")
+    if requested and requested not in SUPPORTED:
+        return 400, _error(mid, -32022, "Unsupported protocol version",
+                           {"supported": list(SUPPORTED), "requested": requested})
+    if "id" not in message:                          # notifications (initialized, cancelled …)
+        return 202, None
+    if method == "initialize":
+        version = (message.get("params") or {}).get("protocolVersion")
+        return 200, _result(mid, {
+            "protocolVersion": version if version in SUPPORTED else SUPPORTED[0],
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "ampi", "title": "AMPI", "version": __version__},
+            "instructions": INSTRUCTIONS})
+    if method == "ping":
+        return 200, _result(mid, {})
+    if method == "tools/list":
+        return 200, _result(mid, {"tools": TOOLS})
+    if method == "tools/call":
+        params = message.get("params") or {}
+        name, args = params.get("name"), params.get("arguments") or {}
+        if name not in {t["name"] for t in TOOLS}:
+            return 200, _error(mid, -32602, f"Unknown tool: {name}")
+        try:
+            return 200, _result(mid, await call_tool(hub, name, args if isinstance(args, dict) else {}, level))
+        except Exception as exc:                     # tool errors go to the model, not to the transport
+            return 200, _result(mid, _text(str(exc) or type(exc).__name__, is_error=True))
+    return 200, _error(mid, -32601, "Method not found")
+
+
+async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
+    if name == "list_printers":
+        return _text({"printers": [{"id": s.id, "name": s.name, "kind": s.kind, "status": s.status,
+                                    "progress_percent": round(s.progress * 100) if s.progress is not None else None,
+                                    "remaining_min": round(s.remaining_s / 60) if s.remaining_s else None}
+                                   for s in hub.states.values()]})
+    if name == "get_events":
+        limit = max(1, min(100, int(args.get("limit") or 20)))
+        return _text({"events": [{k: e.get(k) for k in ("ts", "printer_name", "kind", "severity", "text")}
+                                 for e in list(hub.events)[-limit:]]})
+    state = hub.assistant._resolve(args.get("printer"))
+    if name == "get_printer_status":
+        return _text(summarize_state(state, hub.maintenance.status(state.id)))
+    if name == "list_files":
+        files = await hub.list_files(state.id)
+        return _text({"files": [f["name"] for f in files[:100]]})
+    if name == "check_file":
+        report = await hub.analyze_printer_file(state.id, str(args.get("file") or ""))
+        return _text({"verdict": report["verdict"],
+                      "findings": [{"level": f["level"], "text": f["text"]} for f in report["findings"]]})
+    if name == "get_camera_image":
+        driver = hub.driver(state.id)
+        shot = await driver.snapshot() if state.camera else None
+        if not shot or not shot[0]:
+            return _text(tr("{name}: no camera image.", name=state.name), is_error=True)
+        return {"content": [{"type": "image", "data": base64.b64encode(shot[0]).decode(), "mimeType": shot[1]}],
+                "isError": False}
+    # Control: never executed directly – it waits for a person in AMPI
+    if level != "full":
+        return _text(tr("This access token only allows monitoring."), is_error=True)
+    action = CONTROL[name]
+    params: dict = {}
+    if action == "set_temperature":
+        params = {"heater": str(args.get("heater") or ""), "target": float(args.get("target") or 0)}
+    elif action == "start_print":
+        params = {"file": str(args.get("file") or "")}
+    pending = hub.propose(state.id, action, params, source="mcp")
+    return _text({"status": "waiting for confirmation in AMPI", "action": pending.description,
+                  "valid_seconds": round(pending.expires - pending.created)})

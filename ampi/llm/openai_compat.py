@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 
 import aiohttp
 
 from ..i18n import tr
-from . import ProviderError, ToolRunner, clean_reply
+from . import Image, ProviderError, ToolRunner, clean_reply
 
 log = logging.getLogger(__name__)
 
@@ -71,8 +72,13 @@ class OpenAICompatProvider:
         return self._model_cache
 
     async def chat(self, system: str, history: list[dict], user_text: str,
-                   tools: list[dict] | None, run_tool: ToolRunner) -> str:
-        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
+                   tools: list[dict] | None, run_tool: ToolRunner, images: list[Image] | None = None) -> str:
+        content: str | list[dict] = user_text
+        if images:      # vision models take images as data URLs next to the text
+            content = [{"type": "text", "text": user_text}, *[
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
+                for data, mime in images]]
+        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": content}]
         oa_tools = [{"type": "function", "function": t} for t in tools] if tools else None
         send_temperature = bool(self.cfg.get("send_temperature", True))
         model = await self.resolve_model()

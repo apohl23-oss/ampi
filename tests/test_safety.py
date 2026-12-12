@@ -184,7 +184,8 @@ def test_monitoring_token_can_watch_but_not_control(tmp_path):
     asyncio.run(scenario())
 
 
-def test_network_always_has_a_token(tmp_path, capsys):
+def test_network_always_has_a_token(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("AMPI_DATA", str(tmp_path))      # restored afterwards; "ampi token --data" sets it too
     hub = Hub(tmp_path)
     assert not ensure_network_token(hub, network=False) and not hub.config.get("server", "access_token")
     assert ensure_network_token(hub, network=True)
