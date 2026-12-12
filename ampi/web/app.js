@@ -974,22 +974,45 @@ function playAudio(url) {
     a.play().catch(resolve);
   });
 }
+/* Browser voice: chosen per device (every device has its own voices) and stored only there.
+   Automatic choice: natural/neural voices first, then voices that run locally; network voices such as
+   "Google Deutsch" last – they stream from a server and stutter or stop on longer texts. */
+const VOICE_KEY = "ampi-voice";
+function voiceScore(v) {
+  const name = v.name || "";
+  return (/natural|neural|premium|enhanced/i.test(name) ? 4 : 0) + (v.localService ? 2 : 0)
+    - (/^google/i.test(name) ? 3 : 0) + (v.default ? 0.5 : 0);
+}
+function langVoices() {
+  if (!("speechSynthesis" in window)) return [];
+  return speechSynthesis.getVoices().filter((v) => (v.lang || "").toLowerCase().startsWith(I18N.lang))
+    .sort((a, b) => voiceScore(b) - voiceScore(a));
+}
 function pickVoice() {
-  const voices = speechSynthesis.getVoices();
-  return voices.find((v) => v.name === S.client.browser_voice && (v.lang || "").toLowerCase().startsWith(I18N.lang))
-    || voices.find((v) => (v.lang || "").toLowerCase().startsWith(I18N.lang)) || null;
+  const voices = langVoices();
+  const wanted = localStorage.getItem(VOICE_KEY) || S.client.browser_voice || "";
+  return voices.find((v) => v.name === wanted) || voices[0] || null;
 }
 function speakBrowser(text) {
+  if (!("speechSynthesis" in window) || !text) return Promise.resolve();
+  // Sentence by sentence: long utterances stall or break off in several browsers
+  const parts = String(text).match(/[^.!?]+[.!?]*\s*/g) || [String(text)];
+  return parts.reduce((done, part) => done.then(() => speakSentence(part.trim())), Promise.resolve());
+}
+function speakSentence(text) {
   return new Promise((resolve) => {
-    if (!("speechSynthesis" in window) || !text) return resolve();
+    if (!text) return resolve();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = I18N.lang === "de" ? "de-DE" : "en-US";
     const v = pickVoice();
-    if (v) u.voice = v;
+    if (v) {
+      u.voice = v;
+      u.lang = v.lang;
+    }
     u.onend = resolve;
     u.onerror = resolve;
     speechSynthesis.speak(u);
-    setTimeout(resolve, 60000);
+    setTimeout(resolve, 30000);
   });
 }
 
@@ -1294,11 +1317,22 @@ const EVENT_LABELS = {
 };
 const actionOptions = () => [["none", t("announce only")], ["pause", t("pause the print")], ["heaters_off", t("heaters off")], ["pause_heaters_off", t("pause and heaters off")]];
 
-function voiceField() {
-  const voices = "speechSynthesis" in window
-    ? speechSynthesis.getVoices().filter((v) => (v.lang || "").toLowerCase().startsWith(I18N.lang)) : [];
-  return field(t("Browser voice"), "tts.browser_voice", "select",
-    { options: [["", t("automatic")], ...voices.map((v) => [v.name, `${v.name} (${v.lang})`])] });
+function deviceVoiceField() {
+  // Not part of the server configuration: each device keeps its own choice
+  const current = localStorage.getItem(VOICE_KEY) || "";
+  const sel = h("select", {
+    "aria-label": t("Voice on this device"),
+    onchange: (e) => (e.target.value ? localStorage.setItem(VOICE_KEY, e.target.value) : localStorage.removeItem(VOICE_KEY)),
+  }, h("option", { value: "" }, t("automatic (best voice on this device)")),
+  langVoices().map((v) => h("option", { value: v.name, selected: v.name === current },
+    v.localService ? v.name : `${v.name} · ${t("online")}`)));
+  const listen = h("button", { type: "button", class: "ghost", onclick: () => {
+    unlockAudio();
+    speechSynthesis.cancel();
+    speakBrowser(t("Hello, this is AMPI. This is how announcements sound on this device."));
+  } }, t("Listen"));
+  return h("div", { class: "field wide" }, h("span", {}, t("Voice on this device")), h("div", { class: "row" }, sel, listen),
+    h("small", { class: "hint" }, t("Used when the browser speaks – as the main voice or when the speech server cannot be reached. Saved only on this device.")));
 }
 if ("speechSynthesis" in window) {
   speechSynthesis.addEventListener("voiceschanged", () => {
@@ -1426,7 +1460,8 @@ async function renderSettings(reload = true) {
   const tts = h("fieldset", {}, h("legend", {}, t("Speech output")),
     h("div", { class: "fields" },
       field(t("Provider"), "tts.provider", "select", { options: [["browser", t("Browser (device voice)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], onchange: rerender }),
-      tp === "browser" ? voiceField() : field(t("Spell out numbers"), "tts.spell_numbers", "bool"),
+      tp === "browser" ? null : field(t("Spell out numbers"), "tts.spell_numbers", "bool"),
+      "speechSynthesis" in window ? deviceVoiceField() : null,
       ...(tp === "openai" ? [
         field(t("Base URL"), "tts.openai.base_url", "text", { placeholder: "http://host:8880/v1" }),
         field(t("API key"), "tts.openai.api_key", "secret"),

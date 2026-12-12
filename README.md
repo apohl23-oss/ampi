@@ -182,6 +182,11 @@ A Claude Pro/Max subscription must not be used through third-party apps – use 
 The SSH variant runs speech on another machine, e.g. Qwen3-TTS/ASR on a Mac mini. Use a dedicated key that is
 restricted on the target with `restrict,command="…"` to the TTS/STT commands.
 
+**Browser voice per device.** Every device keeps its own voice under *Settings → Speech output → Voice on this
+device* (with a *Listen* button). It is used when the browser speaks – as the main voice or when the speech server
+cannot be reached. *Automatic* prefers natural voices (e.g. Edge's "Natural" voices), then voices that run on the
+device, and network voices last. Announcements are spoken sentence by sentence, so long texts no longer stall.
+
 ## Languages and designs
 
 The language switch (DE/EN in the header) applies to the whole AMPI: web UI, announcements, AI answers and speech

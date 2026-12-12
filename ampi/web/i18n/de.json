@@ -342,5 +342,11 @@
   "Compatibility report": "Kompatibilitätsbericht",
   "Is something missing or wrong for this printer? Download an anonymised report – without addresses, serial numbers, codes or file names – and attach it to a printer report on GitHub.": "Fehlt bei diesem Drucker etwas oder stimmt etwas nicht? Lade einen anonymisierten Bericht herunter – ohne Adressen, Seriennummern, Codes oder Dateinamen – und hänge ihn an eine Druckermeldung auf GitHub.",
   "Download report": "Bericht herunterladen",
-  "Open a printer report": "Druckermeldung öffnen"
+  "Open a printer report": "Druckermeldung öffnen",
+  "Voice on this device": "Stimme auf diesem Gerät",
+  "automatic (best voice on this device)": "automatisch (beste Stimme auf diesem Gerät)",
+  "online": "online",
+  "Hello, this is AMPI. This is how announcements sound on this device.": "Hallo, hier ist AMPI. So klingen Ansagen auf diesem Gerät.",
+  "Listen": "Anhören",
+  "Used when the browser speaks – as the main voice or when the speech server cannot be reached. Saved only on this device.": "Wird genutzt, wenn der Browser spricht – als Hauptstimme oder wenn der Sprachserver nicht erreichbar ist. Nur auf diesem Gerät gespeichert."
 }

@@ -183,6 +183,12 @@ Modellwechsel). Ein Claude-Pro/Max-Abo darf nicht über fremde Apps genutzt werd
 Die SSH-Variante lässt die Sprache auf einem anderen Rechner laufen, z. B. Qwen3-TTS/ASR auf einem Mac mini. Dafür
 einen eigenen Schlüssel nehmen, der auf dem Ziel per `restrict,command="…"` auf die TTS/STT-Befehle beschränkt ist.
 
+**Browser-Stimme pro Gerät.** Jedes Gerät behält seine eigene Stimme unter *Einstellungen → Sprachausgabe → Stimme
+auf diesem Gerät* (mit *Anhören*-Knopf). Sie spricht, wenn der Browser spricht – als Hauptstimme oder wenn der
+Sprachserver nicht erreichbar ist. *Automatisch* bevorzugt natürliche Stimmen (z. B. die „Natural“-Stimmen in Edge),
+dann Stimmen, die auf dem Gerät laufen, und Netzwerkstimmen zuletzt. Ansagen werden satzweise gesprochen, damit lange
+Texte nicht mehr stocken.
+
 ## Sprachen und Designs
 
 Die Sprachumschaltung (DE/EN im Kopf) gilt für ganz AMPI: Oberfläche, Ansagen, KI-Antworten und Spracherkennung. Das
