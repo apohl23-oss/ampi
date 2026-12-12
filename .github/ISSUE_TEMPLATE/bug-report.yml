@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Please never paste access codes, tokens, API keys, serial numbers or your network addresses.**
+        If a log line contains them, replace them with `xxx`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Printer(s) involved
+      placeholder: "e.g. Bambu Lab X1C (LAN only), Voron 2.4"
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run AMPI?
+      options:
+        - Windows installer
+        - macOS app
+        - Linux archive
+        - Docker
+        - Python (pipx / pip)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AMPI version
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines
+      description: Start AMPI with `ampi serve --log-file`; the log is ampi.log in the data folder. Remove anything private.
+      render: text

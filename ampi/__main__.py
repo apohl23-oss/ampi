@@ -18,7 +18,7 @@ import webbrowser
 
 from . import __version__
 
-COMMANDS = ("serve", "open", "install", "uninstall")
+COMMANDS = ("serve", "open", "install", "uninstall", "diagnose")
 
 
 def _is_loopback(host: str) -> bool:
@@ -64,6 +64,15 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--no-autostart", action="store_true")
     install.add_argument("--no-shortcuts", action="store_true")
     install.add_argument("--dry-run", action="store_true", help="only show what would be done")
+
+    diag = sub.add_parser("diagnose", help="write an anonymised report of your printers for compatibility checks")
+    diag.add_argument("--printer", action="append", help="name or id of a configured printer (default: all)")
+    diag.add_argument("--host", help="address of a Klipper/Moonraker printer that is not set up in AMPI")
+    diag.add_argument("--port", type=int, default=80, help="Moonraker port for --host (80 or 7125)")
+    diag.add_argument("--data", help="data folder with config.json (default: user data folder or AMPI_DATA)")
+    diag.add_argument("--out", default=".", help="folder for the report files (default: current folder)")
+    diag.add_argument("--replay", nargs="+", metavar="FILE", help="show what AMPI makes of existing reports")
+    diag.add_argument("--update", action="store_true", help="with --replay: store the current result as expected")
 
     uninstall = sub.add_parser("uninstall", help="remove autostart and shortcuts (keeps your data)")
     uninstall.add_argument("--dry-run", action="store_true")
@@ -115,11 +124,62 @@ def serve(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def diagnose(args: argparse.Namespace) -> int:
+    import asyncio
+    import json
+    from pathlib import Path
+
+    from . import diagnose as diag
+
+    if args.replay:
+        changed = 0
+        for name in args.replay:
+            expected, current = diag.replay_file(Path(name), update=args.update)
+            same = expected == current
+            changed += not same
+            print(f"{name}: {'unchanged' if same else 'CHANGED'}")
+            if not same:
+                for key in sorted(set(expected) | set(current)):
+                    if expected.get(key) != current.get(key):
+                        print(f"  {key}: {json.dumps(expected.get(key))} -> {json.dumps(current.get(key))}")
+        return 1 if changed and not args.update else 0
+
+    if args.host:
+        configs = [{"id": "adhoc", "name": "Klipper printer", "type": "moonraker", "host": args.host, "port": args.port}]
+    else:
+        if args.data:
+            os.environ["AMPI_DATA"] = args.data
+        from .config import Config
+        from .storage import data_dir
+
+        path = data_dir() / "config.json"
+        if not path.is_file():                 # a report must not create a configuration
+            print(f"No AMPI configuration in {path.parent}. Use --data or --host.")
+            return 1
+        printers = Config(path).data.get("printers") or []
+        wanted = {p.lower() for p in args.printer or []}
+        configs = [p for p in printers if p.get("type") in ("moonraker", "bambu")
+                   and (not wanted or {str(p.get("id", "")).lower(), str(p.get("name", "")).lower()} & wanted)]
+        if not configs:
+            print("No matching Klipper or Bambu printer in the configuration. Use --host for a printer that is "
+                  "not set up in AMPI.")
+            return 1
+    print(f"Reading {len(configs)} printer(s) – this only reads, nothing is changed on the printer …")
+    results = asyncio.run(diag.run_cli(configs, Path(args.out)))
+    for name, outcome in results:
+        print(f"  {name}: {outcome}")
+    print(f"\nAddresses, serial numbers, codes, file names and user paths are removed. Please look into the file "
+          f"before you share it, then attach it to a printer report:\n  {diag.REPORT_URL}")
+    return 0 if all(not o.startswith("failed") for _, o in results) else 1
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(_normalize_argv(sys.argv[1:] if argv is None else argv))
     if args.command == "serve":
         serve(args)
         return
+    if args.command == "diagnose":
+        sys.exit(diagnose(args))
     from . import installer
 
     if args.command == "open":

@@ -337,5 +337,10 @@
   "Target temperature of the nozzle. Extruding needs at least 170 °C.": "Zieltemperatur der Düse. Zum Extrudieren sind mindestens 170 °C nötig.",
   "The heated bed keeps the first layer stuck to the plate.": "Das Heizbett sorgt dafür, dass die erste Schicht auf der Platte haftet.",
   "A warm chamber helps materials that warp, such as ABS and ASA.": "Eine warme Kammer hilft Materialien, die sich verziehen, etwa ABS und ASA.",
-  "Lighting": "Beleuchtung"
+  "Lighting": "Beleuchtung",
+  "Report saved as {file}. Please look into it before you share it.": "Bericht gespeichert als {file}. Bitte vor dem Teilen einmal hineinschauen.",
+  "Compatibility report": "Kompatibilitätsbericht",
+  "Is something missing or wrong for this printer? Download an anonymised report – without addresses, serial numbers, codes or file names – and attach it to a printer report on GitHub.": "Fehlt bei diesem Drucker etwas oder stimmt etwas nicht? Lade einen anonymisierten Bericht herunter – ohne Adressen, Seriennummern, Codes oder Dateinamen – und hänge ihn an eine Druckermeldung auf GitHub.",
+  "Download report": "Bericht herunterladen",
+  "Open a printer report": "Druckermeldung öffnen"
 }

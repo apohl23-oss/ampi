@@ -41,6 +41,15 @@ paused with an alert, idle) and sample files for the G-code check.
 
 ![Device panel of a Snapmaker U1 in the Touchscreen lime design](docs/images/device-panel.jpg)
 
+## Compatibility
+
+Tested on real hardware: **Snapmaker U1, Bambu Lab X1C with AMS and two A1 mini**. Other Klipper printers with
+Moonraker and other Bambu Lab models use the same interfaces and should work – the
+[compatibility list](docs/compatibility.md) shows what is confirmed.
+
+**Your printer is not listed?** Download an anonymised report (Control → *Compatibility report*, or `ampi diagnose`)
+and open a [printer report](https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml). Every report becomes an automatic test, so a printer that works keeps working.
+
 ## Install
 
 | System | Download | Notes |
@@ -64,6 +73,7 @@ with your system and listens only on this computer (`http://127.0.0.1:8770`). Ad
 ampi open        open the web UI; starts AMPI first if it is not running
 ampi install     start AMPI automatically and add menu/desktop shortcuts (--no-autostart, --no-shortcuts, --port)
 ampi uninstall   remove autostart and shortcuts (your data stays)
+ampi diagnose    write anonymised printer reports (--printer, --host, --replay)
 ampi serve       run the server in the foreground (--host, --port, --data, --open, --log-file, --demo)
 ```
 

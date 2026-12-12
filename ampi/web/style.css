@@ -157,7 +157,8 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .empty-state { text-align: center; padding: 60px 20px; color: var(--muted); }
 
 /* ---------- Controls ---------- */
-button.primary, button.danger, button.ghost, button.plain {
+a.button { display: inline-block; color: var(--text); text-decoration: none; }
+button.primary, button.danger, button.ghost, button.plain, a.button {
   border-radius: var(--radius-sm); padding: 8px 14px; cursor: pointer; border: 1px solid var(--line);
   background: var(--btn-bg); font-family: var(--font-display); text-transform: var(--display-case, none);
   letter-spacing: var(--display-spacing, 0); font-size: 14px; box-shadow: var(--btn-shadow, none);

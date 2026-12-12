@@ -1,0 +1,56 @@
+"""Real printers as regression tests: every report in tests/fixtures/printers is replayed through the mapping.
+
+A new report comes from `ampi diagnose` or Control → "Download report". If a deliberate change alters what AMPI makes
+of a printer, review the difference with `python -m ampi diagnose --replay tests/fixtures/printers/*.json` and accept
+it with `--update`.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ampi import diagnose
+from ampi.model import STATUSES
+
+FIXTURES = sorted((Path(__file__).parent / "fixtures" / "printers").glob("*.json"))
+
+
+def load(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_there_are_reports_for_both_printer_families():
+    kinds = {load(p)["kind"] for p in FIXTURES}
+    assert {"moonraker", "bambu"} <= kinds
+
+
+@pytest.mark.parametrize("path", FIXTURES, ids=[p.stem for p in FIXTURES])
+def test_report_still_maps_the_same(path):
+    report = load(path)
+    current = diagnose.summarize(diagnose.replay(report))
+    assert current == report["expected"], (
+        f"{path.name}: AMPI now maps this printer differently. Check with "
+        f"`python -m ampi diagnose --replay {path.as_posix()}`; accept with --update.")
+
+
+@pytest.mark.parametrize("path", FIXTURES, ids=[p.stem for p in FIXTURES])
+def test_report_is_complete_and_anonymous(path):
+    report = load(path)
+    assert report["ampi_diagnose"] == diagnose.FORMAT and report["kind"] in ("moonraker", "bambu")
+    state = diagnose.replay(report)
+    assert state.online and state.status in STATUSES
+    assert any(h.kind == "nozzle" for h in state.heaters) and any(h.kind == "bed" for h in state.heaters)
+    assert diagnose.sanitize(report) == report, "the stored report still contains something the sanitiser removes"
+
+
+def test_known_details_of_the_maintainers_printers():
+    by_name = {p.stem: diagnose.summarize(diagnose.replay(load(p))) for p in FIXTURES}
+    u1 = by_name["snapmaker-u1"]
+    assert [h[0] for h in u1["heaters"]][:4] == ["extruder", "extruder1", "extruder2", "extruder3"]
+    assert u1["light"] is not None and u1["position"] and u1["detection_flags"] >= 4
+    x1c = by_name["bambu-x1c-ams"]
+    assert ["chamber", "chamber", False] in x1c["heaters"]        # firmware 01.12 reports it in device.ctc
+    assert len(x1c["filaments"]) == 4
+    assert len(by_name["bambu-a1mini-ams-lite"]["filaments"]) == 4
+    assert [f[0] for f in by_name["bambu-a1mini-external-spool"]["filaments"]] == ["ext"]

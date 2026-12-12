@@ -282,5 +282,6 @@
   "{name}: move {axis} by {distance} mm": "{name}: {axis} um {distance} mm verfahren",
   "{name}: moving is locked while the printer prints or is busy.": "{name}: Verfahren ist gesperrt, solange der Drucker druckt oder beschäftigt ist.",
   "{name}: retract {length} mm on {heater}": "{name}: {length} mm an {heater} zurückziehen",
-  "{name}: speed mode {mode} ({percent} %)": "{name}: Geschwindigkeitsmodus {mode} ({percent} %)"
+  "{name}: speed mode {mode} ({percent} %)": "{name}: Geschwindigkeitsmodus {mode} ({percent} %)",
+  "The report could not be created: {error}": "Der Bericht konnte nicht erstellt werden: {error}"
 }

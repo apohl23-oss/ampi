@@ -181,6 +181,7 @@ class DemoPrinter(PrinterDriver):
         }
         for i, (name, target) in enumerate(heads.items()):
             status[name] = {"temperature": self._temp(target, phase=i), "target": target}
+        self.raw = ("moonraker", status)          # for the compatibility report
         build_state(self.state, status, {"estimated_time": self.total_s})
 
     def _bambu(self) -> None:
@@ -212,6 +213,7 @@ class DemoPrinter(PrinterDriver):
                                                         for i, (t, c, s, r) in enumerate(trays)]}]}
         else:
             store["vt_tray"] = {"tray_type": "PLA" if self.scenario == "alert" else "TPU", "tray_color": "2E8B57FF"}
+        self.raw = ("bambu", store)
         map_report(self.state, store, self.model)
 
     async def run(self) -> None:

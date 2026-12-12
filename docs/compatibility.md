@@ -1,0 +1,49 @@
+# Printer compatibility
+
+AMPI talks to Klipper printers through the standard Moonraker API and to Bambu Lab printers through their LAN MQTT
+interface. Printers that use these interfaces should work – this list shows what is **confirmed**.
+
+| Mark | Meaning |
+|---|---|
+| ✅ | tested on real hardware |
+| 🟡 | implemented, not yet confirmed on this printer |
+| ❔ | untested – a [printer report](#report-your-printer) would tell |
+| ➖ | not available on this printer |
+
+## Confirmed printers
+
+| Printer | Firmware | Status, temperatures, filament | Camera | Control¹ | Device panel² | Failure alerts³ | G-code check profile |
+|---|---|---|---|---|---|---|---|
+| Snapmaker U1 (4 heads) | Klipper 2.0.0.205 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 alerts | ✅ |
+| Bambu Lab X1C + AMS | 01.12.01.00 | ✅ incl. chamber | ✅ RTSPS (needs ffmpeg) | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
+| Bambu Lab A1 mini + AMS lite | 01.09.00.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
+| Bambu Lab A1 mini, external spool | 01.08.01.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
+
+¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode.
+² Jog, home, extrude/retract, light and speed modes – locked while a print runs.
+³ "Settings" means AMPI reads which detections are switched on; "alerts" means a real alert was announced.
+
+Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
+and replayed by the test suite, so a change in AMPI cannot silently break it.
+
+## Expected to work – reports welcome
+
+| Printer family | Why it should work | Known limits |
+|---|---|---|
+| Bambu Lab P1P, P1S, A1, P2S, H2S | same MQTT protocol as X1C and A1 mini; G-code profiles included | ❔ |
+| Bambu Lab H2D | same protocol | ❔ only one of the two nozzles is shown so far |
+| Voron, RatRig and other self-built Klipper printers | standard Moonraker; heads, fans, lights and sensors are detected from the Klipper objects | ❔ G-code check uses the travel limits as build volume |
+| Sovol SV08, Elegoo Neptune 4 series, Qidi Q1 Pro / Plus4 | Klipper with Moonraker from the factory | ❔ |
+| Creality K1 / K1 Max / K2 | Klipper; Moonraker usually needs root or a helper script | ❔ |
+
+## Report your printer
+
+1. In AMPI open **Control**, choose the printer and click **Download report** in the *Compatibility report* card –
+   or run `ampi diagnose` (all configured printers) or `ampi diagnose --host 192.168.1.50` (a Klipper printer that
+   is not set up in AMPI).
+2. Look into the file. Addresses, serial numbers, access codes, account ids, file names and user paths are removed;
+   what stays are the printer's objects, temperatures, fans, filament and firmware versions.
+3. Open a [printer report](https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml),
+   tick what works and attach the file.
+
+Reading a report never changes anything on the printer.

@@ -74,6 +74,7 @@ const fmtDate = (ts) => new Date(ts * 1000).toLocaleString(locale(), { dateStyle
 const fmtClock = (ms) => new Date(ms).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 const shortFile = (f) => (f || "").split("/").pop();
 const ACTIVE = ["printing", "paused"];
+const REPORT_URL = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml";
 
 const S = {
   states: {}, events: [], chat: [], pending: [], client: {}, config: null, tab: "overview",
@@ -429,12 +430,33 @@ function renderControl() {
       ? t("Set on the printer or in Bambu Studio. AMPI announces alerts and saves a camera image.")
       : t("Set on the printer's touchscreen. AMPI announces alerts and saves a camera image."))) : null;
 
+  const downloadReport = async () => {
+    try {
+      const res = await api(`/api/printers/${encodeURIComponent(id)}/report`, { raw: true });
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "ampi-report.json";
+      const a = h("a", { href: URL.createObjectURL(await res.blob()), download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      toast(t("Report saved as {file}. Please look into it before you share it.", { file: name }));
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const report = s.kind === "moonraker" || s.kind === "bambu" || s.kind === "demo" ? h("div", { class: "card" },
+    h("h3", {}, t("Compatibility report")),
+    h("p", { class: "muted" }, t("Is something missing or wrong for this printer? Download an anonymised report – without addresses, serial numbers, codes or file names – and attach it to a printer report on GitHub.")),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", "data-keep": "1", onclick: downloadReport }, t("Download report")),
+      h("a", { class: "button ghost", href: REPORT_URL, target: "_blank", rel: "noopener" }, t("Open a printer report")))) : null;
+
   // replaceChildren() would insert null as the text "null", so filter first
   box.replaceChildren(...[
     s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     job,
     buildPanel(s, act),
-    h("div", { class: "grid2" }, files, detect),
+    h("div", { class: "grid2" }, files, detect, report),
   ].filter(Boolean));
   if (s.can_control === false) {
     // Monitor only: lock all controls; loading and checking files stays possible

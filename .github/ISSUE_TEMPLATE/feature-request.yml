@@ -1,0 +1,20 @@
+name: Feature request
+description: An idea that would make AMPI more useful.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: Describe the situation and what is missing today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could AMPI help?
+  - type: input
+    id: printer
+    attributes:
+      label: Printer(s)
+      placeholder: "e.g. Snapmaker U1, Bambu Lab P1S"

@@ -1,0 +1,66 @@
+name: Printer report
+description: Tell us how AMPI works with your printer – this fills the compatibility list.
+title: "[Printer] "
+labels: ["printer-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! Your report becomes an automatic test, so your printer keeps working in future versions.
+
+        **Get the report file:** in AMPI open **Control**, choose the printer and click **Download report** –
+        or run `ampi diagnose`. Addresses, serial numbers, access codes, account ids and file names are removed.
+        Please look into the file anyway before you upload it.
+  - type: input
+    id: model
+    attributes:
+      label: Printer model
+      placeholder: "e.g. Sovol SV08, Creality K1 Max, Bambu Lab P1S"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - Klipper / Moonraker
+        - Bambu Lab – cloud mode (monitoring only)
+        - Bambu Lab – LAN only mode with developer mode
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware or Klipper version
+      description: The report shows it under "software".
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      options:
+        - label: Status, progress and temperatures
+        - label: Filament or AMS colours
+        - label: Camera image
+        - label: Pause, resume and cancel
+        - label: Temperatures and fans set from AMPI
+        - label: Device panel – moving and homing
+        - label: Device panel – extrude and retract
+        - label: Light and speed modes
+        - label: Failure detection alerts are announced
+        - label: The G-code check knows the printer
+  - type: textarea
+    id: report
+    attributes:
+      label: Report file
+      description: Drag the ampi-report-….json file into this field.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What is missing or wrong?
+  - type: input
+    id: ampi
+    attributes:
+      label: AMPI version
+      placeholder: "0.2.0"

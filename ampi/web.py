@@ -154,6 +154,22 @@ async def printer_files(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HUB].list_files(request.match_info["pid"]))
 
 
+async def printer_report(request: web.Request) -> web.Response:
+    """Anonymised compatibility report of one printer as a download (see ampi/diagnose.py)."""
+    from . import diagnose
+
+    driver = request.app[HUB].driver(request.match_info["pid"])
+    try:
+        report = await diagnose.report_for(driver.cfg, driver)
+    except (PrinterError, ValueError):
+        raise
+    except Exception as exc:
+        raise PrinterError(tr("The report could not be created: {error}", error=exc)) from exc
+    return web.Response(text=diagnose.dumps(report), content_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{diagnose.file_name(report)}"',
+                                 "Cache-Control": "no-store"})
+
+
 async def printer_snapshot(request: web.Request) -> web.Response:
     driver = request.app[HUB].driver(request.match_info["pid"])
     try:
@@ -307,6 +323,7 @@ def create_app(hub: Hub) -> web.Application:
     r.add_post("/api/printers/{pid}/action", printer_action)
     r.add_get("/api/printers/{pid}/files", printer_files)
     r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
+    r.add_get("/api/printers/{pid}/report", printer_report)
     r.add_post("/api/chat", chat)
     r.add_post("/api/chat/reset", chat_reset)
     r.add_post("/api/pending/{id}/confirm", pending_confirm)

@@ -106,6 +106,15 @@ def light_on(obj: dict) -> bool:
     return float(obj.get("value") or 0) > 0
 
 
+def detect_model(objects: list[str], configured: str = "") -> str:
+    """Model series for the G-code check: the configured one, else recognised from the Klipper objects."""
+    model = (configured or "").lower()
+    extruders = [o for o in objects if _EXTRUDER.match(o)]
+    if not model and "defect_detection" in objects and "print_task_config" in objects and len(extruders) == 4:
+        model = "u1"
+    return model
+
+
 def extruder_index(name: str) -> int:
     m = _EXTRUDER.match(name)
     return int(m.group(1) or 0) if m else 0
@@ -319,12 +328,8 @@ class MoonrakerPrinter(PrinterDriver):
 
     async def _read_machine(self, objects: list[str]) -> None:
         """Model, build volume and nozzle size for the G-code check (once per connection)."""
-        machine: dict = {}
-        model = (self.cfg.get("model") or "").lower()
-        extruders = [o for o in objects if _EXTRUDER.match(o)]
-        if not model and "defect_detection" in objects and "print_task_config" in objects and len(extruders) == 4:
-            model = "u1"
-        machine["model"] = model
+        machine: dict = {"model": detect_model(objects, self.cfg.get("model", ""))}
+        model = machine["model"]
         try:
             data = await self._request("GET", "/printer/objects/query?configfile=settings")
             settings = data["result"]["status"]["configfile"]["settings"]

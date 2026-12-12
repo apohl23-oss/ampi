@@ -42,6 +42,16 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 
 ![Geräteansicht eines Snapmaker U1 im Design Touchscreen Limette](docs/images/device-panel.jpg)
 
+## Kompatibilität
+
+Am echten Gerät getestet: **Snapmaker U1, Bambu Lab X1C mit AMS und zwei A1 mini**. Andere Klipper-Drucker mit
+Moonraker und weitere Bambu-Lab-Modelle nutzen dieselben Schnittstellen und sollten funktionieren – die
+[Kompatibilitätsliste](docs/compatibility.md) zeigt, was bestätigt ist.
+
+**Dein Drucker fehlt?** Lade einen anonymisierten Bericht herunter (Steuerung → *Kompatibilitätsbericht* oder
+`ampi diagnose`) und eröffne eine [Druckermeldung](https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml). Jeder Bericht wird ein automatischer Test – ein Drucker,
+der einmal funktioniert, bleibt funktionsfähig.
+
 ## Installation
 
 | System | Download | Hinweis |
@@ -65,6 +75,7 @@ mit dem System und lauscht nur auf diesem Rechner (`http://127.0.0.1:8770`). Dru
 ampi open        Oberfläche öffnen; startet AMPI vorher, falls es nicht läuft
 ampi install     Autostart und Startsymbole einrichten (--no-autostart, --no-shortcuts, --port)
 ampi uninstall   Autostart und Startsymbole entfernen (deine Daten bleiben)
+ampi diagnose    anonymisierte Druckerberichte schreiben (--printer, --host, --replay)
 ampi serve       Server im Vordergrund starten (--host, --port, --data, --open, --log-file, --demo)
 ```
 
