@@ -35,7 +35,7 @@ body:
     id: version
     attributes:
       label: AMPI version
-      placeholder: "0.2.1"
+      placeholder: "0.2.2"
     validations:
       required: true
   - type: textarea
