@@ -105,6 +105,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}   # links the image to this repository on GitHub
 
   release:
     needs: [bundles, python-package]
