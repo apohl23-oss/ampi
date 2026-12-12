@@ -2,8 +2,8 @@
 
 # AMPI – AI Multi-Printer Interface
 
-**A local control room for your 3D printers.** AMPI watches Klipper/Moonraker printers (e.g. Snapmaker U1) and
-Bambu Lab printers on your network, announces what happens, answers questions through a **local or cloud AI**,
+**A local control room for your 3D printers.** AMPI watches Klipper/Moonraker printers (e.g. Snapmaker U1),
+Bambu Lab and FlashForge Creator 5 printers on your network, announces what happens, answers questions through a **local or cloud AI**,
 checks G-code before you print, and lets you control everything by voice. Printer actions proposed by the AI only
 run after you confirm them.
 
@@ -36,7 +36,7 @@ paused with an alert, idle) and sample files for the G-code check.
   volumetric flow, missing filament, missing top/bottom layers, truncated files and more. Optional AI review.
 - **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
   Claude. Several providers form a fallback chain. The AI sees the live state of all printers.
-- **Control** – pause, resume, cancel, heaters off, start files (Klipper).
+- **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge).
 - **Device panel** – like the printer's own screen: temperatures on a keypad, fans, speed modes (Silent, Standard,
   Sport, Ludicrous), light, a jog ring for X/Y, Z steps, homing, extrude/retract and the loaded filament. Moving is
   locked while a print runs; the AI cannot use the panel.
@@ -50,7 +50,8 @@ paused with an alert, idle) and sample files for the G-code check.
 
 Tested on real hardware: **Snapmaker U1, Bambu Lab X1C with AMS and two A1 mini**. Other Klipper printers with
 Moonraker and other Bambu Lab models use the same interfaces and should work – the
-[compatibility list](docs/compatibility.md) shows what is confirmed.
+[compatibility list](docs/compatibility.md) shows what is confirmed. The FlashForge Creator 5 / 5 Pro is implemented
+after the community documentation of its LAN interface and not yet tested on a real printer.
 
 **Your printer is not listed?** Download an anonymised report (Control → *Compatibility report*, or `ampi diagnose`)
 and open a [printer report](https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml). Every report becomes an automatic test, so a printer that works keeps working.
@@ -169,6 +170,27 @@ In LAN-only mode the printer is not connected to the Bambu cloud; other tools (H
 then connect over LAN with the access code. Camera: P1/A1/A1 mini directly (port 6000), X1/H2/P2 via RTSPS
 (port 322, "LAN liveview" must be on, needs `ffmpeg`).
 
+### FlashForge Creator 5 / 5 Pro
+
+The stock firmware runs Klipper inside but keeps Moonraker switched off. AMPI uses the printer's own LAN interface
+instead (port 8898, camera on port 8080), so no firmware mod is needed:
+
+1. On the printer: Settings → Network → **LAN Only** → switch LAN-only mode on. The page shows the **check code**.
+2. In AMPI: *Add FlashForge printer*, then enter the IP address, the serial number (printer settings under About or
+   Network), the check code and the model.
+
+AMPI shows status, the four heads, bed, chamber (Pro), the filament of the material station, fans and the camera.
+It can pause, resume, cancel, set temperatures, switch the light and start files stored on the printer. A print
+started from AMPI uses filament 1 on head 1, filament 2 on head 2 and so on; for a different assignment start it on
+the printer or in the slicer. Over this interface the printer cannot be moved, homed or made to extrude, its fans
+cannot be set, and files on the printer cannot be downloaded for the G-code check – check them under **G-code
+check** before you send them. In LAN-only mode the printer is not connected to the FlashForge cloud. With a firmware
+mod that switches Moonraker on (e.g. Z-Mod), add the printer as Klipper/Moonraker instead.
+
+The interface was implemented after the community documentation of firmware 1.9.2–1.9.8
+([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)) and has not been tested on a
+real printer yet. If you own one, please send a [printer report](docs/compatibility.md#report-your-printer).
+
 ## G-code check
 
 Under **G-code check** choose a `.gcode` or sliced `.3mf` (the first plate is checked) and the target printer, or
@@ -249,5 +271,5 @@ addresses, Tailscale machine names, values from your own AMPI configuration and 
 
 ## License and trademarks
 
-MIT – see [LICENSE](LICENSE). AMPI is an independent project and not affiliated with Bambu Lab, Snapmaker, Klipper,
+MIT – see [LICENSE](LICENSE). AMPI is an independent project and not affiliated with Bambu Lab, Snapmaker, FlashForge, Klipper,
 Moonraker, Anthropic, OpenAI or Tailscale. Their names are used only to describe compatibility.

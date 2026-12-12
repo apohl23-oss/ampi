@@ -158,11 +158,11 @@ def diagnose(args: argparse.Namespace) -> int:
             return 1
         printers = Config(path).data.get("printers") or []
         wanted = {p.lower() for p in args.printer or []}
-        configs = [p for p in printers if p.get("type") in ("moonraker", "bambu")
+        configs = [p for p in printers if p.get("type") in ("moonraker", "bambu", "flashforge")
                    and (not wanted or {str(p.get("id", "")).lower(), str(p.get("name", "")).lower()} & wanted)]
         if not configs:
-            print("No matching Klipper or Bambu printer in the configuration. Use --host for a printer that is "
-                  "not set up in AMPI.")
+            print("No matching Klipper, Bambu or FlashForge printer in the configuration. Use --host for a "
+                  "Klipper printer that is not set up in AMPI.")
             return 1
     print(f"Reading {len(configs)} printer(s) – this only reads, nothing is changed on the printer …")
     results = asyncio.run(diag.run_cli(configs, Path(args.out)))

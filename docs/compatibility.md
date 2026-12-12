@@ -1,7 +1,7 @@
 # Printer compatibility
 
-AMPI talks to Klipper printers through the standard Moonraker API and to Bambu Lab printers through their LAN MQTT
-interface. Printers that use these interfaces should work – this list shows what is **confirmed**.
+AMPI talks to Klipper printers through the standard Moonraker API to Bambu Lab printers through their LAN MQTT
+interface and to the FlashForge Creator 5 through its LAN HTTP interface. Printers that use these interfaces should work – this list shows what is **confirmed**.
 
 | Mark | Meaning |
 |---|---|
@@ -35,6 +35,7 @@ and replayed by the test suite, so a change in AMPI cannot silently break it.
 | Voron, RatRig and other self-built Klipper printers | standard Moonraker; heads, fans, lights and sensors are detected from the Klipper objects | ❔ G-code check uses the travel limits as build volume |
 | Sovol SV08, Elegoo Neptune 4 series, Qidi Q1 Pro / Plus4 | Klipper with Moonraker from the factory | ❔ |
 | Creality K1 / K1 Max / K2 | Klipper; Moonraker usually needs root or a helper script | ❔ |
+| FlashForge Creator 5 / 5 Pro (4 heads) | 🟡 own LAN interface (port 8898, LAN-only mode), implemented after the community documentation of firmware 1.9.2–1.9.8 | ❔ no jog, homing or extruding over this interface; fans read-only; no download for the G-code check |
 
 ## Report your printer
 

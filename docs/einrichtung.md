@@ -70,6 +70,18 @@ Bambu-Cloud verbunden: Bambu Studio und Home Assistant müssen sich dann per LAN
 Erneuerst du den Zugangscode am Drucker (Aktualisieren-Symbol daneben), trage den neuen Code in AMPI und in jedem
 anderen Programm ein, das mit dem Drucker verbunden ist.
 
+### FlashForge Creator 5 / 5 Pro
+
+1. Am Drucker: Einstellungen → Netzwerk → **Nur LAN** → Nur-LAN-Modus einschalten und den dort angezeigten Prüfcode
+   notieren.
+2. **Einstellungen → Drucker → FlashForge-Drucker hinzufügen:** IP-Adresse, Seriennummer (Druckereinstellungen unter
+   „Über“ oder „Netzwerk“), Prüfcode und Modell.
+
+AMPI nutzt die eigene LAN-Schnittstelle des Druckers, eine Firmware-Mod ist nicht nötig. Es zeigt Status, Köpfe,
+Bett, Kammer, Filament und Kamera und kann pausieren, abbrechen, Temperaturen setzen, das Licht schalten und Dateien
+auf dem Drucker starten. Die Geräteansicht hat für diesen Drucker keinen Verfahrring und keinen Extruder, weil die
+Schnittstelle ihn nicht bewegen kann. Details und Grenzen: [README](../README.de.md#flashforge-creator-5--5-pro).
+
 ## 4. Die Geräteansicht
 
 **Steuerung → Gerät** funktioniert wie das Display des Druckers: Eine Temperatur antippen und das Ziel am

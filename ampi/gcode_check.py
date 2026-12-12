@@ -48,9 +48,14 @@ MODELS = [
     ("x1", re.compile(r"\bx1(c|e)?\b|x1 carbon"), (256, 256, 256), False),
     ("h2", re.compile(r"\bh2[dsc]?\b"), (325, 320, 325), False),
     ("u1", re.compile(r"snapmaker u1|\bu1\b"), (270, 270, 270), False),
+    ("creator5pro", re.compile(r"creator\s*5\s*pro"), (256, 256, 256), False),
+    ("creator5", re.compile(r"creator\s*5\b"), (256, 256, 256), True),
 ]
 MODEL_NAMES = {"a1mini": "Bambu Lab A1 mini", "a1": "Bambu Lab A1", "p1": "Bambu Lab P1", "p2": "Bambu Lab P2S",
-               "x1": "Bambu Lab X1", "h2": "Bambu Lab H2", "u1": "Snapmaker U1"}
+               "x1": "Bambu Lab X1", "h2": "Bambu Lab H2", "u1": "Snapmaker U1",
+               "creator5": "FlashForge Creator 5", "creator5pro": "FlashForge Creator 5 Pro"}
+TOOL_CHANGERS = ("u1", "creator5", "creator5pro")      # one head per filament, no purging between colors
+KLIPPER_KINDS = ("moonraker", "flashforge")            # FlashForge runs Klipper behind its own interface
 BAMBU_ONLY = ("M620", "M621", "M1002", "G29.2", "M622", "M623")
 
 # Settings that are of interest for an AI review
@@ -589,15 +594,15 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                 and MODEL_NAMES.get(file_model, "").startswith("Bambu"):
             add("fehler", "wrong_printer", tr("The file was sliced for “{profile}”, not for {printer}.",
                                               profile=printer_model, printer=t_name))
-        if target.get("kind") == "moonraker":
+        if target.get("kind") in KLIPPER_KINDS:
             if s.bambu_cmds:
                 add("fehler", "bambu_gcode", tr("The file contains Bambu-specific commands ({commands}) that "
                                                 "Klipper does not know.", commands=", ".join(sorted(s.bambu_cmds))))
-            elif flavor and flavor != "klipper":
+            elif flavor and flavor != "klipper" and target.get("kind") == "moonraker":
                 add("warnung", "flavor", tr("The file was sliced for the “{flavor}” firmware; the printer uses "
                                             "Klipper.", flavor=flavor))
         nozzles = target.get("nozzles") or 0
-        if target.get("kind") == "moonraker" and nozzles and len(used) > nozzles:
+        if target.get("kind") in KLIPPER_KINDS and nozzles and len(used) > nozzles:
             add("fehler", "too_many_tools",
                 tr("The file uses {count} filaments, but {printer} only has {nozzles} print heads.",
                    count=len(used), printer=t_name, nozzles=nozzles))
@@ -735,7 +740,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
     if len(used) > 1:
         tower = cfg.get("enable_prime_tower", "")
         if tower in ("0", "false"):
-            if target.get("kind") == "bambu" or (not target and file_model and file_model != "u1"):
+            if target.get("kind") == "bambu" or (not target and file_model and file_model not in TOOL_CHANGERS):
                 add("warnung", "no_tower", tr("Multicolor without a prime tower: with a single nozzle the colors "
                                               "smear."))
             else:
@@ -747,7 +752,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
     # --- Loaded filament ------------------------------------------------
     loaded = target.get("filaments") or []
     if loaded and tools:
-        if target.get("kind") == "moonraker" and target.get("nozzles", 0) > 1:
+        if target.get("kind") in KLIPPER_KINDS and target.get("nozzles", 0) > 1:
             for tool in tools:
                 slot = next((f for f in loaded if str(f.get("slot")) == str(tool["index"])), None)
                 if slot is None:

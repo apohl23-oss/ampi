@@ -348,5 +348,10 @@
   "online": "online",
   "Hello, this is AMPI. This is how announcements sound on this device.": "Hallo, hier ist AMPI. So klingen Ansagen auf diesem Gerät.",
   "Listen": "Anhören",
-  "Used when the browser speaks – as the main voice or when the speech server cannot be reached. Saved only on this device.": "Wird genutzt, wenn der Browser spricht – als Hauptstimme oder wenn der Sprachserver nicht erreichbar ist. Nur auf diesem Gerät gespeichert."
+  "Used when the browser speaks – as the main voice or when the speech server cannot be reached. Saved only on this device.": "Wird genutzt, wenn der Browser spricht – als Hauptstimme oder wenn der Sprachserver nicht erreichbar ist. Nur auf diesem Gerät gespeichert.",
+  "Printer settings, under About or Network.": "In den Druckereinstellungen unter „Über“ oder „Netzwerk“.",
+  "Check code (LAN)": "Prüfcode (LAN)",
+  "Shown on the printer under Settings → Network → LAN Only, once LAN-only mode is on.": "Steht am Drucker unter Einstellungen → Netzwerk → Nur LAN, sobald der Nur-LAN-Modus an ist.",
+  "Add FlashForge printer": "FlashForge-Drucker hinzufügen",
+  "FlashForge Creator 5: AMPI uses the printer's LAN interface, which only answers in LAN-only mode. Moving the head and extruding are not possible over it.": "FlashForge Creator 5: AMPI nutzt die LAN-Schnittstelle des Druckers, die nur im Nur-LAN-Modus antwortet. Kopf verfahren und Extrudieren sind darüber nicht möglich."
 }

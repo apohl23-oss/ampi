@@ -31,9 +31,10 @@ REPORT_URL = f"{REPO_URL}/issues/new?template=printer-report.yml"
 SECRET_KEYS = re.compile(
     r"(^|_)(sn|serial|serial_number|ip|ipv4|ipv6|mask|gateway|mac|ssid|bssid|hostname|host|url|uri|token|"
     r"access_code|password|passwd|secret|key|api_key|user|user_id|uid|uuid|tag_uid|tray_uuid|card_uid|chip_id|"
-    r"dev_id|device_id|"
+    r"dev_id|device_id|addr|check_code|register_code|location|"
     r"task_id|subtask_id|project_id|profile_id|design_id|model_id|job_id|cloud|account|email)$", re.IGNORECASE)
-FILE_KEYS = re.compile(r"(^|_)(file|filename|file_path|path|gcode_file|subtask_name|task_name|object_name)$",
+FILE_KEYS = re.compile(r"(^|_)(file|filename|file_name|file_path|path|gcode_file|subtask_name|task_name|"
+                       r"object_name)$",
                        re.IGNORECASE)
 DROP_KEYS = {"net", "exclude_object", "upgrade_state", "ipcam", "wifi_signal"}   # nothing AMPI needs, much to leak
 PRIVATE_IP = re.compile(r"(?<![\d.])(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|"
@@ -41,6 +42,7 @@ PRIVATE_IP = re.compile(r"(?<![\d.])(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3
 MAC = re.compile(r"\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.IGNORECASE)
 HOME = re.compile(r"(/home/|/Users/|\\Users\\)[^/\\\s\"']+")
 REDACTED = "<redacted>"
+CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
 # --- Anonymising ------------------------------------------------------
@@ -69,10 +71,11 @@ def _sanitize(data: Any, secrets: list[str], key: str) -> Any:
         return {k: _sanitize(v, secrets, k) for k, v in data.items() if k not in DROP_KEYS}
     if isinstance(data, list):
         return [_sanitize(v, secrets, key) for v in data]
-    if key and SECRET_KEYS.search(key) and data not in (None, "", 0, False):
+    name = CAMEL.sub("_", key)          # FlashForge: ipAddr → ip_addr, printFileName → print_file_name
+    if name and SECRET_KEYS.search(name) and data not in (None, "", 0, False):
         return REDACTED
     if isinstance(data, str):
-        if key and FILE_KEYS.search(key):
+        if name and FILE_KEYS.search(name):
             return _placeholder_file(data)
         return _clean_text(data, secrets)
     return data
@@ -110,6 +113,7 @@ def summarize(state: PrinterState) -> dict:
 def replay(report: dict) -> PrinterState:
     """Feeds a report through the mapping functions AMPI uses at runtime."""
     from .printers.bambu import map_report
+    from .printers.flashforge import map_detail
     from .printers.moonraker import build_state
 
     state = PrinterState(id="report", name=report.get("printer", "Printer"), kind=report["kind"])
@@ -118,6 +122,8 @@ def replay(report: dict) -> PrinterState:
         state.model = report.get("model", "")
     elif report["kind"] == "bambu":
         map_report(state, report["report"], report.get("model") or "p1")
+    elif report["kind"] == "flashforge":
+        map_detail(state, report["detail"], report.get("model") or "creator5")
     else:
         raise ValueError(f"unknown report kind: {report['kind']}")
     return state
@@ -238,6 +244,35 @@ async def capture_bambu(cfg: dict, wait: float = 20.0) -> dict:
     return report_from_bambu(cfg, store, versions)
 
 
+# --- FlashForge -------------------------------------------------------
+def report_from_flashforge(cfg: dict, detail: dict, files: int | None = None) -> dict:
+    from .printers.flashforge import model_from_pid
+
+    model = model_from_pid(detail.get("pid")) or (cfg.get("model") or "creator5").lower()
+    report = _header("flashforge", model, cfg.get("name", "FlashForge printer"))
+    report.update({"software": {"firmware": detail.get("firmwareVersion")}, "files": files, "detail": detail})
+    # The machine name is set by the owner and may contain a personal name
+    own_name = str(detail.get("name") or "")
+    secrets = secrets_of(cfg) + ([own_name] if own_name and own_name != detail.get("model") else [])
+    return finish(report, secrets)
+
+
+async def capture_flashforge(cfg: dict) -> dict:
+    """Reads /detail and the number of files once over the LAN API (read-only)."""
+    from .printers.flashforge import FlashForgePrinter
+
+    printer = FlashForgePrinter(cfg, lambda _state: None)
+    try:
+        detail = (await printer.call("/detail")).get("detail") or {}
+        try:
+            files = len((await printer.call("/gcodeList")).get("gcodeList") or [])
+        except Exception:
+            files = None
+    finally:
+        await printer.close()
+    return report_from_flashforge(cfg, detail, files)
+
+
 # --- Entry points -----------------------------------------------------
 async def report_for(cfg: dict, driver=None) -> dict:
     """Report for one configured printer; uses the running driver's data where that avoids a second connection."""
@@ -248,6 +283,10 @@ async def report_for(cfg: dict, driver=None) -> dict:
         if driver is not None and getattr(driver, "_store", None):
             return report_from_bambu(cfg, json.loads(json.dumps(driver._store)), getattr(driver, "versions", {}))
         return await capture_bambu(cfg)
+    if kind == "flashforge":
+        if driver is not None and getattr(driver, "_detail", None):
+            return report_from_flashforge(cfg, json.loads(json.dumps(driver._detail)))
+        return await capture_flashforge(cfg)
     if kind == "demo" and driver is not None:
         raw_kind, raw = driver.raw
         report = _header(raw_kind, driver.model, cfg.get("name", "Demo"))

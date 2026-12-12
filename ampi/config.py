@@ -114,7 +114,7 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     out = {
         "id": p.get("id") or make_printer_id(p.get("name", ""), existing),
         "name": (p.get("name") or tr("Printer")).strip(),
-        "type": kind if kind in ("moonraker", "bambu", "demo") else "moonraker",
+        "type": kind if kind in ("moonraker", "bambu", "flashforge", "demo") else "moonraker",
         "enabled": bool(p.get("enabled", True)),
         "host": (p.get("host") or "").strip(),
         "camera_url": (p.get("camera_url") or "").strip(),
@@ -122,6 +122,11 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     if out["type"] == "moonraker":
         out["port"] = int(p.get("port") or 80)
         out["api_key"] = p.get("api_key", "")
+    elif out["type"] == "flashforge":   # Creator 5 / 5 Pro over the LAN API; access_code holds the check code
+        out["serial"] = (p.get("serial") or "").strip()
+        out["access_code"] = p.get("access_code", "")
+        model = (p.get("model") or "").strip().lower()
+        out["model"] = model if model in ("creator5", "creator5pro") else "creator5"
     elif out["type"] == "demo":       # simulated printer (ampi serve --demo)
         out["model"] = (p.get("model") or "u1").strip().lower()
         out["scenario"] = p.get("scenario") if p.get("scenario") in ("printing", "alert", "idle") else "idle"

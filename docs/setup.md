@@ -70,6 +70,17 @@ cloud: Bambu Studio and Home Assistant have to connect over LAN with the same ac
 If you renew the access code on the printer (the refresh symbol next to it), enter the new code in AMPI and in
 every other program that connects to the printer.
 
+### FlashForge Creator 5 / 5 Pro
+
+1. On the printer: Settings → Network → **LAN Only** → switch LAN-only mode on and note the check code shown there.
+2. **Settings → Printers → Add FlashForge printer:** IP address, serial number (printer settings under About or
+   Network), check code and model.
+
+AMPI uses the printer's own LAN interface, so no firmware mod is needed. It shows status, heads, bed, chamber,
+filament and camera, and it can pause, cancel, set temperatures, switch the light and start files on the printer.
+The device panel has no jog ring or extruder for this printer, because the interface cannot move it. Details and
+limits: [README](../README.md#flashforge-creator-5--5-pro).
+
 ## 4. The device panel
 
 **Control → Device** works like the printer's own screen: tap a temperature to type a target on the keypad, open

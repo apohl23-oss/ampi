@@ -283,5 +283,13 @@
   "{name}: moving is locked while the printer prints or is busy.": "{name}: Verfahren ist gesperrt, solange der Drucker druckt oder beschäftigt ist.",
   "{name}: retract {length} mm on {heater}": "{name}: {length} mm an {heater} zurückziehen",
   "{name}: speed mode {mode} ({percent} %)": "{name}: Geschwindigkeitsmodus {mode} ({percent} %)",
-  "The report could not be created: {error}": "Der Bericht konnte nicht erstellt werden: {error}"
+  "The report could not be created: {error}": "Der Bericht konnte nicht erstellt werden: {error}",
+  "Check code": "Prüfcode",
+  "LAN-only mode is off. Switch it on at the printer: Settings → Network → LAN Only.": "Der Nur-LAN-Modus ist aus. Am Drucker einschalten: Einstellungen → Netzwerk → Nur LAN.",
+  "The printer rejected the serial number or the check code.": "Der Drucker hat die Seriennummer oder den Prüfcode abgelehnt.",
+  "The printer is busy.": "Der Drucker ist beschäftigt.",
+  "The printer refused the command ({code}: {message}).": "Der Drucker hat den Befehl abgelehnt ({code}: {message}).",
+  "The printer answered with HTTP {status}.": "Der Drucker antwortete mit HTTP {status}.",
+  "The printer sent an answer AMPI does not understand.": "Der Drucker hat eine Antwort geschickt, die AMPI nicht versteht.",
+  "The fans of this printer cannot be set from AMPI.": "Die Lüfter dieses Druckers lassen sich aus AMPI nicht einstellen."
 }
