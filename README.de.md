@@ -65,6 +65,7 @@ Fragen, Ideen oder deine Einrichtung zeigen? Dafür gibt es die [Discussions](ht
 | Windows 10/11 | `AMPI-Setup-<version>.exe` | Installation pro Benutzer ohne Adminrechte. Option „Mit Windows starten“. |
 | macOS 13+ (Apple Silicon) | `AMPI-<version>-macos-arm64.dmg` | AMPI in „Programme“ ziehen. Nicht notarisiert: beim ersten Mal Rechtsklick → Öffnen. |
 | Linux x86_64 | `AMPI-<version>-linux-x86_64.tar.gz` | `tar xzf AMPI-*.tar.gz && ./AMPI/install.sh` – ohne Root. |
+| Raspberry Pi 3B oder neuer | `pipx` oder Docker | Schritt für Schritt: [Raspberry-Pi-Anleitung](docs/raspberry-pi.de.md). |
 | Docker / Synology | `ghcr.io/apohl23-oss/ampi` | Siehe [Docker](#docker-und-synology). |
 | Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/ampi` | Danach `ampi install` für Autostart und Startsymbole. |
 
@@ -74,6 +75,19 @@ Zugriff vom Handy: **[Einrichtungsanleitung](docs/einrichtung.md)**.
 Nach der Installation AMPI über das Startmenü, das Desktop-Symbol oder `ampi open` öffnen. AMPI startet automatisch
 mit dem System und lauscht nur auf diesem Rechner (`http://127.0.0.1:8770`). Drucker unter
 **Einstellungen → Drucker** eintragen.
+
+### Systemvoraussetzungen
+
+| | Nötig |
+|---|---|
+| Rechner | alles, was läuft, während du druckst: PC, Mac, Heimserver, NAS oder ein [Raspberry Pi 3B oder neuer](docs/raspberry-pi.de.md) |
+| Python | 3.11 oder neuer – nur für `pipx`; die Installer und das Docker-Image bringen ihr eigenes mit |
+| Arbeitsspeicher | etwa 50 MB mit vier Druckern; eine G-Code-Prüfung braucht kurz etwa die doppelte Dateigröße zusätzlich |
+| Kamera der Bambu X1/H2/P2 | `ffmpeg` (im Docker-Image enthalten) |
+| Anzeige | ein aktueller Browser – Handy, Tablet oder PC |
+
+Sprache und KI laufen nicht in AMPI selbst, sondern im Browser, auf deinem eigenen Server oder beim KI-Anbieter
+deiner Wahl. Ein lokales KI-Modell braucht eine Grafikkarte oder einen eigenen KI-Server.
 
 ### Befehlszeile
 

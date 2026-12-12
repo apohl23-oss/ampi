@@ -15,9 +15,11 @@ AMPI has to reach your printers on the local network. Pick a computer that is on
 | Your desktop PC or laptop | trying it out | Announcements stop when the computer sleeps. |
 | A small always-on PC or home server (Linux) | everyday use | Starts at boot, nothing to remember. |
 | A NAS with Docker (e.g. Synology) | everyday use | See [Docker](../README.md#docker-and-synology). |
+| A Raspberry Pi 3B or newer | everyday use, little power | See [Raspberry Pi](raspberry-pi.md). |
 
-AMPI itself needs little: about 150 MB of memory, up to 0.5 GB while it checks a very large G-code file.
-A local AI model needs a graphics card or a separate AI server; cloud AI needs only an API key.
+AMPI itself needs little: about 50 MB of memory with four printers; a G-code check briefly needs about twice the
+file size on top. A local AI model needs a graphics card or a separate AI server; cloud AI needs only an API key.
+All requirements: [System requirements](../README.md#system-requirements).
 
 ## 2. Install and first start
 

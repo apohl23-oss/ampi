@@ -15,10 +15,11 @@ AMPI muss deine Drucker im lokalen Netz erreichen. Wähle einen Rechner, der lä
 | Dein PC oder Laptop | zum Ausprobieren | Ansagen enden, wenn der Rechner schläft. |
 | Ein kleiner Dauerläufer oder Heimserver (Linux) | den Alltag | Startet mit dem System, nichts zu merken. |
 | Ein NAS mit Docker (z. B. Synology) | den Alltag | Siehe [Docker](../README.de.md#docker-und-synology). |
+| Ein Raspberry Pi 3B oder neuer | den Alltag, sparsam | Siehe [Raspberry Pi](raspberry-pi.de.md). |
 
-AMPI selbst braucht wenig: etwa 150 MB Arbeitsspeicher, bis zu 0,5 GB während der Prüfung einer sehr großen
-G-Code-Datei. Ein lokales KI-Modell braucht eine Grafikkarte oder einen eigenen KI-Server, Cloud-KI nur einen
-API-Schlüssel.
+AMPI selbst braucht wenig: etwa 50 MB Arbeitsspeicher mit vier Druckern; eine G-Code-Prüfung braucht kurz etwa die
+doppelte Dateigröße zusätzlich. Ein lokales KI-Modell braucht eine Grafikkarte oder einen eigenen KI-Server, Cloud-KI
+nur einen API-Schlüssel. Alle Voraussetzungen: [Systemvoraussetzungen](../README.de.md#systemvoraussetzungen).
 
 ## 2. Installieren und erster Start
 

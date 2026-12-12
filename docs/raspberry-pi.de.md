@@ -1,0 +1,124 @@
+# AMPI auf einem Raspberry Pi
+
+*English: [raspberry-pi.md](raspberry-pi.md)*
+
+Ein Raspberry Pi 3B oder neuer reicht, um AMPI rund um die Uhr zu betreiben. Der Pi sammelt nur die Druckerdaten und
+liefert die Weboberfläche aus; geöffnet wird AMPI am Handy, Tablet oder PC. Sprache und KI laufen nicht auf dem Pi,
+sondern im Browser oder auf dem Server bzw. KI-Anbieter, den du einstellst.
+
+> Auf einem echten Raspberry Pi ist AMPI noch nicht bestätigt. Die Werte unten stammen aus Messungen auf einem PC und
+> einem Linux-Server. Wenn du AMPI auf einem Pi betreibst, erzähl gern in den
+> [Discussions](https://github.com/apohl23-oss/ampi/discussions), wie es läuft.
+
+## Was du brauchst
+
+| Was | Hinweis |
+|---|---|
+| Raspberry Pi 3B, 3B+, 4 oder 5 | mit passendem Netzteil |
+| microSD-Karte ab 16 GB | oder eine USB-SSD |
+| Raspberry Pi OS Lite **64-Bit** (Bookworm oder neuer) | Bookworm bringt Python 3.11 mit, das AMPI braucht. 32-Bit geht mit der Python-Installation unten, aber nicht mit Docker. |
+| Netzwerk | Der Pi muss deine Drucker erreichen. Ein Kabel ist zuverlässiger als WLAN (der Pi 3B kann nur 2,4-GHz-WLAN). |
+
+## Was du auf einem Pi 3B erwarten kannst
+
+| Aufgabe | Auf einem Pi 3B |
+|---|---|
+| Überwachung, Ansagen, Verlauf | kein Problem: AMPI braucht mit vier Druckern etwa 50 MB Arbeitsspeicher |
+| G-Code-Prüfung | langsamer als am PC: Eine 50-MB-Datei dauert auf einem aktuellen Laptop etwa 5 s, auf einem Pi 3B bis zu einer Minute. Während der Prüfung braucht AMPI kurz etwa die doppelte Dateigröße zusätzlich an Speicher. |
+| Kamera von Klipper-Druckern, Bambu A1 und P1 | kein Problem: Diese Drucker liefern fertige JPEG-Bilder |
+| Kamera von Bambu X1, H2 und P2 | geht, kostet aber Rechenzeit: Solange die Übersicht offen ist, startet AMPI alle 5 Sekunden pro Drucker `ffmpeg`, um ein Bild aus dem Videostrom zu dekodieren. Bei mehreren solchen Druckern oder mehreren offenen Browsern ist ein Pi 4 oder 5 die bessere Wahl. |
+
+## 1. Den Pi vorbereiten
+
+1. Mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) **Raspberry Pi OS Lite (64-bit)** auf die
+   Karte schreiben. In den Einstellungen des Imagers einen Hostnamen (z. B. `raspberrypi`), Benutzername und
+   Passwort, bei Bedarf dein WLAN festlegen und **SSH aktivieren**.
+2. Den Pi starten und dich vom PC aus anmelden:
+
+   ```
+   ssh <benutzer>@raspberrypi.local
+   ```
+
+3. Das System aktualisieren:
+
+   ```
+   sudo apt update && sudo apt full-upgrade -y
+   ```
+
+Tipp: Gib dem Pi im Router eine feste Adresse (DHCP-Reservierung), dann findest du AMPI immer unter derselben Adresse.
+
+## 2. AMPI installieren
+
+```
+sudo apt install -y pipx git ffmpeg
+pipx ensurepath
+```
+
+Ab- (`exit`) und wieder anmelden, damit die Shell die Programme von `pipx` findet. Dann:
+
+```
+pipx install git+https://github.com/apohl23-oss/ampi
+ampi --version
+```
+
+Auf einem Pi 3B dauert die Installation einige Minuten. `ffmpeg` brauchst du nur für die Kamera der Bambu-Drucker
+X1, H2 und P2.
+
+## 3. AMPI automatisch starten
+
+```
+ampi install --host 0.0.0.0 --no-shortcuts
+sudo loginctl enable-linger $USER
+```
+
+- `--host 0.0.0.0` macht AMPI für die anderen Geräte in deinem Netz erreichbar.
+- `--no-shortcuts` lässt die Menü- und Desktop-Einträge weg, die ein Pi ohne Desktop nicht braucht.
+- `enable-linger` startet AMPI beim Hochfahren, ohne dass sich jemand anmeldet.
+
+Prüfen, ob es läuft: `systemctl --user status ampi` sollte `active (running)` zeigen.
+
+## 4. AMPI öffnen und einen Zugangstoken setzen
+
+1. Am PC oder Handy `http://raspberrypi.local:8770` öffnen – oder die IP-Adresse des Pi, z. B.
+   `http://192.168.1.50:8770` (`hostname -I` auf dem Pi zeigt sie).
+2. **Als Erstes: Einstellungen → Server → Zugangstoken setzen.** Bis dahin kann jeder in deinem Netz deine Drucker
+   steuern.
+3. Deine Drucker eintragen, wie in der [Einrichtungsanleitung](einrichtung.md#3-drucker-hinzufügen) beschrieben.
+
+Um AMPI unterwegs vom Handy zu erreichen, Tailscale auf dem Pi einrichten, wie in der
+[Einrichtungsanleitung](einrichtung.md#6-vom-handy-aus-mit-tailscale) beschrieben. AMPI muss dann nur noch auf dem Pi
+selbst lauschen: `ampi install --host 127.0.0.1 --no-shortcuts`.
+
+## 5. Aktualisieren
+
+```
+pipx reinstall ampi
+systemctl --user restart ampi
+```
+
+Den Datenordner `~/.local/share/ampi` fasst ein Update nie an. Zum Sichern deiner Einrichtung diesen Ordner kopieren.
+
+## Alternative: Docker
+
+Nur auf einem **64-Bit**-System – das Image gibt es für `amd64` und `arm64`. Docker braucht selbst zusätzlichen
+Speicher; auf einem Pi 3B ist die Python-Installation oben deshalb die sparsamere Wahl. Docker wie für
+[Debian](https://docs.docker.com/engine/install/debian/) beschrieben installieren, dann:
+
+```
+docker run -d --name ampi --restart unless-stopped -p 8770:8770 \
+  -e TZ=Europe/Berlin -v ~/ampi-data:/data ghcr.io/apohl23-oss/ampi:latest
+```
+
+Das Image enthält `ffmpeg`. Im Container lauscht AMPI sofort im Netz, setze also zuerst den Zugangstoken (Schritt 4).
+Aktualisieren mit `docker pull ghcr.io/apohl23-oss/ampi:latest`, danach den Container entfernen und mit demselben
+Befehl neu starten; deine Daten bleiben in `~/ampi-data`.
+
+## Wenn etwas nicht klappt
+
+| Problem | Lösung |
+|---|---|
+| `ampi: command not found` | `pipx ensurepath` ausführen, dann ab- und wieder anmelden. |
+| Andere Geräte erreichen AMPI nicht | Mit `--host 0.0.0.0` installieren (Schritt 3). `ss -ltn \| grep 8770` muss `0.0.0.0:8770` zeigen. |
+| Kein Kamerabild vom X1, H2 oder P2 | `ffmpeg` installieren, dann `systemctl --user restart ampi`. Am Drucker muss „LAN-Liveview“ an sein. |
+| AMPI startet nach einem Neustart nicht | `sudo loginctl enable-linger $USER` (Schritt 3). |
+| Alles andere | Ins Protokoll schauen: `journalctl --user -u ampi -e` oder `~/.local/share/ampi/ampi.log`. |
