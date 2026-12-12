@@ -12,7 +12,7 @@ PC und auf dem Handy und lässt sich auf iPhone und Android als App installieren
 
 *English: [README.md](README.md)*
 
-![Übersicht mit vier Druckern im Design „Industrie“](docs/images/overview.jpg)
+![AMPI in Aktion: Übersicht, Designs, Geräteansicht und G-Code-Prüfung (Demo-Modus)](docs/images/ampi-demo.gif)
 
 **Ohne Drucker ausprobieren:** `ampi serve --demo --open` startet AMPI mit vier simulierten Druckern (druckt,
 pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
@@ -49,8 +49,9 @@ Moonraker und weitere Bambu-Lab-Modelle nutzen dieselben Schnittstellen und soll
 [Kompatibilitätsliste](docs/compatibility.md) zeigt, was bestätigt ist.
 
 **Dein Drucker fehlt?** Lade einen anonymisierten Bericht herunter (Steuerung → *Kompatibilitätsbericht* oder
-`ampi diagnose`) und eröffne eine [Druckermeldung](https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml). Jeder Bericht wird ein automatischer Test – ein Drucker,
+`ampi diagnose`) und eröffne eine [Druckermeldung](https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml). Jeder Bericht wird ein automatischer Test – ein Drucker,
 der einmal funktioniert, bleibt funktionsfähig.
+Fragen, Ideen oder deine Einrichtung zeigen? Dafür gibt es die [Discussions](https://github.com/apohl23-oss/ampi/discussions).
 
 ## Installation
 
@@ -60,7 +61,7 @@ der einmal funktioniert, bleibt funktionsfähig.
 | macOS 13+ (Apple Silicon) | `AMPI-<version>-macos-arm64.dmg` | AMPI in „Programme“ ziehen. Nicht notarisiert: beim ersten Mal Rechtsklick → Öffnen. |
 | Linux x86_64 | `AMPI-<version>-linux-x86_64.tar.gz` | `tar xzf AMPI-*.tar.gz && ./AMPI/install.sh` – ohne Root. |
 | Docker / Synology | `ghcr.io/apohl23-oss/ampi` | Siehe [Docker](#docker-und-synology). |
-| Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface` | Danach `ampi install` für Autostart und Startsymbole. |
+| Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/ampi` | Danach `ampi install` für Autostart und Startsymbole. |
 
 Die Downloads liegen auf der **Releases**-Seite dieses Repositorys. Schritt für Schritt von der Installation bis zum
 Zugriff vom Handy: **[Einrichtungsanleitung](docs/einrichtung.md)**.

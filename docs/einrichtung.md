@@ -104,12 +104,12 @@ einen API-Schlüssel. Sprachausgabe und -erkennung stellst du unter **Einstellun
 
 ```
 python3 -m venv /opt/ampi/.venv
-/opt/ampi/.venv/bin/pip install git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface
+/opt/ampi/.venv/bin/pip install git+https://github.com/apohl23-oss/ampi
 /opt/ampi/.venv/bin/ampi install --port 8770    # systemd-Benutzerdienst + Desktop-Eintrag
 sudo loginctl enable-linger $USER               # Start beim Hochfahren, noch vor der Anmeldung
 ```
 
-Später aktualisieren mit `pip install -U git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface` (oder die neue Version über die alte kopieren – ohne `.venv` und
+Später aktualisieren mit `pip install -U git+https://github.com/apohl23-oss/ampi` (oder die neue Version über die alte kopieren – ohne `.venv` und
 den Datenordner) und `systemctl --user restart ampi`. Den Datenordner fasst ein Update nie an.
 
 ## 8. Deine Daten privat halten

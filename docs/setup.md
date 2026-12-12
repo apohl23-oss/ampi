@@ -102,12 +102,12 @@ Speech output and recognition are configured under **Settings → Speech output*
 
 ```
 python3 -m venv /opt/ampi/.venv
-/opt/ampi/.venv/bin/pip install git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface
+/opt/ampi/.venv/bin/pip install git+https://github.com/apohl23-oss/ampi
 /opt/ampi/.venv/bin/ampi install --port 8770    # systemd user service + desktop entry
 sudo loginctl enable-linger $USER               # start at boot, before anyone logs in
 ```
 
-Update later with `pip install -U git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface` (or by copying the new version over the old one – without `.venv` and the
+Update later with `pip install -U git+https://github.com/apohl23-oss/ampi` (or by copying the new version over the old one – without `.venv` and the
 data folder) and `systemctl --user restart ampi`. Your data folder is never touched by an update.
 
 ## 8. Keep your data private

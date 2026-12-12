@@ -74,7 +74,7 @@ const fmtDate = (ts) => new Date(ts * 1000).toLocaleString(locale(), { dateStyle
 const fmtClock = (ms) => new Date(ms).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 const shortFile = (f) => (f || "").split("/").pop();
 const ACTIVE = ["printing", "paused"];
-const REPORT_URL = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml";
+const REPORT_URL = "https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml";
 
 const S = {
   states: {}, events: [], chat: [], pending: [], client: {}, config: null, tab: "overview",

@@ -12,7 +12,7 @@ and can be installed as an app on iPhone and Android. English and German, nine d
 
 *Deutsch: [README.de.md](README.de.md)*
 
-![Overview with four printers in the Industrial design](docs/images/overview.jpg)
+![AMPI in action: overview, designs, device panel and G-code check (demo mode)](docs/images/ampi-demo.gif)
 
 **Try it without printers:** `ampi serve --demo --open` starts AMPI with four simulated printers (printing,
 paused with an alert, idle) and sample files for the G-code check.
@@ -48,7 +48,8 @@ Moonraker and other Bambu Lab models use the same interfaces and should work –
 [compatibility list](docs/compatibility.md) shows what is confirmed.
 
 **Your printer is not listed?** Download an anonymised report (Control → *Compatibility report*, or `ampi diagnose`)
-and open a [printer report](https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml). Every report becomes an automatic test, so a printer that works keeps working.
+and open a [printer report](https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml). Every report becomes an automatic test, so a printer that works keeps working.
+Questions, ideas or your setup to show? Join the [Discussions](https://github.com/apohl23-oss/ampi/discussions).
 
 ## Install
 
@@ -58,7 +59,7 @@ and open a [printer report](https://github.com/apohl23-oss/AMPI---Ai-Multi-Print
 | macOS 13+ (Apple silicon) | `AMPI-<version>-macos-arm64.dmg` | Drag AMPI to Applications. The app is not notarized: the first time, right-click → Open. |
 | Linux x86_64 | `AMPI-<version>-linux-x86_64.tar.gz` | `tar xzf AMPI-*.tar.gz && ./AMPI/install.sh` – no root needed. |
 | Docker / Synology | `ghcr.io/apohl23-oss/ampi` | See [Docker](#docker-and-synology). |
-| Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface` | Then `ampi install` for autostart and shortcuts. |
+| Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/ampi` | Then `ampi install` for autostart and shortcuts. |
 
 Downloads are on the **Releases** page of this repository. Step by step from installation to phone access:
 **[Setup guide](docs/setup.md)**.

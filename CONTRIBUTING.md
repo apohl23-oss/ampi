@@ -6,7 +6,7 @@ Thank you for helping! The most useful contribution needs no code at all:
 
 Every printer report makes AMPI work on one more printer – and keeps it working. In AMPI open **Control →
 Compatibility report → Download report** (or run `ampi diagnose`) and attach the file to a
-[printer report](https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml).
+[printer report](https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml).
 See [docs/compatibility.md](docs/compatibility.md) for what is confirmed so far.
 
 ## Develop

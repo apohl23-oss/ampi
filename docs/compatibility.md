@@ -43,7 +43,7 @@ and replayed by the test suite, so a change in AMPI cannot silently break it.
    is not set up in AMPI).
 2. Look into the file. Addresses, serial numbers, access codes, account ids, file names and user paths are removed;
    what stays are the printer's objects, temperatures, fans, filament and firmware versions.
-3. Open a [printer report](https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues/new?template=printer-report.yml),
+3. Open a [printer report](https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml),
    tick what works and attach the file.
 
 Reading a report never changes anything on the printer.

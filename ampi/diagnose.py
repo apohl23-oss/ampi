@@ -24,7 +24,7 @@ from . import __version__
 from .model import PrinterState
 
 FORMAT = 1
-REPO_URL = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface"
+REPO_URL = "https://github.com/apohl23-oss/ampi"
 REPORT_URL = f"{REPO_URL}/issues/new?template=printer-report.yml"
 
 # Keys whose values are personal or identify a device or account

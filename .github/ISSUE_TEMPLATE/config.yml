@@ -1,8 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Questions and ideas
+    url: https://github.com/apohl23-oss/ampi/discussions
+    about: Ask how something works, share your setup or discuss an idea.
   - name: Setup guide
-    url: https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/blob/main/docs/setup.md
+    url: https://github.com/apohl23-oss/ampi/blob/main/docs/setup.md
     about: Step by step from installation to phone access, Bambu LAN mode and privacy.
   - name: Compatibility list
-    url: https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/blob/main/docs/compatibility.md
+    url: https://github.com/apohl23-oss/ampi/blob/main/docs/compatibility.md
     about: Which printers are confirmed – and how to add yours.

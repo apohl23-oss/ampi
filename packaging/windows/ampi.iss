@@ -6,7 +6,7 @@
   #define AppVersion "0.0.0"
 #endif
 #ifndef AppURL
-  #define AppURL "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface"
+  #define AppURL "https://github.com/apohl23-oss/ampi"
 #endif
 
 [Setup]

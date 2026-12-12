@@ -29,10 +29,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface"
-Documentation = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/blob/main/docs/setup.md"
-Issues = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues"
-Releases = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/releases"
+Homepage = "https://github.com/apohl23-oss/ampi"
+Documentation = "https://github.com/apohl23-oss/ampi/blob/main/docs/setup.md"
+Issues = "https://github.com/apohl23-oss/ampi/issues"
+Releases = "https://github.com/apohl23-oss/ampi/releases"
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
