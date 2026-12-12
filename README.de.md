@@ -3,7 +3,7 @@
 # AMPI – AI Multi-Printer Interface
 
 **Eine lokale Leitwarte für deine 3D-Drucker.** AMPI überwacht Klipper-/Moonraker-Drucker (z. B. Snapmaker U1),
-Bambu-Lab- und FlashForge-Creator-5-Drucker im Heimnetz, sagt an, was passiert, beantwortet Fragen über eine **lokale oder Cloud-KI**, prüft
+Bambu-Lab-, FlashForge-Creator-5- und RepRapFirmware-Drucker (Duet) im Heimnetz, sagt an, was passiert, beantwortet Fragen über eine **lokale oder Cloud-KI**, prüft
 G-Code vor dem Druck und lässt sich per Sprache steuern. Aktionen, die die KI vorschlägt, laufen erst nach deiner
 Bestätigung.
 
@@ -37,7 +37,7 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
   fehlendes Filament, fehlende Deck-/Bodenschichten, abgeschnittene Dateien und mehr. Auf Wunsch mit KI-Gutachten.
 - **KI-Chat und Sprachsteuerung** – jeder OpenAI-kompatible Server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …)
   oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker.
-- **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge).
+- **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware).
 - **Geräteansicht** – wie das Display des Druckers: Temperaturen per Ziffernblock, Lüfter, Geschwindigkeitsmodi
   (Leise, Standard, Sport, Verrückt), Licht, Fahrring für X/Y, Z-Schritte, Referenzfahrt, Extrudieren/Zurückziehen
   und das geladene Filament. Während eines Drucks ist Verfahren gesperrt; die KI kann die Ansicht nicht bedienen.
@@ -53,6 +53,7 @@ Am echten Gerät getestet: **Snapmaker U1, Bambu Lab X1C mit AMS und zwei A1 min
 Moonraker und weitere Bambu-Lab-Modelle nutzen dieselben Schnittstellen und sollten funktionieren – die
 [Kompatibilitätsliste](docs/compatibility.md) zeigt, was bestätigt ist. Der FlashForge Creator 5 / 5 Pro ist nach
 der Community-Dokumentation seiner LAN-Schnittstelle umgesetzt und noch nicht an einem echten Drucker getestet.
+Dasselbe gilt für RepRapFirmware (Duet), umgesetzt nach deren Dokumentation und dem Quellcode von Duet Web Control.
 
 **Dein Drucker fehlt?** Lade einen anonymisierten Bericht herunter (Steuerung → *Kompatibilitätsbericht* oder
 `ampi diagnose`) und eröffne eine [Druckermeldung](https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml). Jeder Bericht wird ein automatischer Test – ein Drucker,
@@ -193,10 +194,33 @@ Die Schnittstelle ist nach der Community-Dokumentation der Firmware 1.9.2–1.9.
 ([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)) und noch nicht an einem echten
 Drucker getestet. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
 
+### RepRapFirmware (Duet)
+
+Für Duet-2- und Duet-3-Boards und andere Boards mit RepRapFirmware 3.x (z. B. E3D ToolChanger, Railcore, Jubilee).
+AMPI verbindet sich wie Duet Web Control: direkt mit dem Board (Standalone) oder, bei einem Duet 3 mit Raspberry Pi
+(SBC-Modus), mit dem Duet Software Framework. Welcher Fall vorliegt, erkennt AMPI selbst.
+
+1. **Einstellungen → Drucker → RepRapFirmware-Drucker hinzufügen:** die Adresse, unter der du Duet Web Control
+   öffnest, den Port (80, falls nicht geändert) und das Maschinenpasswort, falls eines mit `M551` gesetzt ist.
+2. Die Kamera gehört nicht zur Firmware: Gibt es eine, die Kamera-URL aus den Einstellungen von Duet Web Control
+   eintragen, zum Beispiel `http://192.168.1.50:8081/0/stream`.
+
+AMPI zeigt Status, Werkzeuge, Bett, Kammer, Lüfter, das geladene Filament und die Filamentsensoren. Es steuert den
+Drucker mit den G-Codes, die auch Duet Web Control sendet: Pause (`M25`), Fortsetzen (`M24`), Abbrechen (`M0`, nach
+dem Pausieren), Temperaturen (`M568`, `M140`, `M141`), Lüfter (`M106`), Geschwindigkeit (`M220`), Verfahren,
+Referenzfahrt, Extrudieren und Dateien aus `0:/gcodes` samt Unterordnern (`M32`). Extrudiert wird nur mit dem
+aktiven Werkzeug, und AMPI wechselt nie selbst das Werkzeug, weil ein Werkzeugwechsel die Makros des Druckers
+ausführt. Dateien auf dem Drucker lassen sich vor dem Druck prüfen. RepRapFirmware 3.7 liefert HTTP nur, wenn
+`config.g` es einschaltet (`M586 P0 S1`); öffnet sich Duet Web Control, ist es an.
+
+Umgesetzt nach der RepRapFirmware-Dokumentation und dem Quellcode von Duet Web Control (RRF 3.5 bis 3.7), noch nicht
+an einem echten Drucker getestet. Wenn du einen hast, schick bitte eine
+[Druckermeldung](docs/compatibility.md#report-your-printer).
+
 ## G-Code prüfen
 
 Unter **G-Code prüfen** eine `.gcode` oder geslicte `.3mf` wählen (geprüft wird die erste Platte) und den
-Zieldrucker angeben, oder bei einer Datei auf einem Klipper-Drucker „Prüfen“ drücken. Der Assistent prüft auf Zuruf
+Zieldrucker angeben, oder bei einer Datei auf einem Klipper- oder RepRapFirmware-Drucker „Prüfen“ drücken. Der Assistent prüft auf Zuruf
 und vor jedem Druck, den er startet. *KI-Gutachten anfordern* schickt die Auswertung (ohne Vorschaubild) an die
 KI-Anbieter. Die Geometrie (Überhänge, Teilform) sieht die Prüfung nicht.
 
@@ -265,5 +289,5 @@ es ebenfalls aus.
 
 ## Lizenz und Marken
 
-MIT – siehe [LICENSE](LICENSE). AMPI ist ein unabhängiges Projekt und nicht mit Bambu Lab, Snapmaker, FlashForge, Klipper,
+MIT – siehe [LICENSE](LICENSE). AMPI ist ein unabhängiges Projekt und nicht mit Bambu Lab, Snapmaker, FlashForge, Duet3D, Klipper,
 Moonraker, Anthropic, OpenAI oder Tailscale verbunden. Deren Namen dienen nur zur Beschreibung der Kompatibilität.

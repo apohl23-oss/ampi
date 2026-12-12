@@ -56,6 +56,8 @@ MODEL_NAMES = {"a1mini": "Bambu Lab A1 mini", "a1": "Bambu Lab A1", "p1": "Bambu
                "creator5": "FlashForge Creator 5", "creator5pro": "FlashForge Creator 5 Pro"}
 TOOL_CHANGERS = ("u1", "creator5", "creator5pro")      # one head per filament, no purging between colors
 KLIPPER_KINDS = ("moonraker", "flashforge")            # FlashForge runs Klipper behind its own interface
+HEAD_KINDS = ("moonraker", "flashforge", "reprap")      # one heater per print head, filament per head
+RRF_FLAVORS = ("reprapfirmware", "reprap")
 BAMBU_ONLY = ("M620", "M621", "M1002", "G29.2", "M622", "M623")
 
 # Settings that are of interest for an AI review
@@ -601,8 +603,16 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
             elif flavor and flavor != "klipper" and target.get("kind") == "moonraker":
                 add("warnung", "flavor", tr("The file was sliced for the “{flavor}” firmware; the printer uses "
                                             "Klipper.", flavor=flavor))
+        elif target.get("kind") == "reprap":
+            if s.bambu_cmds:
+                add("fehler", "bambu_gcode", tr("The file contains Bambu-specific commands ({commands}) that "
+                                                "RepRapFirmware does not know.",
+                                                commands=", ".join(sorted(s.bambu_cmds))))
+            elif flavor and flavor not in RRF_FLAVORS:
+                add("warnung", "flavor", tr("The file was sliced for the “{flavor}” firmware; the printer uses "
+                                            "RepRapFirmware.", flavor=flavor))
         nozzles = target.get("nozzles") or 0
-        if target.get("kind") in KLIPPER_KINDS and nozzles and len(used) > nozzles:
+        if target.get("kind") in HEAD_KINDS and nozzles and len(used) > nozzles:
             add("fehler", "too_many_tools",
                 tr("The file uses {count} filaments, but {printer} only has {nozzles} print heads.",
                    count=len(used), printer=t_name, nozzles=nozzles))
@@ -752,7 +762,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
     # --- Loaded filament ------------------------------------------------
     loaded = target.get("filaments") or []
     if loaded and tools:
-        if target.get("kind") in KLIPPER_KINDS and target.get("nozzles", 0) > 1:
+        if target.get("kind") in HEAD_KINDS and target.get("nozzles", 0) > 1:
             for tool in tools:
                 slot = next((f for f in loaded if str(f.get("slot")) == str(tool["index"])), None)
                 if slot is None:

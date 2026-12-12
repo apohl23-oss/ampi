@@ -10,7 +10,7 @@ from .i18n import N_, tr, tr_marked
 from .storage import read_json, slugify, write_json
 
 MASK = "********"
-SECRET_KEYS = {"access_code", "api_key", "access_token"}
+SECRET_KEYS = {"access_code", "api_key", "access_token", "password"}
 
 DEFAULTS: dict[str, Any] = {
     "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, then the system locale)
@@ -114,7 +114,7 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     out = {
         "id": p.get("id") or make_printer_id(p.get("name", ""), existing),
         "name": (p.get("name") or tr("Printer")).strip(),
-        "type": kind if kind in ("moonraker", "bambu", "flashforge", "demo") else "moonraker",
+        "type": kind if kind in ("moonraker", "bambu", "flashforge", "reprap", "demo") else "moonraker",
         "enabled": bool(p.get("enabled", True)),
         "host": (p.get("host") or "").strip(),
         "camera_url": (p.get("camera_url") or "").strip(),
@@ -122,6 +122,9 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     if out["type"] == "moonraker":
         out["port"] = int(p.get("port") or 80)
         out["api_key"] = p.get("api_key", "")
+    elif out["type"] == "reprap":       # Duet / RepRapFirmware, standalone or SBC mode
+        out["port"] = int(p.get("port") or 80)
+        out["password"] = p.get("password", "")
     elif out["type"] == "flashforge":   # Creator 5 / 5 Pro over the LAN API; access_code holds the check code
         out["serial"] = (p.get("serial") or "").strip()
         out["access_code"] = p.get("access_code", "")

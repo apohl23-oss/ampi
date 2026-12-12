@@ -353,5 +353,10 @@
   "Check code (LAN)": "Prüfcode (LAN)",
   "Shown on the printer under Settings → Network → LAN Only, once LAN-only mode is on.": "Steht am Drucker unter Einstellungen → Netzwerk → Nur LAN, sobald der Nur-LAN-Modus an ist.",
   "Add FlashForge printer": "FlashForge-Drucker hinzufügen",
-  "FlashForge Creator 5: AMPI uses the printer's LAN interface, which only answers in LAN-only mode. Moving the head and extruding are not possible over it.": "FlashForge Creator 5: AMPI nutzt die LAN-Schnittstelle des Druckers, die nur im Nur-LAN-Modus antwortet. Kopf verfahren und Extrudieren sind darüber nicht möglich."
+  "FlashForge Creator 5: AMPI uses the printer's LAN interface, which only answers in LAN-only mode. Moving the head and extruding are not possible over it.": "FlashForge Creator 5: AMPI nutzt die LAN-Schnittstelle des Druckers, die nur im Nur-LAN-Modus antwortet. Kopf verfahren und Extrudieren sind darüber nicht möglich.",
+  "80 unless the web interface runs on another port.": "80, außer die Weboberfläche läuft auf einem anderen Port.",
+  "Password (optional)": "Passwort (optional)",
+  "Only if a password is set on the printer (M551).": "Nur, wenn am Drucker ein Passwort gesetzt ist (M551).",
+  "Add RepRapFirmware printer": "RepRapFirmware-Drucker hinzufügen",
+  "RepRapFirmware (Duet): AMPI connects like Duet Web Control, directly to the board or to the Raspberry Pi in SBC mode. Enter the camera URL from the Duet Web Control settings if there is a camera.": "RepRapFirmware (Duet): AMPI verbindet sich wie Duet Web Control, direkt mit dem Board oder im SBC-Modus mit dem Raspberry Pi. Gibt es eine Kamera, die Kamera-URL aus den Einstellungen von Duet Web Control eintragen."
 }

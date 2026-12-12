@@ -8,6 +8,8 @@ import time
 from abc import ABC, abstractmethod
 from typing import Callable
 
+import aiohttp
+
 from ..i18n import tr
 from ..model import SPEED_MODES, PrinterState
 
@@ -131,6 +133,37 @@ class PrinterDriver(ABC):
 
     async def snapshot(self) -> tuple[bytes, str] | None:
         return None
+
+
+MAX_FRAME = 4_000_000
+
+
+def first_jpeg(data: bytes) -> bytes | None:
+    """The first complete JPEG in an MJPEG stream (multipart parts between SOI and EOI markers)."""
+    start = data.find(b"\xff\xd8")
+    if start < 0:
+        return None
+    end = data.find(b"\xff\xd9", start + 2)
+    return data[start:end + 2] if end >= 0 else None
+
+
+async def fetch_snapshot(session: aiohttp.ClientSession, url: str, **kwargs) -> tuple[bytes, str] | None:
+    """One camera image from a snapshot URL or from the first frame of an MJPEG stream."""
+    async with session.get(url, **kwargs) as resp:
+        if resp.status != 200:
+            return None
+        kind = resp.headers.get("Content-Type", "")
+        if kind.startswith("image/"):
+            return await resp.read(), kind
+        buffer = b""
+        async for chunk in resp.content.iter_any():
+            buffer += chunk
+            frame = first_jpeg(buffer)
+            if frame:
+                return frame, "image/jpeg"
+            if len(buffer) > MAX_FRAME:
+                break
+    return None
 
 
 TEMP_MAX = {"nozzle": 350.0, "bed": 130.0, "chamber": 80.0}

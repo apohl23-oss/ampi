@@ -291,5 +291,17 @@
   "The printer refused the command ({code}: {message}).": "Der Drucker hat den Befehl abgelehnt ({code}: {message}).",
   "The printer answered with HTTP {status}.": "Der Drucker antwortete mit HTTP {status}.",
   "The printer sent an answer AMPI does not understand.": "Der Drucker hat eine Antwort geschickt, die AMPI nicht versteht.",
-  "The fans of this printer cannot be set from AMPI.": "Die Lüfter dieses Druckers lassen sich aus AMPI nicht einstellen."
+  "The fans of this printer cannot be set from AMPI.": "Die Lüfter dieses Druckers lassen sich aus AMPI nicht einstellen.",
+  "The printer rejected the password.": "Der Drucker hat das Passwort abgelehnt.",
+  "No free session on the printer. Close other Duet Web Control tabs or wait a moment.": "Am Drucker ist keine Sitzung frei. Andere Tabs mit Duet Web Control schließen oder kurz warten.",
+  "No RepRapFirmware found at this address.": "Unter dieser Adresse wurde keine RepRapFirmware gefunden.",
+  "The printer's command buffer is full. Try again in a moment.": "Der Befehlspuffer des Druckers ist voll. Bitte gleich noch einmal versuchen.",
+  "The printer did not pause. Cancel the print on the printer.": "Der Drucker hat nicht pausiert. Bitte den Druck am Drucker abbrechen.",
+  "Select {head} on the printer first – AMPI does not change tools.": "Wähle zuerst {head} am Drucker – AMPI wechselt keine Werkzeuge.",
+  "{heater} reports a heater fault": "{heater} meldet einen Heizungsfehler",
+  "The printer asks: {message}": "Der Drucker fragt: {message}",
+  "Emergency stop – reset the printer (M999) before printing again.": "Not-Aus – vor dem nächsten Druck den Drucker zurücksetzen (M999).",
+  "Fan {n}": "Lüfter {n}",
+  "The file contains Bambu-specific commands ({commands}) that RepRapFirmware does not know.": "Die Datei enthält Bambu-spezifische Befehle ({commands}), die RepRapFirmware nicht kennt.",
+  "The file was sliced for the “{flavor}” firmware; the printer uses RepRapFirmware.": "Die Datei ist für die Firmware „{flavor}“ geslict, der Drucker nutzt RepRapFirmware."
 }

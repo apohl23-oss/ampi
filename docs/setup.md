@@ -81,6 +81,13 @@ filament and camera, and it can pause, cancel, set temperatures, switch the ligh
 The device panel has no jog ring or extruder for this printer, because the interface cannot move it. Details and
 limits: [README](../README.md#flashforge-creator-5--5-pro).
 
+### RepRapFirmware (Duet)
+
+**Settings → Printers → Add RepRapFirmware printer:** the address of Duet Web Control, the port (80 unless changed)
+and the machine password if one is set with `M551`. AMPI finds out by itself whether the Duet is on the network
+directly or runs with a Raspberry Pi (SBC mode). For a camera, enter the camera URL from the Duet Web Control
+settings. Details and limits: [README](../README.md#reprapfirmware-duet).
+
 ## 4. The device panel
 
 **Control → Device** works like the printer's own screen: tap a temperature to type a target on the keypad, open

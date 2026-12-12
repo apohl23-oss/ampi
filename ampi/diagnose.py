@@ -31,12 +31,12 @@ REPORT_URL = f"{REPO_URL}/issues/new?template=printer-report.yml"
 SECRET_KEYS = re.compile(
     r"(^|_)(sn|serial|serial_number|ip|ipv4|ipv6|mask|gateway|mac|ssid|bssid|hostname|host|url|uri|token|"
     r"access_code|password|passwd|secret|key|api_key|user|user_id|uid|uuid|tag_uid|tray_uuid|card_uid|chip_id|"
-    r"dev_id|device_id|addr|check_code|register_code|location|"
+    r"dev_id|device_id|unique_id|addr|check_code|register_code|location|"
     r"task_id|subtask_id|project_id|profile_id|design_id|model_id|job_id|cloud|account|email)$", re.IGNORECASE)
 FILE_KEYS = re.compile(r"(^|_)(file|filename|file_name|file_path|path|gcode_file|subtask_name|task_name|"
                        r"object_name)$",
                        re.IGNORECASE)
-DROP_KEYS = {"net", "exclude_object", "upgrade_state", "ipcam", "wifi_signal"}   # nothing AMPI needs, much to leak
+DROP_KEYS = {"net", "network", "global", "exclude_object", "upgrade_state", "ipcam", "wifi_signal"}   # nothing AMPI needs, much to leak
 PRIVATE_IP = re.compile(r"(?<![\d.])(?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|"
                         r"12[0-7]))\.\d{1,3}\.\d{1,3}(?![\d.])")
 MAC = re.compile(r"\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.IGNORECASE)
@@ -83,7 +83,7 @@ def _sanitize(data: Any, secrets: list[str], key: str) -> Any:
 
 def secrets_of(cfg: dict) -> list[str]:
     """Values of a printer configuration that must not appear in a report."""
-    values = [cfg.get(k) for k in ("host", "serial", "access_code", "api_key", "camera_url")]
+    values = [cfg.get(k) for k in ("host", "serial", "access_code", "api_key", "password", "camera_url")]
     camera = cfg.get("camera_url") or ""
     if "://" in camera:
         values.append(camera.split("://", 1)[1].split("/", 1)[0])
@@ -115,6 +115,7 @@ def replay(report: dict) -> PrinterState:
     from .printers.bambu import map_report
     from .printers.flashforge import map_detail
     from .printers.moonraker import build_state
+    from .printers.reprap import map_model
 
     state = PrinterState(id="report", name=report.get("printer", "Printer"), kind=report["kind"])
     if report["kind"] == "moonraker":
@@ -124,6 +125,8 @@ def replay(report: dict) -> PrinterState:
         map_report(state, report["report"], report.get("model") or "p1")
     elif report["kind"] == "flashforge":
         map_detail(state, report["detail"], report.get("model") or "creator5")
+    elif report["kind"] == "reprap":
+        map_model(state, report["object_model"])
     else:
         raise ValueError(f"unknown report kind: {report['kind']}")
     return state
@@ -273,6 +276,33 @@ async def capture_flashforge(cfg: dict) -> dict:
     return report_from_flashforge(cfg, detail, files)
 
 
+# --- RepRapFirmware ---------------------------------------------------
+def report_from_reprap(cfg: dict, object_model: dict, mode: str = "") -> dict:
+    from .printers.reprap import KEYS
+
+    data = {key: object_model[key] for key in KEYS if key in object_model}
+    data["job"] = {k: v for k, v in (data.get("job") or {}).items() if k not in ("build", "layers")}  # object names
+    board = ((data.get("boards") or [{}])[0]) or {}
+    report = _header("reprap", "", cfg.get("name", "RepRapFirmware printer"))
+    report.update({"software": {"firmware": board.get("firmwareName"), "version": board.get("firmwareVersion"),
+                                "board": board.get("shortName") or board.get("name"), "mode": mode},
+                   "object_model": data})
+    return finish(report, secrets_of(cfg))
+
+
+async def capture_reprap(cfg: dict) -> dict:
+    """Logs in like Duet Web Control and reads the object model once (read-only)."""
+    from .printers.reprap import RepRapPrinter
+
+    printer = RepRapPrinter(cfg, lambda _state: None)
+    try:
+        await printer.connect()
+        await printer.load()
+    finally:
+        await printer.close()
+    return report_from_reprap(cfg, printer.object_model, printer.mode)
+
+
 # --- Entry points -----------------------------------------------------
 async def report_for(cfg: dict, driver=None) -> dict:
     """Report for one configured printer; uses the running driver's data where that avoids a second connection."""
@@ -283,6 +313,10 @@ async def report_for(cfg: dict, driver=None) -> dict:
         if driver is not None and getattr(driver, "_store", None):
             return report_from_bambu(cfg, json.loads(json.dumps(driver._store)), getattr(driver, "versions", {}))
         return await capture_bambu(cfg)
+    if kind == "reprap":
+        if driver is not None and getattr(driver, "object_model", None):
+            return report_from_reprap(cfg, json.loads(json.dumps(driver.object_model)), driver.mode)
+        return await capture_reprap(cfg)
     if kind == "flashforge":
         if driver is not None and getattr(driver, "_detail", None):
             return report_from_flashforge(cfg, json.loads(json.dumps(driver._detail)))

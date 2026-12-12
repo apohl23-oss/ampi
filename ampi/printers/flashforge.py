@@ -21,7 +21,8 @@ import aiohttp
 from ..gcode_check import model_info
 from ..i18n import tr
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
-from .base import NotSupported, PrinterDriver, PrinterError, check_target
+from .base import NotSupported, PrinterDriver, PrinterError, check_target, fetch_snapshot
+from .base import first_jpeg  # noqa: F401  (re-exported for callers of the FlashForge module)
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +36,6 @@ PIDS = {0x28: "creator5", 0x29: "creator5pro"}
 STATUS = {"ready": "standby", "completed": "complete", "cancel": "cancelled", "error": "error",
           "printing": "printing", "pause": "paused", "pausing": "printing", "canceling": "printing"}
 NO_SENSOR = -100.0   # the Creator 5 without "Pro" reports -108 °C for its missing chamber sensor
-MAX_FRAME = 4_000_000
 
 
 def _num(value, default=None):
@@ -152,15 +152,6 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
     state.build_volume = list(volume) if volume else None
     state.nozzle_diameter = _diameter(detail.get("nozzleModel"))
     state.can_list_files = True
-
-
-def first_jpeg(data: bytes) -> bytes | None:
-    """The first complete JPEG in an MJPEG stream (multipart parts between SOI and EOI markers)."""
-    start = data.find(b"\xff\xd8")
-    if start < 0:
-        return None
-    end = data.find(b"\xff\xd9", start + 2)
-    return data[start:end + 2] if end >= 0 else None
 
 
 def api_error(code, message: str = "") -> str:
@@ -305,19 +296,4 @@ class FlashForgePrinter(PrinterDriver):
     async def snapshot(self) -> tuple[bytes, str] | None:
         url = (self.cfg.get("camera_url") or str(self._detail.get("cameraStreamUrl") or "")
                or f"http://{self.cfg.get('host', '')}:{CAMERA_PORT}/?action=stream")
-        session = await self._ensure_session()
-        async with session.get(url) as resp:
-            if resp.status != 200:
-                return None
-            kind = resp.headers.get("Content-Type", "")
-            if kind.startswith("image/"):
-                return await resp.read(), kind
-            buffer = b""
-            async for chunk in resp.content.iter_any():     # MJPEG: cut the first frame out of the stream
-                buffer += chunk
-                frame = first_jpeg(buffer)
-                if frame:
-                    return frame, "image/jpeg"
-                if len(buffer) > MAX_FRAME:
-                    break
-        return None
+        return await fetch_snapshot(await self._ensure_session(), url)

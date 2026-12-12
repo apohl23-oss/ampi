@@ -82,6 +82,13 @@ Bett, Kammer, Filament und Kamera und kann pausieren, abbrechen, Temperaturen se
 auf dem Drucker starten. Die Geräteansicht hat für diesen Drucker keinen Verfahrring und keinen Extruder, weil die
 Schnittstelle ihn nicht bewegen kann. Details und Grenzen: [README](../README.de.md#flashforge-creator-5--5-pro).
 
+### RepRapFirmware (Duet)
+
+**Einstellungen → Drucker → RepRapFirmware-Drucker hinzufügen:** die Adresse von Duet Web Control, den Port (80,
+falls nicht geändert) und das Maschinenpasswort, falls eines mit `M551` gesetzt ist. Ob der Duet direkt im Netz
+hängt oder mit einem Raspberry Pi läuft (SBC-Modus), erkennt AMPI selbst. Für eine Kamera die Kamera-URL aus den
+Einstellungen von Duet Web Control eintragen. Details und Grenzen: [README](../README.de.md#reprapfirmware-duet).
+
 ## 4. Die Geräteansicht
 
 **Steuerung → Gerät** funktioniert wie das Display des Druckers: Eine Temperatur antippen und das Ziel am

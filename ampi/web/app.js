@@ -444,7 +444,7 @@ function renderControl() {
       toast(e.message, "warn");
     }
   };
-  const report = ["moonraker", "bambu", "flashforge", "demo"].includes(s.kind) ? h("div", { class: "card" },
+  const report = ["moonraker", "bambu", "flashforge", "reprap", "demo"].includes(s.kind) ? h("div", { class: "card" },
     h("h3", {}, t("Compatibility report")),
     h("p", { class: "muted" }, t("Is something missing or wrong for this printer? Download an anonymised report – without addresses, serial numbers, codes or file names – and attach it to a printer report on GitHub.")),
     h("div", { class: "row" },
@@ -1383,7 +1383,7 @@ async function renderSettings(reload = true) {
     c.printers.map((p, i) => h("div", { class: "printer-box" },
       h("div", { class: "fields" },
         field(t("Name"), `printers.${i}.name`),
-        field(t("Type"), `printers.${i}.type`, "select", { options: [["moonraker", "Klipper / Moonraker"], ["bambu", "Bambu Lab (LAN)"], ["flashforge", "FlashForge Creator 5 (LAN)"],
+        field(t("Type"), `printers.${i}.type`, "select", { options: [["moonraker", "Klipper / Moonraker"], ["bambu", "Bambu Lab (LAN)"], ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"],
           ...(p.type === "demo" ? [["demo", t("Demo (simulated)")]] : [])], onchange: rerender }),
         field(t("Address (IP or host name)"), `printers.${i}.host`, "text", { placeholder: "192.168.1.50" }),
         ...(p.type === "bambu" ? [
@@ -1391,6 +1391,9 @@ async function renderSettings(reload = true) {
           field(t("Access code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer in the network or LAN Only settings.") }),
           field(t("Model series"), `printers.${i}.model`, "select", { options: [["p1", "P1P / P1S"], ["a1", "A1"], ["a1mini", "A1 mini"], ["x1", "X1 / X1C / X1E"], ["p2", "P2S"], ["h2", "H2D / H2S"]] }),
           field(t("Allow control (developer mode only)"), `printers.${i}.control`, "bool", { wide: true }),
+        ] : p.type === "reprap" ? [
+          field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 unless the web interface runs on another port.") }),
+          field(t("Password (optional)"), `printers.${i}.password`, "secret", { hint: t("Only if a password is set on the printer (M551).") }),
         ] : p.type === "flashforge" ? [
           field(t("Serial number"), `printers.${i}.serial`, "text", { hint: t("Printer settings, under About or Network.") }),
           field(t("Check code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer under Settings → Network → LAN Only, once LAN-only mode is on.") }),
@@ -1409,9 +1412,11 @@ async function renderSettings(reload = true) {
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: t("New printer"), type: "moonraker", host: "", port: 80, enabled: true }) }, t("Add Klipper printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Bambu Lab", type: "bambu", host: "", serial: "", access_code: "", model: "p1", enabled: true }) }, t("Add Bambu printer")),
-      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Creator 5", type: "flashforge", host: "", serial: "", access_code: "", model: "creator5", enabled: true }) }, t("Add FlashForge printer"))),
+      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Creator 5", type: "flashforge", host: "", serial: "", access_code: "", model: "creator5", enabled: true }) }, t("Add FlashForge printer")),
+      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Duet", type: "reprap", host: "", port: 80, password: "", enabled: true }) }, t("Add RepRapFirmware printer"))),
     h("p", { class: "hint" }, t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")),
-    h("p", { class: "hint" }, t("FlashForge Creator 5: AMPI uses the printer's LAN interface, which only answers in LAN-only mode. Moving the head and extruding are not possible over it.")));
+    h("p", { class: "hint" }, t("FlashForge Creator 5: AMPI uses the printer's LAN interface, which only answers in LAN-only mode. Moving the head and extruding are not possible over it.")),
+    h("p", { class: "hint" }, t("RepRapFirmware (Duet): AMPI connects like Duet Web Control, directly to the board or to the Raspberry Pi in SBC mode. Enter the camera URL from the Duet Web Control settings if there is a camera.")));
 
   const providers = c.ai.providers || [];
   const kinds = [["openai", t("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)")], ["anthropic", t("Claude (Anthropic API)")]];
