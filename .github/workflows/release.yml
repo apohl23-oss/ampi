@@ -46,12 +46,15 @@ jobs:
           cp packaging/linux/install.sh dist/AMPI/ && chmod +x dist/AMPI/install.sh
           tar -C dist -czf "dist/AMPI-${VERSION}-${{ matrix.target }}.tar.gz" AMPI
 
+      # PowerShell, not Git Bash: bash rewrites /D options and leaves arguments containing "://" alone
       - name: Windows installer
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          choco install innosetup --no-progress -y
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "//DAppVersion=${VERSION}" \
-            "//DAppURL=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" packaging/windows/ampi.iss
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          & $iscc "/DAppVersion=$env:VERSION" "/DAppURL=$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" packaging\windows\ampi.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: macOS disk image
         if: runner.os == 'macOS'
