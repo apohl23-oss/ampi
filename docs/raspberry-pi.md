@@ -76,11 +76,12 @@ sudo loginctl enable-linger $USER
 
 Check that it runs: `systemctl --user status ampi` should show `active (running)`.
 
-## 4. Open AMPI and set an access token
+## 4. Open AMPI and sign in
 
 1. On your PC or phone, open `http://raspberrypi.local:8770` – or the Pi's IP address, e.g.
    `http://192.168.1.50:8770` (`hostname -I` on the Pi shows it).
-2. **First: Settings → Server → set an access token.** Until then, everyone on your network can control your printers.
+2. AMPI listens on the network, so it created an access token on its first start. Show it on the Pi with
+   `ampi token` and sign in with it. Under **Settings → Server** you can change it.
 3. Add your printers as described in the [setup guide](setup.md#3-add-your-printers).
 
 To reach AMPI from your phone when you are away, install Tailscale on the Pi as described in the
@@ -107,14 +108,15 @@ docker run -d --name ampi --restart unless-stopped -p 8770:8770 \
   -e TZ=Europe/Berlin -v ~/ampi-data:/data ghcr.io/apohl23-oss/ampi:latest
 ```
 
-The image includes `ffmpeg`. In the container AMPI listens on the network straight away, so set the access token
-first (step 4). Update with `docker pull ghcr.io/apohl23-oss/ampi:latest`, then remove the container and start it
+The image includes `ffmpeg`. In the container AMPI listens on the network, so it creates an access token on its
+first start: `docker exec ampi ampi token` shows it. Update with `docker pull ghcr.io/apohl23-oss/ampi:latest`, then remove the container and start it
 again with the same command; your data stays in `~/ampi-data`.
 
 ## Troubleshooting
 
 | Problem | Solution |
 |---|---|
+| Access token forgotten | `ampi token` on the Pi (Docker: `docker exec ampi ampi token`). |
 | `ampi: command not found` | Run `pipx ensurepath`, then log out and in again. |
 | Other devices cannot reach AMPI | Install with `--host 0.0.0.0` (step 3). `ss -ltn \| grep 8770` must show `0.0.0.0:8770`. |
 | No camera image from an X1, H2 or P2 | Install `ffmpeg`, then `systemctl --user restart ampi`. "LAN liveview" must be on at the printer. |

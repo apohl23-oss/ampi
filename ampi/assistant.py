@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from .hub import Hub
 
 log = logging.getLogger(__name__)
+CRITICAL = ("start_print", "cancel")     # never confirmed together with other actions by a single "yes"
 
 
 class AIError(Exception):
@@ -143,6 +145,7 @@ class Assistant:
         self.hub = hub
         self.history: list[dict] = []
         self._providers: dict[str, tuple[dict, ChatProvider]] = {}
+        self._turn = ""          # id of the current AI answer; its proposals carry it
 
     @property
     def settings(self) -> dict:
@@ -233,18 +236,34 @@ class Assistant:
                 action, params = "start_print", {"file": args.get("file", "")}
             else:
                 return {"error": tr("Unknown tool {name}", name=name)}
-            pending = self.hub.propose(state.id, action, params, source="ai")
+            pending = self.hub.propose(state.id, action, params, source="ai", turn=self._turn)
             return {"status": tr("waiting for the user to confirm"), "action": pending.description}
         except Exception as exc:
             return {"error": str(exc)}
 
     # --- Conversation -------------------------------------------------
+    async def _confirm_last_answer(self) -> str:
+        """A spoken or typed "yes" confirms only what the last AI answer proposed, and only while it is valid.
+
+        Older actions, actions of other answers and several actions including a print start or a cancel need
+        their own button, so a "yes" can never confirm something the user did not just hear about."""
+        now = time.time()
+        mine = [p for p in self.hub.pending.values() if self._turn and p.turn == self._turn and p.expires > now]
+        if not mine:
+            return tr("Nothing from my last answer is waiting for confirmation. Confirm older actions with their "
+                      "buttons.")
+        critical = next((p for p in mine if p.action in CRITICAL), None)
+        if len(mine) > 1 and critical is not None:
+            return tr("Several actions are waiting, including “{action}”. Please confirm each one with its button.",
+                      action=critical.description)
+        return " ".join([await self.hub.confirm(p.id) for p in mine])
+
     async def ask(self, text: str) -> dict:
         text = (text or "").strip()
         if not text:
             return {"text": "", "provider": ""}
         if self.hub.pending and is_yes(text):
-            reply = " ".join([await self.hub.confirm(pid) for pid in list(self.hub.pending)])
+            reply = await self._confirm_last_answer()
             self._remember(text, reply)
             return {"text": reply, "provider": "AMPI"}
         if self.hub.pending and is_no(text):
@@ -257,6 +276,7 @@ class Assistant:
         ids = self.active_ids()
         if not ids:
             raise AIError(tr("No AI provider is active. Set one up under Settings → AI."))
+        self._turn = uuid.uuid4().hex[:8]
         system = self.system_prompt()
         tools = TOOLS if self.settings.get("use_tools", True) else None
         errors = []

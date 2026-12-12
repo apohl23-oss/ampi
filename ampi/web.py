@@ -13,7 +13,7 @@ from aiohttp import WSMsgType, web
 from . import __version__, i18n
 from .assistant import AIError
 from .gcode_check import MAX_BYTES
-from .hub import Hub
+from .hub import CheckBlocked, Hub
 from .i18n import tr
 from .printers import PrinterError
 from .voice import VoiceError, synthesize, transcribe
@@ -26,15 +26,15 @@ ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_f
            "jog", "home", "extrude", "set_speed", "set_light")   # the AI gets none of the device-panel actions
 
 HUB = web.AppKey("hub", Hub)
+NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
+READ_ONLY_DENIED = {"/api/config"}             # GET requests a monitoring token must not make
 
 
 def _session_value(token: str) -> str:
     return hashlib.sha256(f"ampi:{token}".encode()).hexdigest()
 
 
-def _authorized(request: web.Request, token: str) -> bool:
-    if not token:
-        return True
+def _matches(request: web.Request, token: str) -> bool:
     cookie = request.cookies.get(COOKIE, "")
     if cookie and hmac.compare_digest(cookie, _session_value(token)):
         return True
@@ -42,11 +42,28 @@ def _authorized(request: web.Request, token: str) -> bool:
     return header.startswith("Bearer ") and hmac.compare_digest(header[7:], token)
 
 
+def access_level(request: web.Request) -> str:
+    """ "full", "read" (monitoring token) or "" (not signed in). Without an access token everything is open."""
+    server = request.app[HUB].config.get("server") or {}
+    full, read = server.get("access_token") or "", server.get("read_token") or ""
+    if not full or _matches(request, full):
+        return "full"
+    return "read" if read and _matches(request, read) else ""
+
+
+def _read_only_allowed(request: web.Request) -> bool:
+    return request.method in ("GET", "HEAD") and request.path not in READ_ONLY_DENIED
+
+
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
-    token = request.app[HUB].config.get("server", "access_token") or ""
-    if request.path in PUBLIC_PATHS or request.path.startswith("/static/") or _authorized(request, token):
+    if request.path in PUBLIC_PATHS or request.path.startswith("/static/"):
         return await handler(request)
+    level = access_level(request)
+    if level == "full" or (level == "read" and _read_only_allowed(request)):
+        return await handler(request)
+    if level == "read":
+        return web.json_response({"error": tr("This access token only allows monitoring.")}, status=403)
     return web.json_response({"error": tr("Login required")}, status=401)
 
 
@@ -56,6 +73,8 @@ async def error_middleware(request: web.Request, handler):
         return await handler(request)
     except web.HTTPException:
         raise
+    except CheckBlocked as exc:          # the UI offers to print anyway
+        return web.json_response({"error": str(exc), "code": exc.code}, status=409)
     except (PrinterError, VoiceError, ValueError, KeyError) as exc:
         return web.json_response({"error": str(exc)}, status=400)
     except AIError as exc:
@@ -78,19 +97,22 @@ async def favicon(request: web.Request) -> web.FileResponse:
 
 
 async def auth_status(request: web.Request) -> web.Response:
-    token = request.app[HUB].config.get("server", "access_token") or ""
-    return web.json_response({"required": bool(token), "ok": _authorized(request, token), "version": __version__,
+    level = access_level(request)
+    return web.json_response({"required": bool(request.app[HUB].config.get("server", "access_token")),
+                              "ok": bool(level), "level": level, "version": __version__,
                               "language": i18n.get_language()})
 
 
 async def login(request: web.Request) -> web.Response:
-    token = request.app[HUB].config.get("server", "access_token") or ""
+    server = request.app[HUB].config.get("server") or {}
     supplied = str((await request.json()).get("token", ""))
-    if not token or not hmac.compare_digest(supplied, token):
-        return web.json_response({"error": tr("Wrong access token")}, status=401)
-    resp = web.json_response({"ok": True})
-    resp.set_cookie(COOKIE, _session_value(token), max_age=365 * 86400, httponly=True, samesite="Strict")
-    return resp
+    for level in ("access_token", "read_token"):
+        token = server.get(level) or ""
+        if token and hmac.compare_digest(supplied, token):
+            resp = web.json_response({"ok": True, "level": "full" if level == "access_token" else "read"})
+            resp.set_cookie(COOKIE, _session_value(token), max_age=365 * 86400, httponly=True, samesite="Strict")
+            return resp
+    return web.json_response({"error": tr("Wrong access token")}, status=401)
 
 
 async def websocket(request: web.Request) -> web.WebSocketResponse:
@@ -123,6 +145,13 @@ async def put_config(request: web.Request) -> web.Response:
     data = await request.json()
     if not isinstance(data, dict):
         raise ValueError(tr("Invalid configuration"))
+    server = data.get("server") if isinstance(data.get("server"), dict) else None
+    if server is not None:
+        token, read = server.get("access_token", ""), server.get("read_token", "")
+        if request.app[NETWORK] and not token:
+            raise ValueError(tr("AMPI is reachable on the network, so it needs an access token."))
+        if read and token and read == token and read != "********":
+            raise ValueError(tr("The monitoring token must differ from the access token."))
     hub.config.update(data)
     i18n.set_language(hub.config.get("general", "language"))
     hub.assistant.reset()
@@ -305,9 +334,10 @@ async def image(request: web.Request) -> web.FileResponse:
     return web.FileResponse(path, headers={"Cache-Control": "max-age=86400"})
 
 
-def create_app(hub: Hub) -> web.Application:
+def create_app(hub: Hub, network: bool = False) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=MAX_BYTES + 1024 * 1024)
     app[HUB] = hub
+    app[NETWORK] = network
     r = app.router
     r.add_get("/", index)
     r.add_get("/manifest.webmanifest", manifest)

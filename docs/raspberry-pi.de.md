@@ -77,12 +77,12 @@ sudo loginctl enable-linger $USER
 
 Prüfen, ob es läuft: `systemctl --user status ampi` sollte `active (running)` zeigen.
 
-## 4. AMPI öffnen und einen Zugangstoken setzen
+## 4. AMPI öffnen und anmelden
 
 1. Am PC oder Handy `http://raspberrypi.local:8770` öffnen – oder die IP-Adresse des Pi, z. B.
    `http://192.168.1.50:8770` (`hostname -I` auf dem Pi zeigt sie).
-2. **Als Erstes: Einstellungen → Server → Zugangstoken setzen.** Bis dahin kann jeder in deinem Netz deine Drucker
-   steuern.
+2. AMPI lauscht im Netz und hat deshalb beim ersten Start ein Zugangstoken angelegt. Auf dem Pi mit `ampi token`
+   anzeigen und damit anmelden. Unter **Einstellungen → Server** lässt es sich ändern.
 3. Deine Drucker eintragen, wie in der [Einrichtungsanleitung](einrichtung.md#3-drucker-hinzufügen) beschrieben.
 
 Um AMPI unterwegs vom Handy zu erreichen, Tailscale auf dem Pi einrichten, wie in der
@@ -109,7 +109,8 @@ docker run -d --name ampi --restart unless-stopped -p 8770:8770 \
   -e TZ=Europe/Berlin -v ~/ampi-data:/data ghcr.io/apohl23-oss/ampi:latest
 ```
 
-Das Image enthält `ffmpeg`. Im Container lauscht AMPI sofort im Netz, setze also zuerst den Zugangstoken (Schritt 4).
+Das Image enthält `ffmpeg`. Im Container lauscht AMPI im Netz und legt deshalb beim ersten Start ein Zugangstoken
+an: `docker exec ampi ampi token` zeigt es.
 Aktualisieren mit `docker pull ghcr.io/apohl23-oss/ampi:latest`, danach den Container entfernen und mit demselben
 Befehl neu starten; deine Daten bleiben in `~/ampi-data`.
 
@@ -117,6 +118,7 @@ Befehl neu starten; deine Daten bleiben in `~/ampi-data`.
 
 | Problem | Lösung |
 |---|---|
+| Zugangstoken vergessen | `ampi token` auf dem Pi (Docker: `docker exec ampi ampi token`). |
 | `ampi: command not found` | `pipx ensurepath` ausführen, dann ab- und wieder anmelden. |
 | Andere Geräte erreichen AMPI nicht | Mit `--host 0.0.0.0` installieren (Schritt 3). `ss -ltn \| grep 8770` muss `0.0.0.0:8770` zeigen. |
 | Kein Kamerabild vom X1, H2 oder P2 | `ffmpeg` installieren, dann `systemctl --user restart ampi`. Am Drucker muss „LAN-Liveview“ an sein. |

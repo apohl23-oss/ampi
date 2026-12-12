@@ -13,12 +13,13 @@ import ipaddress
 import logging
 import logging.handlers
 import os
+import secrets
 import sys
 import webbrowser
 
 from . import __version__
 
-COMMANDS = ("serve", "open", "install", "uninstall", "diagnose")
+COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token")
 
 
 def _is_loopback(host: str) -> bool:
@@ -74,9 +75,22 @@ def build_parser() -> argparse.ArgumentParser:
     diag.add_argument("--replay", nargs="+", metavar="FILE", help="show what AMPI makes of existing reports")
     diag.add_argument("--update", action="store_true", help="with --replay: store the current result as expected")
 
+    token = sub.add_parser("token", help="show the access token (AMPI creates one when it listens on the network)")
+    token.add_argument("--data", help="data folder with config.json (default: user data folder or AMPI_DATA)")
+
     uninstall = sub.add_parser("uninstall", help="remove autostart and shortcuts (keeps your data)")
     uninstall.add_argument("--dry-run", action="store_true")
     return parser
+
+
+def ensure_network_token(hub, network: bool) -> bool:
+    """AMPI never listens on the network without an access token: creates one if needed (True = created).
+
+    The token is not written to the log; `ampi token` shows it."""
+    if not network or hub.config.get("server", "access_token"):
+        return False
+    hub.config.update({"server": {**hub.config.get("server"), "access_token": secrets.token_urlsafe(18)}})
+    return True
 
 
 def serve(args: argparse.Namespace) -> None:
@@ -106,13 +120,15 @@ def serve(args: argparse.Namespace) -> None:
     from .web import create_app
 
     hub = Hub(folder)
-    if not _is_loopback(args.host) and not hub.config.get("server", "access_token"):
-        log.warning("The web UI is reachable on the network WITHOUT an access token. Anyone on the network can "
-                    "control your printers. Set a token under Settings → Server.")
+    network = not _is_loopback(args.host)
+    if ensure_network_token(hub, network):
+        hint = "ampi token" if not (args.data or args.demo) else f'ampi token --data "{folder}"'
+        log.warning("AMPI is reachable on the network, so it created an access token for the web UI. "
+                    "Show it with: %s", hint)
     url = f"http://{'localhost' if args.host in ('0.0.0.0', '::', '127.0.0.1') else args.host}:{args.port}/"
     log.info("AMPI %s – data in %s – web UI: %s", __version__, folder, url)
 
-    app = create_app(hub)
+    app = create_app(hub, network=network)
     if args.open:
         async def _open(_app):
             webbrowser.open(url)
@@ -173,6 +189,27 @@ def diagnose(args: argparse.Namespace) -> int:
     return 0 if all(not o.startswith("failed") for _, o in results) else 1
 
 
+def show_token(args: argparse.Namespace) -> int:
+    """Prints the access token and, if set, the monitoring token of the local configuration."""
+    if args.data:
+        os.environ["AMPI_DATA"] = args.data
+    from .config import Config
+    from .storage import data_dir
+
+    path = data_dir() / "config.json"
+    if not path.is_file():
+        print(f"No AMPI configuration in {path.parent}. Use --data.")
+        return 1
+    server = Config(path).data.get("server") or {}
+    if not server.get("access_token"):
+        print("No access token is set. AMPI creates one when it listens on the network.")
+        return 1
+    print(f"Access token:     {server['access_token']}")
+    if server.get("read_token"):
+        print(f"Monitoring token: {server['read_token']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(_normalize_argv(sys.argv[1:] if argv is None else argv))
     if args.command == "serve":
@@ -180,6 +217,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.command == "diagnose":
         sys.exit(diagnose(args))
+    if args.command == "token":
+        sys.exit(show_token(args))
     from . import installer
 
     if args.command == "open":

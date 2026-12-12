@@ -10,7 +10,7 @@ from .i18n import N_, tr, tr_marked
 from .storage import read_json, slugify, write_json
 
 MASK = "********"
-SECRET_KEYS = {"access_code", "api_key", "access_token", "password"}
+SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "password"}
 
 DEFAULTS: dict[str, Any] = {
     "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, then the system locale)
@@ -78,7 +78,8 @@ DEFAULTS: dict[str, Any] = {
                        "action": "pause_heaters_off"},
         "heating_idle": {"enabled": True, "after_min": 15, "action": "none"},
     },
-    "server": {"access_token": ""},
+    # access_token: full access; read_token: monitoring only (status, camera, history – no control, no settings)
+    "server": {"access_token": "", "read_token": ""},
 }
 
 

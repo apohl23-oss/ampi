@@ -25,8 +25,9 @@ nur einen API-Schlüssel. Alle Voraussetzungen: [Systemvoraussetzungen](../READM
 
 1. AMPI wie unter [Installation](../README.de.md#installation) beschrieben installieren.
 2. Auf demselben Rechner `http://127.0.0.1:8770` öffnen (oder den Startmenü-Eintrag bzw. `ampi open`).
-3. **Einstellungen → Server:** einen Zugangstoken setzen, bevor AMPI von anderen Geräten aus erreichbar wird.
-   Bis du den Host auf `0.0.0.0` stellst, lauscht AMPI nur auf dem Rechner selbst.
+3. **Zugangstoken:** Bis du den Host auf `0.0.0.0` stellst, lauscht AMPI nur auf dem Rechner selbst. Ab dann läuft
+   es nie ohne Zugangstoken: Es legt beim ersten Start eines an, `ampi token` zeigt es. Unter **Einstellungen →
+   Server** kannst du es ändern oder ein Überwachungstoken anlegen, das nur zuschauen darf.
 
 ## 3. Drucker hinzufügen
 
@@ -138,8 +139,7 @@ Alles Persönliche liegt im **Datenordner**, nie im Programm:
 
 | Datei | Inhalt |
 |---|---|
-| `config.json` | Druckeradressen, Seriennummern, Zugangscodes, API-Schlüssel, SSH-Ziele |
-| `zugangstoken.txt` | der Zugangstoken für die Weboberfläche |
+| `config.json` | Druckeradressen, Seriennummern, Zugangscodes, API-Schlüssel, SSH-Ziele, die Zugangstoken der Weboberfläche |
 | `events.jsonl`, `bilder/`, Statistik | dein Druckverlauf und Kamerabilder |
 
 Der Datenordner ist `~/.local/share/ampi` (Linux), `~/Library/Application Support/AMPI` (macOS),

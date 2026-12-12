@@ -121,7 +121,11 @@ async function api(path, { method = "GET", body, raw = false } = {}) {
   if (raw && res.ok) return res;
   const ct = res.headers.get("content-type") || "";
   const data = ct.includes("application/json") ? await res.json() : await res.blob();
-  if (!res.ok) throw new Error((data && data.error) || t("Error {status}", { status: res.status }));
+  if (!res.ok) {
+    const err = new Error((data && data.error) || t("Error {status}", { status: res.status }));
+    err.code = data && data.code;     // e.g. "gcode_check" when the check before a print start refused it
+    throw err;
+  }
   return data;
 }
 
@@ -161,6 +165,14 @@ $("#lang-toggle").addEventListener("click", async () => {
 });
 
 /* ---------- Sign-in and connection ---------- */
+// "read" = signed in with the monitoring token: watch only, no control and no settings
+function applyAccess(level) {
+  S.access = level || "full";
+  const settings = document.querySelector('button[data-tab="settings"]');
+  if (settings) settings.hidden = S.access === "read";
+  if (S.access === "read" && S.tab === "settings") switchTab("overview");
+}
+
 function showLogin() {
   const d = $("#login-dialog");
   if (!d.open) d.showModal();
@@ -169,7 +181,8 @@ function showLogin() {
 $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    await api("/api/login", { method: "POST", body: { token: $("#login-token").value } });
+    const r = await api("/api/login", { method: "POST", body: { token: $("#login-token").value } });
+    applyAccess(r.level);
     $("#login-dialog").close();
     connect();
     switchTab(S.tab);
@@ -388,10 +401,16 @@ function renderControl() {
   // quiet: no toast on success (jogging, light) – errors are always shown
   const act = (action, params = {}, ask = "", quiet = false) => async () => {
     if (ask && !(await confirmBox(ask))) return;
+    if (action === "start_print" && !params.force) toast(t("Checking the file before printing …"));
     try {
       const r = await api(`/api/printers/${encodeURIComponent(id)}/action`, { method: "POST", body: { action, params } });
       if (!quiet) toast(r.message);
     } catch (e) {
+      // The check before every print start refused it: only a person can decide to print anyway
+      if (action === "start_print" && (e.code === "gcode_check" || e.code === "unchecked")
+          && await confirmBox(`${e.message} ${t("Print anyway, without the check?")}`, t("Print anyway"))) {
+        return act(action, { ...params, force: true }, "", quiet)();
+      }
       toast(e.message, "warn");
     }
   };
@@ -414,7 +433,7 @@ function renderControl() {
           s.kind === "flashforge" ? null : h("button", { class: "ghost", "data-keep": "1", onclick: () => checkRemote(id, f.name) }, t("Check")),
           h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print")))))
         : [h("p", { class: "muted" }, t("No files found."))]));
-      if (s.can_control === false) list.querySelectorAll("button:not([data-keep])").forEach((b) => (b.disabled = true));
+      if (s.can_control === false || S.access === "read") list.querySelectorAll("button:not([data-keep])").forEach((b) => (b.disabled = true));
     } catch (e) {
       list.replaceChildren(h("p", { class: "muted" }, e.message));
     }
@@ -453,12 +472,13 @@ function renderControl() {
 
   // replaceChildren() would insert null as the text "null", so filter first
   box.replaceChildren(...[
-    s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
+    S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
+      : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     job,
     buildPanel(s, act),
     h("div", { class: "grid2" }, files, detect, report),
   ].filter(Boolean));
-  if (s.can_control === false) {
+  if (s.can_control === false || S.access === "read") {
     // Monitor only: lock all controls; loading and checking files stays possible
     box.querySelectorAll("button:not([data-keep]), input").forEach((el) => (el.disabled = true));
   }
@@ -476,7 +496,7 @@ function updateControl(s) {
     active && s.progress !== null ? h("span", {}, h("b", {}, `${Math.round(s.progress * 100)} %`)) : null,
     active && s.remaining_s !== null ? h("span", {}, t("left"), " ", h("b", {}, fmtDur(s.remaining_s))) : null,
   ].filter(Boolean));
-  const ctl = s.can_control !== false;
+  const ctl = s.can_control !== false && S.access !== "read";
   $("#ctl-pause").disabled = !ctl || s.status !== "printing";
   $("#ctl-resume").disabled = !ctl || s.status !== "paused";
   $("#ctl-cancel").disabled = !ctl || !active;
@@ -513,6 +533,7 @@ const icon = (name, cls = "ico") => sv("svg", { viewBox: "0 0 24 24", class: cls
 const heaterIcon = (x) => icon(x.kind === "bed" ? "bed" : x.kind === "chamber" ? "chamber" : "nozzle");
 
 function motionLock(s) {
+  if (S.access === "read") return t("Signed in with the monitoring token: you can watch, but not control.");
   if (s.can_control === false) return s.control_note || t("This printer cannot be controlled.");
   if (!s.online || s.status === "offline") return t("The printer is offline.");
   if (ACTIVE.includes(s.status) || s.status === "busy") return t("Moving is locked while the printer prints or is busy.");
@@ -616,7 +637,7 @@ function filamentStrip(s) {
 }
 
 function buildPanel(s, act) {
-  const ctl = s.can_control !== false;
+  const ctl = s.can_control !== false && S.access !== "read";
   const lock = motionLock(s);
   PANEL.lock = lock;
   const quiet = (action, params) => act(action, params, "", true)();
@@ -1546,7 +1567,8 @@ async function renderSettings(reload = true) {
 
   const server = h("fieldset", {}, h("legend", {}, t("Server")),
     h("div", { class: "fields" },
-      field(t("Access token"), "server.access_token", "secret", { hint: t("Empty = no sign-in. Required as soon as AMPI can be reached over the network.") })));
+      field(t("Access token"), "server.access_token", "secret", { hint: t("Full access. Required while AMPI can be reached over the network; AMPI creates one there on its first start (show it with “ampi token”). Empty = no sign-in, only on this computer.") }),
+      field(t("Monitoring token (optional)"), "server.read_token", "secret", { hint: t("Shows status, camera, history and statistics, but allows no control and no settings – for a dashboard or Home Assistant.") })));
 
   const save = h("div", { class: "savebar" },
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
@@ -1635,7 +1657,10 @@ async function testTTS() {
     const a = await api("/api/auth");
     if (a.language && a.language !== I18N.lang) await setLanguage(a.language);
     if (a.required && !a.ok) showLogin();
-    else connect();
+    else {
+      applyAccess(a.level);
+      connect();
+    }
   } catch {
     connect();
   }

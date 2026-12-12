@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import time
@@ -20,7 +21,7 @@ from .gcode_check import analyze, summary_for_ai
 from .i18n import tr, tr_marked
 from .model import ACTIVE, SPEED_MODES, PrinterState
 from .monitor import PRINTER_ACTIONS, Event, Monitor
-from .printers import PrinterDriver, PrinterError, create_driver
+from .printers import NotSupported, PrinterDriver, PrinterError, create_driver
 from .printers.base import check_extrude, check_jog, check_level
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
@@ -34,6 +35,15 @@ log = logging.getLogger(__name__)
 JOB_EVENTS = ("print_started", "print_finished", "print_cancelled", "print_error")
 IMAGE_EVENTS = ("printer_alert", "print_error")   # a camera image is stored for these events
 MAX_IMAGES = 300
+PENDING_TTL = 90.0    # seconds an action proposed by the AI stays confirmable
+
+
+class CheckBlocked(PrinterError):
+    """A print start refused by the G-code check; a user (never the AI) may start it anyway."""
+
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code     # gcode_check = errors found, unchecked = the printer's files cannot be read
 
 
 @dataclass
@@ -46,6 +56,8 @@ class PendingAction:
     description: str
     source: str
     created: float = field(default_factory=time.time)
+    turn: str = ""        # the AI answer that proposed it; a spoken "yes" only confirms that answer's actions
+    expires: float = 0.0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -90,6 +102,7 @@ class Hub:
         self._tasks: list[asyncio.Task] = []
         self._tts_lock = asyncio.Lock()
         self._chat_lock = asyncio.Lock()
+        self._checks: OrderedDict[str, dict] = OrderedDict()   # G-code check results by file and printer state
 
     def _trim_event_log(self) -> None:
         entries = read_jsonl(self.events_path)
@@ -133,7 +146,7 @@ class Hub:
                     self._evaluate(state)
                 now = time.time()
                 for pid, pending in list(self.pending.items()):
-                    if now - pending.created > 300:
+                    if now > pending.expires:
                         self.pending.pop(pid, None)
                         await self._send_pending()
                 if now - last_maintenance > 60:
@@ -308,6 +321,7 @@ class Hub:
     async def perform(self, printer_id: str, action: str, params: dict, source: str = "user") -> str:
         driver = self.driver(printer_id)
         description = self.describe(printer_id, action, params)
+        forced = action == "start_print" and bool(params.get("force")) and source == "user"
         if action == "pause":
             await driver.pause()
         elif action == "resume":
@@ -321,6 +335,9 @@ class Hub:
         elif action == "set_fan":
             await driver.set_fan(params["fan"], float(params["speed"]))
         elif action == "start_print":
+            # Binding check before every print start, whoever asks for it; only a user may skip it.
+            if not forced and type(driver).start_print is not PrinterDriver.start_print:
+                await self._check_before_print(driver, printer_id, params["file"])
             await driver.start_print(params["file"])
         elif action == "jog":
             await driver.jog(*check_jog(params["axis"], params["distance"]))
@@ -335,7 +352,9 @@ class Hub:
             await driver.set_light(bool(params.get("on")))
         if action in QUIET_ACTIONS:      # jogging and the light would flood the event list
             return tr("Done: {action}.", action=description)
-        if source == "user":
+        if forced:
+            text = tr("Executed (user, G-code check skipped): {action}", action=description)
+        elif source == "user":
             text = tr("Executed (user): {action}", action=description)
         elif source == "confirmed":
             text = tr("Executed (confirmed): {action}", action=description)
@@ -347,10 +366,10 @@ class Hub:
         await self.broadcast({"type": "event", "event": record.to_dict()})
         return tr("Done: {action}.", action=description)
 
-    def propose(self, printer_id: str, action: str, params: dict, source: str = "ai") -> PendingAction:
+    def propose(self, printer_id: str, action: str, params: dict, source: str = "ai", turn: str = "") -> PendingAction:
         description = self.describe(printer_id, action, params)
         pending = PendingAction(uuid.uuid4().hex[:10], printer_id, self.driver(printer_id).state.name,
-                                action, params, description, source)
+                                action, params, description, source, turn=turn, expires=time.time() + PENDING_TTL)
         self.pending[pending.id] = pending
         asyncio.get_running_loop().create_task(self._send_pending())
         return pending
@@ -359,6 +378,9 @@ class Hub:
         pending = self.pending.pop(pending_id, None)
         if pending is None:
             return tr("This action is no longer pending.")
+        if time.time() > pending.expires:
+            await self._send_pending()
+            return tr("This action has expired. Please ask again.")
         try:
             result = await self.perform(pending.printer_id, pending.action, pending.params, source="confirmed")
         except Exception as exc:
@@ -393,9 +415,34 @@ class Hub:
         report["printer_id"] = printer_id
         return report
 
-    async def analyze_printer_file(self, printer_id: str, filename: str) -> dict:
-        data = await self.driver(printer_id).download(filename)
-        return await self.analyze_gcode(data, filename, printer_id)
+    async def analyze_printer_file(self, printer_id: str, filename: str, data: bytes | None = None) -> dict:
+        """G-code check of a file on the printer. The same file checked for the same printer state comes from a
+        cache, so the check before the print start does not repeat a check the user or the AI just ran."""
+        if data is None:
+            data = await self.driver(printer_id).download(filename)
+        target = json.dumps(self.gcode_target(printer_id), sort_keys=True, ensure_ascii=False, default=str)
+        key = hashlib.sha256(data + filename.encode() + target.encode()).hexdigest()
+        report = self._checks.get(key)
+        if report is None:
+            report = await self.analyze_gcode(data, filename, printer_id)
+            self._checks[key] = report
+            while len(self._checks) > 20:
+                self._checks.popitem(last=False)
+        return copy.deepcopy(report)
+
+    async def _check_before_print(self, driver: PrinterDriver, printer_id: str, filename: str) -> None:
+        """Refuses a print start when the G-code check finds errors or cannot read the file."""
+        name = driver.state.name
+        try:
+            data = await driver.download(filename)
+        except NotSupported:
+            raise CheckBlocked(tr("{name}: files on this printer cannot be checked before printing. Check the file "
+                                  "under G-code check first.", name=name), "unchecked") from None
+        report = await self.analyze_printer_file(printer_id, filename, data)
+        errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
+        if report.get("verdict") == "fehler":
+            raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
+                                  name=name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
 
     async def review_gcode(self, report: dict) -> dict:
         return await self.assistant.review(summary_for_ai(report))

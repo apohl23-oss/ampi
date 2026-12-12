@@ -50,7 +50,7 @@
   "{name}: cancel print": "{name}: Druck abbrechen",
   "{name}: switch off all heaters": "{name}: alle Heizungen ausschalten",
   "Unknown action: {action}": "Unbekannte Aktion: {action}",
-  "Executed (user): {action}": "Ausgeführt (nutzer): {action}",
+  "Executed (user): {action}": "Ausgeführt (Nutzer): {action}",
   "Executed (confirmed): {action}": "Ausgeführt (bestätigt): {action}",
   "Executed ({source}): {action}": "Ausgeführt ({source}): {action}",
   "Done: {action}.": "Erledigt: {action}.",
@@ -303,5 +303,14 @@
   "Emergency stop – reset the printer (M999) before printing again.": "Not-Aus – vor dem nächsten Druck den Drucker zurücksetzen (M999).",
   "Fan {n}": "Lüfter {n}",
   "The file contains Bambu-specific commands ({commands}) that RepRapFirmware does not know.": "Die Datei enthält Bambu-spezifische Befehle ({commands}), die RepRapFirmware nicht kennt.",
-  "The file was sliced for the “{flavor}” firmware; the printer uses RepRapFirmware.": "Die Datei ist für die Firmware „{flavor}“ geslict, der Drucker nutzt RepRapFirmware."
+  "The file was sliced for the “{flavor}” firmware; the printer uses RepRapFirmware.": "Die Datei ist für die Firmware „{flavor}“ geslict, der Drucker nutzt RepRapFirmware.",
+  "This action has expired. Please ask again.": "Diese Aktion ist abgelaufen. Bitte noch einmal fragen.",
+  "Nothing from my last answer is waiting for confirmation. Confirm older actions with their buttons.": "Aus meiner letzten Antwort wartet nichts auf Bestätigung. Ältere Aktionen bitte über ihre Knöpfe bestätigen.",
+  "Several actions are waiting, including “{action}”. Please confirm each one with its button.": "Mehrere Aktionen warten, darunter „{action}“. Bitte jede einzeln über ihren Knopf bestätigen.",
+  "Executed (user, G-code check skipped): {action}": "Ausgeführt (Nutzer, G-Code-Prüfung übersprungen): {action}",
+  "{name}: files on this printer cannot be checked before printing. Check the file under G-code check first.": "{name}: Dateien dieses Druckers lassen sich vor dem Druck nicht prüfen. Prüfe die Datei vorher unter „G-Code prüfen“.",
+  "{name}: print not started – the G-code check found errors: {errors}": "{name}: Druck nicht gestartet – die G-Code-Prüfung hat Fehler gefunden: {errors}",
+  "This access token only allows monitoring.": "Dieses Zugangstoken erlaubt nur das Überwachen.",
+  "AMPI is reachable on the network, so it needs an access token.": "AMPI ist im Netzwerk erreichbar und braucht deshalb ein Zugangstoken.",
+  "The monitoring token must differ from the access token.": "Das Überwachungstoken muss sich vom Zugangstoken unterscheiden."
 }

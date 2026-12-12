@@ -117,7 +117,8 @@ docker compose up -d        # baut das Image aus diesem Ordner, Daten in ./data
 ```
 
 Synology: Ordner auf die NAS kopieren und im **Container Manager** ein Projekt mit `docker-compose.yml` anlegen.
-Kamerabilder der Bambu X1/H2/P2 brauchen `ffmpeg`, das im Image enthalten ist.
+Kamerabilder der Bambu X1/H2/P2 brauchen `ffmpeg`, das im Image enthalten ist. Im Container lauscht AMPI im Netz und
+legt deshalb beim ersten Start ein Zugangstoken an: `docker exec ampi ampi token` zeigt es.
 
 ## Zugriff vom Handy
 
@@ -126,12 +127,22 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
 1. AMPI auf einem Rechner betreiben, der immer läuft (Lauschen auf `127.0.0.1` genügt).
 2. `sudo tailscale serve --bg --https=443 http://127.0.0.1:8770` (MagicDNS und HTTPS-Zertifikate müssen im Tailnet
    aktiv sein). Danach ist AMPI unter `https://<rechner>.<tailnet>.ts.net/` erreichbar, nur im Tailnet.
-3. Unter **Einstellungen → Server** ein Zugangstoken setzen.
+3. Unter **Einstellungen → Server** ein Zugangstoken setzen – `tailscale serve` leitet an `127.0.0.1` weiter, hier
+   legt AMPI also keines von selbst an.
 4. iPhone: Adresse in Safari öffnen, anmelden, dann *Teilen → Zum Home-Bildschirm*. In der App vom Home-Bildschirm
    noch einmal anmelden (iOS trennt deren Speicher von Safari). Nach dem Öffnen einmal „Ansagen an“ antippen – iOS
    gibt Ton erst nach einer Berührung frei. Das Mikrofon braucht HTTPS.
 
-Ohne Token kann jeder, der AMPI erreicht, deine Drucker steuern. AMPI warnt, wenn es ohne Token im Netz lauscht.
+### Zugangstoken
+
+- **Im Netz nie ohne Token.** Sobald AMPI im Netz lauscht (`--host 0.0.0.0`, Docker), legt es beim ersten Start ein
+  Zugangstoken an und speichert es in `config.json`; `ampi token` zeigt es. Solange AMPI im Netz erreichbar ist,
+  lässt sich das Token nicht entfernen. Ohne Token – nur auf `127.0.0.1` möglich – kann jeder, der AMPI erreicht,
+  deine Drucker steuern.
+- **Überwachungstoken (optional).** Unter **Einstellungen → Server** öffnet ein zweites Token Status, Kamera, Verlauf
+  und Statistik, aber kein Steuern, keinen Assistenten und keine Einstellungen – für ein Dashboard oder Home
+  Assistant, auch als `Authorization: Bearer <token>`.
+- **Nicht ins Internet.** Den Port von AMPI nicht im Router freigeben; dafür gibt es Tailscale oder ein VPN.
 
 ## Drucker
 
@@ -220,9 +231,14 @@ an einem echten Drucker getestet. Wenn du einen hast, schick bitte eine
 ## G-Code prüfen
 
 Unter **G-Code prüfen** eine `.gcode` oder geslicte `.3mf` wählen (geprüft wird die erste Platte) und den
-Zieldrucker angeben, oder bei einer Datei auf einem Klipper- oder RepRapFirmware-Drucker „Prüfen“ drücken. Der Assistent prüft auf Zuruf
-und vor jedem Druck, den er startet. *KI-Gutachten anfordern* schickt die Auswertung (ohne Vorschaubild) an die
+Zieldrucker angeben, oder bei einer Datei auf einem Klipper- oder RepRapFirmware-Drucker „Prüfen“ drücken. *KI-Gutachten anfordern* schickt die Auswertung (ohne Vorschaubild) an die
 KI-Anbieter. Die Geometrie (Überhänge, Teilform) sieht die Prüfung nicht.
+
+**Vor jedem Druckstart prüft AMPI die Datei selbst** – egal, ob du „Drucken“ drückst oder der Assistent startet.
+Findet die Prüfung Fehler, startet der Druck nicht. Nur du kannst dann in der Steuerung *Trotzdem drucken* wählen,
+und die Ereignisliste hält das fest; der Assistent kann es nie. Bei Druckern, deren Dateien AMPI nicht herunterladen
+kann (FlashForge), ist diese Entscheidung jedes Mal nötig – prüfe die Datei vorher unter **G-Code prüfen**. Dieselbe
+Datei für denselben Druckerzustand wird nur einmal ausgewertet, auch eine große.
 
 ![G-Code-Prüfung mit zwei Warnungen](docs/images/gcode-check.jpg)
 
@@ -237,6 +253,11 @@ Unter **Einstellungen → KI** beliebig viele Anbieter anlegen; ihre Reihenfolge
 
 Bleibt das Modellfeld bei einem OpenAI-kompatiblen Anbieter leer, nutzt AMPI das gerade geladene Modell (kein
 Modellwechsel). Ein Claude-Pro/Max-Abo darf nicht über fremde Apps genutzt werden – dafür gibt es den API-Schlüssel.
+
+**Bestätigungen.** Aktionen, die die KI vorschlägt (Pause, Temperaturen, Druckstart …), laufen erst nach deiner
+Bestätigung, per Knopf oder mit einem „Ja“. Ein „Ja“ bestätigt nur, was die letzte Antwort vorgeschlagen hat, und nur
+innerhalb von 90 Sekunden. Hat diese Antwort mehrere Aktionen vorgeschlagen, darunter einen Druckstart oder ein
+Abbrechen, bestätigst du jede einzeln über ihren Knopf.
 
 ## Sprache
 

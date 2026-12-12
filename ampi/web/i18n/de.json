@@ -237,7 +237,6 @@
   "Automatic reactions act on the printer directly. They are a safety net, not a replacement for supervision.": "Automatische Reaktionen greifen direkt in den Drucker ein. Sie sind ein Sicherheitsnetz und ersetzen nicht die Aufsicht.",
   "Server": "Server",
   "Access token": "Zugangstoken",
-  "Empty = no sign-in. Required as soon as AMPI can be reached over the network.": "Leer = ohne Anmeldung. Pflicht, sobald AMPI im Netzwerk erreichbar ist.",
   "Discard": "Verwerfen",
   "Settings saved.": "Einstellungen gespeichert.",
   "running": "läuft",
@@ -358,5 +357,12 @@
   "Password (optional)": "Passwort (optional)",
   "Only if a password is set on the printer (M551).": "Nur, wenn am Drucker ein Passwort gesetzt ist (M551).",
   "Add RepRapFirmware printer": "RepRapFirmware-Drucker hinzufügen",
-  "RepRapFirmware (Duet): AMPI connects like Duet Web Control, directly to the board or to the Raspberry Pi in SBC mode. Enter the camera URL from the Duet Web Control settings if there is a camera.": "RepRapFirmware (Duet): AMPI verbindet sich wie Duet Web Control, direkt mit dem Board oder im SBC-Modus mit dem Raspberry Pi. Gibt es eine Kamera, die Kamera-URL aus den Einstellungen von Duet Web Control eintragen."
+  "RepRapFirmware (Duet): AMPI connects like Duet Web Control, directly to the board or to the Raspberry Pi in SBC mode. Enter the camera URL from the Duet Web Control settings if there is a camera.": "RepRapFirmware (Duet): AMPI verbindet sich wie Duet Web Control, direkt mit dem Board oder im SBC-Modus mit dem Raspberry Pi. Gibt es eine Kamera, die Kamera-URL aus den Einstellungen von Duet Web Control eintragen.",
+  "Checking the file before printing …": "Prüfe die Datei vor dem Druck …",
+  "Print anyway, without the check?": "Trotzdem drucken, ohne Prüfung?",
+  "Print anyway": "Trotzdem drucken",
+  "Signed in with the monitoring token: you can watch, but not control.": "Mit dem Überwachungstoken angemeldet: zuschauen ja, steuern nein.",
+  "Full access. Required while AMPI can be reached over the network; AMPI creates one there on its first start (show it with “ampi token”). Empty = no sign-in, only on this computer.": "Voller Zugriff. Pflicht, solange AMPI im Netzwerk erreichbar ist; AMPI legt es dort beim ersten Start an (anzeigen mit „ampi token“). Leer = ohne Anmeldung, nur auf diesem Rechner.",
+  "Monitoring token (optional)": "Überwachungstoken (optional)",
+  "Shows status, camera, history and statistics, but allows no control and no settings – for a dashboard or Home Assistant.": "Zeigt Status, Kamera, Verlauf und Statistik, erlaubt aber weder Steuern noch Einstellungen – für ein Dashboard oder Home Assistant."
 }

@@ -114,7 +114,8 @@ docker compose up -d        # builds the image from this folder, data in ./data
 ```
 
 On a Synology NAS: copy the folder, create a project in **Container Manager** with `docker-compose.yml`. Camera
-images of Bambu X1/H2/P2 need `ffmpeg`, which the image includes.
+images of Bambu X1/H2/P2 need `ffmpeg`, which the image includes. In the container AMPI listens on the network, so on
+its first start it creates an access token: `docker exec ampi ampi token` shows it.
 
 ## Access from your phone
 
@@ -124,13 +125,22 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
 2. `sudo tailscale serve --bg --https=443 http://127.0.0.1:8770` (MagicDNS and HTTPS certificates must be
    enabled in your tailnet). AMPI is then available at `https://<computer>.<tailnet>.ts.net/`, only inside
    your tailnet.
-3. Set an access token under **Settings → Server**.
+3. Set an access token under **Settings → Server** – `tailscale serve` forwards to `127.0.0.1`, so AMPI does not
+   create one by itself here.
 4. iPhone: open the address in Safari, sign in, then *Share → Add to Home Screen*. Sign in once more inside the
    home-screen app (iOS keeps its storage separate from Safari). Tap "Voice on" once after opening – iOS only plays
    sound after a tap. The microphone needs HTTPS.
 
-Without a token, everyone who can reach AMPI can control your printers. AMPI warns when it listens on the network
-without one.
+### Access tokens
+
+- **On the network, never without a token.** As soon as AMPI listens on the network (`--host 0.0.0.0`, Docker), it
+  creates an access token on its first start and stores it in `config.json`; `ampi token` shows it. While AMPI is
+  reachable on the network, the token cannot be removed. Without a token – only possible on `127.0.0.1` – everyone
+  who can reach AMPI can control your printers.
+- **Monitoring token (optional).** Under **Settings → Server** a second token opens status, camera, history and
+  statistics, but no control, no assistant and no settings – for a dashboard or Home Assistant, also as
+  `Authorization: Bearer <token>`.
+- **Not on the internet.** Do not forward AMPI's port on your router; use Tailscale or a VPN.
 
 ## Printers
 
@@ -216,9 +226,14 @@ on a real printer. If you own one, please send a [printer report](docs/compatibi
 ## G-code check
 
 Under **G-code check** choose a `.gcode` or sliced `.3mf` (the first plate is checked) and the target printer, or
-press "Check" next to a file on a Klipper or RepRapFirmware printer. The assistant checks files on request and before every print it
-starts. *Ask the AI for a review* sends the analysis (without the preview image) to your AI providers. The check
+press "Check" next to a file on a Klipper or RepRapFirmware printer. *Ask the AI for a review* sends the analysis (without the preview image) to your AI providers. The check
 does not see the geometry (overhangs, part shape).
+
+**Before every print start AMPI checks the file itself** – whether you press "Print" or the assistant starts it. If
+the check finds errors, the print does not start. Only you can then choose *Print anyway* in the control tab, and the
+event list records it; the assistant never can. Printers whose files AMPI cannot download (FlashForge) need that
+choice every time – check the file under **G-code check** first. A check of the same file for the same printer state
+is reused, so a large file is only analysed once.
 
 ![G-code check with two warnings](docs/images/gcode-check.jpg)
 
@@ -233,6 +248,11 @@ Under **Settings → AI** add as many providers as you like; their order is the 
 
 With an empty model field, an OpenAI-compatible provider uses the model that is currently loaded (no model switch).
 A Claude Pro/Max subscription must not be used through third-party apps – use an API key.
+
+**Confirmations.** Actions the AI proposes (pause, temperatures, print start …) only run after you confirm them,
+with the button or by answering "yes". A "yes" only confirms what the last answer proposed, and only within 90
+seconds. If that answer proposed several actions including a print start or a cancel, confirm each one with its
+button.
 
 ## Voice
 

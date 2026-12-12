@@ -25,8 +25,9 @@ All requirements: [System requirements](../README.md#system-requirements).
 
 1. Install AMPI as described under [Install](../README.md#install).
 2. Open `http://127.0.0.1:8770` on the same computer (or the start menu entry, or `ampi open`).
-3. **Settings → Server:** set an access token before you make AMPI reachable from other devices.
-   AMPI listens only on the computer itself until you change the host to `0.0.0.0`.
+3. **Access token:** AMPI listens only on the computer itself until you change the host to `0.0.0.0`. From then
+   on it never runs without an access token: it creates one on its first start, `ampi token` shows it. Under
+   **Settings → Server** you can change it or add a monitoring token that can only watch.
 
 ## 3. Add your printers
 
@@ -136,8 +137,7 @@ Everything personal lives in the **data folder**, never in the program:
 
 | File | Contains |
 |---|---|
-| `config.json` | printer addresses, serial numbers, access codes, API keys, SSH targets |
-| `zugangstoken.txt` | the access token for the web UI |
+| `config.json` | printer addresses, serial numbers, access codes, API keys, SSH targets, the access tokens of the web UI |
 | `events.jsonl`, `bilder/`, statistics | your print history and camera images |
 
 The data folder is `~/.local/share/ampi` (Linux), `~/Library/Application Support/AMPI` (macOS),
