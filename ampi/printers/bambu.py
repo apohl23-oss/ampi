@@ -133,9 +133,12 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     if "bed_temper" in store:
         heaters.append(Heater("bed", tr("Bed"), "bed", _num(store.get("bed_temper")),
                               _num(store.get("bed_target_temper"))))
-    if "chamber_temper" in store and model.startswith(CHAMBER_MODELS):
-        heaters.append(Heater("chamber", tr("Chamber"), "chamber", _num(store.get("chamber_temper")), None,
-                              settable=False))
+    # Firmware 01.12 and later report the chamber in device.ctc ("chamber temperature control") instead
+    chamber = store.get("chamber_temper")
+    if chamber is None:
+        chamber = (((store.get("device") or {}).get("ctc") or {}).get("info") or {}).get("temp")
+    if chamber is not None and model.startswith(CHAMBER_MODELS):
+        heaters.append(Heater("chamber", tr("Chamber"), "chamber", _num(chamber), None, settable=False))
     state.heaters = heaters
 
     fans = []
@@ -238,6 +241,7 @@ class BambuPrinter(PrinterDriver):
         client.on_message = self._on_message
         client.reconnect_delay_set(2, 30)
         self._client = client
+        self.versions: dict[str, str] = {}
         client.connect_async(self.cfg["host"], 8883, keepalive=30)
         client.loop_start()
         try:
@@ -269,6 +273,9 @@ class BambuPrinter(PrinterDriver):
         self._connected = True
         client.subscribe(f"device/{self.serial}/report")
         self._request_pushall()
+        # Firmware versions for the compatibility report (read-only, as the slicer asks for them)
+        client.publish(f"device/{self.serial}/request",
+                       json.dumps({"info": {"sequence_id": str(next(self._seq)), "command": "get_version"}}))
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties=None):
         self._connected = False
@@ -290,6 +297,9 @@ class BambuPrinter(PrinterDriver):
         self._apply({})
 
     def _apply(self, payload: dict) -> None:
+        for module in (payload.get("info") or {}).get("module") or []:
+            if isinstance(module, dict) and module.get("name"):
+                self.versions[str(module["name"])] = str(module.get("sw_ver") or "")
         merge_report(self._store, payload)
         self.state.control_note = "" if self.state.can_control else tr_marked(CLOUD_NOTE)
         if "gcode_state" not in self._store and "nozzle_temper" not in self._store:
