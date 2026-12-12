@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="223" height="496.25" viewBox="0 0 223 496.25">
+  <defs>
+    <radialGradient id="radial-gradient-1" cx="0" cy="0" r="97.92" gradientTransform="matrix(1 0 0 0.764 111.5 471.5)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5cff4e" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#5cff4e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="linear-gradient-1" x1="111.5" y1="370.5" x2="111.5" y2="398.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4f575e"/>
+      <stop offset="1" stop-color="#202428"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="79.5" y1="408.5" x2="143.5" y2="408.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8a6420"/>
+      <stop offset="0.35" stop-color="#e7c56a"/>
+      <stop offset="0.6" stop-color="#c39a3f"/>
+      <stop offset="1" stop-color="#6e4e15"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="83.5" y1="437.5" x2="139.5" y2="437.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7a5819"/>
+      <stop offset="0.38" stop-color="#f0d07a"/>
+      <stop offset="0.62" stop-color="#c49b40"/>
+      <stop offset="1" stop-color="#6a4b14"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="23.5" y1="188.5" x2="199.5" y2="188.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4d555c"/>
+      <stop offset="0.28" stop-color="#363c42"/>
+      <stop offset="0.5" stop-color="#2a2f34"/>
+      <stop offset="0.74" stop-color="#3d444a"/>
+      <stop offset="1" stop-color="#1c2024"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="111.5" y1="20.5" x2="111.5" y2="128.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#646d75"/>
+      <stop offset="1" stop-color="#16191c"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="111.5" y1="132.5" x2="111.5" y2="240.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#646d75"/>
+      <stop offset="1" stop-color="#16191c"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-7" x1="111.5" y1="244.5" x2="111.5" y2="352.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#646d75"/>
+      <stop offset="1" stop-color="#16191c"/>
+    </linearGradient>
+    <radialGradient id="radial-gradient-2" cx="111.5" cy="74.5" r="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9a3a31"/>
+      <stop offset="0.7" stop-color="#5a1b16"/>
+      <stop offset="1" stop-color="#2a0c0a"/>
+    </radialGradient>
+    <radialGradient id="radial-gradient-3" cx="111.5" cy="186.5" r="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9c7418"/>
+      <stop offset="0.7" stop-color="#5a400b"/>
+      <stop offset="1" stop-color="#2a1e05"/>
+    </radialGradient>
+    <radialGradient id="radial-gradient-4" cx="111.5" cy="298.5" r="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5cff4e" stop-opacity="0.7"/>
+      <stop offset="0.45" stop-color="#5cff4e" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#5cff4e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="radial-gradient-5" cx="111.5" cy="298.5" r="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f1fff0"/>
+      <stop offset="0.3" stop-color="#9dff92"/>
+      <stop offset="0.72" stop-color="#45d838"/>
+      <stop offset="1" stop-color="#1a6e14"/>
+    </radialGradient>
+  </defs>
+  <title>AMPI-Signet</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <ellipse id="glow-bead" cx="111.5" cy="471.5" rx="97.92" ry="24.75" fill="url(#radial-gradient-1)"/>
+    <line id="layer-below" x1="5.5" y1="479.5" x2="217.5" y2="479.5" fill="none" stroke="#2fa024" stroke-width="11" stroke-linecap="round" stroke-miterlimit="10"/>
+    <line id="layer-printing" x1="5.5" y1="467.5" x2="113.5" y2="467.5" fill="none" stroke="#5cff4e" stroke-width="11" stroke-linecap="round" stroke-miterlimit="10"/>
+    <path id="heater-block" d="M66.5 370.5 L156.5 370.5 C159.261 370.5 161.5 372.739 161.5 375.5 L161.5 393.5 C161.5 396.261 159.261 398.5 156.5 398.5 L66.5 398.5 C63.739 398.5 61.5 396.261 61.5 393.5 L61.5 375.5 C61.5 372.739 63.739 370.5 66.5 370.5 Z" fill="url(#linear-gradient-1)" stroke="#5b646c" stroke-width="2" stroke-miterlimit="10"/>
+    <rect id="nozzle-nut" x="79.5" y="398.5" width="64" height="20" fill="url(#linear-gradient-2)" stroke="#6b4c14" stroke-width="1.5" stroke-miterlimit="10"/>
+    <polygon id="nozzle-cone" points="83.5,418.5 139.5,418.5 117.5,456.5 105.5,456.5" fill="url(#linear-gradient-3)" stroke="#6b4c14" stroke-width="1.5" stroke-miterlimit="10"/>
+    <path id="housing" d="M81.5 2.5 L141.5 2.5 C173.533 2.5 199.5 28.467 199.5 60.5 L199.5 316.5 C199.5 348.533 173.533 374.5 141.5 374.5 L81.5 374.5 C49.467 374.5 23.5 348.533 23.5 316.5 L23.5 60.5 C23.5 28.467 49.467 2.5 81.5 2.5 Z" fill="url(#linear-gradient-4)" stroke="#6b747c" stroke-width="5" stroke-miterlimit="10"/>
+    <path id="housing-highlight" d="M82.5 13.5 L140.5 13.5 C167.01 13.5 188.5 34.99 188.5 61.5 L188.5 315.5 C188.5 342.01 167.01 363.5 140.5 363.5 L82.5 363.5 C55.99 363.5 34.5 342.01 34.5 315.5 L34.5 61.5 C34.5 34.99 55.99 13.5 82.5 13.5 Z" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-miterlimit="10" opacity="0.12"/>
+    <circle id="bezel-red" cx="111.5" cy="74.5" r="54" fill="url(#linear-gradient-5)"/>
+    <circle id="bezel-amber" cx="111.5" cy="186.5" r="54" fill="url(#linear-gradient-6)"/>
+    <circle id="bezel-green" cx="111.5" cy="298.5" r="54" fill="url(#linear-gradient-7)"/>
+    <circle id="recess-red" cx="111.5" cy="74.5" r="46" fill="#0a0c0d"/>
+    <circle id="recess-amber" cx="111.5" cy="186.5" r="46" fill="#0a0c0d"/>
+    <circle id="recess-green" cx="111.5" cy="298.5" r="46" fill="#0a0c0d"/>
+    <circle id="lens-red" cx="111.5" cy="74.5" r="41" fill="url(#radial-gradient-2)"/>
+    <circle id="lens-amber" cx="111.5" cy="186.5" r="41" fill="url(#radial-gradient-3)"/>
+    <circle id="glow-green" cx="111.5" cy="298.5" r="100" fill="url(#radial-gradient-4)"/>
+    <circle id="lens-green" cx="111.5" cy="298.5" r="41" fill="url(#radial-gradient-5)"/>
+    <path id="spec-red" d="M86.51 60 C84.024 55.695 87.826 48.848 95 44.706 C102.174 40.564 110.005 40.695 112.49 45 C114.976 49.305 111.174 56.152 104 60.294 C96.826 64.436 88.995 64.305 86.51 60 Z" fill="#ffffff" opacity="0.28"/>
+    <path id="spec-amber" d="M86.51 172 C84.024 167.695 87.826 160.848 95 156.706 C102.174 152.564 110.005 152.695 112.49 157 C114.976 161.305 111.174 168.152 104 172.294 C96.826 176.436 88.995 176.305 86.51 172 Z" fill="#ffffff" opacity="0.28"/>
+    <path id="spec-green" d="M86.51 284 C84.024 279.695 87.826 272.848 95 268.706 C102.174 264.564 110.005 264.695 112.49 269 C114.976 273.305 111.174 280.152 104 284.294 C96.826 288.436 88.995 288.305 86.51 284 Z" fill="#ffffff" opacity="0.7"/>
+  </g>
+</svg>

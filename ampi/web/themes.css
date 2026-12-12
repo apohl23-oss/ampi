@@ -1,0 +1,658 @@
+/* AMPI designs. Each theme sets the variables used by style.css, plus a few theme-only effects.
+   Add a theme: copy a block, change the selector to [data-theme="yourname"], and add it to THEMES in app.js. */
+
+/* ======================================================================
+   INDUSTRIAL (default): brushed steel data plates, green phosphor readouts
+   ====================================================================== */
+:root, [data-theme="industrial"] {
+  --scheme: dark;
+  --bg: #14171a;
+  --bg-image:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .012) 0 1px, transparent 1px 3px),
+    radial-gradient(1100px 560px at 15% -10%, #2a3035 0%, transparent 60%),
+    linear-gradient(180deg, #1a1e22, #101214);
+  --panel: #262b30;
+  --panel-image:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .03) 0 1px, rgba(0, 0, 0, .04) 1px 2px, transparent 2px 4px),
+    linear-gradient(160deg, #3a4046 0%, #2a2f34 42%, #202428 100%);
+  --panel-2: #121513;
+  --well: #0d100e;
+  --well-shadow: inset 0 2px 5px rgba(0, 0, 0, .7), inset 0 -1px 0 rgba(255, 255, 255, .04);
+  --well-line: #2c3330;
+  --line: #3b4249;
+  --line-strong: #5b646c;
+  --text: #cdeac6;
+  --muted: #8c9891;
+  --readout: #7dff6e;
+  --accent: #5cff4e;
+  --accent-ink: #06210a;
+  --accent-2: #7fd3ff;
+  --ok: #5cff4e;
+  --warn: #ffb21a;
+  --bad: #ff4b3e;
+  --hot: #ffb21a;
+  --lamp-off: #2a312d;
+  --glow: 0 0 6px rgba(92, 255, 78, .45);
+  --emboss: 0 1px 0 rgba(0, 0, 0, .7), 0 -1px 0 rgba(255, 255, 255, .06);
+  --radius: 6px;
+  --radius-sm: 4px;
+  --badge-radius: 3px;
+  --font-display: "Bahnschrift", "DIN Alternate", "DIN Condensed", "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
+  --font-body: "Bahnschrift", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "SF Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --display-case: uppercase;
+  --display-spacing: .08em;
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .55), 0 10px 22px rgba(0, 0, 0, .45);
+  --header-bg: linear-gradient(180deg, #2e3439, #1d2125);
+  --header-shadow: 0 1px 0 rgba(255, 255, 255, .05), 0 6px 16px rgba(0, 0, 0, .4);
+  --btn-bg: linear-gradient(180deg, #3d444a, #2a2f34);
+  --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 2px 3px rgba(0, 0, 0, .4);
+  --btn-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, .14), 0 0 0 1px rgba(92, 255, 78, .35), 0 0 14px rgba(92, 255, 78, .3);
+  --btn-shadow-active: inset 0 2px 5px rgba(0, 0, 0, .6);
+  --primary-bg: linear-gradient(180deg, #1d3a1a, #10240e);
+  --primary-line: #3fbf35;
+  --danger-bg: linear-gradient(180deg, #4a1714, #2c0d0b);
+  --danger-ink: #ffb3ab;
+  --input-bg: #101315;
+  --progress-fill: linear-gradient(90deg, #2fa024, #5cff4e);
+  --stripe: rgba(0, 0, 0, .32);
+  --logo-housing: #30363b;
+  --tab-hover: rgba(255, 255, 255, .04);
+}
+[data-theme="industrial"] button.primary { color: var(--accent); text-shadow: var(--glow); }
+[data-theme="industrial"] .bubble.user { color: var(--accent); background: linear-gradient(180deg, #1d3a1a, #12260f); border: 1px solid #2f7a28; }
+
+/* Data plate: screw heads in the corners of every printer card */
+[data-theme="industrial"] .card.plate { padding: 20px 22px; }
+[data-theme="industrial"] .card.plate::before {
+  content: ""; position: absolute; inset: 6px; pointer-events: none;
+  --screw: radial-gradient(circle at 45% 40%, #b9c1c8 0 1.4px, #6d767e 1.8px 2.6px, #23272b 3.2px, transparent 3.8px);
+  background: var(--screw) left top / 9px 9px no-repeat, var(--screw) right top / 9px 9px no-repeat,
+              var(--screw) left bottom / 9px 9px no-repeat, var(--screw) right bottom / 9px 9px no-repeat;
+}
+/* Metal sheen sweeping across a card on hover */
+[data-theme="industrial"] .card::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .09) 50%, transparent 62%);
+  transform: translateX(-120%); transition: transform .9s ease;
+}
+[data-theme="industrial"] .card:hover::after { transform: translateX(120%); }
+[data-theme="industrial"] .card:hover { transform: translateY(-2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .15), inset 0 -1px 0 rgba(0, 0, 0, .55), 0 14px 28px rgba(0, 0, 0, .55); }
+[data-theme="industrial"] .card.status-error, [data-theme="industrial"] .card.status-paused { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+[data-theme="industrial"] .card.status-error { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+
+/* ======================================================================
+   CLASSIC DARK: the calm original look
+   ====================================================================== */
+[data-theme="classic"] {
+  --scheme: dark;
+  --bg: #121418;
+  --bg-image: none;
+  --panel: #1b1e24;
+  --panel-image: none;
+  --panel-2: #232731;
+  --well: #232731;
+  --well-shadow: none;
+  --well-line: transparent;
+  --line: #2e3340;
+  --line-strong: #3d4454;
+  --text: #e8eaef;
+  --muted: #9aa1b0;
+  --readout: #e8eaef;
+  --accent: #f5a524;
+  --accent-ink: #1b1300;
+  --accent-2: #3ccfb4;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --hot: #f5a524;
+  --lamp-off: #2c3038;
+  --glow: none;
+  --emboss: none;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --badge-radius: 999px;
+  --font-display: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Consolas, monospace;
+  --display-case: none;
+  --display-spacing: 0;
+  --card-shadow: none;
+  --header-bg: rgba(18, 20, 24, .92);
+  --header-blur: blur(8px);
+  --header-shadow: none;
+  --btn-bg: #232731;
+  --btn-shadow: none;
+  --btn-shadow-hover: 0 0 0 1px rgba(245, 165, 36, .35);
+  --primary-bg: #f5a524;
+  --primary-line: #f5a524;
+  --danger-bg: #f87171;
+  --danger-ink: #1f0808;
+  --input-bg: #121418;
+  --progress-fill: linear-gradient(90deg, #3ccfb4, #f5a524);
+  --stripe: rgba(0, 0, 0, .18);
+  --logo-housing: #232731;
+  --tab-hover: #1b1e24;
+}
+
+/* ======================================================================
+   LIGHT: workshop daylight, readable on a tablet next to the printer
+   ====================================================================== */
+[data-theme="light"] {
+  --scheme: light;
+  --bg: #e9edf1;
+  --bg-image: linear-gradient(180deg, #f2f4f7, #e3e8ed);
+  --panel: #ffffff;
+  --panel-image: none;
+  --panel-2: #f1f4f7;
+  --well: #f1f4f7;
+  --well-shadow: inset 0 1px 2px rgba(20, 30, 40, .08);
+  --well-line: #e0e5ea;
+  --line: #d3dae1;
+  --line-strong: #b5c0ca;
+  --text: #18212a;
+  --muted: #5c6875;
+  --readout: #0d5c4b;
+  --accent: #0d7c66;
+  --accent-ink: #ffffff;
+  --accent-2: #1f6fd1;
+  --ok: #16884a;
+  --warn: #b25e09;
+  --bad: #c62828;
+  --hot: #b25e09;
+  --lamp-off: #c9d1d8;
+  --lamp-ring: rgba(20, 30, 40, .15);
+  --glow: none;
+  --emboss: none;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --badge-radius: 999px;
+  --font-display: "Bahnschrift", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
+  --display-case: none;
+  --display-spacing: .01em;
+  --card-shadow: 0 1px 2px rgba(20, 30, 40, .06), 0 6px 18px rgba(20, 30, 40, .07);
+  --header-bg: rgba(255, 255, 255, .88);
+  --header-blur: blur(10px);
+  --header-shadow: 0 1px 0 rgba(20, 30, 40, .06);
+  --btn-bg: #f4f6f8;
+  --btn-shadow: 0 1px 1px rgba(20, 30, 40, .06);
+  --btn-shadow-hover: 0 0 0 3px rgba(13, 124, 102, .15);
+  --btn-shadow-active: inset 0 1px 3px rgba(20, 30, 40, .15);
+  --primary-bg: #0d7c66;
+  --primary-line: #0d7c66;
+  --danger-bg: #c62828;
+  --danger-ink: #ffffff;
+  --input-bg: #ffffff;
+  --progress-fill: linear-gradient(90deg, #12a383, #0d7c66);
+  --stripe: rgba(255, 255, 255, .28);
+  --logo-housing: #ffffff;
+  --tab-hover: #eef2f5;
+}
+[data-theme="light"] .card:hover { box-shadow: 0 2px 4px rgba(20, 30, 40, .08), 0 12px 28px rgba(20, 30, 40, .1); }
+[data-theme="light"] .camera { background: #18212a; }
+
+/* ======================================================================
+   TERMINAL: green phosphor CRT with scanlines
+   ====================================================================== */
+[data-theme="terminal"] {
+  --scheme: dark;
+  --bg: #020502;
+  --bg-image: radial-gradient(ellipse at center, #062006 0%, #020502 75%);
+  --panel: rgba(4, 18, 6, .92);
+  --panel-image: none;
+  --panel-2: #031003;
+  --well: #031003;
+  --well-shadow: none;
+  --well-line: #134a1b;
+  --line: #1b5e25;
+  --line-strong: #2b8a39;
+  --text: #39ff6e;
+  --muted: #21a246;
+  --readout: #8dffa9;
+  --accent: #39ff6e;
+  --accent-ink: #011004;
+  --accent-2: #b4ffc8;
+  --ok: #39ff6e;
+  --warn: #ffd23f;
+  --bad: #ff5a4e;
+  --hot: #ffd23f;
+  --lamp-off: #0b2a10;
+  --glow: 0 0 5px rgba(57, 255, 110, .65);
+  --emboss: 0 0 6px rgba(57, 255, 110, .5);
+  --radius: 0;
+  --radius-sm: 0;
+  --badge-radius: 0;
+  --font-display: "Cascadia Mono", "SF Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --font-body: "Cascadia Mono", "SF Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --font-mono: "Cascadia Mono", "SF Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --display-case: uppercase;
+  --display-spacing: .05em;
+  --card-shadow: 0 0 0 1px rgba(57, 255, 110, .08), 0 0 22px rgba(57, 255, 110, .06);
+  --header-bg: #020702;
+  --header-shadow: 0 1px 0 #1b5e25;
+  --btn-bg: transparent;
+  --btn-shadow: none;
+  --btn-shadow-hover: 0 0 10px rgba(57, 255, 110, .45);
+  --btn-shadow-active: none;
+  --primary-bg: #39ff6e;
+  --primary-line: #39ff6e;
+  --danger-bg: transparent;
+  --danger-ink: #ff5a4e;
+  --input-bg: #010401;
+  --progress-fill: #39ff6e;
+  --stripe: rgba(2, 5, 2, .55);
+  --logo-housing: #031003;
+  --tab-hover: rgba(57, 255, 110, .07);
+}
+[data-theme="terminal"] body { text-shadow: 0 0 2px rgba(57, 255, 110, .35); }
+[data-theme="terminal"] body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 100;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .22) 0 1px, transparent 1px 3px);
+  animation: crt-flicker 6s infinite;
+}
+@keyframes crt-flicker { 0%, 100% { opacity: .9; } 48% { opacity: 1; } 50% { opacity: .82; } 52% { opacity: 1; } }
+[data-theme="terminal"] .card h2::before, [data-theme="terminal"] .card h3::before { content: "> "; color: var(--muted); }
+[data-theme="terminal"] button.danger { border-style: dashed; }
+[data-theme="terminal"] .tabs button.active { background: var(--accent); color: var(--accent-ink); text-shadow: none; }
+[data-theme="terminal"] .tabs button::after { display: none; }
+
+/* ======================================================================
+   NEON: cyberpunk magenta and cyan
+   ====================================================================== */
+[data-theme="neon"] {
+  --scheme: dark;
+  --bg: #07010f;
+  --bg-image:
+    radial-gradient(900px 500px at 0% 0%, rgba(255, 43, 214, .18), transparent 60%),
+    radial-gradient(800px 500px at 100% 10%, rgba(0, 240, 255, .14), transparent 60%),
+    linear-gradient(180deg, #0b0218, #05010b);
+  --panel: rgba(18, 5, 34, .88);
+  --panel-image: linear-gradient(160deg, rgba(255, 43, 214, .06), transparent 40%, rgba(0, 240, 255, .05));
+  --panel-2: #11042a;
+  --well: #0b021c;
+  --well-shadow: inset 0 0 0 1px rgba(0, 240, 255, .12);
+  --well-line: transparent;
+  --line: #3a1563;
+  --line-strong: #6a2bb0;
+  --text: #f4ecff;
+  --muted: #a98fd0;
+  --readout: #00f0ff;
+  --accent: #ff2bd6;
+  --accent-ink: #1a0014;
+  --accent-2: #00f0ff;
+  --ok: #00ffa8;
+  --warn: #ffe600;
+  --bad: #ff3864;
+  --hot: #ff2bd6;
+  --lamp-off: #2a0f45;
+  --glow: 0 0 8px rgba(0, 240, 255, .55);
+  --emboss: 0 0 10px rgba(255, 43, 214, .55);
+  --radius: 4px;
+  --radius-sm: 3px;
+  --badge-radius: 2px;
+  --font-display: "Bahnschrift", "DIN Alternate", "Arial Narrow", system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
+  --display-case: uppercase;
+  --display-spacing: .14em;
+  --card-shadow: 0 0 0 1px rgba(0, 240, 255, .18), 0 0 24px rgba(255, 43, 214, .12);
+  --header-bg: rgba(7, 1, 15, .86);
+  --header-blur: blur(10px);
+  --header-shadow: 0 1px 0 rgba(255, 43, 214, .5), 0 0 24px rgba(255, 43, 214, .15);
+  --btn-bg: rgba(255, 255, 255, .03);
+  --btn-shadow: none;
+  --btn-shadow-hover: 0 0 0 1px #ff2bd6, 0 0 18px rgba(255, 43, 214, .55);
+  --btn-shadow-active: inset 0 0 12px rgba(255, 43, 214, .45);
+  --primary-bg: linear-gradient(90deg, #ff2bd6, #b026ff);
+  --primary-line: #ff2bd6;
+  --danger-bg: transparent;
+  --danger-ink: #ff3864;
+  --input-bg: #0b021c;
+  --progress-fill: linear-gradient(90deg, #00f0ff, #ff2bd6);
+  --stripe: rgba(7, 1, 15, .35);
+  --logo-housing: #12042a;
+  --tab-hover: rgba(255, 43, 214, .08);
+}
+[data-theme="neon"] .card:hover { transform: translateY(-2px); box-shadow: 0 0 0 1px rgba(0, 240, 255, .45), 0 0 32px rgba(255, 43, 214, .28); }
+[data-theme="neon"] .brand-name { background: linear-gradient(90deg, #00f0ff, #ff2bd6); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; filter: drop-shadow(0 0 6px rgba(255, 43, 214, .55)); }
+[data-theme="neon"] .tabs button::after { background: linear-gradient(90deg, #00f0ff, #ff2bd6); }
+
+/* ======================================================================
+   FUTURISTIC AI: frosted glass over a slowly drifting aurora
+   ====================================================================== */
+@property --ring-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+[data-theme="ai"] {
+  --scheme: dark;
+  --bg: #070a14;
+  --bg-image: none;
+  --panel: rgba(255, 255, 255, .055);
+  --panel-image: linear-gradient(145deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, .015));
+  --panel-blur: blur(18px) saturate(140%);
+  --panel-2: rgba(255, 255, 255, .05);
+  --well: rgba(8, 12, 28, .55);
+  --well-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+  --well-line: transparent;
+  --line: rgba(255, 255, 255, .12);
+  --line-strong: rgba(255, 255, 255, .22);
+  --text: #eef0ff;
+  --muted: #9ea7cf;
+  --readout: #ffffff;
+  --accent: #8f7dff;
+  --accent-ink: #ffffff;
+  --accent-2: #4de1c1;
+  --ok: #4de1c1;
+  --warn: #ffcf5a;
+  --bad: #ff6b8b;
+  --hot: #ffcf5a;
+  --lamp-off: rgba(255, 255, 255, .12);
+  --lamp-ring: rgba(255, 255, 255, .08);
+  --glow: 0 0 12px rgba(143, 125, 255, .35);
+  --emboss: none;
+  --radius: 20px;
+  --radius-sm: 12px;
+  --badge-radius: 999px;
+  --font-display: "Segoe UI Variable Display", "SF Pro Display", system-ui, -apple-system, sans-serif;
+  --font-body: "Segoe UI Variable Text", "SF Pro Text", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
+  --display-case: none;
+  --display-spacing: .02em;
+  --card-shadow: 0 10px 40px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .08);
+  --header-bg: rgba(7, 10, 20, .55);
+  --header-blur: blur(16px) saturate(150%);
+  --header-shadow: 0 1px 0 rgba(255, 255, 255, .06);
+  --btn-bg: rgba(255, 255, 255, .06);
+  --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+  --btn-shadow-hover: 0 0 0 1px rgba(143, 125, 255, .6), 0 0 22px rgba(143, 125, 255, .35);
+  --btn-shadow-active: inset 0 1px 6px rgba(0, 0, 0, .3);
+  --primary-bg: linear-gradient(120deg, #8f7dff, #4de1c1);
+  --primary-line: transparent;
+  --danger-bg: rgba(255, 107, 139, .18);
+  --danger-ink: #ffd0da;
+  --input-bg: rgba(8, 12, 28, .6);
+  --progress-fill: linear-gradient(90deg, #4de1c1, #8f7dff, #ff7ad9);
+  --stripe: rgba(255, 255, 255, .16);
+  --logo-housing: rgba(255, 255, 255, .08);
+  --tab-hover: rgba(255, 255, 255, .06);
+}
+[data-theme="ai"] body::before {
+  content: ""; position: fixed; inset: -20%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(35% 40% at 20% 25%, rgba(143, 125, 255, .38), transparent 70%),
+    radial-gradient(30% 38% at 80% 20%, rgba(77, 225, 193, .26), transparent 70%),
+    radial-gradient(40% 40% at 60% 85%, rgba(255, 122, 217, .2), transparent 70%),
+    #070a14;
+  animation: aurora 38s ease-in-out infinite alternate;
+}
+@keyframes aurora {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  50% { transform: translate3d(4%, -3%, 0) rotate(8deg) scale(1.06); }
+  100% { transform: translate3d(-3%, 4%, 0) rotate(-6deg) scale(1.02); }
+}
+/* Animated light ring around a card on hover */
+[data-theme="ai"] .card::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: conic-gradient(from var(--ring-angle), #8f7dff, #4de1c1, #ff7ad9, #8f7dff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  opacity: 0; transition: opacity .35s ease;
+}
+[data-theme="ai"] .card:hover::before { opacity: 1; animation: ring-spin 4s linear infinite; }
+[data-theme="ai"] .card:hover { transform: translateY(-3px); }
+@keyframes ring-spin { to { --ring-angle: 360deg; } }
+[data-theme="ai"] .brand-name { background: linear-gradient(90deg, #c9c2ff, #4de1c1); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; }
+[data-theme="ai"] .tabs button::after { background: linear-gradient(90deg, #8f7dff, #4de1c1); }
+
+/* ======================================================================
+   TOUCHSCREEN LIME: modelled on the graphite touchscreens of enclosed CoreXY printers –
+   mid-grey tiles, white bold readouts, lime for whatever is selected, icon rail on the left
+   ====================================================================== */
+[data-theme="lime"] {
+  --scheme: dark;
+  --bg: #3f4043;
+  --bg-image: radial-gradient(1200px 700px at 70% -10%, #535457, transparent 60%), linear-gradient(180deg, #46474a, #38393b);
+  --panel: #525356;
+  --panel-image: none;
+  --panel-2: #47484b;
+  --well: #616265;
+  --well-shadow: none;
+  --well-line: transparent;
+  --tile-bg: linear-gradient(180deg, #707174, #636467);
+  --tile-radius: 16px;
+  --tile-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 6px 14px rgba(0, 0, 0, .18);
+  --line: #626366;
+  --line-strong: #7a7b7e;
+  --text: #f7f7f7;
+  --muted: #d0d1d3;
+  --readout: #ffffff;
+  --icon: #f2f2f2;
+  --accent: #b6ef3a;
+  --accent-ink: #46474a;
+  --accent-2: #c9f36b;
+  --select: #c2f04e;
+  --select-ink: #4a4b4e;
+  --ok: #b6ef3a;
+  --warn: #ffc53d;
+  --bad: #ff6b5e;
+  --hot: #ffd36b;
+  --lamp-off: #5a5b5e;
+  --glow: none;
+  --emboss: none;
+  --radius: 18px;
+  --radius-sm: 12px;
+  --badge-radius: 999px;
+  --font-display: "HarmonyOS Sans", "MiSans", "Segoe UI Variable Display", "Segoe UI", "SF Pro Display", system-ui, sans-serif;
+  --font-body: "HarmonyOS Sans", "MiSans", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --font-readout: var(--font-display);
+  --display-case: none;
+  --display-spacing: 0;
+  --card-shadow: 0 10px 24px rgba(0, 0, 0, .22);
+  --header-bg: #38393b;
+  --header-shadow: none;
+  --btn-bg: #6a6b6e;
+  --btn-shadow: none;
+  --btn-shadow-hover: 0 0 0 2px rgba(194, 240, 78, .45);
+  --primary-bg: #c2f04e;
+  --primary-line: #c2f04e;
+  --danger-bg: #ff6b5e;
+  --danger-ink: #2b0d0a;
+  --input-bg: #3a3b3d;
+  --progress-fill: #b6ef3a;
+  --stripe: rgba(0, 0, 0, .12);
+  --logo-housing: #5a5b5e;
+  --tab-hover: rgba(255, 255, 255, .06);
+  --jog-outer: #8e8f92;
+  --jog-inner: #76777a;
+  --jog-gap: #525356;
+  --jog-center: #9b9c9f;
+  --switch-off: #8a8b8e;
+  --switch-knob: #ffffff;
+  --kp-display: #3a3b3d;
+  --fil-radius: 10px;
+}
+[data-theme="lime"] .card { border-color: transparent; }
+[data-theme="lime"] .card h2, [data-theme="lime"] .card h3 { font-weight: 700; }
+[data-theme="lime"] .tabs button.active { color: var(--select); }
+[data-theme="lime"] .tabs button::after { background: var(--select); box-shadow: none; }
+[data-theme="lime"] .dev-row b, [data-theme="lime"] .temp strong { font-weight: 800; }
+[data-theme="lime"] .badge { background: rgba(0, 0, 0, .18); }
+/* Wide screens: the navigation becomes the touchscreen's icon rail */
+@media (min-width: 1100px) {
+  [data-theme="lime"] body { padding-left: 112px; }
+  [data-theme="lime"] .top {
+    position: fixed; inset: 0 auto 0 0; width: 112px; z-index: 20; flex-direction: column; flex-wrap: nowrap; align-items: stretch;
+    gap: 14px; padding: 18px 10px; border-bottom: 0; border-right: 1px solid #333436; background: #3a3b3d; overflow-y: auto;
+  }
+  [data-theme="lime"] .brand { flex-direction: column; gap: 4px; }
+  [data-theme="lime"] .brand-name { font-size: 15px; }
+  [data-theme="lime"] .tabs { flex-direction: column; flex: 1; gap: 6px; overflow: visible; }
+  [data-theme="lime"] .tabs button {
+    display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 4px; white-space: normal;
+    font-size: 11.5px; line-height: 1.2; text-align: center; border-radius: 14px; color: #ececed;
+  }
+  [data-theme="lime"] .tab-icon { display: block; width: 30px; height: 30px; stroke-width: 2.1; }
+  [data-theme="lime"] .tabs button.active { background: rgba(255, 255, 255, .05); }
+  [data-theme="lime"] .tabs button::after { display: none; }
+  [data-theme="lime"] .top-actions { flex-direction: column; align-items: stretch; gap: 8px; }
+  [data-theme="lime"] .theme-pick select { max-width: none; width: 100%; font-size: 12px; }
+  [data-theme="lime"] .top-actions .pill { font-size: 12px; padding: 6px 4px; }
+  [data-theme="lime"] .mic, [data-theme="lime"] .conn { align-self: center; }
+  [data-theme="lime"] .toast { left: calc(50% + 56px); }
+}
+
+/* ======================================================================
+   TOUCHSCREEN COBALT: modelled on the black-bezel touchscreen of a four-head toolchanger –
+   grey tiles on black, heavy white numbers, saturated blue for the selection
+   ====================================================================== */
+[data-theme="cobalt"] {
+  --scheme: dark;
+  --bg: #0c0c0e;
+  --bg-image: none;
+  --panel: #19191c;
+  --panel-image: none;
+  --panel-2: #26272a;
+  --well: #505155;
+  --well-shadow: none;
+  --well-line: transparent;
+  --tile-bg: linear-gradient(180deg, #68696d, #56575b);
+  --tile-radius: 14px;
+  --tile-shadow: none;
+  --line: #2c2d31;
+  --line-strong: #4a4b50;
+  --text: #ffffff;
+  --muted: #b9babe;
+  --readout: #ffffff;
+  --icon: #ffffff;
+  --accent: #2443ff;
+  --accent-ink: #ffffff;
+  --accent-2: #8c9dff;
+  --select: #2443ff;
+  --select-ink: #ffffff;
+  --ok: #4ade80;
+  --warn: #ffb020;
+  --bad: #ff4d4d;
+  --hot: #ffd166;
+  --lamp-off: #333438;
+  --glow: none;
+  --emboss: none;
+  --radius: 16px;
+  --radius-sm: 12px;
+  --badge-radius: 6px;
+  --font-display: "Segoe UI", "SF Pro Display", Roboto, system-ui, sans-serif;
+  --font-body: "Segoe UI", "SF Pro Text", Roboto, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Consolas, monospace;
+  --font-readout: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Segoe UI", sans-serif;
+  --display-case: none;
+  --display-spacing: 0;
+  --card-shadow: none;
+  --header-bg: #0c0c0e;
+  --header-shadow: none;
+  --btn-bg: #3b3c40;
+  --btn-shadow: none;
+  --btn-shadow-hover: 0 0 0 2px rgba(36, 67, 255, .55);
+  --primary-bg: #2443ff;
+  --primary-line: #2443ff;
+  --danger-bg: #ff4d4d;
+  --danger-ink: #ffffff;
+  --input-bg: #111114;
+  --progress-fill: #2443ff;
+  --stripe: rgba(255, 255, 255, .14);
+  --logo-housing: #2a2b2f;
+  --tab-hover: rgba(255, 255, 255, .06);
+  --jog-outer: #626367;
+  --jog-inner: #4e4f53;
+  --jog-gap: #19191c;
+  --jog-center: #0c0c0e;
+  --switch-off: #6b6c70;
+  --switch-knob: #ffffff;
+  --kp-display: #0c0c0e;
+  --fil-radius: 50%;
+}
+[data-theme="cobalt"] .card { border-color: #222327; }
+[data-theme="cobalt"] .tabs button { color: #e8e8ea; font-weight: 600; }
+[data-theme="cobalt"] .tabs button::after { background: #ffffff; box-shadow: none; height: 3px; left: 24%; right: 24%; }
+[data-theme="cobalt"] .temp, [data-theme="cobalt"] .tile { background: linear-gradient(180deg, #616266, #505155); }
+[data-theme="cobalt"] .temp small, [data-theme="cobalt"] .tile small { color: #ececee; }
+[data-theme="cobalt"] .dev-row b, [data-theme="cobalt"] .temp strong, [data-theme="cobalt"] .tile strong { font-weight: 800; }
+[data-theme="cobalt"] .fil-body { width: 54px; height: 54px; font-size: 12px; }
+[data-theme="cobalt"] .seg { background: #26272a; }
+
+/* ======================================================================
+   SLICER LIGHT: modelled on the device tab of desktop slicers –
+   white panels on light grey, green action buttons, slim borders
+   ====================================================================== */
+[data-theme="studio"] {
+  --scheme: light;
+  --bg: #eceef0;
+  --bg-image: none;
+  --panel: #ffffff;
+  --panel-image: none;
+  --panel-2: #f3f4f5;
+  --well: #f5f6f7;
+  --well-shadow: none;
+  --well-line: #e1e3e6;
+  --tile-bg: #ffffff;
+  --tile-radius: 6px;
+  --tile-shadow: none;
+  --line: #dcdfe3;
+  --line-strong: #c3c7cc;
+  --text: #262a2e;
+  --muted: #6c737a;
+  --readout: #262a2e;
+  --icon: #4b5258;
+  --accent: #17a34a;
+  --accent-ink: #ffffff;
+  --accent-2: #1f6fd1;
+  --select: #17a34a;
+  --select-ink: #ffffff;
+  --ok: #17a34a;
+  --warn: #c77d00;
+  --bad: #d93b30;
+  --hot: #d9730d;
+  --lamp-off: #d4d7db;
+  --glow: none;
+  --emboss: none;
+  --radius: 8px;
+  --radius-sm: 6px;
+  --badge-radius: 4px;
+  --font-display: "HarmonyOS Sans", "Segoe UI", "SF Pro Text", system-ui, sans-serif;
+  --font-body: "HarmonyOS Sans", "Segoe UI", "SF Pro Text", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Consolas, monospace;
+  --font-readout: "Segoe UI", "SF Pro Text", system-ui, sans-serif;
+  --display-case: none;
+  --display-spacing: 0;
+  --card-shadow: 0 1px 2px rgba(20, 30, 40, .06);
+  --header-bg: #ffffff;
+  --header-shadow: 0 1px 0 #dcdfe3;
+  --btn-bg: #ffffff;
+  --btn-shadow: none;
+  --btn-shadow-hover: 0 0 0 2px rgba(23, 163, 74, .25);
+  --primary-bg: #17a34a;
+  --primary-line: #17a34a;
+  --danger-bg: #d93b30;
+  --danger-ink: #ffffff;
+  --input-bg: #ffffff;
+  --progress-fill: #17a34a;
+  --stripe: rgba(255, 255, 255, .3);
+  --logo-housing: #e6e8eb;
+  --tab-hover: #f1f3f4;
+  --jog-outer: #dfe2e5;
+  --jog-inner: #c9cdd1;
+  --jog-gap: #ffffff;
+  --jog-center: #f3f4f5;
+  --switch-off: #c9cdd1;
+  --switch-knob: #ffffff;
+  --kp-display: #f3f4f5;
+  --fil-radius: 4px;
+}
+[data-theme="studio"] .tabs button.active { color: #ffffff; background: #2a9d8f; }
+[data-theme="studio"] .tabs button::after { display: none; }
+[data-theme="studio"] .card h2, [data-theme="studio"] .card h3 { font-weight: 600; }
+[data-theme="studio"] .badge.standby, [data-theme="studio"] .badge.printing, [data-theme="studio"] .badge.complete {
+  background: var(--ok); color: #ffffff; border-color: var(--ok);
+}
+[data-theme="studio"] .fil-body, [data-theme="studio"] .head-chip { border-color: #c3c7cc; }
+[data-theme="studio"] .jog text { fill: #3a3f44; }
+[data-theme="studio"] .dev-row .ico, [data-theme="studio"] .ex-body { color: #5a6168; }

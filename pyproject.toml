@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ampi"
+version = "0.2.0"
+description = "AMPI – AI Multi-Printer Interface: local monitoring, announcements, G-code checks and voice control for Klipper/Moonraker and Bambu Lab 3D printers"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+keywords = ["3d-printing", "klipper", "moonraker", "bambu-lab", "snapmaker", "gcode", "assistant", "llm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "Natural Language :: English",
+    "Natural Language :: German",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Printing",
+    "Topic :: Home Automation",
+]
+dependencies = [
+    "aiohttp>=3.9",
+    "paho-mqtt>=2.0",
+    "anthropic>=2.20",
+]
+
+[project.urls]
+Homepage = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface"
+Documentation = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/blob/main/docs/setup.md"
+Issues = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/issues"
+Releases = "https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface/releases"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+icons = ["pillow"]
+build = ["pyinstaller>=6"]
+
+[project.scripts]
+ampi = "ampi.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["ampi*"]
+
+[tool.setuptools.package-data]
+ampi = ["web/*", "web/i18n/*", "locales/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

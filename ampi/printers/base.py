@@ -1,0 +1,212 @@
+"""Common interface of all printer drivers."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from abc import ABC, abstractmethod
+from typing import Callable
+
+from ..i18n import tr
+from ..model import SPEED_MODES, PrinterState
+
+log = logging.getLogger(__name__)
+
+
+class PrinterError(Exception):
+    """Error whose text may be shown to the user."""
+
+
+class NotSupported(PrinterError):
+    pass
+
+
+class PrinterDriver(ABC):
+    kind = "base"
+
+    def __init__(self, cfg: dict, on_update: Callable[[PrinterState], None]):
+        self.cfg = cfg
+        self.on_update = on_update
+        self.state = PrinterState(id=cfg["id"], name=cfg["name"], kind=self.kind)
+        self._task: asyncio.Task | None = None
+        self._stopping = False
+
+    # --- Lifecycle ----------------------------------------------------
+    async def start(self) -> None:
+        self._stopping = False
+        self._task = asyncio.create_task(self._run_forever(), name=f"printer-{self.cfg['id']}")
+
+    async def stop(self) -> None:
+        self._stopping = True
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+        await self.close()
+
+    async def _run_forever(self) -> None:
+        delay = 2.0
+        while not self._stopping:
+            started = time.monotonic()
+            try:
+                await self.run()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # connection lost: report offline and retry
+                log.info("%s: connection lost (%s)", self.cfg["name"], exc)
+            self.set_offline()
+            if time.monotonic() - started > 60:
+                delay = 2.0
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30.0)
+
+    def set_offline(self, message: str = "") -> None:
+        # Also report a new reason when the printer is already offline (e.g. right after startup)
+        if self.state.online or self.state.status != "offline" or (message and message != self.state.message):
+            self.state.online = False
+            self.state.status = "offline"
+            self.state.message = message
+            self.publish()
+
+    def publish(self) -> None:
+        self.state.updated = time.time()
+        self.on_update(self.state)
+
+    def refresh(self) -> None:
+        """Rebuild the state from the last received data, e.g. after a language change."""
+
+    @abstractmethod
+    async def run(self) -> None:
+        """Connects and keeps the state up to date; returns when the connection is lost."""
+
+    async def close(self) -> None:
+        pass
+
+    # --- Commands -----------------------------------------------------
+    @abstractmethod
+    async def pause(self) -> None: ...
+
+    @abstractmethod
+    async def resume(self) -> None: ...
+
+    @abstractmethod
+    async def cancel(self) -> None: ...
+
+    @abstractmethod
+    async def set_temperature(self, heater_id: str, target: float) -> None: ...
+
+    @abstractmethod
+    async def set_fan(self, fan_id: str, speed: float) -> None: ...
+
+    @abstractmethod
+    async def heaters_off(self) -> None: ...
+
+    # Device panel. Locks (printing, cloud mode) and limits are checked in the hub before these run.
+    async def jog(self, axis: str, distance: float) -> None:
+        raise NotSupported(tr("This printer cannot be moved from AMPI."))
+
+    async def home(self) -> None:
+        raise NotSupported(tr("This printer cannot be moved from AMPI."))
+
+    async def extrude(self, heater_id: str, length: float) -> None:
+        raise NotSupported(tr("This printer cannot extrude from AMPI."))
+
+    async def set_speed(self, level: int) -> None:
+        raise NotSupported(tr("This printer has no speed modes."))
+
+    async def set_light(self, on: bool) -> None:
+        raise NotSupported(tr("This printer has no light that AMPI can switch."))
+
+    async def list_files(self) -> list[dict]:
+        raise NotSupported(tr("This printer does not support listing files."))
+
+    async def start_print(self, filename: str) -> None:
+        raise NotSupported(tr("This printer does not support starting prints remotely."))
+
+    async def download(self, filename: str) -> bytes:
+        raise NotSupported(tr("Files cannot be downloaded from this printer. Please upload the file."))
+
+    async def snapshot(self) -> tuple[bytes, str] | None:
+        return None
+
+
+TEMP_MAX = {"nozzle": 350.0, "bed": 130.0, "chamber": 80.0}
+
+
+def check_target(state: PrinterState, heater_id: str, target: float):
+    heater = state.find_heater(heater_id)
+    if heater is None or not heater.settable:
+        raise PrinterError(tr("Unknown or non-adjustable heater: {heater}", heater=heater_id))
+    target = float(target)
+    limit = TEMP_MAX.get(heater.kind, 300.0)
+    if not 0 <= target <= limit:
+        raise PrinterError(tr("Target temperature {target:.0f} °C is outside 0–{limit:.0f} °C.",
+                              target=target, limit=limit))
+    return heater, target
+
+
+JOG_AXES = ("x", "y", "z")
+MAX_JOG_MM = 50.0
+MAX_EXTRUDE_MM = 50.0
+MIN_EXTRUDE_TEMP = 170.0      # Klipper's default min_extrude_temp; Bambu firmware uses a similar limit
+
+
+def check_jog(axis: str, distance: float) -> tuple[str, float]:
+    axis = str(axis or "").strip().lower()
+    if axis not in JOG_AXES:
+        raise PrinterError(tr("Unknown axis: {axis}", axis=axis))
+    distance = float(distance)
+    if distance == 0 or abs(distance) > MAX_JOG_MM:
+        raise PrinterError(tr("A single move must be between 0.1 and {limit:.0f} mm.", limit=MAX_JOG_MM))
+    return axis, round(distance, 2)
+
+
+def extrude_heater(state: PrinterState, heater_id: str = ""):
+    """The nozzle to extrude with: the given one, else the active head, else the only nozzle."""
+    nozzles = state.heaters_of("nozzle")
+    if heater_id:
+        heater = state.find_heater(heater_id)
+        if heater is None or heater.kind != "nozzle":
+            raise PrinterError(tr("Unknown or non-adjustable heater: {heater}", heater=heater_id))
+        return heater
+    active = next((h for h in nozzles if h.label == state.active_tool), None)
+    if active or nozzles:
+        return active or nozzles[0]
+    raise PrinterError(tr("This printer reports no nozzle."))
+
+
+def check_extrude(state: PrinterState, heater_id: str, length: float):
+    heater = extrude_heater(state, heater_id)
+    length = float(length)
+    if length == 0 or abs(length) > MAX_EXTRUDE_MM:
+        raise PrinterError(tr("Extrude between 1 and {limit:.0f} mm at a time.", limit=MAX_EXTRUDE_MM))
+    if heater.actual is None or heater.actual < MIN_EXTRUDE_TEMP:
+        raise PrinterError(tr("{heater} is at {temp} – heat it to at least {limit:.0f} °C before extruding.",
+                              heater=heater.label, limit=MIN_EXTRUDE_TEMP,
+                              temp="?" if heater.actual is None else f"{heater.actual:.0f} °C"))
+    return heater, round(length, 1)
+
+
+def check_level(level) -> int:
+    try:
+        level = int(level)
+    except (TypeError, ValueError):
+        level = 0
+    if level not in SPEED_MODES:
+        raise PrinterError(tr("Unknown speed mode: {level}", level=level))
+    return level
+
+
+def check_speed(state: PrinterState, fan_id: str, speed: float):
+    fan = state.find_fan(fan_id)
+    if fan is None or not fan.settable:
+        raise PrinterError(tr("Unknown or non-adjustable fan: {fan}", fan=fan_id))
+    speed = float(speed)
+    if speed > 1.0:          # tolerate percentages
+        speed = speed / 100.0
+    if not 0 <= speed <= 1:
+        raise PrinterError(tr("Fan speed must be between 0 and 100 %."))
+    return fan, speed

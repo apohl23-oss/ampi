@@ -1,0 +1,249 @@
+"""Configuration: defaults, loading/saving, masking of secrets."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+from .i18n import N_, tr, tr_marked
+from .storage import read_json, slugify, write_json
+
+MASK = "********"
+SECRET_KEYS = {"access_code", "api_key", "access_token"}
+
+DEFAULTS: dict[str, Any] = {
+    "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, then the system locale)
+    "printers": [],
+    "ai": {
+        "enabled": True,
+        # order = fallback chain: the first active provider answers, the next one on errors
+        "providers": [{"id": "lokal", "name": N_("Local model"), "kind": "openai",
+                       "base_url": "http://localhost:8083/v1", "api_key": "", "model": "", "enabled": True,
+                       "send_temperature": True, "effort": ""}],
+        "timeout_s": 240,
+        "temperature": 0.4,
+        "max_tokens": 900,
+        "use_tools": True,
+        "extra_instructions": "",
+    },
+    "tts": {
+        # browser = speech output of the browser, openai = /v1/audio/speech, ssh = command on a remote machine
+        "provider": "browser",
+        "spell_numbers": True,
+        "browser_voice": "",
+        "openai": {"base_url": "", "api_key": "", "model": "", "voice": "", "format": "mp3", "extra": {}},
+        "ssh": {
+            "host": "",
+            "key_file": "",
+            "remote_command": "tts",
+            "stdin": "json",          # json = payload with an "input" field; text = plain text
+            "payload": {},            # extra fields of the JSON payload (model, reference voice …)
+            "timeout_s": 180,
+        },
+    },
+    "stt": {
+        # browser = speech recognition of the browser, openai = /v1/audio/transcriptions, ssh = WAV via stdin
+        "provider": "browser",
+        "language": "",                  # empty = follow the AMPI language
+        "openai": {"base_url": "", "api_key": "", "model": ""},
+        "ssh": {"host": "", "key_file": "", "remote_command": "stt {lang}", "timeout_s": 120},
+    },
+    "announce": {
+        "enabled": True,
+        "speak_chat_replies": True,
+        "quiet_hours": {"enabled": False, "start": "22:00", "end": "07:00", "allow_critical": True},
+        "events": {
+            "print_started": True,
+            "print_finished": True,
+            "print_paused": True,
+            "print_resumed": False,
+            "print_cancelled": True,
+            "print_error": True,
+            "printer_alert": True,
+            "printer_offline": True,
+            "printer_online": False,
+            "milestone": True,
+            "temp_warning": True,
+            "temp_limit": True,
+            "heating_idle": True,
+            "maintenance_due": True,
+        },
+    },
+    "rules": {
+        "offline_after_s": 60,
+        "milestones": [50, 90],
+        "temp_deviation": {"enabled": True, "delta_c": 15, "after_s": 120, "action": "none"},
+        "temp_limit": {"enabled": True, "nozzle_c": 300, "bed_c": 110, "chamber_c": 65,
+                       "action": "pause_heaters_off"},
+        "heating_idle": {"enabled": True, "after_min": 15, "action": "none"},
+    },
+    "server": {"access_token": ""},
+}
+
+
+def localized_defaults() -> dict[str, Any]:
+    """DEFAULTS with the default names in the current language (they are stored that way)."""
+    data = copy.deepcopy(DEFAULTS)
+    for provider in data["ai"]["providers"]:
+        provider["name"] = tr_marked(provider["name"])
+    return data
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    """Fills in missing keys from base; values from override win."""
+    out = copy.deepcopy(base)
+    for key, value in (override or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def make_printer_id(name: str, existing: set[str]) -> str:
+    base = slugify(name, "drucker")
+    ident, n = base, 2
+    while ident in existing:
+        ident, n = f"{base}-{n}", n + 1
+    return ident
+
+
+def normalize_printer(p: dict, existing: set[str]) -> dict:
+    kind = p.get("type", "moonraker")
+    out = {
+        "id": p.get("id") or make_printer_id(p.get("name", ""), existing),
+        "name": (p.get("name") or tr("Printer")).strip(),
+        "type": kind if kind in ("moonraker", "bambu", "demo") else "moonraker",
+        "enabled": bool(p.get("enabled", True)),
+        "host": (p.get("host") or "").strip(),
+        "camera_url": (p.get("camera_url") or "").strip(),
+    }
+    if out["type"] == "moonraker":
+        out["port"] = int(p.get("port") or 80)
+        out["api_key"] = p.get("api_key", "")
+    elif out["type"] == "demo":       # simulated printer (ampi serve --demo)
+        out["model"] = (p.get("model") or "u1").strip().lower()
+        out["scenario"] = p.get("scenario") if p.get("scenario") in ("printing", "alert", "idle") else "idle"
+    else:
+        out["serial"] = (p.get("serial") or "").strip()
+        out["access_code"] = p.get("access_code", "")
+        out["model"] = (p.get("model") or "p1").strip().lower()
+        # Bambu firmware only accepts control commands in developer mode; in cloud mode only monitor
+        out["control"] = bool(p.get("control", False))
+    return out
+
+
+PROVIDER_KINDS = ("openai", "anthropic")
+EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
+
+
+def migrate_ai(raw_ai: dict) -> dict:
+    """Moves an older configuration with a single server (ai.base_url) into the provider list."""
+    if not isinstance(raw_ai, dict) or "providers" in raw_ai or "base_url" not in raw_ai:
+        return raw_ai
+    ai = {k: v for k, v in raw_ai.items() if k not in ("base_url", "api_key", "model")}
+    ai["providers"] = [{"id": "lokal", "name": tr("Local model"), "kind": "openai",
+                        "base_url": raw_ai.get("base_url", ""), "api_key": raw_ai.get("api_key", ""),
+                        "model": raw_ai.get("model", ""), "enabled": True}]
+    return ai
+
+
+def normalize_provider(p: dict, existing: set[str]) -> dict:
+    kind = p.get("kind") if p.get("kind") in PROVIDER_KINDS else "openai"
+    name = (p.get("name") or ("Claude" if kind == "anthropic" else tr("AI server"))).strip()
+    effort = p.get("effort") if p.get("effort") in EFFORTS else ""
+    ident = p.get("id") or slugify(name, "ki")
+    base, n = ident, 2
+    while ident in existing:
+        ident, n = f"{base}-{n}", n + 1
+    return {"id": ident, "name": name, "kind": kind, "enabled": bool(p.get("enabled", True)),
+            "base_url": (p.get("base_url") or "").strip(), "api_key": p.get("api_key", ""),
+            "model": (p.get("model") or "").strip(), "send_temperature": bool(p.get("send_temperature", True)),
+            "effort": effort or ("low" if kind == "anthropic" and "effort" not in p else effort)}
+
+
+def mask_secrets(data: Any) -> Any:
+    if isinstance(data, dict):
+        return {k: (MASK if k in SECRET_KEYS and v else mask_secrets(v)) for k, v in data.items()}
+    if isinstance(data, list):
+        return [mask_secrets(v) for v in data]
+    return data
+
+
+def restore_secrets(new: Any, old: Any) -> Any:
+    """Replaces MASK placeholders in new with the stored values from old."""
+    if isinstance(new, dict):
+        old = old if isinstance(old, dict) else {}
+        out = {}
+        for k, v in new.items():
+            if k in SECRET_KEYS and v == MASK:
+                out[k] = old.get(k, "")
+            else:
+                out[k] = restore_secrets(v, old.get(k))
+        return out
+    if isinstance(new, list):
+        by_id = {}
+        if isinstance(old, list):
+            by_id = {x.get("id"): x for x in old if isinstance(x, dict) and x.get("id")}
+        return [restore_secrets(x, by_id.get(x.get("id")) if isinstance(x, dict) else None) for x in new]
+    return new
+
+
+class Config:
+    def __init__(self, path: Path):
+        self.path = path
+        self.data = self._normalize(read_json(path, {}))
+        if not path.exists():
+            write_json(path, self.data)
+
+    def _normalize(self, raw: dict) -> dict:
+        raw = dict(raw) if isinstance(raw, dict) else {}
+        if "ai" in raw:
+            raw["ai"] = migrate_ai(raw["ai"])
+        data = deep_merge(localized_defaults(), raw)
+        known: set[str] = set()
+        providers = []
+        for p in data["ai"].get("providers") or []:
+            if isinstance(p, dict):
+                norm = normalize_provider(p, known)
+                known.add(norm["id"])
+                providers.append(norm)
+        data["ai"]["providers"] = providers
+        seen: set[str] = set()
+        printers = []
+        for p in data.get("printers") or []:
+            if not isinstance(p, dict):
+                continue
+            norm = normalize_printer(p, seen)
+            if norm["id"] in seen:
+                norm["id"] = make_printer_id(norm["name"], seen)
+            seen.add(norm["id"])
+            printers.append(norm)
+        data["printers"] = printers
+        return data
+
+    def get(self, *keys: str, default: Any = None) -> Any:
+        cur: Any = self.data
+        for k in keys:
+            if not isinstance(cur, dict) or k not in cur:
+                return default
+            cur = cur[k]
+        return cur
+
+    def public(self) -> dict:
+        return mask_secrets(self.data)
+
+    def update(self, incoming: dict) -> dict:
+        merged = restore_secrets(incoming, self.data)
+        # Replace whole sections so that deleted printers really disappear.
+        new = copy.deepcopy(self.data)
+        for key, value in merged.items():
+            if key in DEFAULTS:
+                new[key] = value
+        self.data = self._normalize(new)
+        write_json(self.path, self.data)
+        return self.data
+
+    def printer(self, printer_id: str) -> dict | None:
+        return next((p for p in self.data["printers"] if p["id"] == printer_id), None)

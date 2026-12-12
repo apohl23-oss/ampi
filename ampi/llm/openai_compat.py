@@ -1,0 +1,113 @@
+"""OpenAI-compatible Chat Completions servers: llama.cpp router, Ollama, LM Studio, OpenAI, Gemini and others."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import aiohttp
+
+from ..i18n import tr
+from . import ProviderError, ToolRunner, clean_reply
+
+log = logging.getLogger(__name__)
+
+
+class OpenAICompatProvider:
+    def __init__(self, cfg: dict, settings: dict):
+        self.cfg = cfg
+        self.settings = settings
+        self._model_cache = ""
+
+    @property
+    def _base(self) -> str:
+        base = (self.cfg.get("base_url") or "").strip().rstrip("/")
+        if not base:
+            raise ProviderError(tr("Base URL is missing."))
+        return base
+
+    @property
+    def _headers(self) -> dict:
+        key = self.cfg.get("api_key")
+        return {"Authorization": f"Bearer {key}"} if key else {}
+
+    async def _post(self, path: str, payload: dict) -> dict:
+        timeout = aiohttp.ClientTimeout(total=float(self.settings.get("timeout_s") or 240))
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(self._base + path, json=payload, headers=self._headers) as resp:
+                    text = await resp.text()
+                    if resp.status >= 400:
+                        raise ProviderError(tr("Server returned {status}: {detail}", status=resp.status,
+                                               detail=text[:300]), resp.status)
+                    return json.loads(text)
+        except aiohttp.ClientError as exc:
+            raise ProviderError(tr("Server not reachable: {error}", error=exc)) from exc
+        except TimeoutError as exc:
+            raise ProviderError(tr("The server did not answer in time.")) from exc
+
+    async def list_models(self) -> list[dict]:
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+                async with session.get(self._base + "/models", headers=self._headers) as resp:
+                    if resp.status >= 400:
+                        raise ProviderError(tr("Model list: server returned {status}", status=resp.status), resp.status)
+                    data = await resp.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise ProviderError(tr("Model list not available: {error}", error=exc)) from exc
+        return [{"id": m.get("id"), "name": m.get("name") or m.get("id"), "running": m.get("running")}
+                for m in (data or {}).get("data", []) if m.get("id")]
+
+    async def resolve_model(self) -> str:
+        if self.cfg.get("model"):
+            return self.cfg["model"]
+        if not self._model_cache:
+            # Without a setting, use the model that is currently loaded (routers such as llama.cpp report "running") to avoid a switch
+            models = await self.list_models()
+            pick = [m for m in models if m.get("running")] or models
+            if not pick:
+                raise ProviderError(tr("No model is set and the server reports no models."))
+            self._model_cache = pick[0]["id"]
+        return self._model_cache
+
+    async def chat(self, system: str, history: list[dict], user_text: str,
+                   tools: list[dict] | None, run_tool: ToolRunner) -> str:
+        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
+        oa_tools = [{"type": "function", "function": t} for t in tools] if tools else None
+        send_temperature = bool(self.cfg.get("send_temperature", True))
+        model = await self.resolve_model()
+        for _ in range(8):
+            payload = {"model": model, "messages": messages, "stream": False,
+                       "max_tokens": int(self.settings.get("max_tokens") or 900)}
+            if send_temperature:
+                payload["temperature"] = float(self.settings.get("temperature", 0.4))
+            if oa_tools:
+                payload["tools"] = oa_tools
+                payload["tool_choice"] = "auto"
+            try:
+                data = await self._post("/chat/completions", payload)
+            except ProviderError as exc:
+                # Some servers reject temperature or tools: retry without them, one at a time
+                if exc.status in (400, 422) and send_temperature:
+                    send_temperature = False
+                    continue
+                if exc.status in (400, 422) and oa_tools:
+                    log.info("Server rejects tools, continuing without: %s", exc)
+                    oa_tools = None
+                    continue
+                raise
+            message = ((data.get("choices") or [{}])[0]).get("message") or {}
+            calls = message.get("tool_calls") or []
+            if not calls:
+                return clean_reply(message.get("content") or "")
+            messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
+            for call in calls:
+                fn = call.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except ValueError:
+                    args = {}
+                result = await run_tool(fn.get("name", ""), args if isinstance(args, dict) else {})
+                messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                                 "content": json.dumps(result, ensure_ascii=False)})
+        return ""

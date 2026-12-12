@@ -1,0 +1,454 @@
+"""Central hub: manages printers, events, announcements, the AI and the connected browsers."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import logging
+import time
+import uuid
+from collections import OrderedDict, deque
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from . import i18n
+from .assistant import Assistant
+from .config import Config
+from .gcode_check import analyze, summary_for_ai
+from .i18n import tr, tr_marked
+from .model import ACTIVE, SPEED_MODES, PrinterState
+from .monitor import PRINTER_ACTIONS, Event, Monitor
+from .printers import PrinterDriver, PrinterError, create_driver
+from .printers.base import check_extrude, check_jog, check_level
+
+MOTION_ACTIONS = ("jog", "home", "extrude")
+QUIET_ACTIONS = ("jog", "extrude", "set_light")
+from .records import JobLog, Maintenance
+from .speech import sprechtext
+from .storage import append_jsonl, read_jsonl
+from .voice import synthesize
+
+log = logging.getLogger(__name__)
+JOB_EVENTS = ("print_started", "print_finished", "print_cancelled", "print_error")
+IMAGE_EVENTS = ("printer_alert", "print_error")   # a camera image is stored for these events
+MAX_IMAGES = 300
+
+
+@dataclass
+class PendingAction:
+    id: str
+    printer_id: str
+    printer_name: str
+    action: str
+    params: dict
+    description: str
+    source: str
+    created: float = field(default_factory=time.time)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def in_quiet_hours(quiet: dict, now: datetime | None = None) -> bool:
+    if not quiet.get("enabled"):
+        return False
+    now = now or datetime.now()
+
+    def minutes(text: str) -> int:
+        h, m = (text or "0:0").split(":")
+        return int(h) * 60 + int(m)
+
+    try:
+        start, end = minutes(quiet.get("start", "22:00")), minutes(quiet.get("end", "07:00"))
+    except ValueError:
+        return False
+    t = now.hour * 60 + now.minute
+    return start <= t < end if start <= end else (t >= start or t < end)
+
+
+class Hub:
+    def __init__(self, data_dir: Path):
+        self.data_dir = data_dir
+        self.config = Config(data_dir / "config.json")
+        i18n.set_language(self.config.get("general", "language"))
+        self.drivers: dict[str, PrinterDriver] = {}
+        self.states: dict[str, PrinterState] = {}
+        self.monitor = Monitor()
+        self.events_path = data_dir / "events.jsonl"
+        self._trim_event_log()
+        self.events: deque[dict] = deque(read_jsonl(self.events_path, 200), maxlen=200)
+        self.jobs = JobLog(data_dir / "jobs.jsonl")
+        self.maintenance = Maintenance(data_dir / "maintenance.json")
+        self.assistant = Assistant(self)
+        self.pending: dict[str, PendingAction] = {}
+        self.chat_log: deque[dict] = deque(maxlen=40)
+        self.clients: set = set()
+        self.audio: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
+        self._dirty: set[str] = set()
+        self._tasks: list[asyncio.Task] = []
+        self._tts_lock = asyncio.Lock()
+        self._chat_lock = asyncio.Lock()
+
+    def _trim_event_log(self) -> None:
+        entries = read_jsonl(self.events_path)
+        if len(entries) > 5000:
+            self.events_path.write_text(
+                "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries[-1000:]), encoding="utf-8")
+
+    # --- Lifecycle ----------------------------------------------------
+    async def start(self) -> None:
+        await self.reload_printers()
+        self._tasks.append(asyncio.create_task(self._ticker(), name="ampi-ticker"))
+
+    async def stop(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        for driver in list(self.drivers.values()):
+            await driver.stop()
+        self.drivers.clear()
+
+    async def reload_printers(self) -> None:
+        wanted = {p["id"]: p for p in self.config.get("printers") if p.get("enabled", True)}
+        for pid in list(self.drivers):
+            if pid not in wanted or self.drivers[pid].cfg != wanted[pid]:
+                await self.drivers.pop(pid).stop()
+                self.states.pop(pid, None)
+                self.monitor.forget(pid)
+        for pid, pcfg in wanted.items():
+            if pid not in self.drivers:
+                driver = create_driver(copy.deepcopy(pcfg), self._on_state)
+                self.drivers[pid] = driver
+                self.states[pid] = driver.state
+                await driver.start()
+        await self.broadcast({"type": "printers", "states": [s.to_dict() for s in self.states.values()]})
+
+    async def _ticker(self) -> None:
+        last_maintenance = 0.0
+        while True:
+            await asyncio.sleep(5)
+            try:
+                for state in list(self.states.values()):
+                    self._evaluate(state)
+                now = time.time()
+                for pid, pending in list(self.pending.items()):
+                    if now - pending.created > 300:
+                        self.pending.pop(pid, None)
+                        await self._send_pending()
+                if now - last_maintenance > 60:
+                    last_maintenance = now
+                    for state in list(self.states.values()):
+                        for item in self.maintenance.newly_due(state.id, now):
+                            text = tr("{name}: Maintenance due – {item}.", name=state.name, item=item["label"])
+                            await self.handle_event(Event(state.id, state.name, "maintenance_due", "info", text), state)
+            except Exception:
+                log.exception("Error in the monitoring loop")
+
+    # --- States -------------------------------------------------------
+    def _on_state(self, state: PrinterState) -> None:
+        self.states[state.id] = state
+        self._evaluate(state)
+        if state.id not in self._dirty:
+            self._dirty.add(state.id)
+            asyncio.get_running_loop().call_later(0.4, self._flush_state, state.id)
+
+    def _flush_state(self, printer_id: str) -> None:
+        self._dirty.discard(printer_id)
+        state = self.states.get(printer_id)
+        if state is not None:
+            asyncio.get_running_loop().create_task(self.broadcast({"type": "state", "printer": state.to_dict()}))
+
+    def _evaluate(self, state: PrinterState) -> None:
+        events = self.monitor.evaluate(state, self.config.get("rules"))
+        if events:
+            snapshot = copy.deepcopy(state)
+            for event in events:
+                asyncio.get_running_loop().create_task(self.handle_event(event, snapshot))
+
+    # --- Events -------------------------------------------------------
+    async def handle_event(self, event: Event, state: PrinterState | None = None) -> None:
+        if event.kind in IMAGE_EVENTS:
+            event.image = await self._capture(event.printer_id)
+        if event.action in PRINTER_ACTIONS:
+            event.text += " " + await self._auto_action(event)
+        record = event.to_dict()
+        self.events.append(record)
+        append_jsonl(self.events_path, record)
+        if state is not None and event.kind in JOB_EVENTS:
+            job = self.jobs.on_event(event, state)
+            if job and job.get("duration_s"):
+                self.maintenance.add_hours(event.printer_id, job["duration_s"] / 3600)
+        await self.broadcast({"type": "event", "event": record})
+        if self.should_announce(event):
+            await self.say(event.text, severity=event.severity)
+
+    @property
+    def image_dir(self) -> Path:
+        return self.data_dir / "bilder"
+
+    async def _capture(self, printer_id: str) -> str:
+        """Stores the current camera image so an event can be checked later."""
+        driver = self.drivers.get(printer_id)
+        if driver is None or not driver.state.camera:
+            return ""
+        try:
+            result = await asyncio.wait_for(driver.snapshot(), 8)
+        except Exception as exc:
+            log.debug("No image for the event: %s", exc)
+            return ""
+        if not result or not result[0]:
+            return ""
+        body, content_type = result
+        name = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{printer_id}" + (".png" if "png" in content_type else ".jpg")
+        self.image_dir.mkdir(parents=True, exist_ok=True)
+        (self.image_dir / name).write_bytes(body)
+        for old in sorted(self.image_dir.iterdir())[:-MAX_IMAGES]:
+            old.unlink(missing_ok=True)
+        return name
+
+    async def _auto_action(self, event: Event) -> str:
+        driver = self.drivers.get(event.printer_id)
+        if driver is None:
+            return ""
+        done = []
+        try:
+            if "pause" in event.action and driver.state.status == "printing":
+                await driver.pause()
+                done.append(tr("I paused the print."))
+            if "heaters_off" in event.action:
+                await driver.heaters_off()
+                done.append(tr("The heaters are switched off."))
+        except Exception as exc:
+            done.append(tr("The automatic reaction failed: {error}", error=exc))
+        return " ".join(done)
+
+    def should_announce(self, event: Event) -> bool:
+        announce = self.config.get("announce")
+        if not announce.get("enabled") or not announce.get("events", {}).get(event.kind, False):
+            return False
+        quiet = announce.get("quiet_hours") or {}
+        if in_quiet_hours(quiet):
+            return event.severity == "critical" and quiet.get("allow_critical", True)
+        return True
+
+    async def say(self, text: str, severity: str = "info", kind: str = "announce") -> None:
+        tts = self.config.get("tts")
+        audio_url = None
+        if tts.get("provider", "browser") != "browser":
+            try:
+                async with self._tts_lock:
+                    result = await synthesize(tts, text)
+                if result:
+                    audio_id = uuid.uuid4().hex
+                    self.audio[audio_id] = result
+                    while len(self.audio) > 30:
+                        self.audio.popitem(last=False)
+                    audio_url = f"/api/audio/{audio_id}"
+            except Exception as exc:
+                log.warning("Speech output failed, the browser takes over: %s", exc)
+        await self.broadcast({"type": "say", "text": sprechtext(text), "display": text, "audio": audio_url,
+                              "severity": severity, "kind": kind})
+
+    # --- Actions ------------------------------------------------------
+    def driver(self, printer_id: str) -> PrinterDriver:
+        driver = self.drivers.get(printer_id)
+        if driver is None:
+            raise PrinterError(tr("Printer unknown or disabled."))
+        return driver
+
+    def describe(self, printer_id: str, action: str, params: dict) -> str:
+        state = self.driver(printer_id).state
+        name = state.name
+        if not state.can_control:
+            raise PrinterError(f"{name}: {state.control_note or tr('This printer cannot be controlled.')}")
+        if action == "set_temperature":
+            heater = state.find_heater(params.get("heater", ""))
+            if heater is None:
+                raise PrinterError(tr("{name} has no heater '{heater}'.", name=name, heater=params.get("heater")))
+            target = float(params.get("target", 0))
+            if target == 0:
+                return tr("{name}: switch off {heater}", name=name, heater=heater.label)
+            return tr("{name}: set {heater} to {target:.0f} °C", name=name, heater=heater.label, target=target)
+        if action == "set_fan":
+            fan = state.find_fan(params.get("fan", ""))
+            if fan is None:
+                raise PrinterError(tr("{name} has no fan '{fan}'.", name=name, fan=params.get("fan")))
+            return tr("{name}: set {fan} to {percent} %", name=name, fan=fan.label,
+                      percent=round(float(params.get("speed", 0)) * 100))
+        if action in MOTION_ACTIONS and (not state.online or state.status in (*ACTIVE, "busy", "offline")):
+            raise PrinterError(tr("{name}: moving is locked while the printer prints or is busy.", name=name))
+        if action == "jog":
+            axis, distance = check_jog(params.get("axis", ""), params.get("distance", 0))
+            return tr("{name}: move {axis} by {distance} mm", name=name, axis=axis.upper(), distance=f"{distance:+g}")
+        if action == "home":
+            return tr("{name}: home all axes", name=name)
+        if action == "extrude":
+            heater, length = check_extrude(state, params.get("heater", ""), params.get("length", 0))
+            if length < 0:
+                return tr("{name}: retract {length} mm on {heater}", name=name, length=f"{-length:g}", heater=heater.label)
+            return tr("{name}: extrude {length} mm on {heater}", name=name, length=f"{length:g}", heater=heater.label)
+        if action == "set_speed":
+            label, percent = SPEED_MODES[check_level(params.get("level"))]
+            return tr("{name}: speed mode {mode} ({percent} %)", name=name, mode=tr_marked(label), percent=percent)
+        if action == "set_light":
+            return tr("{name}: light on", name=name) if params.get("on") else tr("{name}: light off", name=name)
+        if action == "start_print":
+            return tr("{name}: print file “{file}”", name=name, file=params.get("file", ""))
+        if action == "pause":
+            return tr("{name}: pause print", name=name)
+        if action == "resume":
+            return tr("{name}: resume print", name=name)
+        if action == "cancel":
+            return tr("{name}: cancel print", name=name)
+        if action == "heaters_off":
+            return tr("{name}: switch off all heaters", name=name)
+        raise PrinterError(tr("Unknown action: {action}", action=action))
+
+    async def perform(self, printer_id: str, action: str, params: dict, source: str = "user") -> str:
+        driver = self.driver(printer_id)
+        description = self.describe(printer_id, action, params)
+        if action == "pause":
+            await driver.pause()
+        elif action == "resume":
+            await driver.resume()
+        elif action == "cancel":
+            await driver.cancel()
+        elif action == "heaters_off":
+            await driver.heaters_off()
+        elif action == "set_temperature":
+            await driver.set_temperature(params["heater"], float(params["target"]))
+        elif action == "set_fan":
+            await driver.set_fan(params["fan"], float(params["speed"]))
+        elif action == "start_print":
+            await driver.start_print(params["file"])
+        elif action == "jog":
+            await driver.jog(*check_jog(params["axis"], params["distance"]))
+        elif action == "home":
+            await driver.home()
+        elif action == "extrude":
+            heater, length = check_extrude(driver.state, params.get("heater", ""), params["length"])
+            await driver.extrude(heater.id, length)
+        elif action == "set_speed":
+            await driver.set_speed(check_level(params["level"]))
+        elif action == "set_light":
+            await driver.set_light(bool(params.get("on")))
+        if action in QUIET_ACTIONS:      # jogging and the light would flood the event list
+            return tr("Done: {action}.", action=description)
+        if source == "user":
+            text = tr("Executed (user): {action}", action=description)
+        elif source == "confirmed":
+            text = tr("Executed (confirmed): {action}", action=description)
+        else:
+            text = tr("Executed ({source}): {action}", source=source, action=description)
+        record = Event(printer_id, driver.state.name, "action", "info", text)
+        self.events.append(record.to_dict())
+        append_jsonl(self.events_path, record.to_dict())
+        await self.broadcast({"type": "event", "event": record.to_dict()})
+        return tr("Done: {action}.", action=description)
+
+    def propose(self, printer_id: str, action: str, params: dict, source: str = "ai") -> PendingAction:
+        description = self.describe(printer_id, action, params)
+        pending = PendingAction(uuid.uuid4().hex[:10], printer_id, self.driver(printer_id).state.name,
+                                action, params, description, source)
+        self.pending[pending.id] = pending
+        asyncio.get_running_loop().create_task(self._send_pending())
+        return pending
+
+    async def confirm(self, pending_id: str) -> str:
+        pending = self.pending.pop(pending_id, None)
+        if pending is None:
+            return tr("This action is no longer pending.")
+        try:
+            result = await self.perform(pending.printer_id, pending.action, pending.params, source="confirmed")
+        except Exception as exc:
+            result = tr("Failed: {action} – {error}", action=pending.description, error=exc)
+        await self._send_pending()
+        return result
+
+    def reject(self, pending_id: str) -> None:
+        if self.pending.pop(pending_id, None) is not None:
+            asyncio.get_running_loop().create_task(self._send_pending())
+
+    async def _send_pending(self) -> None:
+        await self.broadcast({"type": "pending", "pending": [p.to_dict() for p in self.pending.values()]})
+
+    async def list_files(self, printer_id: str) -> list[dict]:
+        return await self.driver(printer_id).list_files()
+
+    # --- G-code check --------------------------------------------------
+    def gcode_target(self, printer_id: str) -> dict:
+        """What the check needs to know about the target printer (model, build volume, heads, loaded filament)."""
+        s = self.driver(printer_id).state
+        slots = None
+        if s.kind == "bambu":
+            slots = len([f for f in s.filaments if f.slot != "ext"]) or 1
+        return {"name": s.name, "kind": s.kind, "model": s.model, "volume": s.build_volume,
+                "nozzles": len(s.heaters_of("nozzle")), "nozzle_diameter": s.nozzle_diameter, "slots": slots,
+                "filaments": [asdict(f) for f in s.filaments]}
+
+    async def analyze_gcode(self, data: bytes, filename: str, printer_id: str = "") -> dict:
+        target = self.gcode_target(printer_id) if printer_id else None
+        report = await asyncio.get_running_loop().run_in_executor(None, analyze, data, filename, target)
+        report["printer_id"] = printer_id
+        return report
+
+    async def analyze_printer_file(self, printer_id: str, filename: str) -> dict:
+        data = await self.driver(printer_id).download(filename)
+        return await self.analyze_gcode(data, filename, printer_id)
+
+    async def review_gcode(self, report: dict) -> dict:
+        return await self.assistant.review(summary_for_ai(report))
+
+    # --- Conversation -------------------------------------------------
+    async def chat(self, text: str, speak: bool = True) -> dict:
+        user = {"role": "user", "text": text, "ts": time.time()}
+        self.chat_log.append(user)
+        await self.broadcast({"type": "chat", "message": user})
+        async with self._chat_lock:
+            try:
+                result = await self.assistant.ask(text)
+                reply, provider, ok = result["text"], result["provider"], True
+            except Exception as exc:
+                reply, provider, ok = tr("The AI is not reachable right now: {error}", error=exc), "", False
+        answer = {"role": "assistant", "text": reply, "ts": time.time(), "ok": ok, "provider": provider}
+        self.chat_log.append(answer)
+        await self.broadcast({"type": "chat", "message": answer})
+        if ok and speak and reply and self.config.get("announce", "speak_chat_replies"):
+            asyncio.get_running_loop().create_task(self.say(reply, kind="chat"))
+        return answer
+
+    # --- Language -----------------------------------------------------
+    async def set_language(self, setting: str) -> dict:
+        """Switches the server language ("de", "en" or "auto"). Stored events keep their text."""
+        code = i18n.resolve(setting)
+        self.config.update({"general": {**self.config.get("general"), "language": setting},
+                            "stt": {**self.config.get("stt"), "language": code}})
+        i18n.set_language(setting)
+        self.assistant.reset()
+        for driver in list(self.drivers.values()):
+            driver.refresh()          # rebuild labels (heaters, fans …) in the new language
+        client = self.client_config()
+        await self.broadcast({"type": "client", "client": client})
+        return client
+
+    # --- Browser connections ------------------------------------------
+    def client_config(self) -> dict:
+        tts, stt = self.config.get("tts"), self.config.get("stt")
+        return {"tts_provider": tts.get("provider"), "browser_voice": tts.get("browser_voice", ""),
+                "stt_provider": stt.get("provider"), "stt_language": stt.get("language") or i18n.get_language(),
+                "speak_chat_replies": self.config.get("announce", "speak_chat_replies"),
+                "ai_enabled": self.config.get("ai", "enabled"),
+                "language": i18n.get_language(), "language_setting": self.config.get("general", "language")}
+
+    def hello(self) -> dict:
+        return {"type": "hello", "states": [s.to_dict() for s in self.states.values()],
+                "events": list(self.events)[-80:], "chat": list(self.chat_log),
+                "pending": [p.to_dict() for p in self.pending.values()], "client": self.client_config()}
+
+    async def broadcast(self, message: dict) -> None:
+        for ws in list(self.clients):
+            try:
+                await ws.send_json(message)
+            except Exception:
+                self.clients.discard(ws)

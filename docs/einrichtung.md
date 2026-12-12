@@ -1,0 +1,140 @@
+# AMPI einrichten
+
+*English: [setup.md](setup.md)*
+
+Diese Anleitung führt von der frischen Installation bis zu einer fertigen Einrichtung mit Klipper- und
+Bambu-Lab-Druckern, Zugriff vom Handy und einer Installation, die deine Zugangsdaten privat hält. Alle Adressen,
+Namen und Codes unten sind Beispiele – setze deine eigenen ein.
+
+## 1. Wo AMPI laufen soll
+
+AMPI muss deine Drucker im lokalen Netz erreichen. Wähle einen Rechner, der läuft, während du druckst.
+
+| Wo | Geeignet für | Hinweise |
+|---|---|---|
+| Dein PC oder Laptop | zum Ausprobieren | Ansagen enden, wenn der Rechner schläft. |
+| Ein kleiner Dauerläufer oder Heimserver (Linux) | den Alltag | Startet mit dem System, nichts zu merken. |
+| Ein NAS mit Docker (z. B. Synology) | den Alltag | Siehe [Docker](../README.de.md#docker-und-synology). |
+
+AMPI selbst braucht wenig: etwa 150 MB Arbeitsspeicher, bis zu 0,5 GB während der Prüfung einer sehr großen
+G-Code-Datei. Ein lokales KI-Modell braucht eine Grafikkarte oder einen eigenen KI-Server, Cloud-KI nur einen
+API-Schlüssel.
+
+## 2. Installieren und erster Start
+
+1. AMPI wie unter [Installation](../README.de.md#installation) beschrieben installieren.
+2. Auf demselben Rechner `http://127.0.0.1:8770` öffnen (oder den Startmenü-Eintrag bzw. `ampi open`).
+3. **Einstellungen → Server:** einen Zugangstoken setzen, bevor AMPI von anderen Geräten aus erreichbar wird.
+   Bis du den Host auf `0.0.0.0` stellst, lauscht AMPI nur auf dem Rechner selbst.
+
+## 3. Drucker hinzufügen
+
+### Klipper / Moonraker (Snapmaker U1, Voron, Creality K1 …)
+
+**Einstellungen → Drucker → Drucker hinzufügen → Klipper/Moonraker.** Adresse des Druckers eintragen (zum Beispiel
+`192.168.1.50`) und Port 80, oder 7125 für den direkten Weg zu Moonraker. Köpfe, Bett, Kammer, Lüfter, Licht,
+Filamentsensoren und Kamera erkennt AMPI selbst.
+
+Snapmaker U1: die eingebaute Fehlererkennung am Touchscreen einschalten oder senden:
+
+```
+DEFECT_DETECTION_CONFIG MAIN_ENABLE=1 CLEAN_BED_ENABLE=1 NOODLE_ENABLE=1 RESIDUE_ENABLE=1
+SET_PRINT_PREFERENCES FILAMENT_ENTANGLE_DETECT=1
+```
+
+### Bambu Lab (X1, P1, P2, A1, A1 mini, H2)
+
+Vom Drucker brauchst du vier Angaben:
+
+| Was | Wo zu finden |
+|---|---|
+| IP-Adresse | Druckerdisplay: Netzwerk- bzw. WLAN-Einstellungen; oder die Geräteliste deines Routers |
+| Seriennummer | Druckereinstellungen unter den Geräteinformationen, im Geräte-Tab von Bambu Studio oder auf dem Aufkleber |
+| Zugangscode | Druckerdisplay: Seite „Nur LAN“ (bzw. Netzwerk) – 8 Zeichen |
+| Modellreihe | X1, P1, P2, A1, A1 mini oder H2 |
+
+**Cloud- oder LAN-Modus?** Im Cloud-Modus beobachtet AMPI den Drucker nur (Status, Temperaturen, AMS,
+HMS-Meldungen, Kamera), Bambu Handy funktioniert weiter. Um ihn aus AMPI zu steuern – Pause, Temperaturen,
+Geräteansicht – muss der Drucker im **Nur-LAN-Modus mit Entwicklermodus** laufen:
+
+| Reihe | Am Druckerdisplay |
+|---|---|
+| X1, H2, P2S | Einstellungen → „Nur LAN“ → Nur-LAN-Modus einschalten → „Entwicklermodus“ einschalten und Hinweis bestätigen |
+| A1, A1 mini | Einstellungen → „Nur-LAN-Modus“ → einschalten → „Entwicklermodus“ → Hinweis bestätigen → „Aktivieren“ |
+| P1 | Einstellungen → WLAN → „Nur-LAN-Modus“ → Ja → nach unten scrollen → „Entwicklermodus“ → Hinweis lesen → Aktivieren |
+
+Danach in AMPI bei diesem Drucker **Steuern erlauben (nur im Entwicklermodus)** ankreuzen. Im Nur-LAN-Modus ist der Drucker nicht mit der
+Bambu-Cloud verbunden: Bambu Studio und Home Assistant müssen sich dann per LAN mit demselben Zugangscode verbinden.
+
+Erneuerst du den Zugangscode am Drucker (Aktualisieren-Symbol daneben), trage den neuen Code in AMPI und in jedem
+anderen Programm ein, das mit dem Drucker verbunden ist.
+
+## 4. Die Geräteansicht
+
+**Steuerung → Gerät** funktioniert wie das Display des Druckers: Eine Temperatur antippen und das Ziel am
+Ziffernblock eingeben, Lüfter oder Geschwindigkeitsmodi öffnen (Leise 50 %, Standard 100 %, Sport 124 %,
+Verrückt 166 %), das Licht schalten, den Kopf mit dem Ring verfahren (innen kleine, außen große Schritte, das Haus
+fährt alle Achsen auf Referenz) und 10 mm extrudieren oder zurückziehen. Zur Sicherheit gilt:
+
+- Verfahren, Referenzfahrt und Extrudieren sind gesperrt, solange der Drucker druckt, pausiert oder beschäftigt ist,
+- Extrudieren braucht mindestens 170 °C an der Düse; beim Werkzeugwechsler extrudiert nur der aktive Kopf,
+- eine einzelne Bewegung ist höchstens 50 mm lang, die Software-Endschalter des Druckers gelten zusätzlich,
+- der KI-Assistent kann keine dieser Funktionen auslösen.
+
+Drei Designs übernehmen den Look der Drucker: **Touchscreen Limette** (Grafit-Kacheln mit Symbolleiste),
+**Touchscreen Kobalt** (graue Kacheln auf Schwarz, blaue Auswahl) und **Slicer hell** (wie der Geräte-Tab eines
+Slicers).
+
+## 5. KI und Sprache
+
+Unter **Einstellungen → KI** einen oder mehrere Anbieter eintragen; der erste, der antwortet, wird genutzt. Ein
+lokaler Server wie llama.cpp, Ollama oder LM Studio hält alles in deinem Netz, Claude, OpenAI oder Gemini brauchen
+einen API-Schlüssel. Sprachausgabe und -erkennung stellst du unter **Einstellungen → Sprachausgabe** und **Spracherkennung** ein – Details in der
+[README](../README.de.md#sprache).
+
+## 6. Vom Handy aus mit Tailscale
+
+1. [Tailscale](https://tailscale.com) auf dem AMPI-Rechner und dem Handy installieren und mit demselben Konto anmelden.
+2. In der Tailscale-Verwaltung MagicDNS und HTTPS-Zertifikate aktivieren.
+3. Auf dem AMPI-Rechner: `sudo tailscale serve --bg --https=443 http://127.0.0.1:8770`
+4. Am Handy `https://<rechner>.<tailnet>.ts.net/` öffnen. AMPI ist nur in deinem Tailnet erreichbar.
+5. iPhone: *Teilen → Zum Home-Bildschirm*, in der Home-Bildschirm-App noch einmal anmelden, einmal auf „Ansagen an“ tippen.
+
+## 7. Auf einem Heimserver betreiben
+
+```
+python3 -m venv /opt/ampi/.venv
+/opt/ampi/.venv/bin/pip install git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface
+/opt/ampi/.venv/bin/ampi install --port 8770    # systemd-Benutzerdienst + Desktop-Eintrag
+sudo loginctl enable-linger $USER               # Start beim Hochfahren, noch vor der Anmeldung
+```
+
+Später aktualisieren mit `pip install -U git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface` (oder die neue Version über die alte kopieren – ohne `.venv` und
+den Datenordner) und `systemctl --user restart ampi`. Den Datenordner fasst ein Update nie an.
+
+## 8. Deine Daten privat halten
+
+Alles Persönliche liegt im **Datenordner**, nie im Programm:
+
+| Datei | Inhalt |
+|---|---|
+| `config.json` | Druckeradressen, Seriennummern, Zugangscodes, API-Schlüssel, SSH-Ziele |
+| `zugangstoken.txt` | der Zugangstoken für die Weboberfläche |
+| `events.jsonl`, `bilder/`, Statistik | dein Druckverlauf und Kamerabilder |
+
+Der Datenordner ist `~/.local/share/ampi` (Linux), `~/Library/Application Support/AMPI` (macOS),
+`%APPDATA%\AMPI` (Windows) oder das, worauf `AMPI_DATA` bzw. `--data` zeigt. Sichere ihn – und halte ihn aus jedem
+Repository heraus.
+
+Wenn du einen eigenen Fork oder eigene Änderungen teilst:
+
+1. `.private-words.example` nach `.private-words` kopieren und eintragen, was deine Einrichtung erkennbar macht:
+   Rechnernamen, dein Tailnet, WLAN-Name, Benutzername. Die Datei steht in `.gitignore`.
+2. `python contrib/check_private.py` ausführen (mit `--config /pfad/zum/datenordner/config.json`, falls dein
+   Datenordner woanders liegt). Es sucht nach API-Schlüsseln, privaten Schlüsseln, privaten Netzwerkadressen,
+   Tailscale-Rechnernamen, jedem Wert aus deiner Konfiguration und jedem Begriff aus `.private-words` – auch in
+   Bildern – und nennt nur, *wo* es etwas gefunden hat, nie das Geheimnis selbst. Die Tests und die CI führen
+   dieselbe Prüfung aus.
+3. Persönliche Notizen wie Befehle mit echten Rechnernamen in Dateien namens `*.local.*` ablegen – sie werden ignoriert.
+4. Zugangscodes und Tokens nie in Issues, Screenshots oder Chats einfügen. Ist einer nach außen gelangt, am Drucker
+   erneuern und in AMPI und allen anderen Programmen nachtragen.

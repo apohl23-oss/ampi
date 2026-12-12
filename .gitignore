@@ -1,0 +1,70 @@
+# ---------------------------------------------------------------------------
+# Private – never publish. AMPI keeps everything personal in its data folder
+# (config.json with addresses, serial numbers, access codes, API keys; the access
+# token; events and camera images). See docs/setup.md, "Keep your data private",
+# and run `python contrib/check_private.py` before every push.
+# ---------------------------------------------------------------------------
+data/
+/config.json
+config.local.json
+events.jsonl
+*.jsonl
+zugangstoken.txt
+access_token*.txt
+bilder/
+images-captured/
+
+# Your private terms for contrib/check_private.py (the .example file is published)
+.private-words
+
+# Secrets, keys and local overrides
+.env
+.env.*
+*.local.*
+secrets.*
+credentials*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+id_rsa*
+id_ed25519*
+ssh/
+.ssh/
+
+# Personal notes and settings of coding assistants and editors
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.local.md
+.claude/
+.cursor/
+.aider*
+.vscode/
+.idea/
+*.code-workspace
+
+# Logs and captures that may contain addresses or tokens
+*.log
+logs/
+*.har
+*.pcap
+*.pcapng
+
+# Python, builds and test output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.spec.bak
+
+# Operating systems
+.DS_Store
+Thumbs.db
+desktop.ini

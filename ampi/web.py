@@ -1,0 +1,343 @@
+"""HTTP and WebSocket interface for the browser UI."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+import re
+from pathlib import Path
+
+from aiohttp import WSMsgType, web
+
+from . import __version__, i18n
+from .assistant import AIError
+from .gcode_check import MAX_BYTES
+from .hub import Hub
+from .i18n import tr
+from .printers import PrinterError
+from .voice import VoiceError, synthesize, transcribe
+
+log = logging.getLogger(__name__)
+WEB_DIR = Path(__file__).resolve().parent / "web"
+COOKIE = "ampi_session"
+PUBLIC_PATHS = {"/", "/api/login", "/api/auth", "/manifest.webmanifest", "/favicon.svg"}
+ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
+           "jog", "home", "extrude", "set_speed", "set_light")   # the AI gets none of the device-panel actions
+
+HUB = web.AppKey("hub", Hub)
+
+
+def _session_value(token: str) -> str:
+    return hashlib.sha256(f"ampi:{token}".encode()).hexdigest()
+
+
+def _authorized(request: web.Request, token: str) -> bool:
+    if not token:
+        return True
+    cookie = request.cookies.get(COOKIE, "")
+    if cookie and hmac.compare_digest(cookie, _session_value(token)):
+        return True
+    header = request.headers.get("Authorization", "")
+    return header.startswith("Bearer ") and hmac.compare_digest(header[7:], token)
+
+
+@web.middleware
+async def auth_middleware(request: web.Request, handler):
+    token = request.app[HUB].config.get("server", "access_token") or ""
+    if request.path in PUBLIC_PATHS or request.path.startswith("/static/") or _authorized(request, token):
+        return await handler(request)
+    return web.json_response({"error": tr("Login required")}, status=401)
+
+
+@web.middleware
+async def error_middleware(request: web.Request, handler):
+    try:
+        return await handler(request)
+    except web.HTTPException:
+        raise
+    except (PrinterError, VoiceError, ValueError, KeyError) as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    except AIError as exc:
+        return web.json_response({"error": str(exc)}, status=502)
+    except Exception as exc:
+        log.exception("Unexpected error at %s", request.path)
+        return web.json_response({"error": tr("Internal error: {error}", error=exc)}, status=500)
+
+
+async def index(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+async def manifest(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(WEB_DIR / "manifest.webmanifest")
+
+
+async def favicon(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(WEB_DIR / "favicon.svg")
+
+
+async def auth_status(request: web.Request) -> web.Response:
+    token = request.app[HUB].config.get("server", "access_token") or ""
+    return web.json_response({"required": bool(token), "ok": _authorized(request, token), "version": __version__,
+                              "language": i18n.get_language()})
+
+
+async def login(request: web.Request) -> web.Response:
+    token = request.app[HUB].config.get("server", "access_token") or ""
+    supplied = str((await request.json()).get("token", ""))
+    if not token or not hmac.compare_digest(supplied, token):
+        return web.json_response({"error": tr("Wrong access token")}, status=401)
+    resp = web.json_response({"ok": True})
+    resp.set_cookie(COOKIE, _session_value(token), max_age=365 * 86400, httponly=True, samesite="Strict")
+    return resp
+
+
+async def websocket(request: web.Request) -> web.WebSocketResponse:
+    hub = request.app[HUB]
+    ws = web.WebSocketResponse(heartbeat=30)
+    await ws.prepare(request)
+    hub.clients.add(ws)
+    try:
+        await ws.send_json(hub.hello())
+        async for msg in ws:
+            if msg.type == WSMsgType.TEXT and msg.data == "ping":
+                await ws.send_str("pong")
+            elif msg.type == WSMsgType.ERROR:
+                break
+    finally:
+        hub.clients.discard(ws)
+    return ws
+
+
+async def get_state(request: web.Request) -> web.Response:
+    return web.json_response([s.to_dict() for s in request.app[HUB].states.values()])
+
+
+async def get_config(request: web.Request) -> web.Response:
+    return web.json_response(request.app[HUB].config.public())
+
+
+async def put_config(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    data = await request.json()
+    if not isinstance(data, dict):
+        raise ValueError(tr("Invalid configuration"))
+    hub.config.update(data)
+    i18n.set_language(hub.config.get("general", "language"))
+    hub.assistant.reset()
+    await hub.reload_printers()
+    await hub.broadcast({"type": "client", "client": hub.client_config()})
+    return web.json_response(hub.config.public())
+
+
+async def set_language(request: web.Request) -> web.Response:
+    """Switches the server language: {"language": "de" | "en" | "auto"}."""
+    data = await request.json()
+    setting = str(data.get("language", "")).strip().lower() if isinstance(data, dict) else ""
+    if setting not in (*i18n.SUPPORTED, "auto"):
+        raise ValueError(tr("Unknown language: {language}", language=setting))
+    return web.json_response(await request.app[HUB].set_language(setting))
+
+
+async def printer_action(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    data = await request.json()
+    action = data.get("action")
+    if action not in ACTIONS:
+        raise ValueError(tr("Unknown action: {action}", action=action))
+    result = await hub.perform(request.match_info["pid"], action, data.get("params") or {})
+    return web.json_response({"ok": True, "message": result})
+
+
+async def printer_files(request: web.Request) -> web.Response:
+    return web.json_response(await request.app[HUB].list_files(request.match_info["pid"]))
+
+
+async def printer_snapshot(request: web.Request) -> web.Response:
+    driver = request.app[HUB].driver(request.match_info["pid"])
+    try:
+        result = await driver.snapshot()
+    except Exception as exc:
+        log.debug("Camera image failed: %s", exc)
+        result = None
+    if not result:
+        return web.json_response({"error": tr("No camera image available")}, status=404)
+    body, content_type = result
+    return web.Response(body=body, content_type=content_type.split(";")[0],
+                        headers={"Cache-Control": "no-store"})
+
+
+async def chat(request: web.Request) -> web.Response:
+    data = await request.json()
+    text = str(data.get("text", "")).strip()
+    if not text:
+        raise ValueError(tr("Empty message"))
+    answer = await request.app[HUB].chat(text, speak=bool(data.get("speak", True)))
+    return web.json_response(answer)
+
+
+async def chat_reset(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    hub.assistant.reset()
+    hub.chat_log.clear()
+    await hub.broadcast({"type": "chat_reset"})
+    return web.json_response({"ok": True})
+
+
+async def pending_confirm(request: web.Request) -> web.Response:
+    result = await request.app[HUB].confirm(request.match_info["id"])
+    return web.json_response({"message": result})
+
+
+async def pending_reject(request: web.Request) -> web.Response:
+    request.app[HUB].reject(request.match_info["id"])
+    return web.json_response({"ok": True})
+
+
+async def stt(request: web.Request) -> web.Response:
+    body = await request.read()
+    text = await transcribe(request.app[HUB].config.get("stt"), body)
+    return web.json_response({"text": text})
+
+
+async def tts_test(request: web.Request) -> web.Response:
+    data = await request.json()
+    text = str(data.get("text") or tr("Hello, this is AMPI. Speech output is working."))
+    result = await synthesize(request.app[HUB].config.get("tts"), text)
+    if result is None:
+        return web.json_response({"browser": True, "text": text})
+    body, content_type = result
+    return web.Response(body=body, content_type=content_type)
+
+
+async def audio(request: web.Request) -> web.Response:
+    item = request.app[HUB].audio.get(request.match_info["id"])
+    if item is None:
+        raise web.HTTPNotFound()
+    body, content_type = item
+    return web.Response(body=body, content_type=content_type, headers={"Cache-Control": "max-age=3600"})
+
+
+async def ai_models(request: web.Request) -> web.Response:
+    provider = request.query.get("provider", "")
+    return web.json_response(await request.app[HUB].assistant.list_models(provider))
+
+
+async def ai_test(request: web.Request) -> web.Response:
+    provider = request.query.get("provider", "")
+    return web.json_response(await request.app[HUB].assistant.test(provider))
+
+
+async def maintenance(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    return web.json_response({pid: {"name": s.name, **hub.maintenance.status(pid)} for pid, s in hub.states.items()})
+
+
+async def maintenance_reset(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    hub.maintenance.reset(request.match_info["pid"], request.match_info["item"])
+    return web.json_response(hub.maintenance.status(request.match_info["pid"]))
+
+
+async def maintenance_items(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    items = await request.json()
+    if not isinstance(items, list):
+        raise ValueError(tr("A list is expected"))
+    hub.maintenance.set_items(request.match_info["pid"], items)
+    return web.json_response(hub.maintenance.status(request.match_info["pid"]))
+
+
+async def stats(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    return web.json_response({"totals": hub.jobs.stats(), "recent": hub.jobs.recent(40)})
+
+
+async def events(request: web.Request) -> web.Response:
+    return web.json_response(list(request.app[HUB].events))
+
+
+async def gcode_analyze(request: web.Request) -> web.Response:
+    """Raw file in the body (no multipart); name and target printer as query parameters."""
+    data = await request.read()
+    if not data:
+        raise ValueError(tr("No file received."))
+    report = await request.app[HUB].analyze_gcode(data, request.query.get("name", "upload.gcode"),
+                                                  request.query.get("printer", ""))
+    return web.json_response(report)
+
+
+async def printer_file_analyze(request: web.Request) -> web.Response:
+    data = await request.json()
+    report = await request.app[HUB].analyze_printer_file(request.match_info["pid"], str(data.get("file", "")))
+    return web.json_response(report)
+
+
+async def gcode_review(request: web.Request) -> web.Response:
+    report = await request.json()
+    if not isinstance(report, dict) or "findings" not in report:
+        raise ValueError(tr("A check report is expected."))
+    return web.json_response(await request.app[HUB].review_gcode(report))
+
+
+async def image(request: web.Request) -> web.FileResponse:
+    name = request.match_info["name"]
+    path = request.app[HUB].image_dir / name
+    if not re.fullmatch(r"[\w.-]+\.(jpg|png)", name) or not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Cache-Control": "max-age=86400"})
+
+
+def create_app(hub: Hub) -> web.Application:
+    app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=MAX_BYTES + 1024 * 1024)
+    app[HUB] = hub
+    r = app.router
+    r.add_get("/", index)
+    r.add_get("/manifest.webmanifest", manifest)
+    r.add_get("/favicon.svg", favicon)
+    r.add_static("/static/", WEB_DIR, append_version=True)
+    r.add_get("/ws", websocket)
+    r.add_get("/api/auth", auth_status)
+    r.add_post("/api/login", login)
+    r.add_get("/api/state", get_state)
+    r.add_get("/api/config", get_config)
+    r.add_put("/api/config", put_config)
+    r.add_post("/api/language", set_language)
+    r.add_post("/api/printers/{pid}/action", printer_action)
+    r.add_get("/api/printers/{pid}/files", printer_files)
+    r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
+    r.add_post("/api/chat", chat)
+    r.add_post("/api/chat/reset", chat_reset)
+    r.add_post("/api/pending/{id}/confirm", pending_confirm)
+    r.add_post("/api/pending/{id}/reject", pending_reject)
+    r.add_post("/api/stt", stt)
+    r.add_post("/api/tts", tts_test)
+    r.add_get("/api/audio/{id}", audio)
+    r.add_get("/api/ai/models", ai_models)
+    r.add_post("/api/ai/test", ai_test)
+    r.add_get("/api/maintenance", maintenance)
+    r.add_post("/api/maintenance/{pid}/{item}/reset", maintenance_reset)
+    r.add_put("/api/maintenance/{pid}/items", maintenance_items)
+    r.add_get("/api/stats", stats)
+    r.add_get("/api/events", events)
+    r.add_post("/api/gcode/analyze", gcode_analyze)
+    r.add_post("/api/printers/{pid}/files/analyze", printer_file_analyze)
+    r.add_post("/api/gcode/review", gcode_review)
+    r.add_get("/api/images/{name}", image)
+
+    async def on_startup(app: web.Application) -> None:
+        await app[HUB].start()
+
+    async def on_cleanup(app: web.Application) -> None:
+        await app[HUB].stop()
+
+    async def revalidate_static(request: web.Request, response: web.StreamResponse) -> None:
+        # Otherwise the browser keeps a stale app.js from its cache after an update
+        if request.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+
+    app.on_startup.append(on_startup)
+    app.on_cleanup.append(on_cleanup)
+    app.on_response_prepare.append(revalidate_static)
+    return app

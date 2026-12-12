@@ -1,0 +1,155 @@
+"""Zuordnung der Rohdaten von Moonraker und Bambu Lab auf das gemeinsame Modell."""
+
+from ampi.model import PrinterState
+from ampi.printers.bambu import map_report, merge_report
+from ampi.printers.moonraker import build_state, estimate_remaining, select_objects
+
+
+def u1_status(**overrides):
+    """Nachbau des Objektstatus eines Snapmaker U1 (vier Köpfe, Kammersensor, Filament-Tabelle)."""
+    status = {
+        "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+        "print_stats": {"filename": "", "print_duration": 0.0, "filament_used": 0.0, "state": "standby",
+                        "message": "", "info": {"total_layer": None, "current_layer": None}},
+        "display_status": {"progress": 0.0},
+        "virtual_sdcard": {"progress": 0.0},
+        "pause_resume": {"is_paused": False},
+        "heater_bed": {"temperature": 22.0, "target": 0.0},
+        "extruder": {"temperature": 25.0, "target": 0.0},
+        "extruder1": {"temperature": 25.0, "target": 0.0},
+        "extruder2": {"temperature": 24.0, "target": 0.0},
+        "extruder3": {"temperature": 26.0, "target": 0.0},
+        "temperature_sensor cavity": {"temperature": 25.0},
+        "fan": {"speed": 0.0},
+        "fan_generic cavity_fan": {"speed": 0.0},
+        "fan_generic e1_fan": {"speed": 0.5},
+        "toolhead": {"extruder": "extruder1"},
+        "filament_motion_sensor e0_filament": {"filament_detected": True, "enabled": True},
+        "filament_motion_sensor e3_filament": {"filament_detected": False, "enabled": True},
+        "print_task_config": {
+            "filament_vendor": ["Snapmaker", "Generic", "Generic", "Generic"],
+            "filament_type": ["PLA", "PETG", "PLA", "PLA"],
+            "filament_sub_type": ["Matte", "", "", ""],
+            "filament_color_rgba": ["FFFFFFFF", "000000FF", "FFFFFFFF", "D81B60FF"],
+            "filament_exist": [True, True, True, True],
+        },
+    }
+    for key, value in overrides.items():
+        status[key] = {**status.get(key, {}), **value}
+    return status
+
+
+def test_select_objects_keeps_relevant_ones():
+    available = ["gcode", "print_stats", "extruder", "extruder3", "heater_bed", "temperature_sensor cavity",
+                 "fan_generic e1_fan", "gcode_macro T4", "tmc2209 extruder", "print_task_config"]
+    chosen = select_objects(available)
+    assert "extruder3" in chosen and "temperature_sensor cavity" in chosen and "print_task_config" in chosen
+    assert "gcode_macro T4" not in chosen and "tmc2209 extruder" not in chosen
+
+
+def test_moonraker_standby_u1():
+    state = PrinterState("u1", "Snapmaker U1", "moonraker")
+    build_state(state, u1_status())
+    assert state.online and state.status == "standby"
+    assert [h.label for h in state.heaters] == ["Kopf 1", "Kopf 2", "Kopf 3", "Kopf 4", "Bett", "Kammer"]
+    chamber = state.heaters[-1]
+    assert chamber.kind == "chamber" and chamber.target is None and not chamber.settable
+    assert state.active_tool == "Kopf 2"
+    labels = {f.id: f.label for f in state.fans}
+    assert labels["fan"] == "Bauteillüfter Kopf 1"
+    assert labels["fan_generic e1_fan"] == "Bauteillüfter Kopf 2"
+    assert labels["fan_generic cavity_fan"] == "Kammerlüfter"
+    assert state.filaments[0].material == "PLA Matte" and state.filaments[0].color == "#FFFFFF"
+    assert state.filaments[3].color == "#D81B60"
+    assert state.filaments[3].present is False   # Sensor meldet leer, obwohl die Tabelle "vorhanden" sagt
+    assert state.progress is None and state.remaining_s is None
+
+
+def test_moonraker_printing_and_paused():
+    state = PrinterState("u1", "U1", "moonraker")
+    status = u1_status(print_stats={"state": "printing", "filename": "box.gcode", "print_duration": 600.0,
+                                    "info": {"current_layer": 12, "total_layer": 100}},
+                       display_status={"progress": 0.25})
+    build_state(state, status, {"estimated_time": 2400})
+    assert state.status == "printing" and state.progress == 0.25
+    assert state.layer == 12 and state.total_layers == 100
+    assert 1700 < state.remaining_s < 1900
+    status["pause_resume"]["is_paused"] = True
+    build_state(state, status)
+    assert state.status == "paused"
+
+
+def test_moonraker_klippy_not_ready_is_error():
+    state = PrinterState("u1", "U1", "moonraker")
+    build_state(state, u1_status(webhooks={"state": "shutdown", "state_message": "MCU 'e2' shutdown"}))
+    assert state.status == "error" and "e2" in state.error
+
+
+def test_estimate_remaining_blends_sources():
+    assert estimate_remaining(None, 100, 1000) is None
+    assert estimate_remaining(1.0, 100, 1000) == 0.0
+    assert estimate_remaining(0.01, 10, 1000) == 990.0          # früh: nur Slicer
+    assert abs(estimate_remaining(0.6, 600, None) - 400) < 1e-6  # ohne Slicer: Hochrechnung
+
+
+def test_bambu_merge_and_map():
+    store: dict = {}
+    merge_report(store, {"print": {"gcode_state": "RUNNING", "mc_percent": 42, "mc_remaining_time": 75,
+                                   "subtask_name": "Halter", "layer_num": 30, "total_layer_num": 120,
+                                   "nozzle_temper": 219.5, "nozzle_target_temper": 220, "bed_temper": 60,
+                                   "bed_target_temper": 60, "chamber_temper": 5, "cooling_fan_speed": "15",
+                                   "ams": {"ams": [{"id": "0", "tray": [
+                                       {"id": "0", "tray_type": "PLA", "tray_color": "FF0000FF", "remain": 80},
+                                       {"id": "1"}]}]}}})
+    merge_report(store, {"print": {"mc_percent": 43}})   # Teilmeldung ändert nur ein Feld
+    state = PrinterState("p1s", "P1S", "bambu")
+    map_report(state, store, "p1", now=1_800_000_000)
+    assert state.status == "printing" and state.progress == 0.43 and state.remaining_s == 4500
+    assert [h.label for h in state.heaters] == ["Düse", "Bett"]      # P1 hat keinen echten Kammersensor
+    assert state.fans[0].speed == 1.0
+    assert state.filaments[0].color == "#FF0000" and state.filaments[0].remaining == 80
+    assert state.filaments[1].present is False
+    assert state.can_list_files is False
+
+
+def test_bambu_failed_with_and_without_error():
+    state = PrinterState("x1", "X1C", "bambu")
+    map_report(state, {"gcode_state": "FAILED", "print_error": 0}, "x1")
+    assert state.status == "cancelled"
+    map_report(state, {"gcode_state": "FAILED", "print_error": 50348044, "chamber_temper": 31}, "x1")
+    assert state.status == "error" and state.error.startswith("Fehlercode 0300")
+
+
+def test_u1_exceptions_and_detection():
+    from ampi.model import PrinterState
+    status = u1_status(
+        exception_manager={"exceptions": [
+            {"id": 532, "index": 0, "code": 2, "level": 2, "message": "detected noodle"},
+            {"id": 523, "index": 2, "code": 38, "level": 2, "message": "detect filament tangled!"},
+            {"id": 526, "index": 0, "code": 7, "level": 1, "message": "bed heating slow"}]},
+        defect_detection={"main_enable": True, "noodle": {"enable": True}, "clean_bed": {"enable": True},
+                          "residue": {"enable": False}, "nozzle": {"enable": False}},
+        print_task_config={"filament_entangle_detect": True})
+    state = PrinterState("u1", "U1", "moonraker")
+    build_state(state, status)
+    assert [a.text for a in state.alerts] == ["Spaghetti erkannt – Filament hängt lose",
+                                               "Filament an Kopf 3 verheddert", "Heizbett: bed heating slow"]
+    assert [a.level for a in state.alerts] == ["critical", "critical", "warn"]
+    assert state.alerts[0].key == "532-0-2"
+    assert state.detection == {"Spaghetti": True, "Bett frei": True, "Reste auf dem Bett": False,
+                               "Düse verschmutzt": False, "Verheddern": True}
+    assert "exception_manager" in select_objects(["exception_manager", "defect_detection", "gcode"])
+
+
+def test_bambu_hms_xcam_and_print_error():
+    from ampi.model import PrinterState
+    store = {"gcode_state": "PAUSE", "print_error": 0x0C008001, "nozzle_diameter": "0.4",
+             "hms": [{"attr": 0x0C000300, "code": 0x00030008}, {"attr": 0, "code": 0}],
+             "xcam": {"spaghetti_detector": True, "first_layer_inspector": False, "print_halt": True}}
+    state = PrinterState("x1c", "X1C", "bambu")
+    map_report(state, store, "x1", now=1000)
+    assert [a.key for a in state.alerts] == ["err-0C00_8001", "hms-0C00_0300_0003_0008"]
+    assert state.alerts[1].text == "Kamera-KI-Erkennung meldet HMS 0C00_0300_0003_0008 (Hinweis)"
+    assert state.alerts[1].level == "warn" and state.alerts[0].level == "critical"
+    assert state.detection == {"Spaghetti": True, "Erste Schicht": False, "Bei Fehler anhalten": True}
+    assert state.build_volume == [256, 256, 256] and state.nozzle_diameter == 0.4 and state.model == "x1"

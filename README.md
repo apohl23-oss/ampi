@@ -1,1 +1,218 @@
-# AMPI---Ai-Multi-Printer-Interface
+<p align="center"><img src="docs/images/banner.png" alt="AMPI – AI Multi-Printer Interface" width="100%"></p>
+
+# AMPI – AI Multi-Printer Interface
+
+**A local control room for your 3D printers.** AMPI watches Klipper/Moonraker printers (e.g. Snapmaker U1) and
+Bambu Lab printers on your network, announces what happens, answers questions through a **local or cloud AI**,
+checks G-code before you print, and lets you control everything by voice. Printer actions proposed by the AI only
+run after you confirm them.
+
+Runs on Windows, macOS, Linux and in Docker (e.g. on a Synology NAS). The web UI works on desktop and phone
+and can be installed as an app on iPhone and Android. English and German, nine designs.
+
+*Deutsch: [README.de.md](README.de.md)*
+
+![Overview with four printers in the Industrial design](docs/images/overview.jpg)
+
+**Try it without printers:** `ampi serve --demo --open` starts AMPI with four simulated printers (printing,
+paused with an alert, idle) and sample files for the G-code check.
+
+## Features
+
+- **Overview** – status, progress, time left, layer, temperatures (multiple heads and chamber), filament with colors,
+  AMS slots, camera image. Every printer card carries a status lamp: green printing, amber paused, red error.
+- **Announcements** – print started/finished/paused/cancelled, errors, milestones, temperature problems, maintenance,
+  printer unreachable. Quiet hours with an exception for critical alerts. Spoken by the browser, an OpenAI-compatible
+  TTS server or any command over SSH.
+- **Failure detection** – alerts of the printers' own detection (Snapmaker U1: spaghetti, objects on the bed,
+  residue, tangled filament; Bambu: HMS messages and camera AI) are announced and stored with a camera image.
+- **G-code check** – before printing, AMPI reads `.gcode` and sliced `.3mf` files and reports a wrong printer
+  profile, prints outside the build volume, temperatures outside the material range, cold extrusion, too much
+  volumetric flow, missing filament, missing top/bottom layers, truncated files and more. Optional AI review.
+- **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
+  Claude. Several providers form a fallback chain. The AI sees the live state of all printers.
+- **Control** – pause, resume, cancel, heaters off, start files (Klipper).
+- **Device panel** – like the printer's own screen: temperatures on a keypad, fans, speed modes (Silent, Standard,
+  Sport, Ludicrous), light, a jog ring for X/Y, Z steps, homing, extrude/retract and the loaded filament. Moving is
+  locked while a print runs; the AI cannot use the panel.
+- **Rules with automatic reactions** – temperature limits (default: pause and heaters off), deviation from target,
+  heating without a print.
+- **Maintenance and statistics** – maintenance plan by print hours and/or days, print history, success rate.
+
+![Device panel of a Snapmaker U1 in the Touchscreen lime design](docs/images/device-panel.jpg)
+
+## Install
+
+| System | Download | Notes |
+|---|---|---|
+| Windows 10/11 | `AMPI-Setup-<version>.exe` | Per-user install, no admin rights. Option to start with Windows. |
+| macOS 13+ (Apple silicon) | `AMPI-<version>-macos-arm64.dmg` | Drag AMPI to Applications. The app is not notarized: the first time, right-click → Open. |
+| Linux x86_64 | `AMPI-<version>-linux-x86_64.tar.gz` | `tar xzf AMPI-*.tar.gz && ./AMPI/install.sh` – no root needed. |
+| Docker / Synology | `ghcr.io/apohl23-oss/ampi` | See [Docker](#docker-and-synology). |
+| Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface` | Then `ampi install` for autostart and shortcuts. |
+
+Downloads are on the **Releases** page of this repository. Step by step from installation to phone access:
+**[Setup guide](docs/setup.md)**.
+
+After installing, open AMPI from the start menu, the desktop icon or with `ampi open`. AMPI starts automatically
+with your system and listens only on this computer (`http://127.0.0.1:8770`). Add your printers under
+**Settings → Printers**.
+
+### Command line
+
+```
+ampi open        open the web UI; starts AMPI first if it is not running
+ampi install     start AMPI automatically and add menu/desktop shortcuts (--no-autostart, --no-shortcuts, --port)
+ampi uninstall   remove autostart and shortcuts (your data stays)
+ampi serve       run the server in the foreground (--host, --port, --data, --open, --log-file, --demo)
+```
+
+| System | Autostart | Data folder |
+|---|---|---|
+| Linux | systemd user service `ampi.service` (at boot with `sudo loginctl enable-linger $USER`) | `~/.local/share/ampi` |
+| macOS | LaunchAgent `io.github.ampi` | `~/Library/Application Support/AMPI` |
+| Windows | shortcut in the Startup folder | `%APPDATA%\AMPI` |
+
+`AMPI_DATA` or `--data` choose another data folder.
+
+### Docker and Synology
+
+```
+docker compose up -d        # builds the image from this folder, data in ./data
+```
+
+On a Synology NAS: copy the folder, create a project in **Container Manager** with `docker-compose.yml`. Camera
+images of Bambu X1/H2/P2 need `ffmpeg`, which the image includes.
+
+## Access from your phone
+
+AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailscale](https://tailscale.com):
+
+1. Run AMPI on a computer that is always on (listening on `127.0.0.1` is enough).
+2. `sudo tailscale serve --bg --https=443 http://127.0.0.1:8770` (MagicDNS and HTTPS certificates must be
+   enabled in your tailnet). AMPI is then available at `https://<computer>.<tailnet>.ts.net/`, only inside
+   your tailnet.
+3. Set an access token under **Settings → Server**.
+4. iPhone: open the address in Safari, sign in, then *Share → Add to Home Screen*. Sign in once more inside the
+   home-screen app (iOS keeps its storage separate from Safari). Tap "Voice on" once after opening – iOS only plays
+   sound after a tap. The microphone needs HTTPS.
+
+Without a token, everyone who can reach AMPI can control your printers. AMPI warns when it listens on the network
+without one.
+
+## Printers
+
+### Klipper / Moonraker (e.g. Snapmaker U1)
+
+Enter the address (port 80 via the web UI or 7125 directly to Moonraker). AMPI detects heads, bed, chamber, fans,
+filament sensors, the camera and – on the Snapmaker U1 – the loaded filaments per head, the build volume and the
+printer's own failure detection.
+
+Snapmaker U1 failure detection (open source: `Snapmaker/u1-klipper`, `klippy/extras/defect_detection.py`) can be
+switched on at the touchscreen or with G-code:
+
+```
+DEFECT_DETECTION_CONFIG MAIN_ENABLE=1 CLEAN_BED_ENABLE=1 NOODLE_ENABLE=1 RESIDUE_ENABLE=1
+SET_PRINT_PREFERENCES FILAMENT_ENTANGLE_DETECT=1
+```
+
+`NOODLE_SENSITIVITY=low|high` (high reports at 2 of 10 frames, low at 5 of 10). The nozzle check cannot be switched
+on through any interface.
+
+### Bambu Lab
+
+Needs IP address, serial number, model series and the LAN access code (shown on the printer in the network or
+"LAN Only" settings). According to Bambu Lab's "Third-party integration" documentation, status messages over MQTT
+stay available to third-party software; control commands need Bambu Studio/Bambu Connect or **developer mode**.
+
+- **Cloud mode (default):** AMPI only monitors – status, temperatures, AMS, HMS messages, camera. Bambu Handy and
+  Bambu Studio keep working. Control buttons and AI actions are locked for this printer.
+- **Developer mode:** enable it on the printer and tick "Allow control" in AMPI.
+
+| Series | On the printer screen |
+|---|---|
+| X1, H2, P2S | Settings → "LAN Only" → enable LAN Only mode (LAN liveview as needed) → enable "Developer Mode", confirm the notice |
+| A1, A1 mini | Settings → "LAN Only Mode" → enable → "Developer Mode" → confirm the notice → "Enable" |
+| P1 | Settings → WLAN → "LAN Only mode" → Yes → scroll down → "Developer Mode" → read the notice → Enable |
+
+In LAN-only mode the printer is not connected to the Bambu cloud; other tools (Home Assistant, Bambu Studio) must
+then connect over LAN with the access code. Camera: P1/A1/A1 mini directly (port 6000), X1/H2/P2 via RTSPS
+(port 322, "LAN liveview" must be on, needs `ffmpeg`).
+
+## G-code check
+
+Under **G-code check** choose a `.gcode` or sliced `.3mf` (the first plate is checked) and the target printer, or
+press "Check" next to a file on a Klipper printer. The assistant checks files on request and before every print it
+starts. *Ask the AI for a review* sends the analysis (without the preview image) to your AI providers. The check
+does not see the geometry (overhangs, part shape).
+
+![G-code check with two warnings](docs/images/gcode-check.jpg)
+
+## AI
+
+Under **Settings → AI** add as many providers as you like; their order is the fallback chain.
+
+| Kind | Examples | Billing |
+|---|---|---|
+| OpenAI-compatible | llama.cpp/router, Ollama (`http://host:11434/v1`), LM Studio, OpenAI, Gemini (`https://generativelanguage.googleapis.com/v1beta/openai`) | local: free, otherwise API key |
+| Claude | Anthropic Messages API via the official SDK, default model `claude-opus-5-5` | API key from the Claude Console |
+
+With an empty model field, an OpenAI-compatible provider uses the model that is currently loaded (no model switch).
+A Claude Pro/Max subscription must not be used through third-party apps – use an API key.
+
+## Voice
+
+| Provider | Speech output | Speech recognition |
+|---|---|---|
+| Browser | device voice, no setup | Chrome/Edge/Safari (audio goes to the browser vendor) |
+| OpenAI-compatible | `POST …/audio/speech` | `POST …/audio/transcriptions` |
+| SSH command | JSON with an `input` field via stdin, audio (WAV/MP3) on stdout | WAV (16 kHz, mono) via stdin, text on stdout |
+
+The SSH variant runs speech on another machine, e.g. Qwen3-TTS/ASR on a Mac mini. Use a dedicated key that is
+restricted on the target with `restrict,command="…"` to the TTS/STT commands.
+
+## Languages and designs
+
+The language switch (DE/EN in the header) applies to the whole AMPI: web UI, announcements, AI answers and speech
+recognition. The design is chosen per device: **Industrial** (default), Classic dark, Light, Terminal, Neon,
+Futuristic AI, and three designs that follow the printers: **Touchscreen lime** (graphite tiles and an icon rail),
+**Touchscreen cobalt** (grey tiles on black, blue selection) and **Slicer light** (like a slicer's device tab).
+
+![The designs](docs/images/designs.jpg)
+
+- **Add a language:** copy `ampi/web/i18n/de.json` (web UI) and `ampi/locales/de.json` (server texts) to
+  `<code>.json`, translate the values and add the code to `SUPPORTED` in `ampi/i18n.py`. Source strings are English.
+- **Add a design:** copy a block in `ampi/web/themes.css`, give it a new `[data-theme="…"]` and add it to `THEMES` in
+  `ampi/web/app.js`.
+
+## Development
+
+```
+python -m venv .venv && .venv/bin/pip install -e ".[test]"     # Windows: .venv\Scripts\pip
+python -m pytest
+python -m ampi serve --open
+```
+
+Structure: `ampi/printers/` (drivers, pure mapping functions `build_state`/`map_report`), `monitor.py` (rules),
+`hub.py` (central state, WebSocket broadcast, announcements, confirmations), `gcode_check.py` (G-code check, one pass,
+no dependencies), `assistant.py` and `llm/` (AI with tools and fallback chain), `voice.py` (TTS/STT), `records.py`
+(history, maintenance), `i18n.py` + `locales/` (server translations), `installer.py` (autostart, shortcuts, launcher),
+`web.py` (HTTP API) and `web/` (UI without a build step: `app.js`, `style.css`, `themes.css`, `i18n/`).
+
+Build the installers locally with `pip install -e ".[build]"` and `pyinstaller packaging/ampi.spec --noconfirm`
+(Windows installer additionally `iscc packaging\windows\ampi.iss`). Pushing a tag `v*` builds the installers for all
+three systems, the Python package and the Docker image and publishes a GitHub release
+(`.github/workflows/release.yml`).
+
+Logo and banner are drawn in VectorCraft: `design/ampi-signet.vectorcraft` (a signal column whose base is a brass
+nozzle laying a glowing layer) and `design/ampi-banner.vectorcraft`. Export the signet artboard as PNG at scale 2 to
+`packaging/icons/ampi-1024.png` and run `contrib/make_icons.py` to rebuild every app icon.
+
+**Before you publish anything**, run `python contrib/check_private.py`. It fails on API keys, private network
+addresses, Tailscale machine names, values from your own AMPI configuration and the terms you list in
+`.private-words` (see [Keep your data private](docs/setup.md#8-keep-your-data-private)). The tests run it too.
+
+## License and trademarks
+
+MIT – see [LICENSE](LICENSE). AMPI is an independent project and not affiliated with Bambu Lab, Snapmaker, Klipper,
+Moonraker, Anthropic, OpenAI or Tailscale. Their names are used only to describe compatibility.

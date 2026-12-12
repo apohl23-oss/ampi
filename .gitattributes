@@ -1,0 +1,13 @@
+# Normalise line endings; shell scripts must keep LF to run on Linux and macOS
+* text=auto
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.iss text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.vectorcraft binary
+*.pcraft binary

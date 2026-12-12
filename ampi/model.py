@@ -1,0 +1,140 @@
+"""Shared, vendor-independent state model of a printer."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+
+from .i18n import N_, tr_marked
+
+# Normalized states every driver maps to.
+STATUSES = ("offline", "standby", "busy", "printing", "paused", "complete", "cancelled", "error")
+ACTIVE = ("printing", "paused")
+
+# English source labels; translated with status_label().
+STATUS_LABEL = {
+    "offline": N_("offline"),
+    "standby": N_("ready"),
+    "busy": N_("busy"),
+    "printing": N_("printing"),
+    "paused": N_("paused"),
+    "complete": N_("finished"),
+    "cancelled": N_("cancelled"),
+    "error": N_("error"),
+}
+
+
+# Speed modes as printers show them on their touchscreens: level → (English label, percent)
+SPEED_MODES = {1: (N_("Silent"), 50), 2: (N_("Standard"), 100), 3: (N_("Sport"), 124), 4: (N_("Ludicrous"), 166)}
+
+
+def speed_level_for(factor: float | None) -> int | None:
+    """The speed mode whose percentage matches a feed-rate factor (1.0 = 100 %), if any."""
+    if factor is None:
+        return None
+    percent = round(factor * 100)
+    return next((level for level, (_label, pct) in SPEED_MODES.items() if pct == percent), None)
+
+
+def status_label(status: str) -> str:
+    """Human-readable status in the current language."""
+    label = STATUS_LABEL.get(status)
+    return tr_marked(label) if label else status
+
+
+@dataclass
+class Heater:
+    id: str           # driver ID, e.g. "extruder1" or "heater_bed"
+    label: str        # display name, e.g. "Head 2"
+    kind: str         # nozzle | bed | chamber
+    actual: float | None = None
+    target: float | None = None   # None = plain sensor without a target
+    settable: bool = True
+
+
+@dataclass
+class Fan:
+    id: str
+    label: str
+    speed: float | None = None    # 0..1
+    settable: bool = True
+
+
+@dataclass
+class Filament:
+    slot: str
+    label: str
+    material: str = ""
+    color: str = ""               # "#RRGGBB"
+    vendor: str = ""
+    present: bool | None = None
+    remaining: int | None = None  # percent, if known
+
+
+@dataclass
+class Alert:
+    """An active message from the printer itself (defect detection, HMS, firmware exceptions)."""
+    key: str                      # stable while the message persists, e.g. "532-0-2" or "hms-0C00_0300_0003_0008"
+    level: str                    # warn | critical
+    text: str                     # description in the language active when it was detected
+    code: str = ""
+
+
+@dataclass
+class PrinterState:
+    id: str
+    name: str
+    kind: str                     # moonraker | bambu
+    online: bool = False
+    status: str = "offline"
+    filename: str = ""
+    progress: float | None = None     # 0..1
+    elapsed_s: float | None = None
+    remaining_s: float | None = None
+    layer: int | None = None
+    total_layers: int | None = None
+    filament_used_mm: float | None = None
+    active_tool: str = ""
+    heaters: list[Heater] = field(default_factory=list)
+    fans: list[Fan] = field(default_factory=list)
+    filaments: list[Filament] = field(default_factory=list)
+    message: str = ""
+    error: str = ""
+    camera: bool = False
+    can_list_files: bool = True
+    can_control: bool = True          # False = monitoring only (e.g. Bambu in cloud mode)
+    control_note: str = ""            # reason, if it cannot be controlled
+    alerts: list[Alert] = field(default_factory=list)
+    detection: dict[str, bool] = field(default_factory=dict)   # built-in defect detection: name → enabled
+    model: str = ""                    # known model series (u1, x1, a1mini …) for the G-code check
+    build_volume: list[float] | None = None
+    nozzle_diameter: float | None = None
+    # Device panel (jog, extrude, speed, light); None = not reported by this printer
+    motion: bool = False               # the driver can jog, home and extrude
+    position: list[float] | None = None    # x, y, z in mm
+    homed: str = ""                    # homed axes, e.g. "xyz"
+    speed_factor: float | None = None  # 1.0 = 100 %
+    speed_level: int | None = None     # key of SPEED_MODES
+    light: bool | None = None          # chamber or work light
+    updated: float = 0.0
+
+    def to_dict(self) -> dict:
+        data = asdict(self)
+        data["status_label"] = status_label(self.status)
+        return data
+
+    def heaters_of(self, kind: str) -> list[Heater]:
+        return [h for h in self.heaters if h.kind == kind]
+
+    def find_heater(self, ident: str) -> Heater | None:
+        ident = (ident or "").strip().lower()
+        for h in self.heaters:
+            if ident in (h.id.lower(), h.label.lower()):
+                return h
+        return None
+
+    def find_fan(self, ident: str) -> Fan | None:
+        ident = (ident or "").strip().lower()
+        for f in self.fans:
+            if ident in (f.id.lower(), f.label.lower()):
+                return f
+        return None

@@ -1,0 +1,10 @@
+# Copy this file to .private-words and list everything that identifies YOUR setup, one term per line.
+# contrib/check_private.py (and the test suite) then fail if any of it shows up in the project.
+# .private-words itself is in .gitignore and is never published.
+#
+# Examples:
+# my-server
+# mytailnet
+# My-WiFi-Name
+# myusername
+# an address that is not in a private range, e.g. of a rented server

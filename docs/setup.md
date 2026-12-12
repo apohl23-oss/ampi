@@ -1,0 +1,137 @@
+# Setting up AMPI
+
+*Deutsch: [einrichtung.md](einrichtung.md)*
+
+This guide takes you from a fresh install to a working setup with Klipper and Bambu Lab printers, access from
+your phone and an installation that keeps your access data private. Every address, name and code below is an
+example – use your own.
+
+## 1. Choose where AMPI runs
+
+AMPI has to reach your printers on the local network. Pick a computer that is on whenever you print.
+
+| Where | Good for | Notes |
+|---|---|---|
+| Your desktop PC or laptop | trying it out | Announcements stop when the computer sleeps. |
+| A small always-on PC or home server (Linux) | everyday use | Starts at boot, nothing to remember. |
+| A NAS with Docker (e.g. Synology) | everyday use | See [Docker](../README.md#docker-and-synology). |
+
+AMPI itself needs little: about 150 MB of memory, up to 0.5 GB while it checks a very large G-code file.
+A local AI model needs a graphics card or a separate AI server; cloud AI needs only an API key.
+
+## 2. Install and first start
+
+1. Install AMPI as described under [Install](../README.md#install).
+2. Open `http://127.0.0.1:8770` on the same computer (or the start menu entry, or `ampi open`).
+3. **Settings → Server:** set an access token before you make AMPI reachable from other devices.
+   AMPI listens only on the computer itself until you change the host to `0.0.0.0`.
+
+## 3. Add your printers
+
+### Klipper / Moonraker (Snapmaker U1, Voron, Creality K1 …)
+
+**Settings → Printers → Add printer → Klipper/Moonraker.** Enter the printer's address (for example
+`192.168.1.50`) and port 80, or 7125 to talk to Moonraker directly. AMPI detects heads, bed, chamber, fans, light,
+filament sensors and the camera on its own.
+
+Snapmaker U1: switch on the built-in failure detection on the touchscreen or send
+
+```
+DEFECT_DETECTION_CONFIG MAIN_ENABLE=1 CLEAN_BED_ENABLE=1 NOODLE_ENABLE=1 RESIDUE_ENABLE=1
+SET_PRINT_PREFERENCES FILAMENT_ENTANGLE_DETECT=1
+```
+
+### Bambu Lab (X1, P1, P2, A1, A1 mini, H2)
+
+You need four things from the printer:
+
+| What | Where to find it |
+|---|---|
+| IP address | printer screen: network or WLAN settings; or your router's device list |
+| Serial number | printer settings under device information, in Bambu Studio's device tab, or on the sticker |
+| Access code | printer screen: the "LAN Only" (or network) page – 8 characters |
+| Model series | X1, P1, P2, A1, A1 mini or H2 |
+
+**Cloud mode or LAN mode?** In cloud mode AMPI only monitors the printer (status, temperatures, AMS, HMS
+messages, camera) and Bambu Handy keeps working. To control it from AMPI – pause, temperatures, the device panel –
+the printer must run in **LAN only mode with developer mode** enabled:
+
+| Series | On the printer screen |
+|---|---|
+| X1, H2, P2S | Settings → "LAN Only" → enable LAN only mode → enable "Developer Mode" and confirm the notice |
+| A1, A1 mini | Settings → "LAN Only Mode" → enable → "Developer Mode" → confirm the notice → "Enable" |
+| P1 | Settings → WLAN → "LAN Only mode" → Yes → scroll down → "Developer Mode" → read the notice → Enable |
+
+Then tick **Allow control (developer mode only)** for this printer in AMPI. In LAN only mode the printer is not connected to the Bambu
+cloud: Bambu Studio and Home Assistant have to connect over LAN with the same access code.
+
+If you renew the access code on the printer (the refresh symbol next to it), enter the new code in AMPI and in
+every other program that connects to the printer.
+
+## 4. The device panel
+
+**Control → Device** works like the printer's own screen: tap a temperature to type a target on the keypad, open
+the fans or the speed modes (Silent 50 %, Standard 100 %, Sport 124 %, Ludicrous 166 %), switch the light, move the
+head with the ring (inner ring small steps, outer ring large steps, the house homes all axes) and extrude or retract
+10 mm. For safety:
+
+- moving, homing and extruding are locked while the printer prints, is paused or busy,
+- extruding needs at least 170 °C at the nozzle; on a tool changer only the active head extrudes,
+- a single move is at most 50 mm, the printer's own soft limits apply as well,
+- the AI assistant cannot use any of these controls.
+
+Three designs follow the look of the printers: **Touchscreen lime** (graphite tiles with an icon rail),
+**Touchscreen cobalt** (grey tiles on black, blue selection) and **Slicer light** (like a slicer's device tab).
+
+## 5. AI and voice
+
+Add one or more AI providers under **Settings → AI**; the first one that answers is used. A local server such as
+llama.cpp, Ollama or LM Studio keeps everything on your network; Claude, OpenAI or Gemini need an API key.
+Speech output and recognition are configured under **Settings → Speech output** and **Speech recognition** – details in the
+[README](../README.md#voice).
+
+## 6. Use it from your phone with Tailscale
+
+1. Install [Tailscale](https://tailscale.com) on the AMPI computer and on your phone, sign in with the same account.
+2. In the Tailscale admin console enable MagicDNS and HTTPS certificates.
+3. On the AMPI computer: `sudo tailscale serve --bg --https=443 http://127.0.0.1:8770`
+4. Open `https://<computer>.<tailnet>.ts.net/` on the phone. AMPI is reachable only inside your tailnet.
+5. iPhone: *Share → Add to Home Screen*, sign in once more inside the home-screen app, tap "Voice on" once.
+
+## 7. Run it on a home server
+
+```
+python3 -m venv /opt/ampi/.venv
+/opt/ampi/.venv/bin/pip install git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface
+/opt/ampi/.venv/bin/ampi install --port 8770    # systemd user service + desktop entry
+sudo loginctl enable-linger $USER               # start at boot, before anyone logs in
+```
+
+Update later with `pip install -U git+https://github.com/apohl23-oss/AMPI---Ai-Multi-Printer-Interface` (or by copying the new version over the old one – without `.venv` and the
+data folder) and `systemctl --user restart ampi`. Your data folder is never touched by an update.
+
+## 8. Keep your data private
+
+Everything personal lives in the **data folder**, never in the program:
+
+| File | Contains |
+|---|---|
+| `config.json` | printer addresses, serial numbers, access codes, API keys, SSH targets |
+| `zugangstoken.txt` | the access token for the web UI |
+| `events.jsonl`, `bilder/`, statistics | your print history and camera images |
+
+The data folder is `~/.local/share/ampi` (Linux), `~/Library/Application Support/AMPI` (macOS),
+`%APPDATA%\AMPI` (Windows) or whatever `AMPI_DATA` / `--data` points to. Back it up – and keep it out of any
+repository.
+
+If you share your own fork or changes:
+
+1. Copy `.private-words.example` to `.private-words` and list what identifies your setup: computer names, your
+   tailnet, Wi-Fi name, user name. The file is in `.gitignore`.
+2. Run `python contrib/check_private.py` (add `--config /path/to/data/config.json` if your data folder is
+   elsewhere). It looks for API keys, private keys, private network addresses, Tailscale machine names, every value
+   from your configuration and every term from `.private-words` – also inside images – and prints only *where* it
+   found something, never the secret. The test suite and the CI run the same check.
+3. Keep personal notes such as deploy commands with real host names in files named `*.local.*` – they are ignored.
+4. Never paste access codes or tokens into issues, screenshots or chats. If one has leaked, renew it on the
+   printer and update AMPI and every other program that uses it.

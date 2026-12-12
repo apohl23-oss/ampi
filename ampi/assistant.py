@@ -1,0 +1,322 @@
+"""AI assistant: system prompt with the live state, tools with confirmation, providers with fallback."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from .i18n import N_, tr, tr_marked
+from .llm import ChatProvider, ProviderError, create_provider
+from .model import status_label
+from .speech import dauer_kurz, farbname
+
+if TYPE_CHECKING:
+    from .hub import Hub
+
+log = logging.getLogger(__name__)
+
+
+class AIError(Exception):
+    pass
+
+
+def _tool(name: str, description: str, props: dict, required: list[str]) -> dict:
+    return {"name": name, "description": description,
+            "parameters": {"type": "object", "properties": props, "required": required}}
+
+
+# Tool descriptions are model-facing and stay English in every language.
+_P = {"printer": {"type": "string", "description": "ID or name of the printer"}}
+_CONFIRM = "Only takes effect after the user confirms."
+TOOLS = [
+    _tool("get_printer_status", "Returns all details about the current state of a printer.", _P, ["printer"]),
+    _tool("list_files", "Lists the print files on the printer, newest first.", _P, ["printer"]),
+    _tool("pause_print", f"Pauses the running print. {_CONFIRM}", _P, ["printer"]),
+    _tool("resume_print", f"Resumes a paused print. {_CONFIRM}", _P, ["printer"]),
+    _tool("cancel_print", f"Cancels the running print. {_CONFIRM}", _P, ["printer"]),
+    _tool("set_temperature", f"Sets the target temperature of a heater. {_CONFIRM}",
+          {**_P, "heater": {"type": "string",
+                            "description": "Heater name as listed under temperatures in the printer state, "
+                                           "e.g. 'Head 1', 'Nozzle' or 'Bed'"},
+           "target": {"type": "number", "description": "Target temperature in °C, 0 switches it off"}},
+          ["printer", "heater", "target"]),
+    _tool("set_fan", f"Sets a fan to a percentage. {_CONFIRM}",
+          {**_P, "fan": {"type": "string",
+                         "description": "Fan name as listed under fans in the printer state, "
+                                        "e.g. 'Part fan' or 'Chamber fan'"},
+           "percent": {"type": "number", "description": "0 to 100"}}, ["printer", "fan", "percent"]),
+    _tool("heaters_off", f"Switches off all heaters of the printer. {_CONFIRM}", _P, ["printer"]),
+    _tool("start_print", f"Starts a print file. {_CONFIRM}",
+          {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
+          ["printer", "file"]),
+    _tool("check_file", "Checks a print file on the printer before printing: matching printer profile, build "
+          "volume, temperatures, material, volumetric flow. Returns the verdict and the findings.",
+          {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
+          ["printer", "file"]),
+]
+
+REVIEW_PROMPT = N_(
+    "You are an experienced 3D printing expert. You receive the automatic analysis of a sliced print file "
+    "as JSON: slicer, profiles, filaments with temperatures and volumetric flow, important slicer settings, the "
+    "target printer and the issues already found (findings). Assess the file in English:\n"
+    "1. One sentence with the overall verdict: can it be printed like this?\n"
+    "2. At most six short points with concrete risks or improvements, each with the setting name "
+    "from the slicer and a suggestion. Do not repeat the existing findings verbatim, put them into context.\n"
+    "Stick to the data. Name what you cannot see (geometry, overhangs, part shape) as an open question "
+    "instead of guessing. No introduction, no Markdown except bullet points."
+)
+
+# Confirmations are understood in German and English, whatever the current language is.
+_YES = re.compile(r"^(ja|jawohl|jo|jep|ok|okay|klar|bestätigt|bestätige|mach( das| es)?|los|bitte|ja bitte|"
+                  r"ja,? (bitte|mach( das| es)?|gerne|klar)|"
+                  r"yes|yeah|yep|sure|do it|go ahead|please do|confirm(ed)?|"
+                  r"yes,? (please|do it|go ahead|sure|please do))[.!]*$")
+_NO = re.compile(r"^(nein|nee|ne|lieber nicht|doch nicht|nicht machen|nein danke|vergiss es|"
+                 r"no|nope|cancel|don['’]?t|do not|never ?mind|stop|no,? thanks?|no,? don['’]?t)[.!]*$")
+
+# Finding levels for the model (the report itself keeps its codes).
+_LEVELS = {"fehler": "error", "warnung": "warning", "hinweis": "note"}
+
+
+def is_yes(text: str) -> bool:
+    return bool(_YES.match(text.strip().lower()))
+
+
+def is_no(text: str) -> bool:
+    return bool(_NO.match(text.strip().lower()))
+
+
+def _temperature(heater) -> str:
+    actual = f"{heater.actual:.0f} °C" if heater.actual is not None else "?"
+    if heater.target:
+        return tr("{actual} (target {target:.0f} °C)", actual=actual, target=heater.target)
+    return actual
+
+
+def _filament(filament) -> str:
+    vendor = tr("by {vendor}", vendor=filament.vendor) if filament.vendor else ""
+    text = " ".join(x for x in (filament.material, farbname(filament.color), vendor) if x)
+    return text if filament.present is not False else tr("{filament} (empty)", filament=text)
+
+
+def summarize_state(state, maintenance: dict | None = None) -> dict:
+    """Printer state for the model: English keys, values in the current language."""
+    out = {"id": state.id, "name": state.name, "status": status_label(state.status)}
+    if state.filename:
+        out["file"] = state.filename
+    if state.progress is not None:
+        out["progress_percent"] = round(state.progress * 100)
+    if state.remaining_s is not None:
+        out["remaining"] = dauer_kurz(state.remaining_s)
+    if state.elapsed_s:
+        out["elapsed"] = dauer_kurz(state.elapsed_s)
+    if state.layer is not None:
+        out["layer"] = f"{state.layer}/{state.total_layers or '?'}"
+    if state.active_tool:
+        out["active_tool"] = state.active_tool
+    out["temperatures"] = {h.label: _temperature(h) for h in state.heaters}
+    if state.fans:
+        out["fans"] = {f.label: f"{round((f.speed or 0) * 100)} %" for f in state.fans}
+    if state.filaments:
+        out["filament"] = {f.label: _filament(f) for f in state.filaments}
+    if not state.can_control:
+        out["control"] = tr("not possible, monitoring only (cloud mode)")
+    if state.alerts:
+        out["printer_alerts"] = [a.text for a in state.alerts]
+    if state.message:
+        out["message"] = state.message
+    if state.error:
+        out["error"] = state.error
+    if maintenance:
+        due = [i["label"] for i in maintenance.get("items", []) if i.get("due")]
+        if due:
+            out["maintenance_due"] = due
+    return out
+
+
+class Assistant:
+    def __init__(self, hub: "Hub"):
+        self.hub = hub
+        self.history: list[dict] = []
+        self._providers: dict[str, tuple[dict, ChatProvider]] = {}
+
+    @property
+    def settings(self) -> dict:
+        return self.hub.config.get("ai")
+
+    def provider(self, provider_id: str) -> ChatProvider:
+        cfg = next((p for p in self.settings.get("providers", []) if p["id"] == provider_id), None)
+        if cfg is None:
+            raise AIError(tr("AI provider '{provider}' is not set up.", provider=provider_id))
+        cached = self._providers.get(provider_id)
+        if cached is None or cached[0] != cfg:
+            cached = (dict(cfg), create_provider(dict(cfg), self.settings))
+            self._providers[provider_id] = cached
+        return cached[1]
+
+    def active_ids(self) -> list[str]:
+        return [p["id"] for p in self.settings.get("providers", []) if p.get("enabled", True)]
+
+    def system_prompt(self) -> str:
+        printers = [summarize_state(s, self.hub.maintenance.status(s.id)) for s in self.hub.states.values()]
+        now = datetime.now().strftime("%A, %d.%m.%Y %H:%M")
+        extra = (self.settings.get("extra_instructions") or "").strip()
+        prompt = tr(
+            "You are AMPI, a friendly assistant for the 3D printers in a private household. "
+            "Answer in English, briefly and naturally (at most three sentences), without Markdown, lists or emojis, "
+            "because your answers are often read aloud.\n"
+            "Now: {now}\n"
+            "Printers (live state): {printers}\n"
+            "Rules:\n"
+            "- Answer questions about the state with the data above. Do not make up values; anything missing is "
+            "unknown.\n"
+            "- You carry out actions on a printer only through the tools. They only take effect once the user "
+            "confirms. Afterwards, briefly say what you have prepared and ask for confirmation.\n"
+            "- Before you start a print, check the file with check_file and mention errors or warnings.\n"
+            "- If there is only one printer, that one is always meant.",
+            now=now, printers=json.dumps(printers, ensure_ascii=False))
+        return prompt + (f"\n{extra}" if extra else "")
+
+    # --- Tools --------------------------------------------------------
+    def _resolve(self, ident: str | None):
+        states = list(self.hub.states.values())
+        if not states:
+            raise ValueError(tr("No printer is set up."))
+        if not ident and len(states) == 1:
+            return states[0]
+        ident = (ident or "").strip().lower()
+        for s in states:
+            if ident in (s.id.lower(), s.name.lower()):
+                return s
+        matches = [s for s in states if ident and (ident in s.name.lower() or ident in s.id.lower())]
+        if len(matches) == 1:
+            return matches[0]
+        if len(states) == 1:
+            return states[0]
+        raise ValueError(tr("Printer '{printer}' not found. Available: {names}",
+                            printer=ident, names=", ".join(s.name for s in states)))
+
+    async def run_tool(self, name: str, args: dict) -> dict:
+        """Runs a tool call of the model. Keys are English; readable values follow the current language."""
+        try:
+            state = self._resolve(args.get("printer"))
+            if name == "get_printer_status":
+                return summarize_state(state, self.hub.maintenance.status(state.id))
+            if name == "list_files":
+                files = await self.hub.list_files(state.id)
+                return {"files": [f["name"] for f in files[:40]]}
+            if name == "check_file":
+                report = await self.hub.analyze_printer_file(state.id, args.get("file", ""))
+                verdicts = {"ok": tr("fine"), "warnung": tr("printable with warnings"),
+                            "fehler": tr("do not print like this")}
+                return {"verdict": verdicts.get(report["verdict"], report["verdict"]),
+                        "findings": [f"{_LEVELS.get(f['level'], f['level'])}: {f['text']}"
+                                     for f in report["findings"]] or [tr("none")],
+                        "duration": dauer_kurz(report["time_s"]) if report.get("time_s") else tr("unknown"),
+                        "filaments": [f"{t['type']} {farbname(t['color'])}, {t['used_g']} g".strip()
+                                      for t in report["tools"]]}
+            simple = {"pause_print": "pause", "resume_print": "resume", "cancel_print": "cancel",
+                      "heaters_off": "heaters_off"}
+            if name in simple:
+                action, params = simple[name], {}
+            elif name == "set_temperature":
+                action, params = "set_temperature", {"heater": args.get("heater", ""),
+                                                     "target": float(args.get("target", 0))}
+            elif name == "set_fan":
+                action, params = "set_fan", {"fan": args.get("fan", ""),
+                                             "speed": max(0.0, min(100.0, float(args.get("percent", 0)))) / 100}
+            elif name == "start_print":
+                action, params = "start_print", {"file": args.get("file", "")}
+            else:
+                return {"error": tr("Unknown tool {name}", name=name)}
+            pending = self.hub.propose(state.id, action, params, source="ai")
+            return {"status": tr("waiting for the user to confirm"), "action": pending.description}
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    # --- Conversation -------------------------------------------------
+    async def ask(self, text: str) -> dict:
+        text = (text or "").strip()
+        if not text:
+            return {"text": "", "provider": ""}
+        if self.hub.pending and is_yes(text):
+            reply = " ".join([await self.hub.confirm(pid) for pid in list(self.hub.pending)])
+            self._remember(text, reply)
+            return {"text": reply, "provider": "AMPI"}
+        if self.hub.pending and is_no(text):
+            for pid in list(self.hub.pending):
+                self.hub.reject(pid)
+            reply = tr("All right, I won't do anything.")
+            self._remember(text, reply)
+            return {"text": reply, "provider": "AMPI"}
+
+        ids = self.active_ids()
+        if not ids:
+            raise AIError(tr("No AI provider is active. Set one up under Settings → AI."))
+        system = self.system_prompt()
+        tools = TOOLS if self.settings.get("use_tools", True) else None
+        errors = []
+        for provider_id in ids:   # order = fallback chain, e.g. local first, cloud as a backup
+            name = next(p["name"] for p in self.settings["providers"] if p["id"] == provider_id)
+            try:
+                reply = await self.provider(provider_id).chat(system, self.history[-12:], text, tools, self.run_tool)
+            except ProviderError as exc:
+                log.warning("AI provider %s failed: %s", name, exc)
+                errors.append(f"{name}: {exc}")
+                continue
+            if not reply:
+                reply = (tr("I have prepared the action. Please confirm it.") if self.hub.pending
+                         else tr("I don't have an answer to that right now."))
+            self._remember(text, reply)
+            return {"text": reply, "provider": name}
+        raise AIError(" | ".join(errors))
+
+    async def review(self, summary: dict) -> dict:
+        """AI review of a G-code report; uses the same fallback chain as the chat."""
+        ids = self.active_ids()
+        if not ids:
+            raise AIError(tr("No AI provider is active. Set one up under Settings → AI."))
+        # Separate provider instance with more output tokens than in the chat
+        settings = {**self.settings, "max_tokens": max(3000, int(self.settings.get("max_tokens") or 0))}
+        text = json.dumps(summary, ensure_ascii=False)
+        prompt = tr_marked(REVIEW_PROMPT)
+        errors = []
+        for provider_id in ids:
+            cfg = next(p for p in self.settings["providers"] if p["id"] == provider_id)
+            try:
+                reply = await create_provider(dict(cfg), settings).chat(prompt, [], text, None, self.run_tool)
+            except ProviderError as exc:
+                errors.append(f"{cfg['name']}: {exc}")
+                continue
+            if reply:
+                return {"text": reply, "provider": cfg["name"]}
+            errors.append(tr("{provider}: empty answer", provider=cfg["name"]))
+        raise AIError(" | ".join(errors))
+
+    def _remember(self, user: str, reply: str) -> None:
+        self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": reply}]
+        self.history = self.history[-20:]
+
+    def reset(self) -> None:
+        self.history = []
+        self._providers = {}
+
+    async def list_models(self, provider_id: str) -> list[dict]:
+        try:
+            return await self.provider(provider_id).list_models()
+        except ProviderError as exc:
+            raise AIError(str(exc)) from exc
+
+    async def test(self, provider_id: str) -> dict:
+        provider = self.provider(provider_id)
+        started = time.monotonic()
+        try:
+            model = await provider.resolve_model()
+            reply = await provider.chat("Reply with the single word OK.", [], "Test", None, self.run_tool)
+        except ProviderError as exc:
+            raise AIError(str(exc)) from exc
+        return {"model": model, "reply": reply, "seconds": round(time.monotonic() - started, 1)}

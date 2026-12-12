@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2e3439"/>
+      <stop offset="1" stop-color="#0f1113"/>
+    </linearGradient>
+    <radialGradient id="radial-gradient-1" cx="0" cy="0" r="97.92" gradientTransform="matrix(1 0 0 0.764 256 485)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5cff4e" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#5cff4e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="linear-gradient-2" x1="256" y1="384" x2="256" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4f575e"/>
+      <stop offset="1" stop-color="#202428"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="224" y1="422" x2="288" y2="422" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8a6420"/>
+      <stop offset="0.35" stop-color="#e7c56a"/>
+      <stop offset="0.6" stop-color="#c39a3f"/>
+      <stop offset="1" stop-color="#6e4e15"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="228" y1="451" x2="284" y2="451" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7a5819"/>
+      <stop offset="0.38" stop-color="#f0d07a"/>
+      <stop offset="0.62" stop-color="#c49b40"/>
+      <stop offset="1" stop-color="#6a4b14"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="168" y1="202" x2="344" y2="202" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4d555c"/>
+      <stop offset="0.28" stop-color="#363c42"/>
+      <stop offset="0.5" stop-color="#2a2f34"/>
+      <stop offset="0.74" stop-color="#3d444a"/>
+      <stop offset="1" stop-color="#1c2024"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="256" y1="34" x2="256" y2="142" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#646d75"/>
+      <stop offset="1" stop-color="#16191c"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-7" x1="256" y1="146" x2="256" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#646d75"/>
+      <stop offset="1" stop-color="#16191c"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-8" x1="256" y1="258" x2="256" y2="366" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#646d75"/>
+      <stop offset="1" stop-color="#16191c"/>
+    </linearGradient>
+    <radialGradient id="radial-gradient-2" cx="256" cy="88" r="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9a3a31"/>
+      <stop offset="0.7" stop-color="#5a1b16"/>
+      <stop offset="1" stop-color="#2a0c0a"/>
+    </radialGradient>
+    <radialGradient id="radial-gradient-3" cx="256" cy="200" r="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9c7418"/>
+      <stop offset="0.7" stop-color="#5a400b"/>
+      <stop offset="1" stop-color="#2a1e05"/>
+    </radialGradient>
+    <radialGradient id="radial-gradient-4" cx="256" cy="312" r="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5cff4e" stop-opacity="0.7"/>
+      <stop offset="0.45" stop-color="#5cff4e" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#5cff4e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="radial-gradient-5" cx="256" cy="312" r="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f1fff0"/>
+      <stop offset="0.3" stop-color="#9dff92"/>
+      <stop offset="0.72" stop-color="#45d838"/>
+      <stop offset="1" stop-color="#1a6e14"/>
+    </radialGradient>
+  </defs>
+  <title>AMPI-Signet</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="tile" d="M112 0 L400 0 C461.856 0 512 50.144 512 112 L512 400 C512 461.856 461.856 512 400 512 L112 512 C50.144 512 0 461.856 0 400 L0 112 C0 50.144 50.144 0 112 0 Z" fill="url(#linear-gradient-1)" stroke="#3a4148" stroke-width="2" stroke-miterlimit="10"/>
+    <ellipse id="glow-bead" cx="256" cy="485" rx="97.92" ry="24.75" fill="url(#radial-gradient-1)"/>
+    <line id="layer-below" x1="150" y1="493" x2="362" y2="493" fill="none" stroke="#2fa024" stroke-width="11" stroke-linecap="round" stroke-miterlimit="10"/>
+    <line id="layer-printing" x1="150" y1="481" x2="258" y2="481" fill="none" stroke="#5cff4e" stroke-width="11" stroke-linecap="round" stroke-miterlimit="10"/>
+    <path id="heater-block" d="M211 384 L301 384 C303.761 384 306 386.239 306 389 L306 407 C306 409.761 303.761 412 301 412 L211 412 C208.239 412 206 409.761 206 407 L206 389 C206 386.239 208.239 384 211 384 Z" fill="url(#linear-gradient-2)" stroke="#5b646c" stroke-width="2" stroke-miterlimit="10"/>
+    <rect id="nozzle-nut" x="224" y="412" width="64" height="20" fill="url(#linear-gradient-3)" stroke="#6b4c14" stroke-width="1.5" stroke-miterlimit="10"/>
+    <polygon id="nozzle-cone" points="228,432 284,432 262,470 250,470" fill="url(#linear-gradient-4)" stroke="#6b4c14" stroke-width="1.5" stroke-miterlimit="10"/>
+    <path id="housing" d="M226 16 L286 16 C318.033 16 344 41.967 344 74 L344 330 C344 362.033 318.033 388 286 388 L226 388 C193.967 388 168 362.033 168 330 L168 74 C168 41.967 193.967 16 226 16 Z" fill="url(#linear-gradient-5)" stroke="#6b747c" stroke-width="5" stroke-miterlimit="10"/>
+    <path id="housing-highlight" d="M227 27 L285 27 C311.51 27 333 48.49 333 75 L333 329 C333 355.51 311.51 377 285 377 L227 377 C200.49 377 179 355.51 179 329 L179 75 C179 48.49 200.49 27 227 27 Z" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-miterlimit="10" opacity="0.12"/>
+    <circle id="bezel-red" cx="256" cy="88" r="54" fill="url(#linear-gradient-6)"/>
+    <circle id="bezel-amber" cx="256" cy="200" r="54" fill="url(#linear-gradient-7)"/>
+    <circle id="bezel-green" cx="256" cy="312" r="54" fill="url(#linear-gradient-8)"/>
+    <circle id="recess-red" cx="256" cy="88" r="46" fill="#0a0c0d"/>
+    <circle id="recess-amber" cx="256" cy="200" r="46" fill="#0a0c0d"/>
+    <circle id="recess-green" cx="256" cy="312" r="46" fill="#0a0c0d"/>
+    <circle id="lens-red" cx="256" cy="88" r="41" fill="url(#radial-gradient-2)"/>
+    <circle id="lens-amber" cx="256" cy="200" r="41" fill="url(#radial-gradient-3)"/>
+    <circle id="glow-green" cx="256" cy="312" r="100" fill="url(#radial-gradient-4)"/>
+    <circle id="lens-green" cx="256" cy="312" r="41" fill="url(#radial-gradient-5)"/>
+    <path id="spec-red" d="M231.01 73.5 C228.524 69.195 232.326 62.348 239.5 58.206 C246.674 54.064 254.505 54.195 256.99 58.5 C259.476 62.805 255.674 69.652 248.5 73.794 C241.326 77.936 233.495 77.805 231.01 73.5 Z" fill="#ffffff" opacity="0.28"/>
+    <path id="spec-amber" d="M231.01 185.5 C228.524 181.195 232.326 174.348 239.5 170.206 C246.674 166.064 254.505 166.195 256.99 170.5 C259.476 174.805 255.674 181.652 248.5 185.794 C241.326 189.936 233.495 189.805 231.01 185.5 Z" fill="#ffffff" opacity="0.28"/>
+    <path id="spec-green" d="M231.01 297.5 C228.524 293.195 232.326 286.348 239.5 282.206 C246.674 278.064 254.505 278.195 256.99 282.5 C259.476 286.805 255.674 293.652 248.5 297.794 C241.326 301.936 233.495 301.805 231.01 297.5 Z" fill="#ffffff" opacity="0.7"/>
+  </g>
+</svg>

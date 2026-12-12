@@ -1,0 +1,15 @@
+# Synology Container Manager: create a project, pick this folder, start it.
+# Instead of building locally you can use the published image: image: ghcr.io/apohl23-oss/ampi:latest
+services:
+  ampi:
+    build: .
+    container_name: ampi
+    restart: unless-stopped
+    ports:
+      - "8770:8770"
+    environment:
+      - TZ=Europe/Berlin
+    volumes:
+      - ./data:/data
+      # Optional for the voice chain over SSH: mount key and known_hosts read-only
+      # - ./ssh:/root/.ssh:ro

@@ -1,0 +1,1575 @@
+"use strict";
+
+/* ---------- Helpers ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style") el.style.cssText = v;
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, "");
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+/* ---------- Translations ----------
+   Source strings are English. Other languages: /static/i18n/<lang>.json maps English → translation.
+   Only plain string literals go into t(), so tests can check that every string has a translation. */
+const I18N = { lang: "en", dict: {} };
+function t(text, params) {
+  let s = (I18N.lang !== "en" && I18N.dict[text]) || text;
+  if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? String(params[k]) : m));
+  return s;
+}
+const locale = () => (I18N.lang === "de" ? "de-DE" : "en-GB");
+
+async function setLanguage(lang) {
+  lang = lang === "de" ? "de" : "en";
+  if (lang !== "en" && (I18N.lang !== lang || !Object.keys(I18N.dict).length)) {
+    try {
+      I18N.dict = await (await fetch(`/static/i18n/${lang}.json`, { cache: "no-cache" })).json();
+    } catch {
+      I18N.dict = {};
+    }
+  }
+  if (lang === "en") I18N.dict = {};
+  const changed = I18N.lang !== lang;
+  I18N.lang = lang;
+  localStorage.setItem("ampi-lang", lang);
+  document.documentElement.lang = lang;
+  applyStaticTexts();
+  if (changed) {
+    renderAll();
+    if (S.tab === "settings" && S.config) renderSettings(false);
+    if (S.tab === "care") renderCare();
+    if (S.tab === "gcode" && G.report) renderGcodeReport();
+  }
+}
+
+function applyStaticTexts() {
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const attr of ["placeholder", "title", "aria-label"]) {
+    for (const el of document.querySelectorAll(`[data-i18n-${attr}]`)) el.setAttribute(attr, t(el.getAttribute(`data-i18n-${attr}`)));
+  }
+  $("#lang-toggle").textContent = I18N.lang.toUpperCase();
+  renderSound();
+  renderThemePicker();
+}
+
+function fmtDur(s) {
+  if (s === null || s === undefined) return "–";
+  const m = Math.round(s / 60), hh = Math.floor(m / 60), mm = m % 60;
+  return hh ? `${hh} h ${String(mm).padStart(2, "0")} min` : `${mm} min`;
+}
+const fmtTemp = (v) => (v === null || v === undefined ? "–" : `${Math.round(v)}°`);
+const fmtDate = (ts) => new Date(ts * 1000).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" });
+const fmtClock = (ms) => new Date(ms).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+const shortFile = (f) => (f || "").split("/").pop();
+const ACTIVE = ["printing", "paused"];
+
+const S = {
+  states: {}, events: [], chat: [], pending: [], client: {}, config: null, tab: "overview",
+  sound: (localStorage.getItem("ampi-sound") ?? localStorage.getItem("dw-sound")) === "1",
+  controlId: localStorage.getItem("ampi-control") || "",
+};
+
+let toastTimer;
+function toast(text, level = "") {
+  const el = $("#toast");
+  el.textContent = text;
+  el.className = `toast show ${level}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.className = "toast"), level === "critical" ? 10000 : 5000);
+}
+
+function confirmBox(text, yesLabel) {
+  return new Promise((resolve) => {
+    const d = $("#confirm-dialog");
+    $("#confirm-text").textContent = text;
+    $("#confirm-yes").textContent = yesLabel || t("Run");
+    d.returnValue = "";
+    d.onclose = () => resolve(d.returnValue === "yes");
+    d.showModal();
+  });
+}
+
+async function api(path, { method = "GET", body, raw = false } = {}) {
+  const opts = { method, credentials: "same-origin", headers: {} };
+  if (body !== undefined) {
+    if (body instanceof Blob) {
+      opts.body = body;
+      opts.headers["Content-Type"] = body.type || "application/octet-stream";
+    } else {
+      opts.body = JSON.stringify(body);
+      opts.headers["Content-Type"] = "application/json";
+    }
+  }
+  const res = await fetch(path, opts);
+  if (res.status === 401 && path !== "/api/login") {
+    showLogin();
+    throw new Error(t("Sign-in required"));
+  }
+  if (raw && res.ok) return res;
+  const ct = res.headers.get("content-type") || "";
+  const data = ct.includes("application/json") ? await res.json() : await res.blob();
+  if (!res.ok) throw new Error((data && data.error) || t("Error {status}", { status: res.status }));
+  return data;
+}
+
+/* ---------- Appearance ---------- */
+const THEMES = [
+  ["industrial", "Industrial"], ["classic", "Classic dark"], ["light", "Light"],
+  ["terminal", "Terminal"], ["neon", "Neon"], ["ai", "Futuristic AI"],
+  ["lime", "Touchscreen lime"], ["cobalt", "Touchscreen cobalt"], ["studio", "Slicer light"],
+];
+function currentTheme() {
+  const saved = localStorage.getItem("ampi-theme");
+  return THEMES.some(([k]) => k === saved) ? saved : "industrial";
+}
+function applyTheme(name) {
+  document.documentElement.dataset.theme = name;
+  localStorage.setItem("ampi-theme", name);
+  const color = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  if (color) $('meta[name="theme-color"]').setAttribute("content", color);
+  renderThemePicker();
+}
+function renderThemePicker() {
+  const sel = $("#theme-select");
+  const cur = currentTheme();
+  sel.replaceChildren(...THEMES.map(([k, label]) => h("option", { value: k, selected: k === cur }, t(label))));
+}
+$("#theme-select").addEventListener("change", (e) => applyTheme(e.target.value));
+
+$("#lang-toggle").addEventListener("click", async () => {
+  const next = I18N.lang === "de" ? "en" : "de";
+  try {
+    const client = await api("/api/language", { method: "POST", body: { language: next } });
+    S.client = client;
+    await setLanguage(client.language || next);
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+});
+
+/* ---------- Sign-in and connection ---------- */
+function showLogin() {
+  const d = $("#login-dialog");
+  if (!d.open) d.showModal();
+}
+
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/login", { method: "POST", body: { token: $("#login-token").value } });
+    $("#login-dialog").close();
+    connect();
+    switchTab(S.tab);
+  } catch (err) {
+    toast(err.message, "warn");
+  }
+});
+
+let ws, wsTimer;
+function connect() {
+  if (ws && ws.readyState <= 1) return;
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onopen = () => $("#conn").classList.add("ok");
+  ws.onclose = () => {
+    $("#conn").classList.remove("ok");
+    clearTimeout(wsTimer);
+    wsTimer = setTimeout(async () => {
+      try {
+        const a = await api("/api/auth");
+        if (a.required && !a.ok) return showLogin();
+      } catch { /* server not reachable yet */ }
+      connect();
+    }, 2500);
+  };
+  ws.onmessage = (ev) => {
+    if (ev.data === "pong") return;
+    handle(JSON.parse(ev.data));
+  };
+}
+setInterval(() => ws && ws.readyState === 1 && ws.send("ping"), 25000);
+
+let lastPendingCount = 0;
+function handle(m) {
+  switch (m.type) {
+    case "hello":
+      S.states = Object.fromEntries(m.states.map((s) => [s.id, s]));
+      S.events = m.events;
+      S.chat = m.chat;
+      S.pending = m.pending;
+      S.client = m.client;
+      if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
+      renderAll();
+      break;
+    case "printers":
+      S.states = Object.fromEntries(m.states.map((s) => [s.id, s]));
+      renderAll();
+      break;
+    case "state":
+      S.states[m.printer.id] = m.printer;
+      updatePrinter(m.printer);
+      break;
+    case "event":
+      S.events.push(m.event);
+      if (S.events.length > 200) S.events.shift();
+      renderEvents();
+      if (m.event.kind !== "action") toast(m.event.text, m.event.severity === "info" ? "" : m.event.severity);
+      break;
+    case "say":
+      speak(m);
+      break;
+    case "chat":
+      S.chat.push(m.message);
+      renderChat();
+      if (m.message.role === "assistant" && S.tab !== "assistant") toast(m.message.text);
+      break;
+    case "chat_reset":
+      S.chat = [];
+      renderChat();
+      break;
+    case "pending":
+      S.pending = m.pending;
+      renderPending();
+      break;
+    case "client":
+      S.client = m.client;
+      if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
+      break;
+  }
+}
+
+/* ---------- Sections ---------- */
+const TABS = ["overview", "control", "gcode", "assistant", "care", "events", "settings"];
+function switchTab(tab) {
+  S.tab = TABS.includes(tab) ? tab : "overview";
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
+  document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("active", s.id === `tab-${S.tab}`));
+  if (S.tab === "control") renderControl();
+  if (S.tab === "gcode") renderGcodeInput();
+  if (S.tab === "care") renderCare();
+  if (S.tab === "settings") renderSettings(true);
+  if (S.tab === "assistant") {
+    renderChat();
+    $("#chat-input").focus();
+  }
+  if (S.tab === "overview") Object.keys(cams).forEach(refreshCam);
+  history.replaceState(null, "", `#${S.tab}`);
+}
+$("#tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-tab]");
+  if (b) switchTab(b.dataset.tab);
+});
+
+function renderAll() {
+  renderCards();
+  renderEvents();
+  renderChat();
+  renderPending();
+  renderSound();
+  if (S.tab === "control") renderControl();
+  if (S.tab === "gcode") renderGcodeInput();
+}
+
+/* ---------- Overview ---------- */
+const cams = {};
+function cameraFor(id) {
+  if (!cams[id]) {
+    cams[id] = h("img", { class: "camera", alt: t("Camera image") });
+    refreshCam(id);
+  }
+  return cams[id];
+}
+async function refreshCam(id) {
+  const img = cams[id];
+  if (!img || img.dataset.loading) return;
+  img.dataset.loading = "1";
+  try {
+    const res = await fetch(`/api/printers/${encodeURIComponent(id)}/snapshot`, { cache: "no-store", credentials: "same-origin" });
+    if (res.ok) {
+      const url = URL.createObjectURL(await res.blob());
+      const old = img.src;
+      img.src = url;
+      if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+    }
+  } catch { /* next attempt */ } finally {
+    delete img.dataset.loading;
+  }
+}
+setInterval(() => {
+  if (document.hidden || S.tab !== "overview") return;
+  for (const id of Object.keys(cams)) if (S.states[id]?.camera && S.states[id]?.online) refreshCam(id);
+}, 5000);
+
+// Status lamp: the signature of AMPI (Ampel = traffic light)
+const lamp = (status) => h("span", { class: `lamp ${status}`, "aria-hidden": "true" });
+
+function buildCard(s) {
+  const active = ACTIVE.includes(s.status);
+  const showJob = s.filename && (active || s.status === "complete");
+  const pct = s.progress !== null && s.progress !== undefined ? Math.round(s.progress * 100) : null;
+  return h("article", { class: `card plate status-${s.status}`, "data-id": s.id },
+    h("div", { class: "card-head" },
+      h("h2", {}, lamp(s.status), h("span", {}, s.name)),
+      h("span", { class: `badge ${s.status}` }, s.status_label)),
+    s.error ? h("div", { class: "notice bad" }, s.error) : s.message ? h("div", { class: "notice" }, s.message) : null,
+    (s.alerts || []).map((a) => h("div", { class: `notice ${a.level === "critical" ? "bad" : ""}`, title: a.code || "" }, a.text)),
+    showJob ? h("div", { class: "file" }, shortFile(s.filename)) : null,
+    pct !== null ? h("div", { class: `progress ${s.status === "printing" ? "running" : ""}` }, h("span", { style: `width:${pct}%` })) : null,
+    showJob ? h("div", { class: "facts" },
+      pct !== null ? h("span", {}, h("b", {}, `${pct} %`)) : null,
+      active && s.remaining_s !== null ? h("span", {}, t("left"), " ", h("b", {}, fmtDur(s.remaining_s))) : null,
+      active && s.remaining_s !== null ? h("span", {}, t("done at"), " ", h("b", {}, fmtClock(Date.now() + s.remaining_s * 1000))) : null,
+      s.elapsed_s ? h("span", {}, t("printing for"), " ", h("b", {}, fmtDur(s.elapsed_s))) : null,
+      s.layer !== null ? h("span", {}, t("layer"), " ", h("b", {}, `${s.layer}/${s.total_layers ?? "?"}`)) : null,
+      s.active_tool ? h("span", {}, t("active:"), " ", h("b", {}, s.active_tool)) : null) : null,
+    s.heaters.length ? h("div", { class: "temps" }, s.heaters.map((x) =>
+      h("div", { class: "temp" + (x.target ? " hot" : "") }, h("small", {}, x.label), h("strong", {}, fmtTemp(x.actual)),
+        x.target ? h("em", {}, ` / ${Math.round(x.target)}°`) : null))) : null,
+    s.filaments.length ? h("div", { class: "filaments" }, s.filaments.map((f) =>
+      h("span", { class: "spool" + (f.present === false ? " empty" : ""), title: [f.vendor, f.material].filter(Boolean).join(" ") },
+        h("i", { style: `background:${f.color || "transparent"}` }),
+        `${f.label}: ${f.material || t("empty")}${f.remaining !== null && f.remaining !== undefined ? ` · ${f.remaining} %` : ""}`))) : null,
+    s.camera && s.online ? cameraFor(s.id) : null,
+  );
+}
+
+function renderCards() {
+  const box = $("#cards");
+  const list = Object.values(S.states);
+  if (!list.length) {
+    box.replaceChildren(h("div", { class: "empty-state" },
+      h("p", {}, t("No printer set up yet.")),
+      h("button", { class: "primary", onclick: () => switchTab("settings") }, t("Add printer"))));
+    return;
+  }
+  box.replaceChildren(...list.map(buildCard));
+}
+
+function updatePrinter(s) {
+  const old = document.querySelector(`#cards .card[data-id="${CSS.escape(s.id)}"]`);
+  if (old) old.replaceWith(buildCard(s));
+  else renderCards();
+  if (S.tab === "control" && currentControlId() === s.id) updateControl(s);
+}
+
+/* ---------- Control ---------- */
+function currentControlId() {
+  // Keep the saved choice while the printers are still arriving one by one
+  const ids = Object.keys(S.states);
+  return ids.includes(S.controlId) ? S.controlId : ids[0] || "";
+}
+$("#control-printer").addEventListener("change", (e) => {
+  S.controlId = e.target.value;
+  localStorage.setItem("ampi-control", S.controlId);
+  renderControl();
+});
+
+function renderControl() {
+  const id = currentControlId();
+  $("#control-printer").replaceChildren(...Object.values(S.states).map((s) => h("option", { value: s.id, selected: s.id === id }, s.name)));
+  const box = $("#control");
+  const s = S.states[id];
+  if (!s) {
+    box.replaceChildren(h("p", { class: "muted" }, t("No printer available.")));
+    return;
+  }
+  // quiet: no toast on success (jogging, light) – errors are always shown
+  const act = (action, params = {}, ask = "", quiet = false) => async () => {
+    if (ask && !(await confirmBox(ask))) return;
+    try {
+      const r = await api(`/api/printers/${encodeURIComponent(id)}/action`, { method: "POST", body: { action, params } });
+      if (!quiet) toast(r.message);
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const job = h("div", { class: "card" }, h("h3", {}, t("Print job")), h("div", { class: "facts", id: "ctl-status" }),
+    h("div", { class: "row" },
+      h("button", { class: "plain", id: "ctl-pause", onclick: act("pause") }, t("Pause")),
+      h("button", { class: "plain", id: "ctl-resume", onclick: act("resume") }, t("Resume")),
+      h("button", { class: "danger", id: "ctl-cancel", onclick: act("cancel", {}, t("{name}: cancel the print? This cannot be undone.", { name: s.name })) }, t("Cancel print")),
+      h("button", { class: "ghost", onclick: act("heaters_off", {}, t("{name}: turn off all heaters?", { name: s.name })) }, t("Heaters off"))));
+
+  const list = h("div", { class: "files", id: "files" },
+    h("p", { class: "muted" }, s.can_list_files ? t("“Load” fetches the file list from the printer.") : t("Not available for Bambu printers yet.")));
+  const loadFiles = async () => {
+    list.replaceChildren(h("p", { class: "muted" }, t("Loading …")));
+    try {
+      const files = await api(`/api/printers/${encodeURIComponent(id)}/files`);
+      list.replaceChildren(...(files.length ? files.map((f) => h("div", { class: "file-row" },
+        h("span", {}, f.name, h("br"), h("small", { class: "muted" }, f.modified ? fmtDate(f.modified) : "")),
+        h("div", { class: "row" },
+          h("button", { class: "ghost", "data-keep": "1", onclick: () => checkRemote(id, f.name) }, t("Check")),
+          h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print")))))
+        : [h("p", { class: "muted" }, t("No files found."))]));
+      if (s.can_control === false) list.querySelectorAll("button:not([data-keep])").forEach((b) => (b.disabled = true));
+    } catch (e) {
+      list.replaceChildren(h("p", { class: "muted" }, e.message));
+    }
+  };
+  const files = h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h3", {}, t("Print files")),
+      h("button", { class: "plain", "data-keep": "1", onclick: loadFiles, disabled: !s.can_list_files }, t("Load"))), list);
+
+  const det = Object.entries(s.detection || {});
+  const detect = det.length ? h("div", { class: "card" }, h("h3", {}, t("Printer's failure detection")),
+    h("div", { class: "chips" }, det.map(([k, v]) => h("span", { class: `chip ${v ? "on" : "off"}` }, `${k}: ${v ? t("on") : t("off")}`))),
+    h("p", { class: "muted" }, s.kind === "bambu"
+      ? t("Set on the printer or in Bambu Studio. AMPI announces alerts and saves a camera image.")
+      : t("Set on the printer's touchscreen. AMPI announces alerts and saves a camera image."))) : null;
+
+  // replaceChildren() would insert null as the text "null", so filter first
+  box.replaceChildren(...[
+    s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
+    job,
+    buildPanel(s, act),
+    h("div", { class: "grid2" }, files, detect),
+  ].filter(Boolean));
+  if (s.can_control === false) {
+    // Monitor only: lock all controls; loading and checking files stays possible
+    box.querySelectorAll("button:not([data-keep]), input").forEach((el) => (el.disabled = true));
+  }
+  updateControl(s);
+}
+
+function updateControl(s) {
+  const st = $("#ctl-status");
+  if (!st) return;
+  const active = ACTIVE.includes(s.status);
+  // replaceChildren() would insert null as the text "null", so filter first
+  st.replaceChildren(...[
+    h("span", {}, t("Status"), " ", h("b", {}, s.status_label)),
+    s.filename && (active || s.status === "complete") ? h("span", {}, h("b", {}, shortFile(s.filename))) : null,
+    active && s.progress !== null ? h("span", {}, h("b", {}, `${Math.round(s.progress * 100)} %`)) : null,
+    active && s.remaining_s !== null ? h("span", {}, t("left"), " ", h("b", {}, fmtDur(s.remaining_s))) : null,
+  ].filter(Boolean));
+  const ctl = s.can_control !== false;
+  $("#ctl-pause").disabled = !ctl || s.status !== "printing";
+  $("#ctl-resume").disabled = !ctl || s.status !== "paused";
+  $("#ctl-cancel").disabled = !ctl || !active;
+  updatePanel(s);
+}
+
+/* ---------- Device panel ----------
+   Laid out like the printers' touchscreens and the slicers' device tab: readouts that open a dialog
+   (keypad, fans, speed modes), a jog ring for X/Y, Z steps, the extruder and the loaded filament. */
+const SPEED_MODES = [[4, "Ludicrous", 166], [3, "Sport", 124], [2, "Standard", 100], [1, "Silent", 50]];
+const KP_HELP = {
+  nozzle: "Target temperature of the nozzle. Extruding needs at least 170 °C.",
+  bed: "The heated bed keeps the first layer stuck to the plate.",
+  chamber: "A warm chamber helps materials that warp, such as ABS and ASA.",
+};
+const PANEL = { fine: false, lock: null };
+const ICONS = {
+  nozzle: "M8 3h8v6H8zM6 9h12v5H6zM10 14h4l-1.2 4h-1.6zM12 20.5v.5",
+  bed: "M3 17h18v3H3zM8 14c-1.2-1.6 1.2-2.6 0-4.5M12 14c-1.2-1.6 1.2-2.6 0-4.5M16 14c-1.2-1.6 1.2-2.6 0-4.5",
+  chamber: "M4 3h16v18H4zM7 6h10v9H7zM8 18h3",
+  fan: "M12 10.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2zM12 10.4C11 6 13.5 3.5 16 5c1.5 1-1 4-4 5.4M13.4 12.8c4 1.8 4.4 5.4 1.6 6.2-1.8.5-3-3.1-3-6.2M10.6 12.8C7 15.5 3.7 14 4.2 11.2c.3-1.8 4-1.8 6.4.4",
+  gauge: "M4 17a8 8 0 1 1 16 0M12 17l4-5M6.5 13l1 .6M12 9v1.2M17.5 13l-1 .6",
+  bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
+  home: "M4 11l8-7 8 7M6 10v10h12V10M10 20v-5h4v5",
+};
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v);
+  for (const kid of kids) el.append(kid);
+  return el;
+}
+const icon = (name, cls = "ico") => sv("svg", { viewBox: "0 0 24 24", class: cls, "aria-hidden": "true" }, sv("path", { d: ICONS[name] }));
+const heaterIcon = (x) => icon(x.kind === "bed" ? "bed" : x.kind === "chamber" ? "chamber" : "nozzle");
+
+function motionLock(s) {
+  if (s.can_control === false) return s.control_note || t("This printer cannot be controlled.");
+  if (!s.online || s.status === "offline") return t("The printer is offline.");
+  if (ACTIVE.includes(s.status) || s.status === "busy") return t("Moving is locked while the printer prints or is busy.");
+  return "";
+}
+function tempText(x) {
+  const actual = x.actual === null || x.actual === undefined ? "–" : Math.round(x.actual);
+  return x.target === null || x.target === undefined ? `${actual} °C` : `${actual} / ${Math.round(x.target)} °C`;
+}
+function inkFor(color) {   // readable text on a filament colour
+  const m = /^#?([0-9a-f]{6})/i.exec(color || "");
+  if (!m) return "";
+  const n = parseInt(m[1], 16);
+  return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 150 ? "#15181b" : "#ffffff";
+}
+function fanSummary(s) {
+  const running = s.fans.filter((f) => (f.speed || 0) > 0.01);
+  return running.length ? t("{n} running", { n: running.length }) : t("All off");
+}
+function speedText(s) {
+  const mode = SPEED_MODES.find(([level]) => level === s.speed_level);
+  if (mode) return `${t(mode[1])} · ${mode[2]} %`;
+  return s.speed_factor ? `${Math.round(s.speed_factor * 100)} %` : "–";
+}
+const jogStep = (big) => (PANEL.fine ? (big ? 1 : 0.1) : (big ? 10 : 1));
+const activeNozzle = (s) => {
+  const nozzles = s.heaters.filter((x) => x.kind === "nozzle");
+  return nozzles.find((x) => x.label === s.active_tool) || nozzles[0];
+};
+function slotTag(f) {
+  if (f.slot === "ext") return "Ext";
+  const ams = /^(\d+)-(\d+)$/.exec(f.slot);
+  if (ams) return `${String.fromCharCode(64 + Number(ams[1]))}${ams[2]}`;   // AMS 1 slot 2 → A2
+  return /^\d+$/.test(f.slot) ? String(Number(f.slot) + 1) : f.label;
+}
+
+function polar(r, deg) {
+  const a = (deg * Math.PI) / 180;
+  return [110 + r * Math.cos(a), 110 + r * Math.sin(a)];
+}
+function sector(r0, r1, a0, a1) {
+  const [x0, y0] = polar(r1, a0), [x1, y1] = polar(r1, a1), [x2, y2] = polar(r0, a1), [x3, y3] = polar(r0, a0);
+  return `M${x0} ${y0}A${r1} ${r1} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 0 0 ${x3} ${y3}Z`;
+}
+
+// X/Y ring: inner ring = small step, outer ring = large step, home in the middle
+function jogRing(locked, jog, home) {
+  const R = [34, 67, 106];
+  const svg = sv("svg", { viewBox: "0 0 220 220", class: "jog", role: "group", "aria-label": t("Move X and Y"), "aria-disabled": locked ? "true" : null });
+  const press = (el, fn) => {
+    el.addEventListener("click", () => !locked && fn());
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!locked) fn(); }
+    });
+  };
+  for (const [axis, sign, deg, label] of [["y", 1, -90, "Y"], ["x", 1, 0, "X"], ["y", -1, 90, "−Y"], ["x", -1, 180, "−X"]]) {
+    for (const big of [false, true]) {
+      const seg = sv("path", {
+        d: sector(big ? R[1] : R[0], big ? R[2] : R[1], deg - 45, deg + 45), class: `jog-seg ${big ? "outer" : "inner"}`,
+        role: "button", tabindex: locked ? null : "0",
+        "aria-label": `${label} ${sign > 0 ? "+" : "−"}${jogStep(big)} mm`,
+      });
+      press(seg, () => jog(axis, sign * jogStep(big)));
+      svg.append(seg);
+    }
+    const [x, y] = polar((R[1] + R[2]) / 2, deg);
+    svg.append(sv("text", { x, y, class: "axis" }, label));
+  }
+  // step sizes on the diagonals, as on the touchscreen
+  for (const [deg, sign] of [[-45, "+"], [135, "−"]]) {
+    for (const big of [false, true]) {
+      const [x, y] = polar(big ? (R[1] + R[2]) / 2 + 4 : (R[0] + R[1]) / 2, deg);
+      svg.append(sv("text", { x, y, class: "step" }, `${sign}${jogStep(big)}`));
+    }
+  }
+  const hub = sv("g", { class: "jog-home", role: "button", tabindex: locked ? null : "0", "aria-label": t("Home all axes") },
+    sv("circle", { cx: 110, cy: 110, r: R[0] - 5 }),
+    sv("path", { d: ICONS.home, transform: "translate(95 95) scale(1.25)" }));
+  press(hub, home);
+  svg.append(hub);
+  return svg;
+}
+
+function positionText(s) {
+  const parts = [];
+  if (s.position) parts.push(...["X", "Y", "Z"].map((a, i) => h("span", {}, `${a} `, h("b", {}, s.position[i].toFixed(1)))));
+  if (s.motion && s.homed !== undefined && s.position && s.homed !== "xyz") parts.push(h("span", { class: "chip off" }, t("not homed")));
+  return parts;
+}
+
+function filamentStrip(s) {
+  return h("div", { class: "fil-strip", id: "dev-filaments" }, s.filaments.map((f) => {
+    const [material, ...rest] = (f.material || "").split(" ");
+    const empty = f.present === false || !f.material;
+    return h("div", { class: "fil-tile" + (empty ? " empty" : "") + (s.active_tool && f.label === s.active_tool ? " active" : ""),
+      title: [f.label, f.vendor, f.material].filter(Boolean).join(" · ") },
+      h("small", {}, slotTag(f)),
+      h("div", { class: "fil-body", style: f.color && !empty ? `--fil:${f.color};--fil-ink:${inkFor(f.color)}` : "" }, material || "?"),
+      h("small", { class: "muted" }, f.remaining !== null && f.remaining !== undefined ? `${f.remaining} %` : rest.join(" ")));
+  }));
+}
+
+function buildPanel(s, act) {
+  const ctl = s.can_control !== false;
+  const lock = motionLock(s);
+  PANEL.lock = lock;
+  const quiet = (action, params) => act(action, params, "", true)();
+  const nozzle = activeNozzle(s);
+  const nozzles = s.heaters.filter((x) => x.kind === "nozzle");
+
+  const row = (ico, label, value, onclick, disabled, valueAttrs = {}) => h("button", { class: "dev-row", type: "button", onclick, disabled },
+    ico, h("span", {}, h("small", {}, label), h("b", valueAttrs, value)), h("i", { class: "chev", "aria-hidden": "true" }, "›"));
+  const sensor = (x) => h("div", { class: "dev-row" }, heaterIcon(x),     // a plain sensor is no button
+    h("span", {}, h("small", {}, x.label), h("b", { "data-temp": x.id }, tempText(x))));
+  const readouts = h("div", { class: "dev-list" },
+    s.heaters.map((x) => (x.settable ? row(heaterIcon(x), x.label, tempText(x), () => keypad(x, act), !ctl, { "data-temp": x.id }) : sensor(x))),
+    s.fans.length ? row(icon("fan"), t("Fans"), fanSummary(s), () => fanDialog(s, act), !ctl || !s.fans.some((f) => f.settable), { id: "dev-fans" }) : null,
+    s.motion ? row(icon("gauge"), t("Speed"), speedText(s), () => speedDialog(s, act), !ctl, { id: "dev-speed" }) : null,
+    s.light === null || s.light === undefined ? null : h("div", { class: "dev-row" }, icon("bulb"),
+      h("span", {}, h("small", {}, t("Lighting")), h("b", { id: "dev-light-text" }, s.light ? t("on") : t("off"))),
+      h("button", { class: "switch", type: "button", role: "switch", id: "dev-light", "aria-checked": String(!!s.light), "aria-label": t("Lighting"), disabled: !ctl,
+        onclick: (e) => quiet("set_light", { on: e.currentTarget.getAttribute("aria-checked") !== "true" }) })));
+
+  const steps = h("div", { class: "seg", role: "group", "aria-label": t("Step size") },
+    [[false, "1 · 10 mm"], [true, "0.1 · 1 mm"]].map(([fine, label]) => h("button", { type: "button", "aria-pressed": String(PANEL.fine === fine),
+      onclick: () => { PANEL.fine = fine; renderControl(); } }, label)));
+  const zcol = h("div", { class: "z-col", role: "group", "aria-label": t("Z axis") }, h("small", {}, "Z"),
+    [[1, true], [1, false], [-1, false], [-1, true]].map(([sign, big]) => h("button", { class: "z-btn", type: "button", disabled: !!lock,
+      onclick: () => quiet("jog", { axis: "z", distance: sign * jogStep(big) }) }, `${sign > 0 ? "↑ +" : "↓ −"}${jogStep(big)}`)));
+  const motion = s.motion ? h("div", { class: "dev-motion" },
+    h("div", { class: "jog-wrap" },
+      jogRing(!!lock, (axis, distance) => quiet("jog", { axis, distance }), act("home", {})), zcol),
+    h("div", { class: "row dev-under" }, steps, h("span", { class: "facts", id: "dev-pos" }, positionText(s))),
+    h("small", { class: "hint" }, t("↑ = more distance between nozzle and bed"))) : null;
+
+  const extruder = s.motion && nozzle ? h("div", { class: "extruder" },
+    nozzles.length > 1 ? h("div", { class: "head-chips" }, nozzles.map((x, i) => {
+      const fil = s.filaments.find((f) => f.label === x.label);
+      return h("button", { type: "button", class: "head-chip" + (x === nozzle ? " active" : ""), title: x.label, disabled: !ctl,
+        style: fil && fil.color ? `--chip:${fil.color};--chip-ink:${inkFor(fil.color)}` : "", onclick: () => keypad(x, act) }, String(i + 1));
+    })) : null,
+    h("button", { class: "round-btn ex-btn", type: "button", "aria-label": t("Retract 10 mm"), title: t("Retract 10 mm"),
+      onclick: () => act("extrude", { heater: nozzle.id, length: -10 })() }, "▲"),
+    h("div", { class: "ex-body" }, icon("nozzle", "ico big"), h("small", {}, nozzle.label), h("b", { "data-temp": nozzle.id }, tempText(nozzle))),
+    h("button", { class: "round-btn ex-btn", type: "button", "aria-label": t("Extrude 10 mm"), title: t("Extrude 10 mm"),
+      onclick: () => act("extrude", { heater: nozzle.id, length: 10 })() }, "▼"),
+    h("small", { class: "muted", id: "ex-hint" }),
+    nozzles.length > 1 ? h("small", { class: "muted" }, t("Only the active head can extrude.")) : null) : null;
+
+  return h("div", { class: "card device" },
+    h("div", { class: "card-head" }, h("h3", {}, t("Device")), lock ? h("span", { class: "chip off", title: lock }, t("Movement locked")) : null),
+    h("div", { class: "device-grid" }, readouts, motion, extruder),
+    s.filaments.length ? h("div", {}, h("h4", { class: "dev-sub" }, t("Filament")), filamentStrip(s)) : null,
+    lock && s.can_control !== false ? h("p", { class: "muted dev-lock" }, lock) : null);
+}
+
+function updatePanel(s) {
+  // Values change all the time; the layout only when the lock changes (and no dialog is open)
+  if (motionLock(s) !== PANEL.lock && !$("#panel-dialog").open && $("#control .device")) return renderControl();
+  for (const el of document.querySelectorAll("[data-temp]")) {
+    const x = s.heaters.find((y) => y.id === el.dataset.temp);
+    if (x) el.textContent = tempText(x);
+  }
+  for (const f of s.fans) {
+    const el = document.querySelector(`[data-fan="${CSS.escape(f.id)}"]`);
+    if (el && document.activeElement?.dataset?.fanRange !== f.id) el.textContent = `${Math.round((f.speed || 0) * 100)} %`;
+  }
+  const set = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
+  set("#dev-fans", fanSummary(s));
+  set("#dev-speed", speedText(s));
+  set("#dev-light-text", s.light ? t("on") : t("off"));
+  $("#dev-light")?.setAttribute("aria-checked", String(!!s.light));
+  $("#dev-pos")?.replaceChildren(...positionText(s));
+  $("#dev-filaments")?.replaceWith(filamentStrip(s));
+  const nozzle = activeNozzle(s);
+  const cold = !nozzle || nozzle.actual === null || nozzle.actual === undefined || nozzle.actual < 170;
+  document.querySelectorAll(".ex-btn").forEach((b) => (b.disabled = !!motionLock(s) || cold));
+  set("#ex-hint", cold ? t("Heat the nozzle to 170 °C to extrude.") : t("10 mm per press"));
+}
+
+/* Dialogs styled like the touchscreen pages */
+$("#panel-dialog").addEventListener("click", (e) => {
+  const d = e.currentTarget, r = d.getBoundingClientRect();     // a click on the backdrop closes it
+  if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
+});
+function openPanelDialog(title, ...body) {
+  const d = $("#panel-dialog");
+  d.onkeydown = null;
+  d.replaceChildren(h("div", { class: "pd-head" }, h("h2", {}, title),
+    h("button", { type: "button", class: "ghost pd-close", "aria-label": t("Close"), onclick: () => d.close() }, "✕")), ...body);
+  d.showModal();
+  return d;
+}
+
+function keypad(heater, act) {
+  const max = heater.kind === "bed" ? 130 : heater.kind === "chamber" ? 80 : 350;
+  let value = "";
+  const display = h("output", { class: "kp-display" });
+  const show = () => (display.textContent = `${value || "–"} °C`);
+  const press = (k) => {
+    value = k === "del" ? value.slice(0, -1) : value.length < 3 ? (value + k).replace(/^0+(?=\d)/, "") : value;
+    show();
+  };
+  const send = async (target) => {
+    if (target > max) return toast(t("At most {max} °C.", { max }), "warn");
+    $("#panel-dialog").close();
+    await act("set_temperature", { heater: heater.id, target })();
+  };
+  const key = (label, k, cls = "") => h("button", { type: "button", class: `kp-key ${cls}`, onclick: () => press(k) }, label);
+  show();
+  const d = openPanelDialog(heater.label,
+    h("div", { class: "kp" },
+      h("div", { class: "kp-info" }, heaterIcon(heater), h("p", {}, t("Now"), " ", h("b", { "data-temp": heater.id }, tempText(heater))),
+        h("p", { class: "muted" }, t(KP_HELP[heater.kind] || KP_HELP.nozzle))),
+      h("div", { class: "kp-pad" }, display,
+        h("div", { class: "kp-grid" }, ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((n) => key(n, n)),
+          h("span"), key("0", "0"), key("⌫", "del", "kp-del")),
+        h("div", { class: "row kp-actions" },
+          h("button", { type: "button", class: "ghost", onclick: () => send(0) }, t("Switch off")),
+          h("button", { type: "button", class: "primary", onclick: () => value && send(Number(value)) }, t("Confirm"))))));
+  d.onkeydown = (e) => {
+    if (/^\d$/.test(e.key)) press(e.key);
+    else if (e.key === "Backspace") press("del");
+    else if (e.key === "Enter" && value) { e.preventDefault(); send(Number(value)); }
+  };
+}
+
+function fanDialog(s, act) {
+  openPanelDialog(t("Fans"), h("div", { class: "fan-list" }, s.fans.filter((f) => f.settable).map((f) => {
+    const pct = Math.round((f.speed || 0) * 100);
+    const out = h("b", { "data-fan": f.id }, `${pct} %`);
+    const setTo = (v) => { range.value = v; out.textContent = `${v} %`; act("set_fan", { fan: f.id, speed: v / 100 }, "", true)(); };
+    const range = h("input", { type: "range", min: 0, max: 100, step: 10, value: pct, "aria-label": f.label, "data-fan-range": f.id,
+      oninput: () => (out.textContent = `${range.value} %`), onchange: () => setTo(Number(range.value)) });
+    return h("div", { class: "fan-item" }, icon("fan"), h("span", {}, f.label), out, range,
+      h("div", { class: "seg" }, [0, 50, 100].map((v) => h("button", { type: "button", onclick: () => setTo(v) }, v ? `${v} %` : t("Off")))));
+  })));
+}
+
+function speedDialog(s, act) {
+  openPanelDialog(t("Speed"), h("div", { class: "modes" },
+    SPEED_MODES.map(([level, label, pct]) => h("button", { type: "button", class: "mode" + (level === s.speed_level ? " selected" : ""),
+      "aria-pressed": String(level === s.speed_level),
+      onclick: async () => { $("#panel-dialog").close(); await act("set_speed", { level })(); } }, `${t(label)} (${pct} %)`)),
+    h("p", { class: "muted" }, t("Standard is recommended. Sport and Ludicrous are faster but can cost print quality."))));
+}
+
+/* ---------- G-code check ---------- */
+const G = { file: null, report: null, busy: false };
+const VERDICT = { ok: ["No issues found", "ok"], warnung: ["Printable – review the warnings", "warn"], fehler: ["Do not print like this", "bad"] };
+const LEVEL = { fehler: "Error", warnung: "Warning", hinweis: "Note" };
+
+function renderGcodeInput() {
+  const sel = $("#gcode-printer");
+  const keep = sel.value || S.controlId || "";
+  sel.replaceChildren(h("option", { value: "" }, t("no specific printer")),
+    ...Object.values(S.states).map((s) => h("option", { value: s.id, selected: s.id === keep }, s.name)));
+  $("#gcode-run").disabled = !G.file || G.busy;
+}
+function setGcodeFile(f) {
+  G.file = f || null;
+  $("#gcode-name").textContent = f ? `${f.name} · ${(f.size / 1048576).toFixed(1)} MB` : "";
+  renderGcodeInput();
+}
+$("#gcode-file").addEventListener("change", (e) => setGcodeFile(e.target.files[0]));
+{
+  const zone = $("#tab-gcode");
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("drop"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("drop"));
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    zone.classList.remove("drop");
+    if (e.dataTransfer.files[0]) setGcodeFile(e.dataTransfer.files[0]);
+  });
+}
+$("#gcode-run").addEventListener("click", () => {
+  if (!G.file) return;
+  const printer = $("#gcode-printer").value;
+  runGcodeCheck(G.file.name, () => api(`/api/gcode/analyze?name=${encodeURIComponent(G.file.name)}&printer=${encodeURIComponent(printer)}`,
+    { method: "POST", body: G.file }));
+});
+async function checkRemote(pid, file) {
+  switchTab("gcode");
+  $("#gcode-printer").value = pid;
+  await runGcodeCheck(file, () => api(`/api/printers/${encodeURIComponent(pid)}/files/analyze`, { method: "POST", body: { file } }));
+}
+async function runGcodeCheck(label, call) {
+  G.busy = true;
+  renderGcodeInput();
+  $("#gcode-result").replaceChildren(h("div", { class: "card" }, h("p", { class: "muted" }, t("Checking {file} …", { file: shortFile(label) }))));
+  try {
+    G.report = await call();
+    renderGcodeReport();
+  } catch (e) {
+    $("#gcode-result").replaceChildren(h("div", { class: "card" }, h("div", { class: "notice bad" }, e.message)));
+  } finally {
+    G.busy = false;
+    renderGcodeInput();
+  }
+}
+
+function renderGcodeReport() {
+  const r = G.report;
+  const [vText, vClass] = VERDICT[r.verdict] || [r.verdict, ""];
+  const bed = [r.bed_temp !== null && r.bed_temp !== undefined ? `${Math.round(r.bed_temp)} °C` : "", r.bed_type].filter(Boolean).join(" · ");
+  const facts = [
+    [t("Slicer"), r.slicer], [t("Printer profile"), r.printer_profile || r.printer_model], [t("Print profile"), r.print_profile],
+    [t("Plate"), r.plates.length > 1 ? t("{plate} of {count} (the first one is checked)", { plate: r.plate, count: r.plates.length }) : ""],
+    [t("Print time"), r.time_s ? fmtDur(r.time_s) : ""],
+    [t("Layers"), r.layers ? t("{layers} × {height} mm, first {first} mm", { layers: r.layers, height: r.layer_height ?? "?", first: r.first_layer_height ?? "?" }) : ""],
+    [t("Height"), r.max_z ? `${r.max_z} mm` : ""], [t("Bed"), bed],
+    [t("Supports"), r.support === null || r.support === undefined ? "" : r.support ? t("yes ({type})", { type: r.support_type || "?" }) : t("no")],
+    [t("Infill, walls"), [r.infill, r.walls ? t("{count} walls", { count: r.walls }) : ""].filter(Boolean).join(" · ")],
+    [t("Objects"), r.objects.length || ""], [t("Filament changes"), r.filament_changes || ""],
+    [t("Checked for"), r.target || t("no specific printer")],
+    [t("Analysis"), t("{seconds} s, {lines} lines", { seconds: r.seconds, lines: r.lines.toLocaleString(locale()) })],
+  ].filter(([, v]) => v !== "" && v !== null && v !== undefined);
+
+  const tools = r.tools.map((x) => h("div", { class: "tool-row" },
+    h("i", { class: "swatch", style: `background:${x.color || "transparent"}` }),
+    h("b", {}, `${x.label}: ${x.type || "?"}`),
+    h("span", { class: "muted" }, [x.vendor, x.profile].filter(Boolean).join(" · ")),
+    h("span", {}, `${x.used_m} m · ${x.used_g ?? "?"} g`),
+    h("span", {}, x.temp_max !== null ? `${Math.round(x.temp_min)}${x.temp_min !== x.temp_max ? "–" + Math.round(x.temp_max) : ""} °C` : t("no temperature")),
+    h("span", {}, x.flow_limit ? t("up to {flow} mm³/s (limit {limit})", { flow: x.flow_max, limit: x.flow_limit }) : t("up to {flow} mm³/s", { flow: x.flow_max }))));
+
+  const review = h("div", { class: "review" });
+  const reviewBtn = h("button", { class: "plain", type: "button" }, t("Ask the AI for a review"));
+  reviewBtn.addEventListener("click", async () => {
+    reviewBtn.disabled = true;
+    review.replaceChildren(h("p", { class: "muted" }, t("The AI is reading the report … (a local model can take a minute)")));
+    try {
+      const res = await api("/api/gcode/review", { method: "POST", body: { ...r, thumbnail: null } });
+      review.replaceChildren(h("div", { class: "review-text" }, res.text), h("small", { class: "via" }, t("AI: {provider}", { provider: res.provider })));
+    } catch (e) {
+      review.replaceChildren(h("div", { class: "notice bad" }, e.message));
+    } finally {
+      reviewBtn.disabled = false;
+    }
+  });
+
+  $("#gcode-result").replaceChildren(h("div", { class: "card gcode-report" },
+    h("div", { class: "card-head" }, h("h3", {}, shortFile(r.file)), h("span", { class: `verdict ${vClass}` }, t(vText))),
+    h("div", { class: "gcode-top" },
+      r.thumbnail ? h("img", { class: "thumb", src: r.thumbnail, alt: t("Slicer preview") }) : null,
+      h("dl", { class: "facts-list" }, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, String(v))]))),
+    h("h4", {}, t("Findings")),
+    r.findings.length
+      ? h("ul", { class: "findings" }, r.findings.map((f) => h("li", { class: f.level }, h("b", {}, t(LEVEL[f.level] || f.level)), " ", f.text)))
+      : h("p", {}, t("None – the file looks good.")),
+    h("h4", {}, t("Filaments")),
+    tools.length ? tools : h("p", { class: "muted" }, t("No extrusion found.")),
+    h("div", { class: "row" }, reviewBtn), review));
+}
+
+/* ---------- Assistant ---------- */
+function renderChat() {
+  const log = $("#chat-log");
+  if (!S.chat.length) {
+    log.replaceChildren(h("p", { class: "muted" },
+      t("Ask about your printers or have AMPI do something, e.g. “How long until the print is done?” or “Pause the print”. AMPI only carries out actions after you confirm them.")));
+    return;
+  }
+  log.replaceChildren(...S.chat.map((m) => h("div", { class: `bubble ${m.role}` + (m.ok === false ? " failed" : "") }, m.text,
+    m.role === "assistant" && m.provider ? h("small", { class: "via" }, m.provider) : null)));
+  if (S.tab === "assistant") log.lastElementChild.scrollIntoView({ block: "end" });
+}
+
+function renderPending() {
+  $("#pending").replaceChildren(...S.pending.map((p) => h("div", { class: "pending-card" },
+    h("span", {}, h("b", {}, t("Confirm:")), " ", p.description),
+    h("div", { class: "row" },
+      h("button", { class: "ghost", onclick: () => api(`/api/pending/${p.id}/reject`, { method: "POST" }).catch((e) => toast(e.message, "warn")) }, t("No")),
+      h("button", { class: "primary", onclick: async () => {
+        try {
+          toast((await api(`/api/pending/${p.id}/confirm`, { method: "POST" })).message);
+        } catch (e) {
+          toast(e.message, "warn");
+        }
+      } }, t("Yes, do it"))))));
+  if (S.pending.length > lastPendingCount && S.tab !== "assistant") toast(t("An action is waiting for your confirmation (Assistant)."), "warn");
+  lastPendingCount = S.pending.length;
+}
+
+async function sendChat(text) {
+  text = (text || "").trim();
+  if (!text) return;
+  $("#chat-busy").hidden = false;
+  try {
+    await api("/api/chat", { method: "POST", body: { text, speak: true } });
+  } catch (e) {
+    toast(e.message, "warn");
+  } finally {
+    $("#chat-busy").hidden = true;
+  }
+}
+$("#chat-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("#chat-input");
+  const text = input.value;
+  input.value = "";
+  sendChat(text);
+});
+$("#chat-reset").addEventListener("click", () => api("/api/chat/reset", { method: "POST" }).catch((e) => toast(e.message, "warn")));
+
+/* ---------- Speech output ---------- */
+const sayQueue = [];
+let saying = false;
+function renderSound() {
+  const b = $("#sound-toggle");
+  b.textContent = S.sound ? t("Voice on") : t("Voice off");
+  b.setAttribute("aria-pressed", String(S.sound));
+}
+const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+function unlockAudio() {
+  // iOS only allows audio and speech after they were started once inside a tap.
+  new Audio(SILENT_WAV).play().catch(() => {});
+  if ("speechSynthesis" in window) {
+    speechSynthesis.getVoices();
+    speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  }
+}
+$("#sound-toggle").addEventListener("click", () => {
+  S.sound = !S.sound;
+  localStorage.setItem("ampi-sound", S.sound ? "1" : "0");
+  renderSound();
+  if (S.sound) {
+    unlockAudio();
+    toast(t("Announcements are on in this browser."));
+  } else {
+    sayQueue.length = 0;
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+  }
+});
+
+function speak(m) {
+  if (!S.sound) return;
+  sayQueue.push(m);
+  if (!saying) drainSay();
+}
+async function drainSay() {
+  saying = true;
+  while (sayQueue.length) {
+    const m = sayQueue.shift();
+    try {
+      if (m.audio) await playAudio(m.audio);
+      else await speakBrowser(m.text);
+    } catch (e) {
+      console.warn("Announcement failed", e);
+    }
+  }
+  saying = false;
+}
+function playAudio(url) {
+  return new Promise((resolve) => {
+    const a = new Audio(url);
+    a.onended = resolve;
+    a.onerror = resolve;
+    a.play().catch(resolve);
+  });
+}
+function pickVoice() {
+  const voices = speechSynthesis.getVoices();
+  return voices.find((v) => v.name === S.client.browser_voice && (v.lang || "").toLowerCase().startsWith(I18N.lang))
+    || voices.find((v) => (v.lang || "").toLowerCase().startsWith(I18N.lang)) || null;
+}
+function speakBrowser(text) {
+  return new Promise((resolve) => {
+    if (!("speechSynthesis" in window) || !text) return resolve();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = I18N.lang === "de" ? "de-DE" : "en-US";
+    const v = pickVoice();
+    if (v) u.voice = v;
+    u.onend = resolve;
+    u.onerror = resolve;
+    speechSynthesis.speak(u);
+    setTimeout(resolve, 60000);
+  });
+}
+
+/* ---------- Microphone ---------- */
+const mic = { active: false, rec: null, recognition: null };
+$("#mic").addEventListener("click", () => (mic.active ? stopMic() : startMic()));
+
+function setMic(mode) {
+  const b = $("#mic");
+  b.classList.toggle("recording", mode === "recording");
+  b.classList.toggle("working", mode === "working");
+}
+
+async function startMic() {
+  const provider = S.client.stt_provider || "browser";
+  if (provider === "browser") {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return toast(t("This browser has no speech recognition. Choose a server provider under Settings → Speech recognition."), "warn");
+    const r = new SR();
+    const lang = S.client.stt_language || I18N.lang;
+    r.lang = lang.includes("-") ? lang : lang === "en" ? "en-US" : `${lang}-${lang.toUpperCase()}`;
+    r.interimResults = false;
+    r.onresult = (e) => handleSpoken(e.results[0][0].transcript);
+    r.onerror = (e) => e.error !== "no-speech" && toast(t("Speech recognition: {error}", { error: e.error }), "warn");
+    r.onend = () => {
+      mic.active = false;
+      mic.recognition = null;
+      setMic("idle");
+    };
+    mic.recognition = r;
+    mic.active = true;
+    setMic("recording");
+    r.start();
+    return;
+  }
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    return toast(t("The microphone only works over HTTPS or on localhost."), "warn");
+  }
+  // Create the audio context inside the tap: iOS keeps it suspended if it is created after an await.
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    await ctx.resume();
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const rec = { stream, ctx, src, proc, chunks: [], spoke: false };
+    const started = performance.now();
+    let lastVoice = started;
+    proc.onaudioprocess = (e) => {
+      const data = e.inputBuffer.getChannelData(0);
+      rec.chunks.push(new Float32Array(data));
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+      const now = performance.now();
+      if (Math.sqrt(sum / data.length) > 0.02) {
+        rec.spoke = true;
+        lastVoice = now;
+      }
+      // Stop automatically: pause after speaking, maximum length, or silence at the start
+      if ((rec.spoke && now - lastVoice > 1600) || now - started > 30000 || (!rec.spoke && now - started > 8000)) stopMic();
+    };
+    src.connect(proc);
+    proc.connect(ctx.destination);
+    mic.rec = rec;
+    mic.active = true;
+    setMic("recording");
+  } catch (e) {
+    ctx.close().catch(() => {});
+    toast(t("Microphone not available: {error}", { error: e.message }), "warn");
+  }
+}
+
+async function stopMic() {
+  mic.active = false;
+  if (mic.recognition) {
+    mic.recognition.stop();
+    return;
+  }
+  const rec = mic.rec;
+  if (!rec) return;
+  mic.rec = null;
+  rec.proc.onaudioprocess = null;
+  rec.proc.disconnect();
+  rec.src.disconnect();
+  rec.stream.getTracks().forEach((x) => x.stop());
+  const rate = rec.ctx.sampleRate;
+  await rec.ctx.close();
+  if (!rec.spoke) {
+    setMic("idle");
+    return toast(t("I didn't hear anything."));
+  }
+  setMic("working");
+  try {
+    const wav = encodeWav(downsample(mergeChunks(rec.chunks), rate, 16000), 16000);
+    const r = await api("/api/stt", { method: "POST", body: new Blob([wav], { type: "audio/wav" }) });
+    if (r.text) handleSpoken(r.text);
+    else toast(t("I didn't understand that."));
+  } catch (e) {
+    toast(e.message, "warn");
+  } finally {
+    setMic("idle");
+  }
+}
+
+function handleSpoken(text) {
+  toast(t("Heard: “{text}”", { text }));
+  sendChat(text);
+}
+function mergeChunks(chunks) {
+  const out = new Float32Array(chunks.reduce((a, c) => a + c.length, 0));
+  let o = 0;
+  for (const c of chunks) {
+    out.set(c, o);
+    o += c.length;
+  }
+  return out;
+}
+function downsample(buf, from, to) {
+  if (from === to) return buf;
+  const ratio = from / to, len = Math.floor(buf.length / ratio), out = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const start = Math.floor(i * ratio), end = Math.min(buf.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += buf[j];
+    out[i] = sum / Math.max(1, end - start);
+  }
+  return out;
+}
+function encodeWav(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data");
+  v.setUint32(40, samples.length * 2, true);
+  let o = 44;
+  for (const s of samples) {
+    const c = Math.max(-1, Math.min(1, s));
+    v.setInt16(o, c < 0 ? c * 0x8000 : c * 0x7fff, true);
+    o += 2;
+  }
+  return buf;
+}
+
+/* ---------- Maintenance & statistics ---------- */
+// Job results are stored as fixed codes in jobs.jsonl (see records.RESULTS); show them in the UI language
+const JOB_RESULTS = { fertig: "Finished", abgebrochen: "Cancelled", Fehler: "Failed" };
+const tile = (label, value) => h("div", { class: "tile" }, h("small", {}, label), h("strong", {}, String(value)));
+function itemText(it) {
+  const p = [];
+  if (it.interval_h) p.push(t("{done} of {interval} print hours", { done: it.hours_since, interval: it.interval_h }));
+  if (it.interval_days) p.push(t("{done} of {interval} days", { done: Math.round(it.days_since), interval: it.interval_days }));
+  return p.join(" · ") + (it.due ? ` – ${t("due")}` : "");
+}
+
+async function renderCare() {
+  const box = $("#care");
+  box.replaceChildren(h("p", { class: "muted" }, t("Loading …")));
+  try {
+    const [maint, stats] = await Promise.all([api("/api/maintenance"), api("/api/stats")]);
+    const parts = Object.entries(maint).map(([pid, m]) => {
+      const x = stats.totals[pid] || {};
+      return h("div", { class: "card" },
+        h("div", { class: "card-head" }, h("h2", {}, m.name), h("span", { class: "badge" }, t("{hours} h recorded", { hours: m.print_hours }))),
+        h("div", { class: "tiles" }, tile(t("Prints"), x.jobs ?? 0),
+          tile(t("Success rate"), x.success_rate !== null && x.success_rate !== undefined ? `${x.success_rate} %` : "–"),
+          tile(t("Print hours"), x.hours ?? 0), tile(t("Filament"), x.filament_m ? `${x.filament_m} m` : "–")),
+        h("h3", {}, t("Maintenance")),
+        m.items.map((it) => h("div", { class: "item" + (it.due ? " due" : "") },
+          h("span", {}, it.label, h("br"), h("small", { class: "muted" }, itemText(it))),
+          h("button", { class: it.due ? "primary" : "plain", onclick: async () => {
+            if (!(await confirmBox(t("Mark “{item}” as done?", { item: it.label }), t("Mark done")))) return;
+            try {
+              await api(`/api/maintenance/${encodeURIComponent(pid)}/${encodeURIComponent(it.id)}/reset`, { method: "POST" });
+              renderCare();
+            } catch (e) {
+              toast(e.message, "warn");
+            }
+          } }, t("Mark done")),
+          h("div", { class: "progress" }, h("span", { style: `width:${Math.min(100, Math.round(it.fraction * 100))}%` })))),
+        h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => editPlan(pid, m) }, t("Edit maintenance plan"))));
+    });
+    const recent = stats.recent || [];
+    parts.push(h("div", { class: "card" }, h("h2", {}, t("Recent prints")),
+      recent.length ? h("table", {},
+        h("thead", {}, h("tr", {}, [t("Ended"), t("Printer"), t("File"), t("Duration"), t("Result")].map((x) => h("th", {}, x)))),
+        h("tbody", {}, recent.map((j) => h("tr", {},
+          h("td", {}, j.ended ? fmtDate(j.ended) : "–"), h("td", {}, j.printer), h("td", {}, shortFile(j.file)),
+          h("td", {}, fmtDur(j.duration_s)), h("td", {}, t(JOB_RESULTS[j.result] || j.result))))))
+        : h("p", { class: "muted" }, t("No prints recorded yet. AMPI records every print from now on."))));
+    if (!Object.keys(maint).length) parts.unshift(h("p", { class: "muted" }, t("No printer set up yet.")));
+    box.replaceChildren(h("div", { class: "grid2" }, parts));
+  } catch (e) {
+    box.replaceChildren(h("p", { class: "muted" }, e.message));
+  }
+}
+
+function editPlan(pid, m) {
+  const rows = m.items.map((it) => ({ id: it.id, label: it.label, interval_h: it.interval_h || 0, interval_days: it.interval_days || 0 }));
+  const table = h("div");
+  const draw = () => table.replaceChildren(...rows.map((r, i) => h("div", { class: "row", style: "margin-bottom:8px" },
+    h("input", { value: r.label, placeholder: t("Task"), style: "flex:1", oninput: (e) => (r.label = e.target.value) }),
+    h("input", { type: "number", min: 0, value: r.interval_h || "", placeholder: t("every … h"), style: "width:110px", oninput: (e) => (r.interval_h = Number(e.target.value) || 0) }),
+    h("input", { type: "number", min: 0, value: r.interval_days || "", placeholder: t("every … days"), style: "width:120px", oninput: (e) => (r.interval_days = Number(e.target.value) || 0) }),
+    h("button", { class: "ghost", onclick: () => { rows.splice(i, 1); draw(); } }, t("Remove")))));
+  draw();
+  $("#care").replaceChildren(h("div", { class: "card" }, h("h2", {}, t("Maintenance plan: {name}", { name: m.name })),
+    h("p", { class: "hint" }, t("Interval in print hours, in days, or both – whichever comes first makes the task due.")),
+    table,
+    h("div", { class: "row" },
+      h("button", { class: "plain", onclick: () => { rows.push({ label: "", interval_h: 100, interval_days: 0 }); draw(); } }, t("Add task")),
+      h("button", { class: "ghost", onclick: renderCare }, t("Cancel")),
+      h("button", { class: "primary", onclick: async () => {
+        try {
+          await api(`/api/maintenance/${encodeURIComponent(pid)}/items`, { method: "PUT", body: rows });
+          toast(t("Maintenance plan saved."));
+          renderCare();
+        } catch (e) {
+          toast(e.message, "warn");
+        }
+      } }, t("Save")))));
+}
+
+/* ---------- Events ---------- */
+function renderEvents() {
+  const items = [...S.events].reverse().slice(0, 150);
+  $("#event-list").replaceChildren(...(items.length
+    ? items.map((e) => h("li", { class: e.severity }, h("time", {}, fmtDate(e.ts)), h("span", {}, e.text,
+      e.image ? [" ", h("a", { href: `/api/images/${encodeURIComponent(e.image)}`, target: "_blank", rel: "noopener" }, t("View image"))] : null)))
+    : [h("li", {}, h("span", { class: "muted" }, "–"), h("span", { class: "muted" }, t("No events yet.")))]));
+}
+
+/* ---------- Settings ---------- */
+let fields = [];
+const getPath = (o, p) => p.split(".").reduce((a, k) => (a === null || a === undefined ? a : a[k]), o);
+function setPath(o, p, v) {
+  const ks = p.split(".");
+  let cur = o;
+  for (const k of ks.slice(0, -1)) {
+    if (cur[k] === null || cur[k] === undefined) cur[k] = {};
+    cur = cur[k];
+  }
+  cur[ks[ks.length - 1]] = v;
+}
+
+function field(label, path, type = "text", opts = {}) {
+  const value = getPath(S.config, path);
+  let input;
+  if (type === "bool") {
+    input = h("input", { type: "checkbox", checked: !!value });
+    fields.push({ path, type, el: input });
+    return h("label", { class: "field check" + (opts.wide ? " wide" : "") }, input, h("span", {}, label));
+  }
+  if (type === "select") {
+    input = h("select", {}, opts.options.map(([v, l]) => h("option", { value: v, selected: String(value ?? "") === String(v) }, l)));
+  } else if (type === "json") {
+    input = h("textarea", {}, JSON.stringify(value ?? {}, null, 2));
+  } else if (type === "textarea") {
+    input = h("textarea", {}, value ?? "");
+  } else if (type === "list") {
+    input = h("input", { value: (value || []).join(", "), placeholder: opts.placeholder || "" });
+  } else {
+    const inputType = { num: "number", secret: "password" }[type] || type;
+    input = h("input", { type: inputType, value: value ?? "", step: type === "num" ? opts.step || "any" : null,
+      placeholder: opts.placeholder || "", list: opts.list || null, autocomplete: type === "secret" ? "new-password" : "off" });
+  }
+  if (opts.onchange) input.addEventListener("change", opts.onchange);
+  fields.push({ path, type, el: input });
+  return h("label", { class: "field" + (opts.wide ? " wide" : "") }, h("span", {}, label), input,
+    opts.hint ? h("small", { class: "hint" }, opts.hint) : null);
+}
+
+function readField(f) {
+  const el = f.el;
+  switch (f.type) {
+    case "bool": return el.checked;
+    case "num": return el.value === "" ? 0 : Number(el.value);
+    case "json":
+      try {
+        return JSON.parse(el.value || "{}");
+      } catch {
+        throw new Error(t("Invalid JSON in field {field}", { field: f.path }));
+      }
+    case "list": return el.value.split(/[,;\s]+/).map(Number).filter((n) => !Number.isNaN(n) && n > 0);
+    default: return el.value;
+  }
+}
+
+function collectConfig() {
+  const cfg = structuredClone(S.config);
+  for (const f of fields) if (f.el.isConnected) setPath(cfg, f.path, readField(f));
+  return cfg;
+}
+
+const EVENT_LABELS = {
+  print_started: "Print started", print_finished: "Print finished", print_paused: "Print paused",
+  print_resumed: "Print resumed", print_cancelled: "Print cancelled", print_error: "Printer error",
+  printer_alert: "Alert from the printer's failure detection",
+  printer_offline: "Printer unreachable", printer_online: "Printer reachable again",
+  milestone: "Progress milestones", temp_warning: "Temperature deviation",
+  temp_limit: "Temperature limit exceeded", heating_idle: "Heating without a print", maintenance_due: "Maintenance due",
+};
+const actionOptions = () => [["none", t("announce only")], ["pause", t("pause the print")], ["heaters_off", t("heaters off")], ["pause_heaters_off", t("pause and heaters off")]];
+
+function voiceField() {
+  const voices = "speechSynthesis" in window
+    ? speechSynthesis.getVoices().filter((v) => (v.lang || "").toLowerCase().startsWith(I18N.lang)) : [];
+  return field(t("Browser voice"), "tts.browser_voice", "select",
+    { options: [["", t("automatic")], ...voices.map((v) => [v.name, `${v.name} (${v.lang})`])] });
+}
+if ("speechSynthesis" in window) {
+  speechSynthesis.addEventListener("voiceschanged", () => {
+    if (S.tab === "settings" && S.config && fields.length) {
+      S.config = collectConfig();
+      renderSettings(false);
+    }
+  });
+}
+
+async function renderSettings(reload = true) {
+  const box = $("#settings");
+  if (reload || !S.config) {
+    try {
+      S.config = await api("/api/config");
+    } catch (e) {
+      box.replaceChildren(h("p", { class: "muted" }, e.message));
+      return;
+    }
+  }
+  fields = [];
+  const c = S.config;
+  const rerender = () => {
+    try {
+      S.config = collectConfig();
+    } catch (e) {
+      return toast(e.message, "warn");
+    }
+    renderSettings(false);
+  };
+  const addPrinter = (p) => () => {
+    S.config = collectConfig();
+    S.config.printers.push(p);
+    renderSettings(false);
+  };
+
+  const themeSelect = h("select", { onchange: (e) => applyTheme(e.target.value) },
+    THEMES.map(([k, label]) => h("option", { value: k, selected: k === currentTheme() }, t(label))));
+  const look = h("fieldset", {}, h("legend", {}, t("Appearance")),
+    h("div", { class: "fields" },
+      h("label", { class: "field" }, h("span", {}, t("Design (this device)")), themeSelect),
+      field(t("Language (all devices, announcements and AI)"), "general.language", "select",
+        { options: [["auto", t("automatic (system language)")], ["en", "English"], ["de", "Deutsch"]] })),
+    h("p", { class: "hint" }, t("The design is stored per device. The language applies to AMPI as a whole, including spoken announcements.")));
+
+  const printers = h("fieldset", {}, h("legend", {}, t("Printers")),
+    c.printers.length ? null : h("p", { class: "muted" }, t("No printer set up yet.")),
+    c.printers.map((p, i) => h("div", { class: "printer-box" },
+      h("div", { class: "fields" },
+        field(t("Name"), `printers.${i}.name`),
+        field(t("Type"), `printers.${i}.type`, "select", { options: [["moonraker", "Klipper / Moonraker"], ["bambu", "Bambu Lab (LAN)"],
+          ...(p.type === "demo" ? [["demo", t("Demo (simulated)")]] : [])], onchange: rerender }),
+        field(t("Address (IP or host name)"), `printers.${i}.host`, "text", { placeholder: "192.168.1.50" }),
+        ...(p.type === "bambu" ? [
+          field(t("Serial number"), `printers.${i}.serial`),
+          field(t("Access code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer in the network or LAN Only settings.") }),
+          field(t("Model series"), `printers.${i}.model`, "select", { options: [["p1", "P1P / P1S"], ["a1", "A1"], ["a1mini", "A1 mini"], ["x1", "X1 / X1C / X1E"], ["p2", "P2S"], ["h2", "H2D / H2S"]] }),
+          field(t("Allow control (developer mode only)"), `printers.${i}.control`, "bool", { wide: true }),
+        ] : p.type === "demo" ? [] : [
+          field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 via the web interface, 7125 directly to Moonraker.") }),
+          field(t("API key (optional)"), `printers.${i}.api_key`, "secret"),
+        ]),
+        field(t("Camera URL (optional)"), `printers.${i}.camera_url`, "text", { placeholder: t("empty = detect automatically") }),
+        field(t("Active"), `printers.${i}.enabled`, "bool")),
+      h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "ghost", type: "button", onclick: () => {
+        S.config = collectConfig();
+        S.config.printers.splice(i, 1);
+        renderSettings(false);
+      } }, t("Remove printer"))))),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: t("New printer"), type: "moonraker", host: "", port: 80, enabled: true }) }, t("Add Klipper printer")),
+      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Bambu Lab", type: "bambu", host: "", serial: "", access_code: "", model: "p1", enabled: true }) }, t("Add Bambu printer"))),
+    h("p", { class: "hint" }, t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")));
+
+  const providers = c.ai.providers || [];
+  const kinds = [["openai", t("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)")], ["anthropic", t("Claude (Anthropic API)")]];
+  const efforts = [["", t("model default")], ["low", t("low (fastest)")], ["medium", t("medium")], ["high", t("high")]];
+  const changeProviders = (fn) => () => {
+    S.config = collectConfig();
+    fn(S.config.ai.providers);
+    renderSettings(false);
+  };
+  const move = (i, d) => changeProviders((list) => {
+    const j = i + d;
+    if (j >= 0 && j < list.length) [list[i], list[j]] = [list[j], list[i]];
+  });
+  const ai = h("fieldset", {}, h("legend", {}, t("AI")),
+    h("div", { class: "fields" },
+      field(t("AI on"), "ai.enabled", "bool"),
+      field(t("May control printers (with confirmation)"), "ai.use_tools", "bool"),
+      field(t("Time limit (seconds)"), "ai.timeout_s", "num", { hint: t("Be generous: switching models can take a minute.") }),
+      field(t("Temperature (OpenAI-compatible only)"), "ai.temperature", "num", { step: "0.1" }),
+      field(t("Max. reply length in tokens (OpenAI-compatible only)"), "ai.max_tokens", "num"),
+      field(t("Additional instructions"), "ai.extra_instructions", "textarea", { wide: true })),
+    h("h4", {}, t("Providers")),
+    h("p", { class: "hint" }, t("The first active provider answers. If it cannot be reached, the next one takes over – e.g. the local model first and Claude as a fallback while the local server is busy.")),
+    providers.map((p, i) => h("div", { class: "printer-box" },
+      h("div", { class: "fields" },
+        field(t("Name"), `ai.providers.${i}.name`),
+        field(t("Kind"), `ai.providers.${i}.kind`, "select", { options: kinds, onchange: rerender }),
+        field(t("Active"), `ai.providers.${i}.enabled`, "bool"),
+        ...(p.kind === "anthropic" ? [
+          field(t("API key (Claude Console)"), `ai.providers.${i}.api_key`, "secret", { hint: t("Billed by usage. A Claude Pro/Max subscription does not cover third-party apps.") }),
+          field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: "claude-opus-5-5" }),
+          field(t("Effort"), `ai.providers.${i}.effort`, "select", { options: efforts, hint: t("“low” answers fastest – good for voice control.") }),
+        ] : [
+          field(t("Base URL"), `ai.providers.${i}.base_url`, "text", { placeholder: "http://localhost:11434/v1", hint: t("llama.cpp (…:8080/v1), Ollama (…:11434/v1), LM Studio (…:1234/v1), OpenAI (https://api.openai.com/v1), Gemini (https://generativelanguage.googleapis.com/v1beta/openai)") }),
+          field(t("API key (if needed)"), `ai.providers.${i}.api_key`, "secret"),
+          field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: t("empty = currently loaded model") }),
+          field(t("Send temperature"), `ai.providers.${i}.send_temperature`, "bool"),
+        ])),
+      h("datalist", { id: `models-${i}` }),
+      h("div", { class: "row", style: "margin-top:8px" },
+        h("button", { class: "plain", type: "button", onclick: () => loadModels(i) }, t("Load models")),
+        h("button", { class: "plain", type: "button", onclick: () => testAI(i) }, t("Test")),
+        h("button", { class: "ghost", type: "button", title: t("move up"), onclick: move(i, -1), disabled: i === 0 }, "▲"),
+        h("button", { class: "ghost", type: "button", title: t("move down"), onclick: move(i, 1), disabled: i === providers.length - 1 }, "▼"),
+        h("button", { class: "ghost", type: "button", onclick: changeProviders((list) => list.splice(i, 1)) }, t("Remove")),
+        h("span", { class: "muted", id: `ai-result-${i}` })))),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: t("AI server"), kind: "openai", base_url: "", enabled: true, send_temperature: true })) }, t("Add OpenAI-compatible provider")),
+      h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: "Claude", kind: "anthropic", model: "claude-opus-5-5", effort: "low", enabled: true })) }, t("Add Claude"))));
+
+  const tp = c.tts.provider;
+  const tts = h("fieldset", {}, h("legend", {}, t("Speech output")),
+    h("div", { class: "fields" },
+      field(t("Provider"), "tts.provider", "select", { options: [["browser", t("Browser (device voice)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], onchange: rerender }),
+      tp === "browser" ? voiceField() : field(t("Spell out numbers"), "tts.spell_numbers", "bool"),
+      ...(tp === "openai" ? [
+        field(t("Base URL"), "tts.openai.base_url", "text", { placeholder: "http://host:8880/v1" }),
+        field(t("API key"), "tts.openai.api_key", "secret"),
+        field(t("Model"), "tts.openai.model"),
+        field(t("Voice"), "tts.openai.voice"),
+        field(t("Format"), "tts.openai.format", "select", { options: [["mp3", "mp3"], ["wav", "wav"], ["opus", "opus"]] }),
+        field(t("Extra fields (JSON)"), "tts.openai.extra", "json", { wide: true }),
+      ] : []),
+      ...(tp === "ssh" ? [
+        field(t("SSH target"), "tts.ssh.host", "text", { placeholder: "user@speech-box.local" }),
+        field(t("Key file"), "tts.ssh.key_file", "text", { placeholder: "~/.ssh/id_ed25519_ampi" }),
+        field(t("Command on the target"), "tts.ssh.remote_command"),
+        field(t("Input"), "tts.ssh.stdin", "select", { options: [["json", t("JSON with an “input” field")], ["text", t("plain text")]] }),
+        field(t("Time limit (seconds)"), "tts.ssh.timeout_s", "num"),
+        field(t("JSON fields (model, reference voice …)"), "tts.ssh.payload", "json", { wide: true, hint: t("Sent via stdin together with the text in the “input” field. Expected output: WAV or MP3.") }),
+      ] : [])),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: testTTS }, t("Play sample")),
+      h("span", { class: "muted", id: "tts-result" })));
+
+  const sp = c.stt.provider;
+  const stt = h("fieldset", {}, h("legend", {}, t("Speech recognition")),
+    h("div", { class: "fields" },
+      field(t("Provider"), "stt.provider", "select", { options: [["browser", t("Browser (Chrome/Edge/Safari)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], onchange: rerender }),
+      field(t("Language"), "stt.language", "text", { placeholder: t("empty = same as AMPI"), hint: t("Language code such as de or en.") }),
+      ...(sp === "openai" ? [
+        field(t("Base URL"), "stt.openai.base_url"),
+        field(t("API key"), "stt.openai.api_key", "secret"),
+        field(t("Model"), "stt.openai.model"),
+      ] : []),
+      ...(sp === "ssh" ? [
+        field(t("SSH target"), "stt.ssh.host", "text", { placeholder: "user@speech-box.local" }),
+        field(t("Key file"), "stt.ssh.key_file", "text", { placeholder: "~/.ssh/id_ed25519_ampi" }),
+        field(t("Command on the target"), "stt.ssh.remote_command", "text", { hint: t("{lang} is replaced by the language. Input: WAV (16 kHz, mono) via stdin, output: text.") }),
+        field(t("Time limit (seconds)"), "stt.ssh.timeout_s", "num"),
+      ] : [])),
+    h("p", { class: "hint" }, sp === "browser"
+      ? t("Browser recognition sends the recording to the browser vendor's service.")
+      : t("The microphone only works over HTTPS or on localhost.")));
+
+  const announce = h("fieldset", {}, h("legend", {}, t("Announcements")),
+    h("div", { class: "fields" },
+      field(t("Announcements on"), "announce.enabled", "bool"),
+      field(t("Read the assistant's replies aloud"), "announce.speak_chat_replies", "bool"),
+      ...Object.entries(EVENT_LABELS).map(([k, l]) => field(t(l), `announce.events.${k}`, "bool"))),
+    h("h4", {}, t("Quiet hours")),
+    h("div", { class: "fields" },
+      field(t("Quiet hours on"), "announce.quiet_hours.enabled", "bool"),
+      field(t("from"), "announce.quiet_hours.start", "time"),
+      field(t("to"), "announce.quiet_hours.end", "time"),
+      field(t("Still announce critical alerts"), "announce.quiet_hours.allow_critical", "bool")),
+    h("p", { class: "hint" }, t("Spoken in every browser where “Voice on” is switched on at the top.")));
+
+  const rules = h("fieldset", {}, h("legend", {}, t("Monitoring")),
+    h("div", { class: "fields" },
+      field(t("Report “unreachable” after (seconds)"), "rules.offline_after_s", "num"),
+      field(t("Milestones (percent)"), "rules.milestones", "list", { placeholder: "50, 90" }),
+      field(t("Check temperature deviation"), "rules.temp_deviation.enabled", "bool"),
+      field(t("Deviation from (°C)"), "rules.temp_deviation.delta_c", "num"),
+      field(t("for longer than (seconds)"), "rules.temp_deviation.after_s", "num"),
+      field(t("Reaction to a deviation"), "rules.temp_deviation.action", "select", { options: actionOptions() }),
+      field(t("Check temperature limits"), "rules.temp_limit.enabled", "bool"),
+      field(t("Nozzle limit (°C)"), "rules.temp_limit.nozzle_c", "num"),
+      field(t("Bed limit (°C)"), "rules.temp_limit.bed_c", "num"),
+      field(t("Chamber limit (°C)"), "rules.temp_limit.chamber_c", "num"),
+      field(t("Reaction to an exceeded limit"), "rules.temp_limit.action", "select", { options: actionOptions() }),
+      field(t("Check heating without a print"), "rules.heating_idle.enabled", "bool"),
+      field(t("after (minutes)"), "rules.heating_idle.after_min", "num"),
+      field(t("Reaction"), "rules.heating_idle.action", "select", { options: [["none", t("announce only")], ["heaters_off", t("heaters off")]] })),
+    h("p", { class: "hint" }, t("Automatic reactions act on the printer directly. They are a safety net, not a replacement for supervision.")));
+
+  const server = h("fieldset", {}, h("legend", {}, t("Server")),
+    h("div", { class: "fields" },
+      field(t("Access token"), "server.access_token", "secret", { hint: t("Empty = no sign-in. Required as soon as AMPI can be reached over the network.") })));
+
+  const save = h("div", { class: "savebar" },
+    h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
+    h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
+
+  box.replaceChildren(h("div", { class: "settings" }, look, printers, ai, tts, stt, announce, rules, server, save));
+}
+
+async function saveSettings(quiet = false) {
+  let cfg;
+  try {
+    cfg = collectConfig();
+  } catch (e) {
+    toast(e.message, "warn");
+    return false;
+  }
+  try {
+    S.config = await api("/api/config", { method: "PUT", body: cfg });
+    if (!quiet) {
+      toast(t("Settings saved."));
+      renderSettings(false);
+    }
+    return true;
+  } catch (e) {
+    toast(e.message, "warn");
+    return false;
+  }
+}
+
+// New providers only get their id when saved, so save first and then look them up by index.
+async function loadModels(i) {
+  if (!(await saveSettings(true))) return;
+  const out = $(`#ai-result-${i}`);
+  out.textContent = t("Loading …");
+  try {
+    const id = S.config.ai.providers[i].id;
+    const models = await api(`/api/ai/models?provider=${encodeURIComponent(id)}`);
+    $(`#models-${i}`).replaceChildren(...models.map((m) => h("option", { value: m.id }, `${m.name}${m.running ? ` (${t("running")})` : ""}`)));
+    out.textContent = t("{count} models – pick one in the “Model” field.", { count: models.length });
+  } catch (e) {
+    out.textContent = e.message;
+  }
+}
+
+async function testAI(i) {
+  if (!(await saveSettings(true))) return;
+  const out = $(`#ai-result-${i}`);
+  out.textContent = t("Testing … (switching models can take a while)");
+  try {
+    const id = S.config.ai.providers[i].id;
+    const r = await api(`/api/ai/test?provider=${encodeURIComponent(id)}`, { method: "POST" });
+    out.textContent = t("{model}: “{reply}” after {seconds} s", { model: r.model, reply: r.reply, seconds: r.seconds });
+  } catch (e) {
+    out.textContent = e.message;
+  }
+}
+
+async function testTTS() {
+  if (!(await saveSettings(true))) return;
+  const out = $("#tts-result");
+  out.textContent = t("Generating …");
+  try {
+    const res = await api("/api/tts", { method: "POST", body: {}, raw: true });
+    if ((res.headers.get("content-type") || "").includes("json")) {
+      const d = await res.json();
+      out.textContent = t("Browser voice");
+      await speakBrowser(d.text);
+    } else {
+      const url = URL.createObjectURL(await res.blob());
+      out.textContent = t("Playing …");
+      await playAudio(url);
+      URL.revokeObjectURL(url);
+    }
+    out.textContent = t("Done.");
+  } catch (e) {
+    out.textContent = e.message;
+  }
+}
+
+/* ---------- Start ---------- */
+(async function init() {
+  applyTheme(currentTheme());
+  await setLanguage(localStorage.getItem("ampi-lang") || ((navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en"));
+  document.addEventListener("click", unlockAudio, { once: true });
+  try {
+    const a = await api("/api/auth");
+    if (a.language && a.language !== I18N.lang) await setLanguage(a.language);
+    if (a.required && !a.ok) showLogin();
+    else connect();
+  } catch {
+    connect();
+  }
+  switchTab(location.hash.slice(1));
+})();

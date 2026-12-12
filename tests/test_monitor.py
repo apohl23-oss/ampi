@@ -1,0 +1,98 @@
+"""Regelwerk: Statuswechsel, Zeitgeber und einmalige Meldungen."""
+
+import copy
+
+from ampi.config import DEFAULTS
+from ampi.model import Heater, PrinterState
+from ampi.monitor import Monitor
+
+RULES = copy.deepcopy(DEFAULTS["rules"])
+
+
+def make(status="standby", **kw):
+    s = PrinterState("u1", "U1", "moonraker", online=True, status=status, filename=kw.pop("filename", "box.gcode"))
+    for k, v in kw.items():
+        setattr(s, k, v)
+    return s
+
+
+def kinds(events):
+    return [e.kind for e in events]
+
+
+def test_print_lifecycle():
+    m = Monitor()
+    assert m.evaluate(make("standby"), RULES, 0) == []
+    assert kinds(m.evaluate(make("printing", progress=0.0, remaining_s=3600), RULES, 10)) == ["print_started"]
+    assert kinds(m.evaluate(make("printing", progress=0.55, remaining_s=1500), RULES, 20)) == ["milestone"]
+    assert m.evaluate(make("printing", progress=0.6, remaining_s=1400), RULES, 30) == []
+    assert kinds(m.evaluate(make("paused", progress=0.6), RULES, 40)) == ["print_paused"]
+    assert kinds(m.evaluate(make("printing", progress=0.6), RULES, 50)) == ["print_resumed"]
+    events = m.evaluate(make("complete", progress=1.0, elapsed_s=3700), RULES, 60)
+    assert kinds(events) == ["print_finished"]
+    assert "box" in events[0].text and "1 Stunde 2 Minuten" in events[0].text
+
+
+def test_startup_mid_print_is_silent():
+    m = Monitor()
+    assert m.evaluate(make("printing", progress=0.95), RULES, 0) == []
+    # 50 und 90 % sind schon vorbei und werden nicht nachträglich angesagt
+    assert m.evaluate(make("printing", progress=0.97), RULES, 10) == []
+
+
+def test_offline_after_delay_and_back_online():
+    m = Monitor()
+    m.evaluate(make("printing", progress=0.1), RULES, 0)
+    offline = make("offline")
+    offline.online = False
+    assert m.evaluate(offline, RULES, 10) == []
+    events = m.evaluate(offline, RULES, 10 + RULES["offline_after_s"])
+    assert kinds(events) == ["printer_offline"] and events[0].severity == "critical"
+    assert m.evaluate(offline, RULES, 500) == []                      # nur einmal melden
+    assert kinds(m.evaluate(make("printing", progress=0.2), RULES, 600)) == ["printer_online"]
+
+
+def test_temperature_limit_triggers_action_once():
+    m = Monitor()
+    hot = make("printing", progress=0.3, heaters=[Heater("extruder", "Kopf 1", "nozzle", 312.0, 220.0)])
+    m.evaluate(make("printing", progress=0.3), RULES, 0)
+    events = m.evaluate(hot, RULES, 1)
+    assert kinds(events) == ["temp_limit"] and events[0].action == "pause_heaters_off"
+    assert m.evaluate(hot, RULES, 2) == []
+
+
+def test_deviation_only_after_target_reached_and_delay():
+    m = Monitor()
+    m.evaluate(make("printing", progress=0.1), RULES, 0)
+    heating = make("printing", progress=0.1, heaters=[Heater("heater_bed", "Bett", "bed", 30.0, 60.0)])
+    assert m.evaluate(heating, RULES, 1) == []          # Aufheizen ist keine Abweichung
+    reached = make("printing", progress=0.1, heaters=[Heater("heater_bed", "Bett", "bed", 59.0, 60.0)])
+    m.evaluate(reached, RULES, 100)
+    cold = make("printing", progress=0.2, heaters=[Heater("heater_bed", "Bett", "bed", 40.0, 60.0)])
+    assert m.evaluate(cold, RULES, 110) == []
+    events = m.evaluate(cold, RULES, 110 + RULES["temp_deviation"]["after_s"])
+    assert kinds(events) == ["temp_warning"] and "zu kalt" in events[0].text
+
+
+def test_heating_idle():
+    m = Monitor()
+    idle = make("standby", heaters=[Heater("extruder", "Kopf 1", "nozzle", 200.0, 200.0)])
+    assert m.evaluate(idle, RULES, 0) == []
+    events = m.evaluate(idle, RULES, RULES["heating_idle"]["after_min"] * 60 + 1)
+    assert kinds(events) == ["heating_idle"]
+    assert m.evaluate(idle, RULES, 99999) == []
+
+
+def test_printer_alert_once_and_not_at_startup():
+    from ampi.model import Alert
+    m = Monitor()
+    old = Alert("532-0-1", "critical", "Fremdkörper auf dem Druckbett erkannt")
+    assert m.evaluate(make("printing", progress=0.1, alerts=[old]), RULES, 0) == []      # beim Start schon da
+    new = Alert("532-0-2", "critical", "Spaghetti erkannt – Filament hängt lose")
+    events = m.evaluate(make("paused", progress=0.1, alerts=[old, new]), RULES, 10)
+    assert kinds(events) == ["printer_alert", "print_paused"]
+    assert events[0].severity == "critical" and "Spaghetti" in events[0].text
+    assert "Grund: Fremdkörper" in events[1].text                                        # erste Meldung als Grund
+    assert m.evaluate(make("paused", progress=0.1, alerts=[old, new]), RULES, 20) == []
+    m.evaluate(make("paused", progress=0.1, alerts=[]), RULES, 30)
+    assert kinds(m.evaluate(make("paused", progress=0.1, alerts=[new]), RULES, 40)) == ["printer_alert"]

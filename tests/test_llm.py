@@ -1,0 +1,95 @@
+"""KI-Anbieter: Claude-Adapter gegen einen nachgebauten Messages-API-Server und die Rückfallkette."""
+
+import asyncio
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from ampi.hub import Hub
+from ampi.llm import ProviderError
+from ampi.llm.anthropic_api import AnthropicProvider
+from ampi.llm.openai_compat import OpenAICompatProvider
+
+TOOLS = [{"name": "pause_print", "description": "Pausiert", "parameters": {
+    "type": "object", "properties": {"printer": {"type": "string"}}, "required": ["printer"]}}]
+
+
+def message(content, stop_reason):
+    return {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5", "content": content,
+            "stop_reason": stop_reason, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 5}}
+
+
+def test_anthropic_tool_loop_against_fake_api():
+    received = []
+    replies = [
+        message([{"type": "thinking", "thinking": "", "signature": "sig"},
+                 {"type": "tool_use", "id": "toolu_1", "name": "pause_print", "input": {"printer": "U1"}}],
+                "tool_use"),
+        message([{"type": "text", "text": "Soll ich pausieren?"}], "end_turn"),
+    ]
+
+    async def messages_endpoint(request: web.Request) -> web.Response:
+        received.append({"body": await request.json(), "beta": request.headers.get("anthropic-beta", ""),
+                         "auth": request.headers.get("Authorization", ""),
+                         "version": request.headers.get("anthropic-version", "")})
+        return web.json_response(replies.pop(0))
+
+    async def scenario():
+        app = web.Application()
+        app.router.add_post("/v1/messages", messages_endpoint)
+        async with TestServer(app) as server:
+            provider = AnthropicProvider({"api_key": "sk-test", "model": "", "effort": "low",
+                                          "base_url": str(server.make_url("")).rstrip("/")}, {"timeout_s": 10})
+            calls = []
+
+            async def run_tool(name, args):
+                calls.append((name, args))
+                return {"status": "wartet auf Bestätigung"}
+
+            reply = await provider.chat("System", [{"role": "user", "content": "Hallo"},
+                                                   {"role": "assistant", "content": "Hi"}],
+                                        "Pausiere", TOOLS, run_tool)
+        return reply, calls
+
+    reply, calls = asyncio.run(scenario())
+    assert reply == "Soll ich pausieren?"
+    assert calls == [("pause_print", {"printer": "U1"})]
+    first, second = received[0], received[1]
+    # SDK 2.x: Schlüssel als Bearer-Token, API-Version 2026-10-21 (lehnt temperature generell ab)
+    assert first["auth"] == "Bearer sk-test" and first["version"] == "2026-10-21"
+    assert "server-side-fallback-2026-07-01" in first["beta"]
+    body = first["body"]
+    assert body["model"] == "claude-opus-5-5" and body["fallbacks"] == "default"
+    assert body["system"] == "System" and body["output_config"] == {"effort": "low"}
+    assert "temperature" not in body                                     # aktuelle Modelle lehnen sie ab
+    assert body["tools"][0]["input_schema"]["required"] == ["printer"]
+    # Zweite Anfrage: Antwort unverändert zurück (inkl. Denkblock), dann das Werkzeug-Ergebnis
+    assistant_turn, tool_turn = second["body"]["messages"][-2], second["body"]["messages"][-1]
+    assert [b["type"] for b in assistant_turn["content"]] == ["thinking", "tool_use"]
+    assert tool_turn["content"][0]["type"] == "tool_result" and tool_turn["content"][0]["tool_use_id"] == "toolu_1"
+
+
+def test_fallback_chain_uses_next_provider(tmp_path, monkeypatch):
+    async def failing(self, path, payload):
+        if self.cfg["id"] == "lokal":
+            raise ProviderError("Server meldet 503: Wartung", 503)
+        return {"choices": [{"message": {"content": "Antwort aus der Cloud"}}]}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", failing)
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        ai = hub.config.data["ai"]
+        ai["providers"][0]["model"] = "qwen"
+        ai["providers"].append({"name": "Ersatz", "kind": "openai", "base_url": "http://x/v1", "model": "gpt"})
+        hub.config.update({"ai": ai})
+        first = await hub.chat("Wie geht's?", speak=False)
+        ai["providers"][1]["enabled"] = False
+        hub.config.update({"ai": ai})
+        hub.assistant.reset()
+        second = await hub.chat("Und jetzt?", speak=False)
+        return first, second
+
+    first, second = asyncio.run(scenario())
+    assert first["text"] == "Antwort aus der Cloud" and first["provider"] == "Ersatz"
+    assert second["ok"] is False and "Wartung" in second["text"]     # ohne Ersatz kommt der Fehler durch

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en" data-theme="industrial">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AMPI</title>
+  <meta name="description" content="AMPI – AI Multi-Printer Interface: monitoring, announcements, G-code checks and voice control for your 3D printers.">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <meta name="theme-color" content="#14171a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AMPI">
+  <script>
+    // Set the design before the first paint so nothing flashes in the wrong colors
+    try { document.documentElement.dataset.theme = localStorage.getItem("ampi-theme") || "industrial"; } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/themes.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand" title="AI Multi-Printer Interface">
+      <!-- Signal column ending in a nozzle that lays a glowing layer: design/ampi-signet.vectorcraft -->
+      <svg class="logo" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+        <rect x="10.5" y="1" width="11" height="22" rx="3.5" class="logo-housing"/>
+        <circle cx="16" cy="5.3" r="2.6" class="logo-red"/>
+        <circle cx="16" cy="12" r="2.6" class="logo-amber"/>
+        <circle cx="16" cy="18.7" r="2.6" class="logo-green"/>
+        <path d="M13.6 23h4.8l-1.5 3.6h-1.8z" class="logo-nozzle"/>
+        <path d="M9.5 30.6h13" class="logo-bead prev"/>
+        <path d="M9.5 28.6h6.5" class="logo-bead"/>
+      </svg>
+      <span class="brand-name">AMPI</span>
+    </div>
+    <nav id="tabs" class="tabs" data-i18n-aria-label="Sections" aria-label="Sections">
+      <!-- Icons are shown by designs with a side rail (e.g. "Touchscreen lime"); the label carries data-i18n -->
+      <button data-tab="overview" class="active"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span data-i18n="Overview">Overview</span></button>
+      <button data-tab="control"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18M17 3v18M4 15h6M14 8h6"/></svg><span data-i18n="Control">Control</span></button>
+      <button data-tab="gcode"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 14l2 2 4-4"/></svg><span data-i18n="G-code check">G-code check</span></button>
+      <button data-tab="assistant"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01"/></svg><span data-i18n="Assistant">Assistant</span></button>
+      <button data-tab="care"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4a4.5 4.5 0 0 0-4.2 6.1L4 16.4 7.6 20l6.3-6.3A4.5 4.5 0 0 0 20 9.5l-2.8 2.8-3-3L17 6.5A4.5 4.5 0 0 0 14.5 4z"/></svg><span data-i18n="Maintenance &amp; stats">Maintenance &amp; stats</span></button>
+      <button data-tab="events"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg><span data-i18n="Events">Events</span></button>
+      <button data-tab="settings"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l7.8 4.6v9.2L12 21.2l-7.8-4.6V7.4zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg><span data-i18n="Settings">Settings</span></button>
+    </nav>
+    <div class="top-actions">
+      <label class="theme-pick" data-i18n-title="Design" title="Design">
+        <span class="sr-only" data-i18n="Design">Design</span>
+        <select id="theme-select"></select>
+      </label>
+      <button id="lang-toggle" class="pill lang" type="button" data-i18n-title="Switch language (Deutsch / English)" title="Switch language">EN</button>
+      <button id="sound-toggle" class="pill" type="button" aria-pressed="false">Voice off</button>
+      <button id="mic" class="mic" type="button" data-i18n-title="Speak (click to start and stop)" data-i18n-aria-label="Speak" aria-label="Speak">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+      </button>
+      <span id="conn" class="conn" data-i18n-title="Connection to the server" title="Connection to the server"></span>
+    </div>
+  </header>
+
+  <main>
+    <section id="tab-overview" class="tab active">
+      <div id="cards" class="cards"></div>
+    </section>
+
+    <section id="tab-control" class="tab">
+      <div class="toolbar"><label><span data-i18n="Printer">Printer</span> <select id="control-printer"></select></label></div>
+      <div id="control"></div>
+    </section>
+
+    <section id="tab-gcode" class="tab">
+      <div class="card gcode-input">
+        <h3 data-i18n="Check a print file before printing">Check a print file before printing</h3>
+        <p class="muted" data-i18n="Choose a G-code or sliced 3MF file, or drop it here. The file is only analysed, not printed.">Choose a G-code or sliced 3MF file, or drop it here. The file is only analysed, not printed.</p>
+        <div class="row">
+          <label class="file-pick"><input id="gcode-file" type="file" accept=".gcode,.3mf,.gco,.g"><span data-i18n="Choose file">Choose file</span></label>
+          <label><span data-i18n="for">for</span> <select id="gcode-printer"></select></label>
+          <button id="gcode-run" class="primary" type="button" disabled data-i18n="Check">Check</button>
+        </div>
+        <small id="gcode-name" class="muted"></small>
+      </div>
+      <div id="gcode-result"></div>
+    </section>
+
+    <section id="tab-assistant" class="tab">
+      <div class="chat">
+        <div id="chat-log" class="chat-log" aria-live="polite"></div>
+        <div id="pending" class="pending"></div>
+        <form id="chat-form" class="chat-form" autocomplete="off">
+          <input id="chat-input" data-i18n-placeholder="Ask something, e.g. “How long until the print is done?”" placeholder="Ask something">
+          <button type="submit" class="primary" data-i18n="Send">Send</button>
+        </form>
+        <div class="chat-tools">
+          <span id="chat-busy" class="muted" hidden data-i18n="AMPI is thinking …">AMPI is thinking …</span>
+          <button id="chat-reset" type="button" class="ghost" data-i18n="Start a new conversation">Start a new conversation</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-care" class="tab"><div id="care"></div></section>
+    <section id="tab-events" class="tab"><ul id="event-list" class="event-list"></ul></section>
+    <section id="tab-settings" class="tab"><div id="settings"></div></section>
+  </main>
+
+  <div id="toast" class="toast" role="status"></div>
+
+  <dialog id="confirm-dialog">
+    <form method="dialog">
+      <p id="confirm-text"></p>
+      <menu>
+        <button value="no" class="ghost" data-i18n="Cancel">Cancel</button>
+        <button value="yes" class="danger" id="confirm-yes">Run</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <!-- Device panel: keypad, fans and speed modes (filled by app.js) -->
+  <dialog id="panel-dialog" class="panel-dialog"></dialog>
+
+  <dialog id="login-dialog">
+    <form id="login-form">
+      <h2 data-i18n="Sign in">Sign in</h2>
+      <p class="muted" data-i18n="This AMPI is protected with an access token.">This AMPI is protected with an access token.</p>
+      <input id="login-token" type="password" data-i18n-placeholder="Access token" placeholder="Access token" autocomplete="current-password">
+      <menu><button class="primary" type="submit" data-i18n="Sign in">Sign in</button></menu>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

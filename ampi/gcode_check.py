@@ -1,0 +1,825 @@
+"""G-code check before printing.
+
+Reads slicer settings, header data and all moves of a .gcode or .3mf file and reports issues: wrong
+printer profile, printing outside the build volume, temperatures outside the material range, extruding
+with a cold nozzle, excessive volumetric flow, missing filament and so on.
+The result is a plain dict so it can go to the web interface and the AI as JSON. Finding levels and the
+verdict use the codes "fehler" (error), "warnung" (warning) and "hinweis" (note).
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import math
+import re
+import time
+import zipfile
+
+from .i18n import tr
+
+MAX_BYTES = 400 * 1024 * 1024
+
+# General guide values (nozzle min/max, bed min/max in °C) if the slicer profile has no limits of its own.
+# The order matters: longer abbreviations first, so PETG does not count as PET and PCTG not as PC.
+MATERIALS = {
+    "PCTG": (230, 270, 60, 90),
+    "PETG": (215, 270, 50, 90),
+    "PET": (220, 270, 50, 90),
+    "PLA": (185, 235, 0, 70),
+    "ABS": (230, 275, 80, 115),
+    "ASA": (235, 280, 80, 115),
+    "HIPS": (220, 250, 80, 110),
+    "PC": (250, 310, 90, 120),
+    "PA": (250, 310, 0, 110),
+    "TPU": (200, 245, 0, 70),
+    "PVA": (180, 225, 0, 70),
+    "PP": (210, 260, 0, 110),
+}
+WARPING = ("ABS", "ASA", "PC", "PA", "HIPS")
+MIN_EXTRUDE_TEMP = 170
+
+# Printer models: key, pattern in the slicer profile, build volume (x, y, z), open frame
+MODELS = [
+    ("a1mini", re.compile(r"a1\s*mini"), (180, 180, 180), True),
+    ("a1", re.compile(r"\ba1\b"), (256, 256, 256), True),
+    ("p1", re.compile(r"\bp1[ps]?\b"), (256, 256, 256), None),
+    ("p2", re.compile(r"\bp2s?\b"), (256, 256, 256), False),
+    ("x1", re.compile(r"\bx1(c|e)?\b|x1 carbon"), (256, 256, 256), False),
+    ("h2", re.compile(r"\bh2[dsc]?\b"), (325, 320, 325), False),
+    ("u1", re.compile(r"snapmaker u1|\bu1\b"), (270, 270, 270), False),
+]
+MODEL_NAMES = {"a1mini": "Bambu Lab A1 mini", "a1": "Bambu Lab A1", "p1": "Bambu Lab P1", "p2": "Bambu Lab P2S",
+               "x1": "Bambu Lab X1", "h2": "Bambu Lab H2", "u1": "Snapmaker U1"}
+BAMBU_ONLY = ("M620", "M621", "M1002", "G29.2", "M622", "M623")
+
+# Settings that are of interest for an AI review
+REVIEW_KEYS = (
+    "layer_height", "initial_layer_print_height", "wall_loops", "top_shell_layers", "bottom_shell_layers",
+    "sparse_infill_density", "sparse_infill_pattern", "enable_support", "support_type", "support_threshold_angle",
+    "brim_type", "brim_width", "seam_position", "ironing_type", "outer_wall_speed", "inner_wall_speed",
+    "sparse_infill_speed", "initial_layer_speed", "travel_speed", "default_acceleration", "nozzle_temperature",
+    "nozzle_temperature_initial_layer", "hot_plate_temp", "textured_plate_temp", "cool_plate_temp",
+    "eng_plate_temp", "curr_bed_type", "fan_min_speed", "fan_max_speed", "close_fan_the_first_x_layers",
+    "retraction_length", "z_hop", "filament_flow_ratio", "pressure_advance", "enable_pressure_advance",
+    "filament_max_volumetric_speed", "enable_prime_tower", "slow_down_layer_time", "chamber_temperature",
+    "nozzle_diameter", "elefant_foot_compensation", "detect_overhang_wall", "overhang_speed_classic",
+    "spiral_mode",
+)
+
+
+class GcodeError(ValueError):
+    pass
+
+
+def material_key(name: str) -> str:
+    text = (name or "").strip().upper()
+    if text.startswith("TPE"):
+        return "TPU"
+    for key in MATERIALS:
+        if text.startswith(key):
+            return key
+    return ""
+
+
+def model_key(text: str) -> str:
+    low = (text or "").lower()
+    for key, pattern, _volume, _open in MODELS:
+        if pattern.search(low):
+            return key
+    return ""
+
+
+def model_info(key: str) -> tuple[tuple[int, int, int] | None, bool | None]:
+    for k, _pattern, volume, open_frame in MODELS:
+        if k == key:
+            return volume, open_frame
+    return None, None
+
+
+def parse_duration(text: str) -> float | None:
+    """'1d 2h 3m 4s' or '3h 34m' in seconds."""
+    total, found = 0.0, False
+    for value, unit in re.findall(r"(\d+(?:\.\d+)?)\s*([dhms])", text or ""):
+        total += float(value) * {"d": 86400, "h": 3600, "m": 60, "s": 1}[unit]
+        found = True
+    return total if found else None
+
+
+def _floats(text: str) -> list[float]:
+    out = []
+    for part in re.split(r"[,;]", text or ""):
+        try:
+            out.append(float(part.strip().rstrip("%")))
+        except ValueError:
+            pass
+    return out
+
+
+def _list(text: str) -> list[str]:
+    """Slicer lists: filaments separated by ';', numbers mostly by ','. Strips quotes."""
+    sep = ";" if ";" in (text or "") else ","
+    return [p.strip().strip('"') for p in (text or "").split(sep)]
+
+
+def _area(text: str) -> tuple[float, float, float, float] | None:
+    """'0x0,256x0,256x256,0x256' → (min_x, min_y, max_x, max_y)."""
+    pts = re.findall(r"(-?\d+(?:\.\d+)?)x(-?\d+(?:\.\d+)?)", text or "")
+    if len(pts) < 3:
+        return None
+    xs, ys = [float(p[0]) for p in pts], [float(p[1]) for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _pick(values: list, index: int, default=None):
+    if not values:
+        return default
+    return values[index] if index < len(values) else values[-1]
+
+
+# --------------------------------------------------------------------------------------------
+# Reading
+# --------------------------------------------------------------------------------------------
+
+def extract_gcode(data: bytes, filename: str) -> tuple[str, dict]:
+    """Returns the G-code text and extra info (plate, thumbnail) – also from .3mf projects."""
+    if len(data) > MAX_BYTES:
+        raise GcodeError(tr("The file is too large (over 400 MB)."))
+    extra: dict = {"plates": [], "plate": None, "thumbnail": None}
+    if data[:2] == b"PK":
+        try:
+            archive = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile as exc:
+            raise GcodeError(tr("The 3MF file is damaged.")) from exc
+        names = archive.namelist()
+        plates = sorted((n for n in names if re.fullmatch(r"Metadata/plate_\d+\.gcode", n)),
+                        key=lambda n: int(re.search(r"(\d+)", n).group(1)))
+        if not plates:
+            raise GcodeError(tr("The 3MF file contains no G-code. It was probably not sliced "
+                                "(project file instead of “Export plate sliced file”)."))
+        extra["plates"] = [int(re.search(r"(\d+)", n).group(1)) for n in plates]
+        chosen = plates[0]
+        extra["plate"] = extra["plates"][0]
+        png = f"Metadata/plate_{extra['plate']}.png"
+        if png in names:
+            extra["thumbnail"] = "data:image/png;base64," + base64.b64encode(archive.read(png)).decode()
+        raw = archive.read(chosen)
+    else:
+        raw = data
+    if b"\x00" in raw[:4096]:
+        raise GcodeError(tr("This is not a text G-code file (binary G-code is not supported)."))
+    return raw.decode("utf-8", "replace"), extra
+
+
+class _Scan:
+    """One pass over all lines; collects settings, temperatures and movement statistics."""
+
+    def __init__(self):
+        self.config: dict[str, str] = {}
+        self.header: dict[str, str] = {}
+        self.slicer = ""
+        self.lines = 0
+        self.layers = 0
+        self.layer_heights: list[float] = []
+        self.max_z_marker = 0.0
+        self.features: set[str] = set()
+        self.objects: list[str] = []
+        self.thumbs: list[tuple[int, str, str]] = []   # (width, MIME, base64)
+        self._thumb: list[str] | None = None
+        self._thumb_meta: tuple[int, str] = (0, "image/png")
+        self.exec_start = self.exec_end = False
+        self.end_macro = False
+        self.bambu_cmds: set[str] = set()
+        self.m73_total: float | None = None
+        self.filament_changes = 0
+        # Movement
+        self.abs_xyz, self.rel_e = True, False
+        self.x = self.y = self.z = self.e = 0.0
+        self.feed = 1500.0
+        self.tool = 0
+        self.nozzle: dict[int, float] = {}
+        self.bed = None
+        self.bed_first = None
+        self.bed_max = 0.0
+        self.fan_on_in_print = False
+        self.bbox = [math.inf, math.inf, -math.inf, -math.inf]
+        self.max_z = 0.0
+        self.tools: dict[int, dict] = {}
+        self.cold_mm = 0.0
+        self.diameters: list[float] = []
+        self.limits: list[float] = []
+
+    # --- Tools --------------------------------------------------------
+    def _tool(self, index: int) -> dict:
+        t = self.tools.get(index)
+        if t is None:
+            d = _pick(self.diameters, index, 1.75) or 1.75
+            t = self.tools[index] = {"e": 0.0, "temps": set(), "flow_max": 0.0, "time": 0.0, "over": 0.0,
+                                     "flow_limit": _pick(self.limits, index), "area": math.pi * (d / 2) ** 2}
+        return t
+
+    def _set_nozzle(self, words: list[str], default_tool: int | None = None) -> None:
+        tool, target = default_tool if default_tool is not None else self.tool, None
+        for w in words:
+            k = w[:1].upper()
+            try:
+                if k == "S":
+                    target = float(w[1:])
+                elif k == "T":
+                    tool = int(float(w[1:]))
+            except ValueError:
+                pass
+        if target is not None:
+            self.nozzle[tool] = target
+
+    # --- Comments -----------------------------------------------------
+    def comment(self, line: str) -> None:
+        body = line[1:].strip()
+        if self._thumb is not None:
+            if body.startswith("thumbnail") and body.endswith("end"):
+                width, mime = self._thumb_meta
+                self.thumbs.append((width, mime, "".join(self._thumb)))
+                self._thumb = None
+            else:
+                self._thumb.append(body)
+            return
+        if not body:
+            return
+        first = body[0]
+        if first == "t" and body.startswith("thumbnail") and " begin " in body:
+            m = re.match(r"thumbnail(?:_(\w+))? begin (\d+)x(\d+)", body)
+            if m:
+                fmt = (m.group(1) or "PNG").upper()
+                mime = {"PNG": "image/png", "JPG": "image/jpeg"}.get(fmt)
+                self._thumb_meta = (int(m.group(2)), mime or "")
+                self._thumb = []
+            return
+        if body in ("LAYER_CHANGE", "CHANGE_LAYER") or body.startswith("LAYER:"):
+            self.layers += 1
+            return
+        if body.startswith(("TYPE:", "FEATURE:")):
+            self.features.add(body.split(":", 1)[1].strip().lower())
+            return
+        if body.startswith(("HEIGHT:", "LAYER_HEIGHT:")):
+            try:
+                self.layer_heights.append(float(body.split(":", 1)[1]))
+            except ValueError:
+                pass
+            return
+        if body.startswith(("Z:", "Z_HEIGHT:")):
+            try:
+                self.max_z_marker = max(self.max_z_marker, float(body.split(":", 1)[1]))
+            except ValueError:
+                pass
+            return
+        if body == "EXECUTABLE_BLOCK_START":
+            self.exec_start = True
+            return
+        if body == "EXECUTABLE_BLOCK_END":
+            self.exec_end = True
+            return
+        if body.startswith("generated by "):
+            self.slicer = re.sub(r"\s+on \d{4}-\d{2}-\d{2}.*$", "", body[len("generated by "):]).strip()
+            return
+        if not self.slicer and re.fullmatch(r"(BambuStudio|OrcaSlicer|PrusaSlicer|Snapmaker Orca) [\d.]+", body):
+            self.slicer = body
+            return
+        if " = " in body:
+            key, _, value = body.partition(" = ")
+            if re.fullmatch(r"[a-z0-9_]+", key):
+                self.config[key] = value.strip()
+                return
+        # Header lines, sometimes several in one line: "model printing time: 1h 2m; total estimated time: 1h 9m"
+        for part in body.split("; "):
+            for sep in (" = ", ": "):
+                if sep in part:
+                    key, _, value = part.partition(sep)
+                    self.header[key.strip().lower()] = value.strip()
+                    break
+
+    # --- Commands -----------------------------------------------------
+    def command(self, line: str) -> None:
+        words = line.split()
+        cmd = words[0].upper()
+        if cmd in ("G1", "G0", "G2", "G3"):
+            self.move(cmd, words[1:])
+        elif cmd == "G90":
+            self.abs_xyz = True
+        elif cmd == "G91":
+            self.abs_xyz = False
+        elif cmd == "M82":
+            self.rel_e = False
+        elif cmd == "M83":
+            self.rel_e = True
+        elif cmd == "G92":
+            for w in words[1:]:
+                k = w[:1].upper()
+                try:
+                    v = float(w[1:])
+                except ValueError:
+                    continue
+                if k == "E":
+                    self.e = v
+                elif k == "X":
+                    self.x = v
+                elif k == "Y":
+                    self.y = v
+                elif k == "Z":
+                    self.z = v
+        elif cmd in ("M104", "M109"):
+            self._set_nozzle(words[1:])
+        elif cmd in ("M140", "M190"):
+            for w in words[1:]:
+                if w[:1].upper() == "S":
+                    try:
+                        self.bed = float(w[1:])
+                    except ValueError:
+                        pass
+        elif cmd == "SET_HEATER_TEMPERATURE":
+            params = dict(w.split("=", 1) for w in words[1:] if "=" in w)
+            heater, target = params.get("HEATER", ""), params.get("TARGET")
+            try:
+                value = float(target)
+            except (TypeError, ValueError):
+                return
+            m = re.fullmatch(r"extruder(\d*)", heater)
+            if m:
+                self.nozzle[int(m.group(1) or 0)] = value
+            elif heater == "heater_bed":
+                self.bed = value
+        elif cmd == "M106":
+            speed, port = 0.0, None
+            for w in words[1:]:
+                k = w[:1].upper()
+                try:
+                    if k == "S":
+                        speed = float(w[1:])
+                    elif k == "P":
+                        port = int(float(w[1:]))
+                except ValueError:
+                    pass
+            if speed > 0 and port in (None, 0, 1) and self.layers >= 1:
+                self.fan_on_in_print = True
+        elif cmd[0] == "T" and cmd[1:].isdigit():
+            index = int(cmd[1:])
+            if index < 64:          # Bambu uses T255/T1000 as special commands
+                if self.layers and index != self.tool:
+                    self.filament_changes += 1
+                self.tool = index
+        elif cmd == "M73" and self.m73_total is None:
+            for w in words[1:]:
+                if w[:1].upper() == "R":
+                    try:
+                        self.m73_total = float(w[1:]) * 60
+                    except ValueError:
+                        pass
+        elif cmd == "EXCLUDE_OBJECT_DEFINE":
+            m = re.search(r"NAME=(\S+)", line)
+            if m and len(self.objects) < 200:
+                self.objects.append(m.group(1))
+        elif cmd in ("PRINT_END", "END_PRINT", "M84") or cmd.startswith("PRINT_END"):
+            self.end_macro = True
+        elif cmd in BAMBU_ONLY:
+            self.bambu_cmds.add(cmd)
+
+    def move(self, cmd: str, words: list[str]) -> None:
+        nx = ny = nz = ne = nf = None
+        i = j = 0.0
+        for w in words:
+            k = w[:1].upper()
+            try:
+                v = float(w[1:])
+            except ValueError:
+                continue
+            if k == "X":
+                nx = v
+            elif k == "Y":
+                ny = v
+            elif k == "Z":
+                nz = v
+            elif k == "E":
+                ne = v
+            elif k == "F":
+                nf = v
+            elif k == "I":
+                i = v
+            elif k == "J":
+                j = v
+        if nf:
+            self.feed = nf
+        x0, y0, z0 = self.x, self.y, self.z
+        if self.abs_xyz:
+            x1 = nx if nx is not None else x0
+            y1 = ny if ny is not None else y0
+            z1 = nz if nz is not None else z0
+        else:
+            x1, y1, z1 = x0 + (nx or 0.0), y0 + (ny or 0.0), z0 + (nz or 0.0)
+        de = 0.0
+        if ne is not None:
+            if self.rel_e or not self.abs_xyz:
+                de = ne
+                self.e += ne
+            else:
+                de = ne - self.e
+                self.e = ne
+        self.x, self.y, self.z = x1, y1, z1
+        if de == 0.0:
+            return
+        tool = self._tool(self.tool)
+        tool["e"] += de
+        if de <= 0:
+            return
+        target = self.nozzle.get(self.tool)
+        if target is not None and target < MIN_EXTRUDE_TEMP:
+            self.cold_mm += de
+        if self.layers == 0:
+            return                  # do not count the start sequence (purge lines)
+        if target is not None:
+            tool["temps"].add(target)
+        if self.bed is not None:
+            self.bed_first = self.bed if self.bed_first is None else self.bed_first
+            self.bed_max = max(self.bed_max, self.bed)
+        if cmd in ("G2", "G3") and (i or j):
+            cx, cy = x0 + i, y0 + j
+            r = math.hypot(i, j)
+            a0, a1 = math.atan2(y0 - cy, x0 - cx), math.atan2(y1 - cy, x1 - cx)
+            sweep = a1 - a0
+            if cmd == "G2" and sweep >= 0:
+                sweep -= 2 * math.pi
+            elif cmd == "G3" and sweep <= 0:
+                sweep += 2 * math.pi
+            dist = math.hypot(abs(sweep) * r, z1 - z0)
+            xs = (x0, x1, cx - r, cx + r) if abs(sweep) > math.pi else (x0, x1)
+            ys = (y0, y1, cy - r, cy + r) if abs(sweep) > math.pi else (y0, y1)
+        else:
+            dist = math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2)
+            xs, ys = (x0, x1), (y0, y1)
+        if dist < 0.05:
+            return
+        b = self.bbox
+        b[0], b[1] = min(b[0], *xs), min(b[1], *ys)
+        b[2], b[3] = max(b[2], *xs), max(b[3], *ys)
+        self.max_z = max(self.max_z, z1)
+        seconds = dist / (self.feed / 60.0) if self.feed > 0 else 0.0
+        if seconds <= 0:
+            return
+        flow = de * tool["area"] / seconds
+        tool["time"] += seconds
+        if dist >= 2.0:
+            tool["flow_max"] = max(tool["flow_max"], flow)
+        limit = tool["flow_limit"]
+        if limit and flow > limit * 1.05:
+            tool["over"] += seconds
+
+
+def _lines(text: str, chunk: int = 1 << 20):
+    """Lines in chunks of about 1 MB: splitlines() over the whole text of a 100 MB file builds a list of
+    millions of lines (several hundred MB); this way only the list of one chunk exists at a time."""
+    start, size = 0, len(text)
+    while start < size:
+        end = text.find("\n", min(start + chunk, size))
+        if end == -1:
+            end = size
+        yield from text[start:end].splitlines()
+        start = end + 1
+
+
+def scan(text: str) -> _Scan:
+    s = _Scan()
+    # Orca/Snapmaker put the settings at the end, Bambu at the start: collect them up front so that
+    # diameters and volumetric flow limits are known while reading the moves.
+    for m in re.finditer(r"^; (filament_diameter|filament_max_volumetric_speed) = (.*)$", text, re.M):
+        s.config[m.group(1)] = m.group(2).strip()
+    s.diameters = _floats(s.config.get("filament_diameter", ""))
+    s.limits = _floats(s.config.get("filament_max_volumetric_speed", ""))
+    for raw in _lines(text):
+        s.lines += 1
+        if not raw:
+            continue
+        if raw[0] == ";":
+            s.comment(raw)
+            continue
+        line = raw.split(";", 1)[0].strip() if ";" in raw else raw.strip()
+        if not line:
+            continue
+        # Fast path for the most common lines (G0–G3); everything else goes through command()
+        if line[0] in "Gg" and len(line) > 1 and line[1] in "0123" and (len(line) == 2 or line[2] == " "):
+            s.move(line[:2].upper(), line[3:].split())
+        else:
+            s.command(line)
+    return s
+
+
+# --------------------------------------------------------------------------------------------
+# Evaluation
+# --------------------------------------------------------------------------------------------
+
+def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict:
+    """Checks a print file. target describes the target printer (see hub.gcode_target)."""
+    started = time.monotonic()
+    text, extra = extract_gcode(data, filename)
+    s = scan(text)
+    cfg = s.config
+    findings: list[dict] = []
+
+    def add(level: str, code: str, message: str) -> None:
+        findings.append({"level": level, "code": code, "text": message})
+
+    if not s.tools and s.layers == 0:
+        raise GcodeError(tr("No print moves were found in the file."))
+
+    types = _list(cfg.get("filament_type", ""))
+    colors = _list(cfg.get("filament_colour", ""))
+    vendors = _list(cfg.get("filament_vendor", ""))
+    profiles = _list(cfg.get("filament_settings_id", ""))
+    nozzle_d = _floats(cfg.get("nozzle_diameter", ""))
+    range_low = _floats(cfg.get("nozzle_temperature_range_low", ""))
+    range_high = _floats(cfg.get("nozzle_temperature_range_high", ""))
+    densities = _floats(cfg.get("filament_density", "") or s.header.get("filament_density", ""))
+    used_g_header = _floats(s.header.get("filament used [g]", "") or s.header.get("total filament weight [g]", ""))
+    flavor = cfg.get("gcode_flavor", "").lower()
+    printer_model = cfg.get("printer_model", "") or cfg.get("printer_settings_id", "")
+    file_model = model_key(printer_model)
+
+    # --- Filaments / tools ----------------------------------------------
+    used = sorted(i for i, t in s.tools.items() if t["e"] > 1.0)
+    tools = []
+    for i in used:
+        t = s.tools[i]
+        typ = _pick(types, i, "") or ""
+        key = material_key(typ)
+        area = t["area"] or math.pi * (1.75 / 2) ** 2
+        length_m = t["e"] / 1000
+        density = _pick(densities, i, 1.24) or 1.24
+        grams = _pick(used_g_header, i) if len(used_g_header) > i else length_m * 1000 * area / 1000 * density
+        temps = sorted(t["temps"])
+        tools.append({
+            "index": i, "label": tr("Filament {n}", n=i + 1), "type": typ, "material": key,
+            "color": (_pick(colors, i, "") or "").upper()[:7], "vendor": _pick(vendors, i, "") or "",
+            "profile": _pick(profiles, i, "") or "", "used_m": round(length_m, 2),
+            "used_g": round(grams, 1) if grams is not None else None,
+            "temp_min": temps[0] if temps else None, "temp_max": temps[-1] if temps else None,
+            "flow_max": round(t["flow_max"], 1), "flow_limit": t["flow_limit"],
+            "flow_over_share": round(t["over"] / t["time"], 3) if t["time"] else 0.0,
+            "nozzle": _pick(nozzle_d, i),
+        })
+
+    # --- Completeness ---------------------------------------------------
+    if s.exec_start and not s.exec_end:
+        add("fehler", "truncated", tr("The file is incomplete (the print section ends mid-text). "
+                                      "Please export or transfer it again."))
+    elif not s.exec_start and not s.end_macro:
+        add("warnung", "no_end", tr("The end of the file has no closing sequence (motors off/print end). "
+                                    "The file may be truncated."))
+
+    # --- Target printer -------------------------------------------------
+    target = target or {}
+    t_model = target.get("model") or ""
+    t_name = target.get("name") or tr("the printer")
+    t_volume = target.get("volume") or model_info(t_model)[0]
+    t_open = target.get("open_frame")
+    if t_open is None and t_model:
+        t_open = model_info(t_model)[1]
+    if target:
+        if file_model and t_model and file_model != t_model:
+            add("fehler", "wrong_printer",
+                tr("The file was sliced for “{profile}”, but {printer} is a {model}.",
+                   profile=printer_model, printer=t_name, model=MODEL_NAMES.get(t_model, t_model)))
+        elif file_model and not t_model and target.get("kind") == "moonraker" and file_model != "u1" \
+                and MODEL_NAMES.get(file_model, "").startswith("Bambu"):
+            add("fehler", "wrong_printer", tr("The file was sliced for “{profile}”, not for {printer}.",
+                                              profile=printer_model, printer=t_name))
+        if target.get("kind") == "moonraker":
+            if s.bambu_cmds:
+                add("fehler", "bambu_gcode", tr("The file contains Bambu-specific commands ({commands}) that "
+                                                "Klipper does not know.", commands=", ".join(sorted(s.bambu_cmds))))
+            elif flavor and flavor != "klipper":
+                add("warnung", "flavor", tr("The file was sliced for the “{flavor}” firmware; the printer uses "
+                                            "Klipper.", flavor=flavor))
+        nozzles = target.get("nozzles") or 0
+        if target.get("kind") == "moonraker" and nozzles and len(used) > nozzles:
+            add("fehler", "too_many_tools",
+                tr("The file uses {count} filaments, but {printer} only has {nozzles} print heads.",
+                   count=len(used), printer=t_name, nozzles=nozzles))
+        slots = target.get("slots")
+        if target.get("kind") == "bambu" and slots is not None and len(used) > max(1, slots):
+            if slots <= 1:
+                text = tr("The file needs {count} filaments, but {printer} has no AMS.",
+                          count=len(used), printer=t_name)
+            else:
+                text = tr("The file needs {count} filaments, but {printer} only has room for {slots}.",
+                          count=len(used), printer=t_name, slots=slots)
+            add("fehler", "too_many_tools", text)
+        t_nozzle = target.get("nozzle_diameter")
+        if t_nozzle:
+            for tool in tools:
+                if tool["nozzle"] and abs(tool["nozzle"] - t_nozzle) > 0.01:
+                    add("fehler", "nozzle_size", tr("The file was sliced for a {sliced:g} mm nozzle, but the "
+                                                    "printer reports a {installed:g} mm nozzle.",
+                                                    sliced=tool["nozzle"], installed=t_nozzle))
+                    break
+
+    # --- Build volume ---------------------------------------------------
+    area = _area(cfg.get("printable_area", "") or cfg.get("bed_shape", ""))
+    height = _floats(cfg.get("printable_height", "") or cfg.get("max_print_height", ""))
+    bbox = s.bbox if s.bbox[0] != math.inf else None
+    max_z = max(s.max_z, s.max_z_marker)
+    if bbox and area:
+        over = max(area[0] - bbox[0], area[1] - bbox[1], bbox[2] - area[2], bbox[3] - area[3])
+        if over > 1.0:
+            add("warnung", "outside_area", tr("The print extends up to {over:.1f} mm outside the printable area "
+                                              "of the profile.", over=over))
+    if t_volume:
+        if area:
+            w, d = area[2] - area[0], area[3] - area[1]
+            if w > t_volume[0] + 5 or d > t_volume[1] + 5:
+                add("fehler", "bed_size", tr("The profile assumes a bed of {width:.0f} × {depth:.0f} mm, {printer} "
+                                             "has {bed_width} × {bed_depth} mm.", width=w, depth=d, printer=t_name,
+                                             bed_width=t_volume[0], bed_depth=t_volume[1]))
+        elif bbox and (bbox[2] - bbox[0] > t_volume[0] or bbox[3] - bbox[1] > t_volume[1]):
+            add("fehler", "bed_size", tr("The printed part is larger than the bed of the printer."))
+        if max_z > t_volume[2] + 0.5:
+            add("fehler", "too_high", tr("The part is {height:.1f} mm tall, {printer} can print {limit} mm.",
+                                         height=max_z, printer=t_name, limit=t_volume[2]))
+    elif height and max_z > height[0] + 0.5:
+        add("fehler", "too_high", tr("The part is {height:.1f} mm tall, the profile allows {limit:.0f} mm.",
+                                     height=max_z, limit=height[0]))
+
+    # --- Temperatures ---------------------------------------------------
+    if s.cold_mm > 1.0:
+        add("fehler", "cold_extrusion", tr("The file extrudes {length:.0f} mm of filament with a cold nozzle "
+                                           "(below {min_temp} °C). Klipper aborts such a print.",
+                                           min_temp=MIN_EXTRUDE_TEMP, length=s.cold_mm))
+    bed_needs = []
+    for tool in tools:
+        key = tool["material"]
+        low = _pick(range_low, tool["index"]) if range_low else None
+        high = _pick(range_high, tool["index"]) if range_high else None
+        if key and (low is None or high is None):
+            low, high = MATERIALS[key][0], MATERIALS[key][1]
+        if tool["temp_max"] is None:
+            add("warnung", "no_temp", tr("No nozzle temperature is set for {tool} ({type}).",
+                                         tool=tool["label"], type=tool["type"] or tr("unknown")))
+        elif low is not None and high is not None:
+            if tool["temp_min"] < low - 1:
+                add("warnung", "temp_low", tr("{tool} ({type}) is printed at {temp:.0f} °C, {low:.0f}–{high:.0f} °C "
+                                              "is recommended.", tool=tool["label"], type=tool["type"],
+                                              temp=tool["temp_min"], low=low, high=high))
+            if tool["temp_max"] > high + 1:
+                add("warnung", "temp_high", tr("{tool} ({type}) is printed at {temp:.0f} °C, {low:.0f}–{high:.0f} °C "
+                                               "is recommended.", tool=tool["label"], type=tool["type"],
+                                               temp=tool["temp_max"], low=low, high=high))
+        if key:
+            bed_needs.append((tool, MATERIALS[key][2], MATERIALS[key][3]))
+    if bed_needs and s.bed_first is not None:
+        need_min = max(n[1] for n in bed_needs)
+        cap = min(n[2] for n in bed_needs)
+        if s.bed_first + 1 < need_min:
+            which = ", ".join(sorted({n[0]['type'] for n in bed_needs if n[1] == need_min}))
+            add("warnung", "bed_cold", tr("At {temp:.0f} °C the bed is too cold for {materials} (at least about "
+                                          "{minimum} °C). The part may come loose.",
+                                          temp=s.bed_first, materials=which, minimum=need_min))
+        if s.bed_max > cap + 10:
+            which = ", ".join(sorted({n[0]['type'] for n in bed_needs if n[2] == cap}))
+            add("warnung", "bed_hot", tr("The bed is heated up to {temp:.0f} °C; for {materials} at most about "
+                                         "{maximum} °C is usual (elephant foot, warping).",
+                                         temp=s.bed_max, materials=which, maximum=cap))
+
+    # --- Volumetric flow ------------------------------------------------
+    for tool in tools:
+        limit = tool["flow_limit"]
+        if limit and tool["flow_over_share"] > 0.02:
+            add("warnung", "flow", tr("{tool}: The volumetric flow is above the profile limit of {limit:g} mm³/s "
+                                      "for {share:.0f} % of the print time (at most {peak:.1f} mm³/s). "
+                                      "Under-extrusion is possible.", tool=tool["label"], limit=limit,
+                                      share=tool["flow_over_share"] * 100, peak=tool["flow_max"]))
+        elif limit and tool["flow_max"] > limit * 1.2:
+            add("hinweis", "flow_peak", tr("{tool}: Briefly {peak:.1f} mm³/s with a limit of {limit:g} mm³/s.",
+                                           tool=tool["label"], peak=tool["flow_max"], limit=limit))
+
+    # --- Layers ---------------------------------------------------------
+    layer_h = _floats(cfg.get("layer_height", ""))
+    first_h = _floats(cfg.get("initial_layer_print_height", "") or cfg.get("first_layer_height", ""))
+    nozzle0 = nozzle_d[0] if nozzle_d else None
+    if layer_h and nozzle0 and layer_h[0] > nozzle0 * 0.8:
+        add("warnung", "layer_height", tr("The layer height of {height:g} mm is too large for a {nozzle:g} mm "
+                                          "nozzle (at most about {maximum:.2f} mm).",
+                                          height=layer_h[0], nozzle=nozzle0, maximum=nozzle0 * 0.75))
+    if first_h and nozzle0 and first_h[0] > nozzle0 * 0.85:
+        add("warnung", "first_layer", tr("At {height:g} mm the first layer is very thick for a {nozzle:g} mm nozzle.",
+                                         height=first_h[0], nozzle=nozzle0))
+    if first_h and first_h[0] < 0.1:
+        add("warnung", "first_layer_thin", tr("At {height:g} mm the first layer is very thin – adhesion is critical.",
+                                              height=first_h[0]))
+    top, bottom = _floats(cfg.get("top_shell_layers", "")), _floats(cfg.get("bottom_shell_layers", ""))
+    if cfg.get("spiral_mode", "0") not in ("1", "true"):
+        no_top, no_bottom = bool(top and top[0] == 0), bool(bottom and bottom[0] == 0)
+        if no_top and no_bottom:
+            add("hinweis", "no_shells", tr("No top layers and no bottom layers set: surfaces stay open. "
+                                           "Only useful if that is intended."))
+        elif no_top:
+            add("hinweis", "no_shells", tr("No top layers set: surfaces stay open. Only useful if that is intended."))
+        elif no_bottom:
+            add("hinweis", "no_shells", tr("No bottom layers set: surfaces stay open. "
+                                           "Only useful if that is intended."))
+
+    # --- Material and printer -------------------------------------------
+    keys = {t["material"] for t in tools if t["material"]}
+    if t_open and keys & set(WARPING):
+        add("warnung", "enclosure", tr("{materials} warps easily on an open printer like {printer}. Better print "
+                                       "in an enclosed build chamber.",
+                                       materials=", ".join(sorted(keys & set(WARPING))), printer=t_name))
+    if "PLA" in keys and not s.fan_on_in_print and s.layers > 3:
+        add("warnung", "no_fan", tr("PLA is printed without the part cooling fan. Overhangs and bridges will be "
+                                    "messy."))
+    if len(used) > 1:
+        tower = cfg.get("enable_prime_tower", "")
+        if tower in ("0", "false"):
+            if target.get("kind") == "bambu" or (not target and file_model and file_model != "u1"):
+                add("warnung", "no_tower", tr("Multicolor without a prime tower: with a single nozzle the colors "
+                                              "smear."))
+            else:
+                add("hinweis", "no_tower", tr("Several heads without a prime tower: oozing material can end up on "
+                                              "the part."))
+    if "TPU" in keys and target.get("kind") == "bambu" and (target.get("slots") or 0) > 1:
+        add("hinweis", "tpu_ams", tr("Do not feed TPU through the AMS; print it from the external spool."))
+
+    # --- Loaded filament ------------------------------------------------
+    loaded = target.get("filaments") or []
+    if loaded and tools:
+        if target.get("kind") == "moonraker" and target.get("nozzles", 0) > 1:
+            for tool in tools:
+                slot = next((f for f in loaded if str(f.get("slot")) == str(tool["index"])), None)
+                if slot is None:
+                    continue
+                have = material_key(slot.get("material", ""))
+                if slot.get("present") is False:
+                    add("fehler", "no_filament", tr("{tool} needs {type}, but there is no filament at {slot}.",
+                                                    tool=tool["label"], type=tool["type"], slot=slot.get("label")))
+                elif have and tool["material"] and have != tool["material"]:
+                    add("warnung", "wrong_filament", tr("{tool} was sliced for {type}, but {material} is loaded at "
+                                                        "{slot}. Assign the heads accordingly when starting, or "
+                                                        "slice again.", tool=tool["label"], type=tool["type"],
+                                                        material=slot.get("material"), slot=slot.get("label")))
+        else:
+            available = {material_key(f.get("material", "")) for f in loaded if f.get("present") is not False}
+            for tool in tools:
+                if tool["material"] and available and tool["material"] not in available:
+                    add("hinweis", "missing_filament", tr("{type} ({tool}) is not loaded on the printer right now.",
+                                                          type=tool["type"], tool=tool["label"]))
+
+    # --- Summary --------------------------------------------------------
+    time_s = parse_duration(s.header.get("estimated printing time (normal mode)", "")) \
+        or parse_duration(s.header.get("total estimated time", "")) \
+        or parse_duration(s.header.get("model printing time", "")) or s.m73_total
+    header_layers = _floats(s.header.get("total layer number", "") or s.header.get("total layers count", ""))
+    layers = int(header_layers[0]) if header_layers else s.layers
+    thumb = extra.get("thumbnail")
+    if not thumb and s.thumbs:
+        best = max((t for t in s.thumbs if t[1]), key=lambda t: t[0], default=None)
+        if best:
+            thumb = f"data:{best[1]};base64,{best[2]}"
+    support = cfg.get("enable_support")
+    order = {"fehler": 0, "warnung": 1, "hinweis": 2}
+    findings.sort(key=lambda f: order.get(f["level"], 3))
+    verdict = "fehler" if any(f["level"] == "fehler" for f in findings) else \
+        "warnung" if any(f["level"] == "warnung" for f in findings) else "ok"
+    return {
+        "file": filename,
+        "verdict": verdict,
+        "findings": findings,
+        "slicer": s.slicer,
+        "printer_model": printer_model,
+        "printer_profile": cfg.get("printer_settings_id", "").strip('"'),
+        "print_profile": cfg.get("print_settings_id", "").strip('"'),
+        "plate": extra.get("plate"),
+        "plates": extra.get("plates") or [],
+        "layers": layers,
+        "layer_height": layer_h[0] if layer_h else (min(s.layer_heights) if s.layer_heights else None),
+        "first_layer_height": first_h[0] if first_h else None,
+        "max_z": round(max_z, 2) if max_z else None,
+        "time_s": time_s,
+        "tools": tools,
+        "bed_temp": s.bed_first,
+        "bed_type": cfg.get("curr_bed_type", ""),
+        "support": None if support is None else support not in ("0", "false"),
+        "support_type": cfg.get("support_type", ""),
+        "infill": cfg.get("sparse_infill_density", ""),
+        "walls": cfg.get("wall_loops", ""),
+        "objects": s.objects,
+        "filament_changes": s.filament_changes,
+        "bbox": {"x": [round(bbox[0], 1), round(bbox[2], 1)], "y": [round(bbox[1], 1), round(bbox[3], 1)]} if bbox else None,
+        "settings": {k: cfg[k] for k in REVIEW_KEYS if k in cfg},
+        "target": target.get("name") if target else None,
+        "lines": s.lines,
+        "thumbnail": thumb,
+        "seconds": round(time.monotonic() - started, 2),
+    }
+
+
+def summary_for_ai(report: dict) -> dict:
+    """Compact version without thumbnail for AI reviews and speech output."""
+    keep = ("file", "verdict", "findings", "slicer", "printer_model", "print_profile", "layers", "layer_height",
+            "first_layer_height", "max_z", "time_s", "tools", "bed_temp", "bed_type", "support", "support_type",
+            "infill", "walls", "filament_changes", "settings", "target")
+    return {k: report.get(k) for k in keep if report.get(k) not in (None, "", [], {})}
