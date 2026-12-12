@@ -12,6 +12,11 @@ PC und auf dem Handy und lässt sich auf iPhone und Android als App installieren
 
 *English: [README.md](README.md)*
 
+<p align="center">
+  <a href="https://youtu.be/Yuraj-hM5Hw"><img src="docs/images/video-de.jpg" alt="Die 90-Sekunden-Tour durch AMPI auf YouTube ansehen" width="720"></a><br>
+  <sub><b><a href="https://youtu.be/Yuraj-hM5Hw">▶ 90-Sekunden-Tour auf YouTube ansehen</a></b> · <a href="https://youtu.be/RVM1ihFxMTY">englische Fassung</a></sub>
+</p>
+
 ![AMPI in Aktion: Übersicht, Designs, Geräteansicht und G-Code-Prüfung (Demo-Modus)](docs/images/ampi-demo.gif)
 
 **Ohne Drucker ausprobieren:** `ampi serve --demo --open` startet AMPI mit vier simulierten Druckern (druckt,

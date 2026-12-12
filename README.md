@@ -12,6 +12,11 @@ and can be installed as an app on iPhone and Android. English and German, nine d
 
 *Deutsch: [README.de.md](README.de.md)*
 
+<p align="center">
+  <a href="https://youtu.be/RVM1ihFxMTY"><img src="docs/images/video-en.jpg" alt="Watch the 90-second AMPI tour on YouTube" width="720"></a><br>
+  <sub><b><a href="https://youtu.be/RVM1ihFxMTY">▶ Watch the 90-second tour on YouTube</a></b> · <a href="https://youtu.be/Yuraj-hM5Hw">German version</a></sub>
+</p>
+
 ![AMPI in action: overview, designs, device panel and G-code check (demo mode)](docs/images/ampi-demo.gif)
 
 **Try it without printers:** `ampi serve --demo --open` starts AMPI with four simulated printers (printing,
