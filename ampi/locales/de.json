@@ -68,7 +68,7 @@
   "Signed in, but the printer sends no data. Check the serial number.": "Angemeldet, aber der Drucker schickt keine Daten. Prüfe die Seriennummer.",
   "No answer from {host} within {seconds} s. Is the address right and the printer switched on?": "Keine Antwort von {host} innerhalb von {seconds} s. Stimmt die Adresse, und ist der Drucker eingeschaltet?",
   "Connection works: {name} reports “{status}”.": "Verbindung steht: {name} meldet „{status}“.",
-  "Download and install it from {url}":"Herunterladen und installieren unter {url}",
+  "Download and install it from {url}": "Herunterladen und installieren unter {url}",
   "GitHub could not be reached: {error}": "GitHub war nicht erreichbar: {error}",
   "GitHub is limiting requests right now; AMPI tries again later.": "GitHub begrenzt gerade die Anfragen; AMPI versucht es später wieder.",
   "Not while a printer is preheating.": "Nicht, während ein Drucker vorheizt.",
@@ -411,5 +411,12 @@
   "The weight of the empty spool is missing. Enter it first (manufacturer data, SpoolmanDB or an empty spool of the same kind on the scale).": "Das Gewicht der leeren Spule fehlt. Trag es zuerst ein (Herstellerangabe, SpoolmanDB oder eine leere Spule derselben Art auf der Waage).",
   "{spool}: {grams:.0f} g used, about {left:.0f} g left": "{spool}: {grams:.0f} g verbraucht, noch etwa {left:.0f} g",
   "{tool} needs about {need:.0f} g, but the spool at {slot} has only about {have:.0f} g left.": "{tool} braucht etwa {need:.0f} g, aber auf der Spule an {slot} sind nur noch etwa {have:.0f} g.",
-  "{tool} uses about {need:.0f} g; about {left:.0f} g remain on the spool at {slot}.": "{tool} verbraucht etwa {need:.0f} g; auf der Spule an {slot} bleiben etwa {left:.0f} g."
+  "{tool} uses about {need:.0f} g; about {left:.0f} g remain on the spool at {slot}.": "{tool} verbraucht etwa {need:.0f} g; auf der Spule an {slot} bleiben etwa {left:.0f} g.",
+  "Reading the objects of this print from the printer …": "Die Objekte dieses Drucks werden vom Drucker gelesen …",
+  "AMPI could not find this print's file on the printer, so it cannot skip objects here. Prints started from the cloud or Bambu Handy are often not reachable over the LAN.": "AMPI hat die Datei dieses Drucks auf dem Drucker nicht gefunden und kann hier deshalb keine Objekte überspringen. Drucke, die über die Cloud oder Bambu Handy gestartet wurden, sind im Heimnetz oft nicht erreichbar.",
+  "AMPI could not read this print's file from the printer, so it cannot skip objects here.": "AMPI konnte die Datei dieses Drucks nicht vom Drucker lesen und kann hier deshalb keine Objekte überspringen.",
+  "This print was sliced without object labels, so the printer cannot leave objects out.": "Dieser Druck wurde ohne Objektbeschriftung geslict, deshalb kann der Drucker keine Objekte auslassen.",
+  "Choose the objects to skip.": "Wähle die Objekte aus, die übersprungen werden sollen.",
+  "The printer has not confirmed the skip yet. Skipped objects turn grey as soon as it reports them.": "Der Drucker hat das Überspringen noch nicht bestätigt. Übersprungene Objekte werden grau, sobald er sie meldet.",
+  "The printer refused to skip the objects ({reason}).": "Der Drucker hat das Überspringen abgelehnt ({reason})."
 }

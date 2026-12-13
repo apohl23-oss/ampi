@@ -15,13 +15,15 @@ import ssl
 import struct
 import time
 import uuid
+from dataclasses import replace
 from functools import reduce
 
 import aiohttp
 
 from ..gcode_check import model_info
 from ..i18n import N_, tr, tr_marked
-from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
+from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
+from . import bambu_files
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
 
 log = logging.getLogger(__name__)
@@ -53,6 +55,14 @@ XCAM_FLAGS = (("spaghetti_detector", N_("Spaghetti")), ("first_layer_inspector",
               ("buildplate_marker_detector", N_("Detect build plate")), ("print_halt", N_("Halt on error")))
 CLOUD_NOTE = N_("Monitoring only: in cloud mode the printer does not accept control commands from AMPI. "
                 "Control it with Bambu Handy/Studio or enable developer mode.")
+# Object skipping: the objects come from the print's file on the printer (see bambu_files)
+OBJECTS_READING = N_("Reading the objects of this print from the printer …")
+OBJECTS_MISSING = N_("AMPI could not find this print's file on the printer, so it cannot skip objects here. Prints "
+                     "started from the cloud or Bambu Handy are often not reachable over the LAN.")
+OBJECTS_UNREADABLE = N_("AMPI could not read this print's file from the printer, so it cannot skip objects here.")
+OBJECTS_UNLABELLED = N_("This print was sliced without object labels, so the printer cannot leave objects out.")
+OBJECT_TRIES, OBJECT_RETRY_S = 3, 20.0     # the printer may still be unpacking the file when the print starts
+SKIP_ACK_S = 8.0
 
 
 def hms_code(item: dict) -> str | None:
@@ -276,6 +286,7 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     state.model = model
     volume, _open = model_info(model)
     state.build_volume = list(volume) if volume else None
+    state.bed = [0.0, 0.0, float(volume[0]), float(volume[1])] if volume else None   # origin front left
     state.nozzle_diameter = _num(store.get("nozzle_diameter"))
     state.can_list_files = False
 
@@ -300,6 +311,12 @@ class BambuPrinter(PrinterDriver):
         self._last_message = 0.0
         self._last_pushall = 0.0
         self._seq = itertools.count(1)
+        # Object skipping: the objects of the running print, which print they belong to, and why there are none
+        self._objects: list[PrintObject] = []
+        self._objects_for: tuple | None = None
+        self._objects_note = ""
+        self._objects_task: asyncio.Task | None = None
+        self._acks: dict[str, tuple[str, asyncio.Future]] = {}   # sequence id → (command, the printer's reply)
         if cfg.get("camera_url"):
             self._camera_mode = "url"
         elif self.model.startswith(JPEG_CAMERA_MODELS):
@@ -345,6 +362,8 @@ class BambuPrinter(PrinterDriver):
             await self.close()
 
     async def close(self) -> None:
+        if self._objects_task is not None:
+            self._objects_task.cancel()
         client, self._client = self._client, None
         if client is not None:
             try:
@@ -397,13 +416,108 @@ class BambuPrinter(PrinterDriver):
         for module in (payload.get("info") or {}).get("module") or []:
             if isinstance(module, dict) and module.get("name"):
                 self.versions[str(module["name"])] = str(module.get("sw_ver") or "")
+        reply = payload.get("print")
+        if isinstance(reply, dict) and reply.get("sequence_id") is not None:
+            # push_status counts its own sequence ids, so the reply must also name the command that was sent
+            command, waiting = self._acks.get(str(reply["sequence_id"]), ("", None))
+            if waiting is not None and not waiting.done() and reply.get("command") == command:
+                waiting.set_result(reply)
         merge_report(self._store, payload)
         self.state.control_note = "" if self.state.can_control else tr_marked(CLOUD_NOTE)
         if "gcode_state" not in self._store and "nozzle_temper" not in self._store:
             return  # no complete picture yet
         map_report(self.state, self._store, self.model)
+        self._map_objects()
         self.state.camera = bool(self._camera_mode)
         self.publish()
+
+    # --- Object skipping ----------------------------------------------
+    def _print_key(self) -> tuple | None:
+        """Which print runs: its objects are read once per print and dropped when it ends."""
+        if self.state.status not in ACTIVE:
+            return None
+        s = self._store
+        return tuple(str(s.get(k) or "") for k in ("task_id", "subtask_name", "gcode_file", "gcode_start_time"))
+
+    def _map_objects(self) -> None:
+        state, key = self.state, self._print_key()
+        if key != self._objects_for:
+            if self._objects_task is not None:
+                self._objects_task.cancel()
+                self._objects_task = None
+            self._objects_for, self._objects = key, []
+            self._objects_note = OBJECTS_READING if key else ""
+            if key and self.cfg.get("host") and self.cfg.get("access_code") and self._loop is not None:
+                self._objects_task = self._loop.create_task(self._load_objects(key))
+        if key is None:
+            state.objects, state.skip_supported, state.skip_note = [], False, ""
+            return
+        skipped = {str(i) for i in self._store.get("s_obj") or [] if isinstance(i, (int, str))}
+        state.objects = [replace(o, skipped=o.skipped or o.id in skipped) for o in self._objects]
+        if not state.can_control:
+            state.skip_supported, state.skip_note = False, tr_marked(CLOUD_NOTE)
+        else:
+            state.skip_supported = bool(self._objects)
+            state.skip_note = "" if self._objects else tr_marked(self._objects_note or OBJECTS_MISSING)
+
+    async def _load_objects(self, key: tuple) -> None:
+        """Reads the running plate's objects from the print's file on the printer (FTPS, in a thread)."""
+        s = self._store
+        hints = (str(s.get("gcode_file") or ""), str(s.get("subtask_name") or ""), s.get("plate_idx"),
+                 int(_num(s.get("total_layer_num"), 0) or 0) or None)
+        log.info("%s: looking for the print file (gcode_file=%r, subtask_name=%r, plate_idx=%r, layers=%r)",
+                 self.state.name, *hints)
+        note = OBJECTS_MISSING
+        for attempt in range(OBJECT_TRIES):
+            if attempt:
+                await asyncio.sleep(OBJECT_RETRY_S)
+            try:
+                plate = await asyncio.to_thread(bambu_files.load_plate, self.cfg["host"], self.cfg["access_code"],
+                                                *hints)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:          # network, TLS, a file the printer cut off …
+                log.info("%s: reading the print file failed: %s", self.state.name, exc)
+                plate, note = None, OBJECTS_UNREADABLE
+            if key != self._objects_for:
+                return
+            if plate is not None:
+                self._objects = plate.objects if plate.labelled else []
+                self._objects_note = "" if plate.labelled and plate.objects else OBJECTS_UNLABELLED
+                log.info("%s: %d objects in this print", self.state.name, len(self._objects))
+                self.refresh()
+                return
+        log.info("%s: no objects for this print (%s)", self.state.name,
+                 "file not found" if note == OBJECTS_MISSING else "file not readable")
+        self._objects_note = note
+        self.refresh()
+
+    async def skip_objects(self, ids: list[str]) -> None:
+        """Leaves objects out: the ids are the identify_id values of the file, checked by the hub."""
+        obj_list = [int(i) for i in ids]
+        if not obj_list:              # what the printer does with an empty list is unknown, so never send one
+            raise PrinterError(tr("Choose the objects to skip."))
+        seq = str(next(self._seq))
+        waiting = asyncio.get_running_loop().create_future()
+        self._acks[seq] = ("skip_objects", waiting)
+        try:
+            self._command("skip_objects", seq=seq, obj_list=obj_list)
+            try:
+                reply = await asyncio.wait_for(waiting, SKIP_ACK_S)
+            except asyncio.TimeoutError:
+                reported = {str(i) for i in self._store.get("s_obj") or []}
+                if all(str(i) in reported for i in obj_list):
+                    return
+                raise PrinterError(tr("The printer has not confirmed the skip yet. Skipped objects turn grey "
+                                      "as soon as it reports them.")) from None
+        finally:
+            self._acks.pop(seq, None)
+        log.info("%s: skip_objects %s answered: %s", self.state.name, obj_list,
+                 {k: reply.get(k) for k in ("result", "reason", "err_code") if k in reply})
+        result = str(reply.get("result") or "").lower()
+        if result and result != "success":
+            reason = str(reply.get("reason") or reply.get("result") or "")
+            raise PrinterError(tr("The printer refused to skip the objects ({reason}).", reason=reason))
 
     def _request_pushall(self) -> None:
         self._last_pushall = time.time()
@@ -417,10 +531,10 @@ class BambuPrinter(PrinterDriver):
         if info.rc != 0:
             raise PrinterError(tr("Command could not be sent (code {code}).", code=info.rc))
 
-    def _command(self, command: str, **extra) -> None:
+    def _command(self, command: str, seq: str | None = None, **extra) -> None:
         if not self.state.can_control:
             raise NotSupported(f"{self.state.name}: {tr_marked(CLOUD_NOTE)}")
-        self._publish({"print": {"sequence_id": str(next(self._seq)), "command": command, **extra}})
+        self._publish({"print": {"sequence_id": seq or str(next(self._seq)), "command": command, **extra}})
 
     def _gcode(self, lines: str) -> None:
         self._command("gcode_line", param=lines.rstrip("\n") + " \n")
