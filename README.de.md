@@ -41,7 +41,8 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 - **KI-Chat und Sprachsteuerung** – jeder OpenAI-kompatible Server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …)
   oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker.
 - **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware);
-  geprüfte Dateien senden und mit den gewählten Köpfen bzw. AMS-Plätzen drucken (Snapmaker U1, FlashForge, Bambu Lab).
+  geprüfte Dateien senden und drucken (Klipper, RepRapFirmware), mit gewählten Köpfen bzw. AMS-Plätzen
+  (Snapmaker U1, FlashForge, Bambu Lab).
 - **Warteschlange** – je Drucker eine Warteschlange für Serien desselben Teils oder Aufträge aus einem Webshop: nach
   jedem Druck bestätigst du, dass die Platte frei ist, dann startet der nächste; Webhooks melden jeden Druck mit seiner
   Bestellreferenz.
@@ -213,6 +214,11 @@ SET_PRINT_PREFERENCES FILAMENT_ENTANGLE_DETECT=1
 `NOODLE_SENSITIVITY=low|high` (high meldet schon bei 2 von 10 Bildern, low bei 5 von 10). Die Düsenprüfung lässt sich
 über keine Schnittstelle einschalten.
 
+**Einen Druck an einen beliebigen Klipper-Drucker senden:** Eine geprüfte `.gcode`-Datei geht per Moonraker-Upload auf
+den Drucker und startet mit dem Druckstart von Moonraker – egal, auf welchem Board der Drucker läuft. Die Werkzeuge
+drucken so, wie es die Datei sagt (T0, T1 …), und die Bettvermessung gehört zum Start-G-Code des Slicers. Nur der
+Snapmaker U1 nimmt zusätzlich einen Kopf je Filament an, siehe unten.
+
 **Einen Druck an den U1 senden:** eine `.gcode`-Datei (der U1 druckt G-Code, kein 3MF) unter **G-Code prüfen** für den
 U1 prüfen und *Senden und drucken* drücken. AMPI schlägt für jedes Filament einen Kopf vor – den Kopf aus dem Slicer,
 wenn er dieses Material in passender Farbe hält, sonst den Kopf mit diesem Material und der nächsten Farbe –, den du
@@ -314,6 +320,11 @@ Referenzfahrt, Extrudieren und Dateien aus `0:/gcodes` samt Unterordnern (`M32`)
 aktiven Werkzeug, und AMPI wechselt nie selbst das Werkzeug, weil ein Werkzeugwechsel die Makros des Druckers
 ausführt. Dateien auf dem Drucker lassen sich vor dem Druck prüfen. RepRapFirmware 3.7 liefert HTTP nur, wenn
 `config.g` es einschaltet (`M586 P0 S1`); öffnet sich Duet Web Control, ist es an.
+
+**Einen Druck senden:** Eine geprüfte `.gcode`-Datei kommt so nach `0:/gcodes`, wie Duet Web Control sie hochlädt
+(`rr_upload` mit CRC32-Prüfsumme am Standalone-Board, `PUT /machine/file/…` im SBC-Modus), und startet mit `M32`. Die
+Werkzeuge drucken so, wie es die Datei sagt – die Werkzeuge von RepRapFirmware stehen fest in `config.g` –, und die
+Bettkompensation gehört zum Start-G-Code des Slicers. Das gilt auch für Boards anderer Hersteller mit RepRapFirmware.
 
 Umgesetzt nach der RepRapFirmware-Dokumentation und dem Quellcode von Duet Web Control (RRF 3.5 bis 3.7), noch nicht
 an einem echten Drucker getestet. Wenn du einen hast, schick bitte eine

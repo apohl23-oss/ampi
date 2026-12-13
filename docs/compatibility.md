@@ -28,6 +28,7 @@ sliced 3MF to a Bambu Lab printer with one nozzle and starting it with the chose
 a two-colour print with `ams_mapping [0, 1]` switched between both slots and came out in the right colours. The upload closes the data
 channel without a TLS shutdown: the printer never answers one, and an upload waiting for it timed out.
 Sending a G-code file to the Snapmaker U1 and starting it with chosen heads (Moonraker upload, then `server.files.start_local_print` over the WebSocket with `MAP_TABLE` pairs and `BED_LEVEL`, as in Snapmaker's `u1-moonraker` and `u1-klipper`): 🟡 tested against a simulator, not yet on a real U1.
+Sending a G-code file to any other Klipper printer (Moonraker upload, then `/printer/print/start`; tools as sliced) and to RepRapFirmware (`rr_upload` with CRC32 standalone, `PUT /machine/file/…` with SBC, then `M32`; also third-party boards such as Mellow FLY with the TeamGloomy port): 🟡 implemented after Moonraker's and Duet Web Control's sources, not yet confirmed on a printer – reports welcome.
 ² Jog, home, extrude/retract, light and speed modes – locked while a print runs.
 ³ "Settings" means AMPI reads which detections are switched on; "alerts" means a real alert was announced.
 ⁴ Creator 5 Pro, firmware 2.0.0: the file list (`/gcodeList`) shows only the 10 most recently used files. The

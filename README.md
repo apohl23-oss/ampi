@@ -40,7 +40,8 @@ paused with an alert, idle) and sample files for the G-code check.
 - **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
   Claude. Several providers form a fallback chain. The AI sees the live state of all printers.
 - **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware); send checked
-  files and print them with the chosen heads or AMS slots (Snapmaker U1, FlashForge, Bambu Lab).
+  files and print them (Klipper, RepRapFirmware), with the chosen heads or AMS slots (Snapmaker U1,
+  FlashForge, Bambu Lab).
 - **Print queue** – one queue per printer for series of the same part or jobs from a web shop: after each print you
   confirm the plate is clear, and the next copy starts; webhooks report each copy with its order reference.
 - **Storage on the printer** – see what fills the card of a Bambu Lab printer and delete it; AMPI deletes its own
@@ -206,6 +207,11 @@ SET_PRINT_PREFERENCES FILAMENT_ENTANGLE_DETECT=1
 `NOODLE_SENSITIVITY=low|high` (high reports at 2 of 10 frames, low at 5 of 10). The nozzle check cannot be switched
 on through any interface.
 
+**Sending a print to any Klipper printer:** a checked `.gcode` file goes to the printer over Moonraker's file upload
+and starts with Moonraker's print start – whatever board the printer runs on. The tools print as the file says (T0,
+T1 …), and bed levelling is part of the slicer's start G-code. Only the Snapmaker U1 also takes a head per filament,
+see below.
+
 **Sending a print to the U1:** check a `.gcode` file (the U1 prints G-code, not 3MF) under **G-code check** for the
 U1 and press *Send and print*. AMPI proposes a head for each filament – the slicer's head if it holds that material in
 a fitting colour, else the head with that material whose colour comes nearest – which you can change. It uploads the
@@ -302,6 +308,11 @@ with the G-codes Duet Web Control sends: pause (`M25`), resume (`M24`), cancel (
 subfolders (`M32`). It extrudes only with the active tool and never changes tools itself, because a tool change runs
 the printer's own macros. Files on the printer can be checked before printing. RepRapFirmware 3.7 serves HTTP only
 when `config.g` enables it (`M586 P0 S1`); if Duet Web Control opens, it is on.
+
+**Sending a print:** a checked `.gcode` file goes to `0:/gcodes` the way Duet Web Control uploads it (`rr_upload` with
+a CRC32 checksum on a standalone board, `PUT /machine/file/…` in SBC mode) and starts with `M32`. The tools print as
+the file says – RepRapFirmware's tools are fixed in `config.g` – and bed compensation is part of the slicer's start
+G-code. This also covers boards from other makers that run RepRapFirmware.
 
 Implemented after the RepRapFirmware documentation and the Duet Web Control source (RRF 3.5 to 3.7), not yet tested
 on a real printer. If you own one, please send a [printer report](docs/compatibility.md#report-your-printer).
