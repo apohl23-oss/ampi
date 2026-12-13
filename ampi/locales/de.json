@@ -252,6 +252,8 @@
   "{first} and {second}": "{first} und {second}",
   "{fields} missing – enter under Settings → Printers": "Es fehlt noch: {fields} – unter Einstellungen → Drucker eintragen",
   "No data from the printer": "Keine Daten vom Drucker",
+  "The printer rejected the access code.": "Der Drucker hat den Zugangscode abgelehnt.",
+  "The printer closed the connection right after signing in. Is the serial number right?": "Der Drucker hat die Verbindung direkt nach der Anmeldung beendet. Stimmt die Seriennummer?",
   "Login rejected ({reason})": "Anmeldung abgelehnt ({reason})",
   "Connection closed": "Verbindung getrennt",
   "The printer is not connected.": "Der Drucker ist nicht verbunden.",

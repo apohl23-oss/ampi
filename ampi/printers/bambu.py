@@ -295,6 +295,8 @@ class BambuPrinter(PrinterDriver):
         self._client = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._connected = False
+        self._refused = ""          # why the last login failed; the disconnect right after it must not hide it
+        self._heard = False         # a report arrived since the last login
         self._last_message = 0.0
         self._last_pushall = 0.0
         self._seq = itertools.count(1)
@@ -353,9 +355,13 @@ class BambuPrinter(PrinterDriver):
 
     def _on_connect(self, client, userdata, flags, reason_code, properties=None):
         if getattr(reason_code, "is_failure", False):
-            self._call(self.set_offline, tr("Login rejected ({reason})", reason=reason_code))
+            # 134/135: bad user name or password / not authorized – for Bambu that is the access code
+            self._refused = (tr("The printer rejected the access code.")
+                             if getattr(reason_code, "value", None) in (134, 135) else
+                             tr("Login rejected ({reason})", reason=reason_code))
+            self._call(self.set_offline, self._refused)
             return
-        self._connected = True
+        self._connected, self._refused, self._heard = True, "", False
         client.subscribe(f"device/{self.serial}/report")
         self._request_pushall()
         # Firmware versions for the compatibility report (read-only, as the slicer asks for them)
@@ -363,8 +369,13 @@ class BambuPrinter(PrinterDriver):
                        json.dumps({"info": {"sequence_id": str(next(self._seq)), "command": "get_version"}}))
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties=None):
+        # Seen on an A1 mini: a wrong access code gives "Not authorized" and then this disconnect; a wrong serial
+        # number signs in and is dropped at once, before any report (the topic belongs to another printer).
+        signed_in_only = self._connected and not self._heard
         self._connected = False
-        self._call(self.set_offline, tr("Connection closed"))
+        self._call(self.set_offline, self._refused or (
+            tr("The printer closed the connection right after signing in. Is the serial number right?")
+            if signed_in_only else tr("Connection closed")))
 
     def _on_message(self, client, userdata, msg):
         try:
@@ -372,6 +383,7 @@ class BambuPrinter(PrinterDriver):
         except ValueError:
             return
         self._last_message = time.time()
+        self._heard = True
         self._call(self._apply, payload)
 
     def _call(self, fn, *args) -> None:

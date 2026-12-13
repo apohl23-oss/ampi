@@ -104,3 +104,31 @@ def test_new_models_in_the_gcode_check():
                      "Bambu Lab H2D Pro": "h2", "Bambu Lab H3C 0.4 nozzle": "h3c", "Bambu Lab P3C": "p3c"}
     assert model_info("h2s") == ((340, 320, 340), False)
     assert model_info("p3c") == ((256, 256, 260), False)
+
+
+def test_login_problems_keep_their_reason():
+    """Callback order recorded on an A1 mini: a wrong access code gives "Not authorized" and then a disconnect; a
+    wrong serial number signs in and is dropped at once, before any report."""
+    from types import SimpleNamespace
+
+    from paho.mqtt.packettypes import PacketTypes
+    from paho.mqtt.reasoncodes import ReasonCode
+
+    printer = BambuPrinter({"id": "a1", "name": "A1 mini", "serial": "S", "model": "a1mini"}, lambda s: None)
+    printer._call = lambda fn, *args: fn(*args)               # the MQTT thread hands over to the event loop
+    client = SimpleNamespace(subscribe=lambda *a: None, publish=lambda *a, **k: SimpleNamespace(rc=0))
+    printer._client = client
+    gone = ReasonCode(PacketTypes.DISCONNECT, identifier=128)
+
+    printer._on_connect(client, None, {}, ReasonCode(PacketTypes.CONNACK, identifier=135))
+    printer._on_disconnect(client, None, {}, gone)
+    assert printer.state.message == "Der Drucker hat den Zugangscode abgelehnt."
+
+    printer._on_connect(client, None, {}, ReasonCode(PacketTypes.CONNACK, identifier=0))
+    printer._on_disconnect(client, None, {}, gone)
+    assert "Stimmt die Seriennummer?" in printer.state.message
+
+    printer._on_connect(client, None, {}, ReasonCode(PacketTypes.CONNACK, identifier=0))
+    printer._on_message(client, None, SimpleNamespace(payload=b'{"print": {}}'))
+    printer._on_disconnect(client, None, {}, gone)
+    assert printer.state.message == "Verbindung getrennt"
