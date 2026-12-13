@@ -137,6 +137,15 @@ class PrinterDriver(ABC):
         takes the keywords mappings – from filament_mapping –, leveling and plate)."""
         raise NotSupported(tr("AMPI cannot send files to this printer yet."))
 
+    # Whether filament_mapping also applies to plain G-code (the Snapmaker U1 maps T numbers to heads at the start);
+    # elsewhere only sliced 3MF files carry a mapping
+    remaps_gcode = False
+
+    def mapped_heads(self, mappings) -> dict[int, int] | None:
+        """The head (0-based) each filament prints with under mappings, {filament index: head}, so the G-code check
+        looks at the chosen heads; None where the check follows the file (filament_map)."""
+        return None
+
     def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
         """Which slot each filament of a checked file would print from, {filament index: slot}; {} for none."""
         return {}

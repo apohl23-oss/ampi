@@ -654,5 +654,6 @@
   "Colour {n}": "Farbe {n}",
   "Remove colour {n}": "Farbe {n} entfernen",
   "+ colour": "+ Farbe",
-  "Rainbow": "Regenbogen"
+  "Rainbow": "Regenbogen",
+  "The Snapmaker U1 prints G-code files: export the plate as .gcode in the slicer.": "Der Snapmaker U1 druckt G-Code-Dateien: exportiere die Platte im Slicer als .gcode."
 }

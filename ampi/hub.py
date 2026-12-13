@@ -627,17 +627,20 @@ class Hub:
             raise PrinterError(tr("{name}: the printer is busy; nothing was sent.", name=state.name))
         forced = bool(force) and source == "user"
         report = await self.analyze_printer_file(printer_id, name, data)
+        mappings, words = None, []
+        if name.lower().endswith(".3mf") or driver.remaps_gcode:
+            if start:
+                mappings, words = driver.filament_mapping(report.get("tools") or [], mapping)
+                heads = driver.mapped_heads(mappings)
+                if heads:                  # check the heads this start uses, not those the file would use
+                    report = await self.analyze_printer_file(printer_id, name, data, heads=heads)
+        elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
+            raise PrinterError(tr("Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 "
+                                  "with head 1, filament 2 with head 2 and so on."))
         if start and not forced and report.get("verdict") == "fehler":
             errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
             raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
                                   name=state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
-        mappings, words = None, []
-        if name.lower().endswith(".3mf"):
-            if start:
-                mappings, words = driver.filament_mapping(report.get("tools") or [], mapping)
-        elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
-            raise PrinterError(tr("Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 "
-                                  "with head 1, filament 2 with head 2 and so on."))
         await driver.upload(name, data)
         path = driver.upload_path(name)
         if path and state.can_manage_storage:
@@ -797,15 +800,18 @@ class Hub:
             raise ValueError(tr("No file received."))
         copies = check_copies(copies)
         report = await self.analyze_printer_file(printer_id, name, data)
+        if name.lower().endswith(".3mf") or driver.remaps_gcode:
+            mappings, _words = driver.filament_mapping(report.get("tools") or [], mapping)
+            heads = driver.mapped_heads(mappings)
+            if heads:
+                report = await self.analyze_printer_file(printer_id, name, data, heads=heads)
+        elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
+            raise PrinterError(tr("Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 "
+                                  "with head 1, filament 2 with head 2 and so on."))
         if report.get("verdict") == "fehler":
             errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
             raise CheckBlocked(tr("{name}: not queued – the G-code check found errors: {errors}",
                                   name=state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
-        if name.lower().endswith(".3mf"):
-            driver.filament_mapping(report.get("tools") or [], mapping)
-        elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
-            raise PrinterError(tr("Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 "
-                                  "with head 1, filament 2 with head 2 and so on."))
         entry = self.queue.add(printer_id, name, data, copies=copies, mapping=mapping, leveling=leveling,
                                reference=reference)
         text = tr("{name}: “{file}” queued, {copies} ×{ref}", name=state.name, file=name, copies=copies,
@@ -972,18 +978,23 @@ class Hub:
         return {**options, "slots": slots}
 
     # --- G-code check --------------------------------------------------
-    def gcode_target(self, printer_id: str) -> dict:
-        """What the check needs to know about the target printer (model, build volume, heads, loaded filament)."""
+    def gcode_target(self, printer_id: str, heads: dict[int, int] | None = None) -> dict:
+        """What the check needs to know about the target printer (model, build volume, heads, loaded filament).
+        heads: the head each filament prints with at this start, {filament index: head}, where it is chosen."""
         s = self.driver(printer_id).state
         slots = None
         if s.kind == "bambu":
             slots = len([f for f in s.filaments if f.slot != "ext"]) or 1
-        return {"name": s.name, "kind": s.kind, "model": s.model, "volume": s.build_volume,
-                "nozzles": len(s.heaters_of("nozzle")), "nozzle_diameter": s.nozzle_diameter, "slots": slots,
-                "filaments": [asdict(f) for f in s.filaments]}
+        target = {"name": s.name, "kind": s.kind, "model": s.model, "volume": s.build_volume,
+                  "nozzles": len(s.heaters_of("nozzle")), "nozzle_diameter": s.nozzle_diameter, "slots": slots,
+                  "filaments": [asdict(f) for f in s.filaments]}
+        if heads:
+            target["head_map"] = {str(k): int(v) for k, v in sorted(heads.items())}
+        return target
 
-    async def analyze_gcode(self, data: bytes, filename: str, printer_id: str = "") -> dict:
-        target = self.gcode_target(printer_id) if printer_id else None
+    async def analyze_gcode(self, data: bytes, filename: str, printer_id: str = "",
+                            heads: dict[int, int] | None = None) -> dict:
+        target = self.gcode_target(printer_id, heads) if printer_id else None
         report = await asyncio.get_running_loop().run_in_executor(None, analyze, data, filename, target)
         report["printer_id"] = printer_id
         driver = self.drivers.get(printer_id)
@@ -991,16 +1002,18 @@ class Hub:
             report["slot_proposal"] = driver.slot_proposal(report.get("tools") or [])
         return report
 
-    async def analyze_printer_file(self, printer_id: str, filename: str, data: bytes | None = None) -> dict:
+    async def analyze_printer_file(self, printer_id: str, filename: str, data: bytes | None = None,
+                                   heads: dict[int, int] | None = None) -> dict:
         """G-code check of a file on the printer. The same file checked for the same printer state comes from a
         cache, so the check before the print start does not repeat a check the user or the AI just ran."""
         if data is None:
             data = await self.driver(printer_id).download(filename)
-        target = json.dumps(self.gcode_target(printer_id), sort_keys=True, ensure_ascii=False, default=str)
+        target = json.dumps(self.gcode_target(printer_id, heads), sort_keys=True, ensure_ascii=False, default=str)
         key = hashlib.sha256(data + filename.encode() + target.encode()).hexdigest()
         report = self._checks.get(key)
         if report is None:
-            report = await self.analyze_gcode(data, filename, printer_id)
+            report = await (self.analyze_gcode(data, filename, printer_id, heads=heads) if heads
+                            else self.analyze_gcode(data, filename, printer_id))
             self._checks[key] = report
             while len(self._checks) > 20:
                 self._checks.popitem(last=False)

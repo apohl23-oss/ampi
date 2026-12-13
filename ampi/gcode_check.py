@@ -674,9 +674,15 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
     # --- Target printer -------------------------------------------------
     target = target or {}
 
+    # The heads chosen for this print start (Snapmaker U1: the map table sent with the start), tool index → head
+    head_map = {int(k): int(v) for k, v in (target.get("head_map") or {}).items()
+                if str(k).isdigit() and str(v).lstrip("-").isdigit()}
+
     def head_of(tool: dict) -> int:
-        """The print head (0-based) of a tool: on a FlashForge the slicer's filament_map (its firmware reads the T
-        number as the filament number), elsewhere head n for tool n."""
+        """The print head (0-based) of a tool: the head chosen for this start, else on a FlashForge the slicer's
+        filament_map (its firmware reads the T number as the filament number), elsewhere head n for tool n."""
+        if tool["index"] in head_map:
+            return head_map[tool["index"]]
         if target.get("kind") == "flashforge" and tool.get("head") is not None:
             return tool["head"]
         return tool["index"]
@@ -716,12 +722,16 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
             add("fehler", "too_many_tools",
                 tr("The file uses {count} filaments, but {printer} only has {nozzles} print heads.",
                    count=len(used), printer=t_name, nozzles=nozzles))
-        elif target.get("kind") == "flashforge":
+        elif target.get("kind") == "flashforge" or head_map:
             sharing: dict[int, list[str]] = {}
             for tool in tools:
                 sharing.setdefault(head_of(tool), []).append(tool["label"])
             for head, labels in sorted(sharing.items()):
-                if len(labels) > 1:
+                if len(labels) > 1 and head_map:
+                    add("warnung", "shared_head",
+                        tr("{filaments} are to print with head {head}, which holds only one filament: they all come "
+                           "out in its filament.", filaments=", ".join(labels), head=head + 1))
+                elif len(labels) > 1:
                     add("warnung", "shared_head",
                         tr("The slicer prints {filaments} with head {head}, which holds only one filament. Choose "
                            "different heads when sending, or slice again.", filaments=", ".join(labels),

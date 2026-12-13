@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -14,7 +15,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .. import __version__
-from ..gcode_check import model_info
+from ..gcode_check import COLOR_DIFFERENT, colors_of, material_key, model_info, set_distance
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from .base import PrinterDriver, PrinterError, check_speed, check_target
@@ -38,6 +39,15 @@ NO_EXCLUDE = N_("To skip objects, Klipper needs [exclude_object] in printer.cfg 
                 "(slicer option “Label objects”).")
 _SLICER_NAME = re.compile(r"^(?P<base>.+?)(?:\.(?:STL|3MF|OBJ|STEP|STP|AMF))?_ID_\d+_COPY_\d+$", re.IGNORECASE)
 MAX_DOWNLOAD = 400 * 1024 * 1024
+UPLOAD_TIMEOUT_S = 900        # a 100 MB file over a slow WLAN
+# Snapmaker U1: prints with a head assignment start through server.files.start_local_print (Snapmaker's Moonraker,
+# components/snapmakercloud.py; WebSocket only, not offered over HTTP). It runs SDCARD_PRINT_FILE_WITH_PARAMETERS
+# with the options and the file's metadata (filament per tool), and u1-klipper's print_task_config takes MAP_TABLE as
+# [[tool, head], …] pairs (tool 0–31 = the T number in the file, head 0–3) and BED_LEVEL 0/1. A plain
+# /printer/print/start runs SDCARD_PRINT_FILE: tool n on head n, T4 and above on head 1.
+U1_HEADS = 4
+U1_START_TIMEOUT_S = 120.0    # the printer may still be reading the metadata of a large upload
+U1_GCODE_ONLY = N_("The Snapmaker U1 prints G-code files: export the plate as .gcode in the slicer.")
 GCODE_TIMEOUT_S = 60
 HOME_TIMEOUT_S = 300          # the U1 homes four heads; that can take well over a minute
 
@@ -578,6 +588,7 @@ class MoonrakerPrinter(PrinterDriver):
         configured = "exclude_object" in self._status
         self.state.skip_supported = configured and not lock
         self.state.skip_note = lock or ("" if configured else tr_marked(NO_EXCLUDE))
+        self.state.can_upload = self.is_u1            # send and print: only the U1 for now (head assignment)
         self.publish()
 
     async def _load_metadata(self, filename: str) -> None:
@@ -790,10 +801,139 @@ class MoonrakerPrinter(PrinterDriver):
         return [{"name": f.get("path", ""), "size": f.get("size"), "modified": f.get("modified")}
                 for f in files[:300]]
 
-    async def start_print(self, filename: str) -> None:
+    # --- Sending and printing a file (Snapmaker U1) -------------------------------
+    @property
+    def is_u1(self) -> bool:
+        return self._machine.get("model") == "u1"
+
+    @property
+    def remaps_gcode(self) -> bool:
+        return self.is_u1
+
+    def _heads(self) -> dict[int, Filament]:
+        return {int(f.slot): f for f in self.state.filaments if str(f.slot).isdigit()}
+
+    @staticmethod
+    def _own_head(tool: dict) -> int | None:
+        """The head the slicer gave a tool (filament_map), else the one the printer uses without a map table."""
+        head = tool.get("head")
+        if isinstance(head, int) and 0 <= head < U1_HEADS:
+            return head
+        index = int(tool["index"])
+        return index if index < U1_HEADS else None
+
+    def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
+        """The head for each filament, as numbers 1–4: the slicer's head if it holds that material in a fitting colour,
+        else the head with that material whose colours come nearest, a different head for each filament where there
+        is one. Filaments without such a head keep the slicer's head."""
+        if not self.is_u1:
+            return {}
+        heads = self._heads()
+        taken: set[int] = set()
+        proposal: dict[str, str] = {}
+        for tool in tools:
+            own = self._own_head(tool)
+            same = [i for i, f in heads.items() if f.present is not False
+                    and (not tool.get("material") or material_key(f.material) == tool["material"])]
+            if not same:
+                if own is not None:
+                    proposal[str(tool["index"])] = str(own + 1)
+                continue
+
+            def rank(i: int) -> tuple:
+                f = heads[i]
+                gap = set_distance(colors_of(tool), colors_of(f) + (colors_of(f.spool) if f.spool else []))
+                gap = 999.0 if gap is None else gap
+                return (i in taken, gap > COLOR_DIFFERENT, i != own, gap)
+            best = min(same, key=rank)
+            proposal[str(tool["index"])] = str(best + 1)
+            taken.add(best)
+        return proposal
+
+    def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[list[list[int]], list[str]]:
+        """MAP_TABLE pairs [tool, head] for start_print, one per filament of the file, and the same in words.
+        chosen: {filament index (0-based): head number (1–4)}; filaments left out follow slot_proposal."""
+        if not self.is_u1:
+            return super().filament_mapping(tools, chosen)
+        chosen = {str(k): v for k, v in (chosen or {}).items()}
+        used = {str(int(t["index"])) for t in tools}
+        extra = sorted(set(chosen) - used, key=lambda k: int(k) if k.isdigit() else 99)
+        if extra:
+            raise PrinterError(tr("The file does not use filament {n}.", n=int(extra[0]) + 1 if extra[0].isdigit()
+                                  else extra[0]))
+        proposal = self.slot_proposal(tools)
+        heads = self._heads()
+        pairs: list[list[int]] = []
+        words: list[str] = []
+        for tool in tools:
+            index = int(tool["index"])
+            raw = chosen.get(str(index), proposal.get(str(index)))
+            try:
+                head = int(raw) - 1
+            except (TypeError, ValueError):
+                raise PrinterError(tr("Choose a head for filament {n}.", n=index + 1)) from None
+            filament = heads.get(head)
+            if filament is None or not 0 <= head < U1_HEADS:
+                raise PrinterError(tr("{name} has no head {slot} for filament {n}.", name=self.state.name,
+                                      slot=head + 1, n=index + 1))
+            if filament.present is False:
+                raise PrinterError(tr("Head {slot} of {name} has no filament.", slot=head + 1, name=self.state.name))
+            pairs.append([index, head])
+            words.append(tr("filament {n} → {slot}", n=index + 1, slot=filament.label))
+        return pairs, words
+
+    def mapped_heads(self, mappings) -> dict[int, int] | None:
+        return {int(tool): int(head) for tool, head in mappings} if self.is_u1 and mappings else None
+
+    async def upload(self, filename: str, data: bytes) -> None:
+        """Stores a file in the printer's gcodes folder without starting it (Moonraker file upload)."""
+        if not self.is_u1:
+            return await super().upload(filename, data)
+        if not filename.lower().endswith(".gcode"):
+            raise PrinterError(tr_marked(U1_GCODE_ONLY))
+        form = aiohttp.FormData()
+        form.add_field("root", "gcodes")
+        form.add_field("file", data, filename=filename, content_type="application/octet-stream")
+        session = await self._ensure_session()
+        started = time.monotonic()
+        log.info("%s: sending %s (%d KB)", self.state.name, filename, len(data) // 1024)
+        try:
+            async with session.post(self.base + "/server/files/upload", data=form, headers=self._headers,
+                                    timeout=aiohttp.ClientTimeout(total=UPLOAD_TIMEOUT_S)) as resp:
+                try:
+                    answer = await resp.json(content_type=None)
+                except (ValueError, aiohttp.ContentTypeError):
+                    answer = {}
+                if resp.status >= 400:
+                    err = (answer or {}).get("error") or {}
+                    message = err.get("message") if isinstance(err, dict) else str(err)
+                    raise PrinterError(tr("Printer reported error {status}: {detail}", status=resp.status,
+                                          detail=message or resp.reason))
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise PrinterError(tr("The file could not be sent: {error}", error=exc or type(exc).__name__)) from exc
+        log.info("%s: %s sent in %.1f s", self.state.name, filename, time.monotonic() - started)
+
+    async def start_print(self, filename: str, mappings: list[list[int]] | None = None, leveling: bool = False,
+                          plate: int | None = None) -> None:
+        """Starts a file from the printer's list. On the U1 with mappings (from filament_mapping) through
+        start_local_print with the map table and bed levelling; otherwise as Moonraker's plain print start."""
         if self.state.status in ACTIVE:
             raise PrinterError(tr("The printer is already printing."))
-        await self._request("POST", "/printer/print/start", params={"filename": filename})
+        if not (self.is_u1 and mappings is not None):
+            await self._request("POST", "/printer/print/start", params={"filename": filename})
+            return
+        options = {"map_table": json.dumps(mappings, separators=(",", ":")),     # no spaces inside the parameter
+                   "bed_level": 1 if leveling else 0}
+        log.info("%s: start %s with %s", self.state.name, filename, options)
+        try:
+            answer = await self._call("server.files.start_local_print", {"path": filename, "options": options},
+                                      timeout=U1_START_TIMEOUT_S)
+        except (ConnectionError, asyncio.TimeoutError) as exc:
+            raise PrinterError(tr("The printer did not confirm the print start: {error}",
+                                  error=exc or type(exc).__name__)) from exc
+        if not isinstance(answer, dict) or answer.get("state") != "success":
+            reason = (answer or {}).get("message") if isinstance(answer, dict) else answer
+            raise PrinterError(tr("The printer did not start the print: {reason}", reason=reason or "?"))
 
     async def download(self, filename: str) -> bytes:
         """Downloads a print file from the printer (for the G-code check)."""

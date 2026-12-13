@@ -507,5 +507,10 @@
   "{name}: clear out the cache – {count} file(s) older than {days} days, {size}": "{name}: Cache aufräumen – {count} Datei(en) älter als {days} Tage, {size}",
   "storage cleanup": "Speicherpflege",
   "a gradient of {colors}": "ein Farbverlauf aus {colors}",
-  "multicolour {colors}": "mehrfarbig {colors}"
+  "multicolour {colors}": "mehrfarbig {colors}",
+  "The Snapmaker U1 prints G-code files: export the plate as .gcode in the slicer.": "Der Snapmaker U1 druckt G-Code-Dateien: exportiere die Platte im Slicer als .gcode.",
+  "The file could not be sent: {error}": "Die Datei ließ sich nicht senden: {error}",
+  "The printer did not confirm the print start: {error}": "Der Drucker hat den Druckstart nicht bestätigt: {error}",
+  "The printer did not start the print: {reason}": "Der Drucker hat den Druck nicht gestartet: {reason}",
+  "{filaments} are to print with head {head}, which holds only one filament: they all come out in its filament.": "{filaments} sollen mit Kopf {head} drucken, der nur ein Filament hält: sie kommen alle in dessen Filament heraus."
 }

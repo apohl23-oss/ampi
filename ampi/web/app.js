@@ -1986,23 +1986,28 @@ function sendCard(r, file) {
   const s = S.states[r.printer_id];
   if (!s || !s.can_upload || !file) return null;
   const is3mf = /\.3mf$/i.test(file.name);
-  // FlashForge: heads 1–4 (sent as numbers); Bambu: AMS trays and the external spool (sent as slot ids)
-  const heads = s.kind === "flashforge";
+  // FlashForge and Snapmaker U1: heads 1–4 (sent as numbers); Bambu: AMS trays and the external spool (slot ids).
+  // The U1 prints G-code and takes the head assignment with the start; the others take it for sliced 3MF files only.
+  const u1 = s.kind === "moonraker";
+  const heads = s.kind === "flashforge" || u1;
+  const choosable = u1 ? !is3mf : is3mf;
   const slots = heads ? (s.filaments || []).filter((f) => /^\d+$/.test(f.slot)) : (s.filaments || []);
   const valueOf = (f) => (heads ? String(Number(f.slot) + 1) : f.slot);
   const base = (m) => String(m || "").toUpperCase().split(/[\s_-]/)[0];
   const choice = {};
   // The head the slicer gave each filament (filament_map), else head n for filament n
   const ownHead = (tool) => (Number.isInteger(tool.head) && tool.head >= 0 ? tool.head : tool.index);
-  const proposed = (tool) => (heads ? String(ownHead(tool) + 1) : (r.slot_proposal || {})[String(tool.index)] || "");
+  const proposed = (tool) => (r.slot_proposal || {})[String(tool.index)] || (heads ? String(ownHead(tool) + 1) : "");
   const remapped = r.tools.filter((tool) => ownHead(tool) !== tool.index);
-  const plain = !heads
+  const plain = u1
+    ? t("The Snapmaker U1 prints G-code files: export the plate as .gcode in the slicer.")
+    : !heads
     ? t("Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the plate as a sliced file (.gcode.3mf).")
     : remapped.length
       ? t("Plain G-code: AMPI cannot send a head assignment. The slicer assigned: {list}. To choose the heads, send a .3mf file.",
         { list: remapped.map((tool) => t("{filament} → head {n}", { filament: tool.label, n: ownHead(tool) + 1 })).join(", ") })
       : t("Plain G-code: the printer prints filament 1 with head 1, filament 2 with head 2 and so on. To choose the heads, send a .3mf file.");
-  const rows = !is3mf
+  const rows = !choosable
     ? [h("p", { class: "muted" }, plain)]
     : r.tools.map((tool) => {
       const want = proposed(tool);
@@ -2034,11 +2039,11 @@ function sendCard(r, file) {
   startBox.addEventListener("change", caption);
   caption();
   const ready = s.online && !["printing", "paused", "busy"].includes(s.status);
-  const sendable = ready && (is3mf || heads);           // Bambu prints sliced 3MF files only
+  const sendable = ready && (u1 ? !is3mf : is3mf || heads);     // Bambu: sliced 3MF only; U1: G-code only
   btn.disabled = !sendable;
   const send = async (force) => {
     const q = new URLSearchParams({ name: file.name, start: startBox.checked ? "1" : "0", leveling: levelBox.checked ? "1" : "0",
-      force: force ? "1" : "0", mapping: JSON.stringify(is3mf ? choice : {}) });
+      force: force ? "1" : "0", mapping: JSON.stringify(choosable ? choice : {}) });
     btn.disabled = true;
     toast(t("Sending {file} to {printer} …", { file: shortFile(file.name), printer: s.name }));
     try {
@@ -2065,10 +2070,10 @@ function sendCard(r, file) {
   const copies = h("input", { type: "number", min: 1, max: 999, value: 1, class: "q-copies", "aria-label": t("Copies") });
   const reference = h("input", { type: "text", maxlength: 100, class: "q-reference", "aria-label": t("Reference"),
     placeholder: t("Reference, e.g. an order number (optional)") });
-  const queueBtn = h("button", { type: "button", class: "plain", disabled: !(s.online && (is3mf || heads)) }, t("Add to queue"));
+  const queueBtn = h("button", { type: "button", class: "plain", disabled: !(s.online && (u1 ? !is3mf : is3mf || heads)) }, t("Add to queue"));
   queueBtn.addEventListener("click", async () => {
     const q = new URLSearchParams({ name: file.name, copies: copies.value || "1", leveling: levelBox.checked ? "1" : "0",
-      reference: reference.value, mapping: JSON.stringify(is3mf ? choice : {}) });
+      reference: reference.value, mapping: JSON.stringify(choosable ? choice : {}) });
     queueBtn.disabled = true;
     try {
       const res = await api(`/api/printers/${encodeURIComponent(r.printer_id)}/queue?${q}`, { method: "POST", body: file });
@@ -2081,7 +2086,7 @@ function sendCard(r, file) {
   });
   return h("div", { class: "card send-card" },
     h("h3", {}, t("Send to {printer}", { printer: s.name })),
-    is3mf && r.tools.length ? h("p", { class: "muted" }, heads ? t("Choose the head that prints each filament of the file.")
+    choosable && r.tools.length ? h("p", { class: "muted" }, heads ? t("Choose the head that prints each filament of the file.")
       : t("Choose the AMS slot or the external spool for each filament of the file.")) : null,
     rows,
     h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
