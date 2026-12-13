@@ -692,7 +692,10 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                                      height=max_z, limit=height[0]))
 
     # --- Temperatures ---------------------------------------------------
-    if s.cold_mm > 1.0:
+    # Klipper refuses to extrude below min_extrude_temp and aborts the print. Bambu's own start sequences push a
+    # little filament with the nozzle at 140 °C (the A1 mini's nozzle load line), which its firmware allows.
+    bambu = target.get("kind") == "bambu" if target else bool(s.bambu_cmds)
+    if s.cold_mm > 1.0 and not bambu:
         add("fehler", "cold_extrusion", tr("The file extrudes {length:.0f} mm of filament with a cold nozzle "
                                            "(below {min_temp} °C). Klipper aborts such a print.",
                                            min_temp=MIN_EXTRUDE_TEMP, length=s.cold_mm))

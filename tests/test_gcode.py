@@ -205,6 +205,41 @@ M84
     assert [t["type"] for t in report["tools"]] == ["ABS", "PLA"]
 
 
+def test_bambu_nozzle_load_line_is_no_cold_extrusion_on_a_bambu():
+    """Bambu Studio's A1 mini start sequence pushes 1.2 mm at 140 °C (nozzle load line); its firmware allows that,
+    Klipper would not – so the finding stays for Klipper printers only."""
+    gcode = """; HEADER_BLOCK_START
+; BambuStudio 02.09.02.62
+; total layer number: 1
+; HEADER_BLOCK_END
+; CONFIG_BLOCK_START
+; printer_model = Bambu Lab A1 mini
+; filament_type = PLA
+; nozzle_diameter = 0.4
+; printable_area = 0x0,180x0,180x180,0x180
+; CONFIG_BLOCK_END
+M140 S60
+M109 S140
+M1002 judge_flag g29_before_print_flag
+G90
+M83
+G1 X-13.5 Y0 Z10 F10000
+G1 E1.2 F500
+M109 S220
+; CHANGE_LAYER
+; Z_HEIGHT: 0.2
+G1 Z0.2
+G1 X20 Y20 F6000
+G1 X80 Y20 E3 F3000
+M84
+"""
+    a1 = {"name": "A1 mini", "kind": "bambu", "model": "a1mini", "slots": 1, "nozzle_diameter": 0.4}
+    assert "cold_extrusion" not in codes(analyze(bambu_3mf(gcode), "platte.3mf", a1))
+    assert "cold_extrusion" not in codes(analyze(bambu_3mf(gcode), "platte.3mf"))       # no target: a Bambu file
+    assert "cold_extrusion" in codes(analyze(bambu_3mf(gcode.replace("M1002 judge_flag g29_before_print_flag\n", "")
+                                                       .replace("E1.2", "E5")), "platte.3mf", U1))
+
+
 def test_3mf_without_gcode_is_rejected():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
