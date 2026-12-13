@@ -179,6 +179,11 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
 
 ## Drucker
 
+**Verbindung testen** unter jedem Drucker in den Einstellungen probiert die eingetragenen Werte schon vor dem Speichern
+aus und sagt in Worten, was nicht stimmt: keine Antwort, Verbindung verweigert, Anmeldung abgelehnt, ein Feld fehlt.
+Antwortet unter der Adresse eine andere Druckerart (z. B. ein FlashForge, der als Klipper eingetragen ist), nennt der
+Test den passenden Typ.
+
 ### Klipper / Moonraker (z. B. Snapmaker U1)
 
 Adresse eintragen (Port 80 über die Weboberfläche oder 7125 direkt zu Moonraker). AMPI erkennt Köpfe, Bett, Kammer,

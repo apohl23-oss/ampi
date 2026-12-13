@@ -497,6 +497,8 @@
   "No spool matches the filter.": "Keine Spule passt zum Filter.",
   "Reset filter": "Filter zurücksetzen",
   "Save and next spool": "Speichern und nächste Spule",
+  "Test connection": "Verbindung testen",
+  "Testing the connection … (up to 20 s)": "Verbindung wird getestet … (bis zu 20 s)",
   "Update available: 1 new change since your version.":"Update verfügbar: 1 neue Änderung seit deiner Version.",
   "Update available: {count} new changes since your version.": "Update verfügbar: {count} neue Änderungen seit deiner Version.",
   "Update available: AMPI {version}.": "Update verfügbar: AMPI {version}.",

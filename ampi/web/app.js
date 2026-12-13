@@ -1931,6 +1931,31 @@ async function renderSettings(reload = true) {
     S.config.printers.push(p);
     renderSettings(false);
   };
+  // Connection test with the values as entered, before saving (the server takes masked secrets from the saved entry)
+  const testPrinter = (i) => async (ev) => {
+    const out = ev.target.closest(".printer-box").querySelector(".test-result");
+    let cfg;
+    try {
+      cfg = collectConfig().printers[i];
+    } catch (e) {
+      return toast(e.message, "warn");
+    }
+    ev.target.disabled = true;
+    out.hidden = false;
+    out.className = "test-result hint";
+    out.replaceChildren(t("Testing the connection … (up to 20 s)"));
+    try {
+      const r = await api("/api/printer-test", { method: "POST", body: cfg });
+      out.className = `test-result ${r.ok ? "ok" : "fail"}`;
+      // replaceChildren would print a null as "null" (unlike h()), so the hint is only added when there is one
+      out.replaceChildren(h("b", {}, r.ok ? "✓ " : "✗ "), r.message, ...(r.hint ? [h("span", { class: "test-hint" }, r.hint)] : []));
+    } catch (e) {
+      out.className = "test-result fail";
+      out.replaceChildren(e.message);
+    } finally {
+      ev.target.disabled = false;
+    }
+  };
 
   const themeSelect = h("select", { onchange: (e) => applyTheme(e.target.value) },
     THEMES.map(([k, label]) => h("option", { value: k, selected: k === currentTheme() }, t(label))));
@@ -1967,11 +1992,14 @@ async function renderSettings(reload = true) {
         ]),
         field(t("Camera URL (optional)"), `printers.${i}.camera_url`, "text", { placeholder: t("empty = detect automatically") }),
         field(t("Active"), `printers.${i}.enabled`, "bool")),
-      h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "ghost", type: "button", onclick: () => {
-        S.config = collectConfig();
-        S.config.printers.splice(i, 1);
-        renderSettings(false);
-      } }, t("Remove printer"))))),
+      h("div", { class: "row", style: "margin-top:8px" },
+        h("button", { class: "plain", type: "button", onclick: testPrinter(i) }, t("Test connection")),
+        h("button", { class: "ghost", type: "button", onclick: () => {
+          S.config = collectConfig();
+          S.config.printers.splice(i, 1);
+          renderSettings(false);
+        } }, t("Remove printer"))),
+      h("p", { class: "test-result", hidden: true, "aria-live": "polite" }))),
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: t("New printer"), type: "moonraker", host: "", port: 80, enabled: true }) }, t("Add Klipper printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Bambu Lab", type: "bambu", host: "", serial: "", access_code: "", model: "p1", enabled: true }) }, t("Add Bambu printer")),

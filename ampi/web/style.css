@@ -473,6 +473,12 @@ legend {
 .review { margin-top: 10px; }
 .review-text { white-space: pre-wrap; background: var(--well, var(--panel-2)); padding: 12px 14px; border-radius: var(--radius-sm); }
 
+/* ---------- Connection test (settings → printers) ---------- */
+.test-result { margin: 8px 0 0; padding: 8px 10px; border-radius: var(--radius-sm); font-size: 13px; }
+.test-result.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.test-result.fail { background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.test-result .test-hint { display: block; margin-top: 4px; font-weight: 600; }
+
 /* ---------- Update bar ---------- */
 .update-bar { margin: 10px 18px 0; padding: 10px 14px; border-radius: var(--radius-sm); border-left: 3px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent); }

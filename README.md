@@ -174,6 +174,10 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
 
 ## Printers
 
+**Test connection** under each printer in the settings tries the values as entered, before saving, and says in plain
+words what is wrong: no answer, connection refused, login rejected, a field missing. If the address answers like a
+different kind of printer (e.g. a FlashForge entered as Klipper), it names the type to choose.
+
 ### Klipper / Moonraker (e.g. Snapmaker U1)
 
 Enter the address (port 80 via the web UI or 7125 directly to Moonraker). AMPI detects heads, bed, chamber, fans,

@@ -17,12 +17,14 @@ from . import label as spool_label
 from . import mcp as mcp_server
 from . import metrics
 from .assistant import AIError
+from .config import normalize_printer, restore_secrets
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
 from .i18n import tr
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
 from .preheat import make_plan
 from .printers import PrinterError
+from .printers.probe import check_connection
 from .spoolman_db import ATTRIBUTION, CatalogError
 from .spools import SIZES, TYPICAL_TARE
 from .voice import VoiceError, synthesize, transcribe
@@ -169,6 +171,18 @@ async def put_config(request: web.Request) -> web.Response:
     await hub.reload_printers()
     await hub.broadcast({"type": "client", "client": hub.client_config()})
     return web.json_response(hub.config.public())
+
+
+async def try_printer(request: web.Request) -> web.Response:
+    """Tries a printer entry as it stands in the settings form, before it is saved. Masked secrets ("********")
+    come from the saved entry with the same id, so an unchanged access code need not be typed again."""
+    hub = request.app[HUB]
+    data = await request.json()
+    if not isinstance(data, dict):
+        raise ValueError(tr("Invalid configuration"))
+    saved = hub.config.printer(str(data.get("id") or "")) or {}
+    cfg = normalize_printer(restore_secrets(data, saved), set())
+    return web.json_response(await check_connection(cfg))
 
 
 async def set_language(request: web.Request) -> web.Response:
@@ -512,6 +526,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/config", get_config)
     r.add_put("/api/config", put_config)
     r.add_post("/api/language", set_language)
+    r.add_post("/api/printer-test", try_printer)
     r.add_post("/api/printers/{pid}/action", printer_action)
     r.add_post("/api/printers/{pid}/preheat-plan", preheat_plan)
     r.add_get("/api/materials", materials)
