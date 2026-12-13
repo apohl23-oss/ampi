@@ -131,6 +131,10 @@ class PrinterDriver(ABC):
     async def start_print(self, filename: str) -> None:
         raise NotSupported(tr("This printer does not support starting prints remotely."))
 
+    async def skip_objects(self, ids: list[str]) -> None:
+        """Leaves objects of the running print out (ids of state.objects, checked by the hub)."""
+        raise NotSupported(tr("This printer cannot skip objects."))
+
     async def download(self, filename: str) -> bytes:
         raise NotSupported(tr("Files cannot be downloaded from this printer. Please upload the file."))
 

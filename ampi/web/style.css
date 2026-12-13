@@ -473,6 +473,34 @@ legend {
 .review { margin-top: 10px; }
 .review-text { white-space: pre-wrap; background: var(--well, var(--panel-2)); padding: 12px 14px; border-radius: var(--radius-sm); }
 
+/* ---------- Object skipping (control) ---------- */
+.objects .obj-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; margin: 8px 0 12px; }
+@media (max-width: 760px) { .objects .obj-layout { grid-template-columns: 1fr; } }
+.bed-map { display: block; width: 100%; height: auto; max-height: 64vh; touch-action: manipulation; user-select: none; }
+.bed-map .bed { fill: color-mix(in srgb, var(--text) 5%, transparent); stroke: var(--line-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.bed-map .grid { stroke: var(--line); stroke-width: 1px; vector-effect: non-scaling-stroke; opacity: .7; }
+.bed-map .obj { fill: color-mix(in srgb, var(--accent) 24%, transparent); stroke: var(--accent); stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke; cursor: pointer; transition: fill .15s; }
+.bed-map .obj:focus-visible { outline: none; stroke-width: 3px; }
+.bed-map .obj.current { fill: color-mix(in srgb, var(--ok) 34%, transparent); stroke: var(--ok); stroke-width: 2.5px; }
+.bed-map .obj.picked { fill: color-mix(in srgb, var(--bad) 48%, transparent); stroke: var(--bad); stroke-width: 2.5px; }
+.bed-map .obj.pending { fill: color-mix(in srgb, var(--bad) 16%, transparent); stroke: var(--bad); stroke-dasharray: 5 3; }
+.bed-map .obj.skipped { fill: url(#obj-hatch); stroke: var(--muted); cursor: default; opacity: .75; }
+.bed-map .hatch { stroke: var(--muted); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.bed-map .num { fill: var(--text); font-family: var(--font-mono); font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.bed-map .front, .bed-map .axis-label { fill: var(--muted); font-family: var(--font-body); text-anchor: middle; dominant-baseline: central; }
+.bed-map .axes { stroke: var(--muted); stroke-width: 1.5px; vector-effect: non-scaling-stroke; fill: none; }
+.obj-list { list-style: none; margin: 0; padding: 0; max-height: 64vh; overflow-y: auto; }
+.obj-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.obj-row label { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; }
+.obj-row .obj-box { width: 16px; flex: none; }
+.obj-row .obj-num { font-family: var(--font-mono); color: var(--muted); min-width: 1.6em; text-align: right; }
+.obj-row .obj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obj-row small { color: var(--muted); flex: none; }
+.obj-row.current small { color: var(--ok); }
+.obj-row.picked small, .obj-row.pending small { color: var(--bad); }
+.obj-row.skipped .obj-name { text-decoration: line-through; color: var(--muted); }
+
 /* ---------- Connection test (settings → printers) ---------- */
 .test-result { margin: 8px 0 0; padding: 8px 10px; border-radius: var(--radius-sm); font-size: 13px; }
 .test-result.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 import time
+from collections import Counter
 from email.utils import parsedate_to_datetime
 from typing import NamedTuple
 from urllib.parse import quote
@@ -15,14 +16,27 @@ import aiohttp
 from .. import __version__
 from ..gcode_check import model_info
 from ..i18n import N_, tr, tr_marked
-from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
+from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from .base import PrinterDriver, PrinterError, check_speed, check_target
 
 log = logging.getLogger(__name__)
 
 FIXED_OBJECTS = ("print_stats", "display_status", "virtual_sdcard", "webhooks", "pause_resume",
                  "heater_bed", "toolhead", "fan", "idle_timeout", "print_task_config",
-                 "exception_manager", "defect_detection", "gcode_move")
+                 "exception_manager", "defect_detection", "gcode_move", "exclude_object")
+
+# Object skipping (Klipper's [exclude_object]). On the Snapmaker U1 a skip leaves a stale offset in the firmware that
+# the pause park and the tool changes (manual moves) pick up: Resume fails with "Move out of range", or after a tool
+# change the head travels across the part while extruding (Snapmaker/u1-klipper issue #22, seen on 1.6.0, 2.0.0 and
+# 2.1.0; the fix in PR #24 is not merged). Skipping stays locked on the U1 until a firmware with the fix is known:
+# enter its version here, e.g. (2, 2, 0).
+U1_SKIP_FIXED_IN: tuple[int, ...] | None = None
+U1_LOCKED = N_("Skipping objects is locked on the Snapmaker U1: after a skip, its firmware can move the head to a "
+               "wrong position at the next pause or tool change and ruin the print (u1-klipper issue #22). AMPI "
+               "unlocks it once a firmware with the fix is out.")
+NO_EXCLUDE = N_("To skip objects, Klipper needs [exclude_object] in printer.cfg and a file with labelled objects "
+                "(slicer option “Label objects”).")
+_SLICER_NAME = re.compile(r"^(?P<base>.+?)(?:\.(?:STL|3MF|OBJ|STEP|STP|AMF))?_ID_\d+_COPY_\d+$", re.IGNORECASE)
 MAX_DOWNLOAD = 400 * 1024 * 1024
 GCODE_TIMEOUT_S = 60
 HOME_TIMEOUT_S = 300          # the U1 homes four heads; that can take well over a minute
@@ -128,6 +142,64 @@ def detect_model(objects: list[str], configured: str = "") -> str:
     if not model and "defect_detection" in objects and "print_task_config" in objects and len(extruders) == 4:
         model = "u1"
     return model
+
+
+def bed_area(settings: dict, volume: tuple | None) -> list[float] | None:
+    """The bed for the object map, in the coordinates the object outlines use: x_min, y_min, x_max, y_max.
+
+    The travel limits can be larger than the bed (the U1 drives 335 mm in Y for its tool changes, its bed is
+    270 mm), so a known build volume wins; the travel limits are the fallback."""
+    sx, sy = settings.get("stepper_x") or {}, settings.get("stepper_y") or {}
+    if sx.get("position_max") is None or sy.get("position_max") is None:
+        return None
+    x0, y0 = max(0.0, float(sx.get("position_min", 0))), max(0.0, float(sy.get("position_min", 0)))
+    if volume:
+        return [x0, y0, x0 + float(volume[0]), y0 + float(volume[1])]
+    return [x0, y0, float(sx["position_max"]), float(sy["position_max"])]
+
+
+def firmware_tuple(version: str) -> tuple[int, ...]:
+    """'2.0.0.205_20260914173503' → (2, 0, 0); '2.0.0-paxx12-24' → (2, 0, 0)."""
+    core = (version or "").split("_")[0].split("-")[0]
+    return tuple(int(n) for n in re.findall(r"\d+", core)[:3])
+
+
+def skip_lock(model: str, firmware: str) -> str:
+    """Why skipping objects is locked on this printer, or "" if it is not."""
+    if model == "u1" and (U1_SKIP_FIXED_IN is None or firmware_tuple(firmware) < U1_SKIP_FIXED_IN):
+        return tr_marked(U1_LOCKED)
+    return ""
+
+
+def _point(value) -> list[float] | None:
+    try:
+        x, y = value[0], value[1]
+        return [round(float(x), 2), round(float(y), 2)]
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+
+
+def _base_name(name: str) -> str:
+    match = _SLICER_NAME.match(name)
+    return match.group("base").replace("_", " ").strip() if match else name
+
+
+def map_objects(exclude: dict) -> list[PrintObject]:
+    """Klipper's exclude_object status → objects; same names from the slicer are numbered in file order."""
+    raw = [o for o in exclude.get("objects") or [] if isinstance(o, dict) and o.get("name")]
+    skipped = {str(n).upper() for n in exclude.get("excluded_objects") or []}
+    current = str(exclude.get("current_object") or "").upper()
+    bases = [_base_name(str(o["name"])) for o in raw]
+    counts, seen = Counter(bases), Counter()
+    objects = []
+    for obj, base in zip(raw, bases):
+        name = str(obj["name"])
+        seen[base] += 1
+        polygon = [p for p in map(_point, obj.get("polygon") or []) if p]
+        objects.append(PrintObject(id=name, name=f"{base} {seen[base]}" if counts[base] > 1 else base,
+                                   center=_point(obj.get("center")), polygon=polygon if len(polygon) >= 3 else None,
+                                   skipped=name.upper() in skipped, current=name.upper() == current))
+    return objects
 
 
 def extruder_index(name: str) -> int:
@@ -283,6 +355,9 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None) -> 
     exceptions = (status.get("exception_manager") or {}).get("exceptions") or []
     state.alerts = [exception_alert(e) for e in exceptions if isinstance(e, dict)]
     state.detection = detection_flags(status)
+    # Klipper keeps the objects of the last print after it ended; they only matter while one runs
+    exclude = status.get("exclude_object")
+    state.objects = map_objects(exclude) if isinstance(exclude, dict) and state.status in ACTIVE else []
 
 
 def http_time(value: str | None) -> float | None:
@@ -389,6 +464,7 @@ class MoonrakerPrinter(PrinterDriver):
                 sec = settings.get(axis) or {}
                 limits.append(float(sec.get("position_max", 0)) - max(0.0, float(sec.get("position_min", 0))))
             machine["travel"] = limits if all(limits) else None
+            machine["bed"] = bed_area(settings, model_info(model)[0])
             machine["heater_max"] = {name: float(sec["max_temp"]) for name, sec in settings.items()
                                      if isinstance(sec, dict) and sec.get("max_temp") is not None
                                      and (name == "heater_bed" or _EXTRUDER.match(name)
@@ -396,6 +472,11 @@ class MoonrakerPrinter(PrinterDriver):
             machine["idle_timeout"] = float((settings.get("idle_timeout") or {}).get("timeout") or 0) or None
         except Exception as exc:
             log.debug("Machine data not readable: %s", exc)
+        try:            # firmware version, e.g. for the U1's object skipping lock
+            info = (await self._request("GET", "/printer/info")).get("result") or {}
+            machine["firmware"] = str(info.get("software_version") or "")
+        except Exception as exc:
+            log.debug("Printer info not readable: %s", exc)
         volume, _open = model_info(model)
         machine["volume"] = list(volume) if volume else machine.get("travel")
         self._machine = machine
@@ -492,6 +573,11 @@ class MoonrakerPrinter(PrinterDriver):
         self.state.model = self._machine.get("model", "")
         self.state.build_volume = self._machine.get("volume")
         self.state.nozzle_diameter = self._machine.get("nozzle_diameter")
+        self.state.bed = self._machine.get("bed")
+        lock = skip_lock(self.state.model, self._machine.get("firmware", ""))
+        configured = "exclude_object" in self._status
+        self.state.skip_supported = configured and not lock
+        self.state.skip_note = lock or ("" if configured else tr_marked(NO_EXCLUDE))
         self.publish()
 
     async def _load_metadata(self, filename: str) -> None:
@@ -692,6 +778,11 @@ class MoonrakerPrinter(PrinterDriver):
             await self.gcode(f"SET_PIN PIN={short} VALUE={value}")
         else:
             await self.gcode(f"SET_LED LED={short} RED={value} GREEN={value} BLUE={value} WHITE={value}")
+
+    async def skip_objects(self, ids: list[str]) -> None:
+        """Leaves objects out for the rest of the print; the hub has checked them against the running print."""
+        for ident in ids:
+            await self.gcode(f"EXCLUDE_OBJECT NAME={ident}")
 
     async def list_files(self) -> list[dict]:
         files = (await self._request("GET", "/server/files/list?root=gcodes")).get("result") or []

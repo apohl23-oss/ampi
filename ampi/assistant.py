@@ -12,14 +12,14 @@ from typing import TYPE_CHECKING, Callable, TypeVar
 
 from .i18n import N_, tr, tr_marked
 from .llm import ChatProvider, Image, ProviderError, create_provider
-from .model import status_label
+from .model import ACTIVE, status_label
 from .speech import dauer_kurz, farbname
 
 if TYPE_CHECKING:
     from .hub import Hub
 
 log = logging.getLogger(__name__)
-CRITICAL = ("start_print", "cancel")     # never confirmed together with other actions by a single "yes"
+CRITICAL = ("start_print", "cancel", "skip_objects")   # never confirmed together with other actions by one "yes"
 T = TypeVar("T")
 
 
@@ -66,6 +66,12 @@ TOOLS = [
     _tool("start_print", f"Starts a print file. {_CONFIRM}",
           {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
           ["printer", "file"]),
+    _tool("skip_objects", "Leaves objects of the running print out for the rest of it, e.g. one that came loose, "
+          "while the others go on printing. Cannot be undone. Use the object names from the printer state (objects). "
+          f"{_CONFIRM}",
+          {**_P, "objects": {"type": "array", "items": {"type": "string"},
+                             "description": "Names or ids of the objects to skip, as listed under objects"}},
+          ["printer", "objects"]),
     _tool("check_file", "Checks a print file on the printer before printing: matching printer profile, build "
           "volume, temperatures, material, volumetric flow. Returns the verdict and the findings.",
           {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
@@ -122,6 +128,21 @@ def _profile(p: dict) -> str:
             f"bed {p['bed_min']}–{p['bed_max']}{soak})")
 
 
+def print_objects(state) -> dict:
+    """The labelled objects of the running print and whether they can be skipped, for the model and MCP."""
+    out: dict = {"objects": [{"name": o.name, "id": o.id,
+                              "status": tr("skipped") if o.skipped else tr("printing now") if o.current else tr("active")}
+                             for o in state.objects]}
+    out["skipping"] = tr("possible") if state.skip_supported else (state.skip_note or tr("not possible"))
+    return out
+
+
+def skip_params(hub: "Hub", state, objects) -> dict:
+    """A skip proposed by an AI is bound to the print running when it is proposed (job and file)."""
+    names = [str(o) for o in objects] if isinstance(objects, list) else [str(objects or "")]
+    return {"objects": names, "job": (hub.jobs.current(state.id) or {}).get("uid", ""), "file": state.filename}
+
+
 def summarize_state(state, maintenance: dict | None = None) -> dict:
     """Printer state for the model: English keys, values in the current language."""
     out = {"id": state.id, "name": state.name, "status": status_label(state.status)}
@@ -150,6 +171,8 @@ def summarize_state(state, maintenance: dict | None = None) -> dict:
         out["message"] = state.message
     if state.error:
         out["error"] = state.error
+    if state.objects or (state.status in ACTIVE and state.skip_note):
+        out.update(print_objects(state))
     if maintenance:
         due = [i["label"] for i in maintenance.get("items", []) if i.get("due")]
         if due:
@@ -282,6 +305,8 @@ class Assistant:
                 action, params = "preheat", {"material": str(args.get("material") or ""),
                                              "head": str(args.get("head") or ""),
                                              "soak": args.get("soak", True) is not False}
+            elif name == "skip_objects":
+                action, params = "skip_objects", skip_params(self.hub, state, args.get("objects"))
             else:
                 return {"error": tr("Unknown tool {name}", name=name)}
             pending = self.hub.propose(state.id, action, params, source="ai", turn=self._turn)

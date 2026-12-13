@@ -563,6 +563,7 @@ function renderControl() {
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
       : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     job,
+    buildObjects(),
     buildPreheat(s, act),
     buildPanel(s, act),
     h("div", { class: "grid2" }, files, detect, report),
@@ -589,8 +590,167 @@ function updateControl(s) {
   $("#ctl-pause").disabled = !ctl || s.status !== "printing";
   $("#ctl-resume").disabled = !ctl || s.status !== "paused";
   $("#ctl-cancel").disabled = !ctl || !active;
+  updateObjects(s);
   updatePreheat(s);
   updatePanel(s);
+}
+
+/* ---------- Object skipping ----------
+   The labelled objects of the running print on a top view of the bed. Printer coordinates have y pointing to the
+   back, so the drawing turns y round and the front is at the bottom. Objects are picked by tapping them or their
+   row; the server checks every skip against the print running now (job and file), so a choice made during one
+   print can never reach the next. A skip shows as "being skipped" until the printer reports it skipped. */
+const SKIP = { key: "", picked: new Set(), sending: new Map(), whole: true, sig: "" };
+const SKIP_WAIT_MS = 20000;      // no confirmation from the printer by then: show the object as active again
+
+function buildObjects() {
+  SKIP.sig = "";        // a new, empty card: the next update has to draw it even if nothing changed
+  return h("div", { class: "card objects", id: "ctl-objects", hidden: true },
+    h("div", { class: "card-head" }, h("h3", {}, t("Objects of this print")), h("span", { class: "muted", id: "obj-count" })),
+    h("div", { id: "obj-body" }));
+}
+
+function updateObjects(s) {
+  const card = $("#ctl-objects");
+  if (!card) return;
+  card.hidden = !ACTIVE.includes(s.status);
+  if (card.hidden) return;
+  const key = `${s.id}|${s.job}|${s.filename}`;
+  if (key !== SKIP.key) Object.assign(SKIP, { key, picked: new Set(), sending: new Map(), sig: "" });
+  drawObjects(s);
+}
+
+function objectState(o) {
+  if (o.skipped) return "skipped";
+  if (SKIP.sending.has(o.id)) return "pending";
+  if (SKIP.picked.has(o.id)) return "picked";
+  return o.current ? "current" : "active";
+}
+function objectStateText(state) {
+  return { skipped: t("skipped"), pending: t("being skipped …"), picked: t("selected"),
+    current: t("printing now"), active: t("waiting") }[state];
+}
+
+function drawObjects(s) {
+  const objs = s.objects || [];
+  const now = Date.now();
+  for (const [id, since] of SKIP.sending) {
+    if (now - since > SKIP_WAIT_MS || objs.find((o) => o.id === id)?.skipped) SKIP.sending.delete(id);
+  }
+  for (const id of SKIP.picked) if (!objs.some((o) => o.id === id && !o.skipped)) SKIP.picked.delete(id);
+  const canSkip = s.skip_supported && s.can_control !== false && S.access !== "read";
+  const sig = JSON.stringify([objs.map((o) => [o.id, o.skipped, o.current]), canSkip, s.skip_note,
+    [...SKIP.picked], [...SKIP.sending.keys()], SKIP.whole]);
+  if (sig === SKIP.sig) return;
+  SKIP.sig = sig;
+  const skipped = objs.filter((o) => o.skipped).length;
+  $("#obj-count").textContent = objs.length ? t("{count} objects · {skipped} skipped", { count: objs.length, skipped }) : "";
+  const note = !s.skip_supported && s.skip_note ? h("div", { class: "notice" }, s.skip_note) : null;
+  if (!objs.length) {
+    $("#obj-body").replaceChildren(note || h("p", { class: "muted" },
+      t("This print has no labelled objects. Turn on “Label objects” in the slicer to be able to skip single objects.")));
+    return;
+  }
+  const toggle = (o) => {
+    if (!canSkip || o.skipped || SKIP.sending.has(o.id)) return;
+    if (SKIP.picked.has(o.id)) SKIP.picked.delete(o.id);
+    else SKIP.picked.add(o.id);
+    drawObjects(S.states[s.id] || s);
+  };
+  const list = h("ol", { class: "obj-list" }, objs.map((o, i) => {
+    const state = objectState(o);
+    const pickable = canSkip && state !== "skipped" && state !== "pending";
+    return h("li", { class: `obj-row ${state}` },
+      h("label", {},
+        pickable ? h("input", { type: "checkbox", checked: SKIP.picked.has(o.id), onchange: () => toggle(o) }) : h("span", { class: "obj-box" }),
+        h("span", { class: "obj-num" }, String(i + 1)), h("span", { class: "obj-name" }, o.name)),
+      h("small", {}, objectStateText(state)));
+  }));
+  const n = SKIP.picked.size;
+  const actions = h("div", { class: "row" },
+    canSkip ? h("button", { class: "danger", type: "button", disabled: !n, onclick: () => skipPicked(s.id) },
+      n ? t("Skip {count} selected", { count: n }) : t("Skip selected")) : null,
+    canSkip && n ? h("button", { class: "ghost", type: "button", onclick: () => { SKIP.picked.clear(); drawObjects(S.states[s.id] || s); } }, t("Clear selection")) : null,
+    h("button", { class: "ghost", type: "button", onclick: () => { SKIP.whole = !SKIP.whole; drawObjects(S.states[s.id] || s); } },
+      SKIP.whole ? t("Zoom to the objects") : t("Whole bed")));
+  $("#obj-body").replaceChildren(...[note, h("div", { class: "obj-layout" }, bedMap(s, objs, canSkip, toggle), list), actions].filter(Boolean));
+}
+
+// Top view: bed, a 50 mm grid, the objects (outline, or a dot at the centre), their numbers, front and axes
+function bedMap(s, objs, canSkip, toggle) {
+  const points = objs.flatMap((o) => o.polygon || (o.center ? [o.center] : []));
+  const bounds = (pts) => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])),
+    Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+  const vol = s.build_volume || [];
+  const bed = s.bed || (vol.length >= 2 ? [0, 0, vol[0], vol[1]] : points.length ? bounds(points) : [0, 0, 200, 200]);
+  let [x0, y0, x1, y1] = bed;
+  if (!SKIP.whole && points.length) {
+    const [ox0, oy0, ox1, oy1] = bounds(points);
+    const margin = Math.max(10, 0.12 * Math.max(ox1 - ox0, oy1 - oy0));
+    [x0, y0, x1, y1] = [ox0 - margin, oy0 - margin, ox1 + margin, oy1 + margin];
+  }
+  const w = x1 - x0, d = y1 - y0, size = Math.max(w, d), pad = size * 0.07, fs = size / 26;
+  const X = (x) => x - x0, Y = (y) => y1 - y;              // printer → drawing (y turned round)
+  const svg = sv("svg", { viewBox: `${-pad} ${-pad} ${w + 2 * pad} ${d + 2 * pad}`, class: "bed-map", role: "group",
+    "aria-label": t("Top view of the bed with the objects of this print") });
+  svg.append(sv("defs", {}, sv("pattern", { id: "obj-hatch", width: size / 60, height: size / 60, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" },
+    sv("line", { x1: 0, y1: 0, x2: 0, y2: size / 60, class: "hatch" }))));
+  svg.append(sv("rect", { x: X(bed[0]), y: Y(bed[3]), width: bed[2] - bed[0], height: bed[3] - bed[1], class: "bed" }));
+  for (let gx = Math.ceil(bed[0] / 50) * 50; gx < bed[2]; gx += 50) {
+    if (gx > bed[0]) svg.append(sv("line", { x1: X(gx), y1: Y(bed[1]), x2: X(gx), y2: Y(bed[3]), class: "grid" }));
+  }
+  for (let gy = Math.ceil(bed[1] / 50) * 50; gy < bed[3]; gy += 50) {
+    if (gy > bed[1]) svg.append(sv("line", { x1: X(bed[0]), y1: Y(gy), x2: X(bed[2]), y2: Y(gy), class: "grid" }));
+  }
+  objs.forEach((o, i) => {
+    const state = objectState(o);
+    const pickable = canSkip && state !== "skipped" && state !== "pending";
+    const attrs = { class: `obj ${state}`, role: pickable ? "button" : null, tabindex: pickable ? "0" : null,
+      "aria-pressed": pickable ? String(SKIP.picked.has(o.id)) : null, "aria-label": `${i + 1} ${o.name}: ${objectStateText(state)}` };
+    const shape = o.polygon
+      ? sv("polygon", { ...attrs, points: o.polygon.map(([x, y]) => `${X(x)},${Y(y)}`).join(" ") })
+      : o.center ? sv("circle", { ...attrs, cx: X(o.center[0]), cy: Y(o.center[1]), r: size / 70 }) : null;
+    if (!shape) return;                     // neither outline nor centre: only in the list
+    shape.append(sv("title", {}, `${i + 1} ${o.name}`));
+    shape.addEventListener("click", () => toggle(o));
+    shape.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(o); }
+    });
+    svg.append(shape);
+    const [cx, cy] = o.center || o.polygon[0];
+    svg.append(sv("text", { x: X(cx), y: Y(cy), class: "num", "font-size": fs }, String(i + 1)));
+  });
+  svg.append(sv("text", { x: w / 2, y: d + pad * 0.72, class: "front", "font-size": fs * 0.85 }, t("Front")));
+  if (SKIP.whole) {      // axes from the bed's origin corner
+    const len = size / 9, ox = X(bed[0]), oy = Y(bed[1]);
+    svg.append(sv("path", { d: `M${ox} ${oy}h${len}M${ox} ${oy}v${-len}`, class: "axes" }),
+      sv("text", { x: ox + len + fs * 0.6, y: oy, class: "axis-label", "font-size": fs * 0.8 }, "X"),
+      sv("text", { x: ox, y: oy - len - fs * 0.6, class: "axis-label", "font-size": fs * 0.8 }, "Y"));
+  }
+  return svg;
+}
+
+async function skipPicked(pid) {
+  const s = S.states[pid];
+  const objs = (s?.objects || []).filter((o) => SKIP.picked.has(o.id) && !o.skipped);
+  if (!objs.length) return;
+  const names = objs.map((o) => o.name).join(", ");
+  if (!(await confirmBox(t("{name}: skip {objects}? They will not be printed for the rest of this print. This cannot be undone.",
+    { name: s.name, objects: names }), t("Skip")))) return;
+  for (const o of objs) {
+    SKIP.picked.delete(o.id);
+    SKIP.sending.set(o.id, Date.now());
+  }
+  drawObjects(S.states[pid] || s);
+  try {
+    const r = await api(`/api/printers/${encodeURIComponent(pid)}/action`, { method: "POST",
+      body: { action: "skip_objects", params: { objects: objs.map((o) => o.id), job: s.job, file: s.filename } } });
+    toast(r.message);
+  } catch (e) {
+    for (const o of objs) SKIP.sending.delete(o.id);
+    toast(e.message, "warn");
+  }
+  drawObjects(S.states[pid] || s);
 }
 
 /* ---------- Preheating ----------

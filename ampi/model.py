@@ -75,6 +75,17 @@ class Filament:
 
 
 @dataclass
+class PrintObject:
+    """A labelled object of the running print, which can be left out for the rest of it (object skipping)."""
+    id: str                       # the printer's own name for it (Klipper: the EXCLUDE_OBJECT name)
+    name: str                     # shown to people
+    center: list[float] | None = None          # x, y in printer coordinates (mm)
+    polygon: list[list[float]] | None = None   # outline in printer coordinates, if the file has one
+    skipped: bool = False
+    current: bool = False         # being printed right now
+
+
+@dataclass
 class Alert:
     """An active message from the printer itself (defect detection, HMS, firmware exceptions)."""
     key: str                      # stable while the message persists, e.g. "532-0-2" or "hms-0C00_0300_0003_0008"
@@ -120,6 +131,12 @@ class PrinterState:
     speed_level: int | None = None     # key of SPEED_MODES
     light: bool | None = None          # chamber or work light
     preheat: dict | None = None        # running preheat (set by the hub, not the driver): material, phase, until
+    job: str = ""                      # id of the running print job (set by the hub)
+    # Object skipping: the labelled objects of the running print, whether they can be skipped and, if not, why
+    objects: list[PrintObject] = field(default_factory=list)
+    skip_supported: bool = False
+    skip_note: str = ""
+    bed: list[float] | None = None     # x_min, y_min, x_max, y_max of the bed in printer coordinates (mm)
     updated: float = 0.0
 
     def to_dict(self) -> dict:

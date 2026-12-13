@@ -34,7 +34,8 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "ampi_session"
 PUBLIC_PATHS = {"/", "/api/login", "/api/auth", "/manifest.webmanifest", "/favicon.svg"}
 ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
-           "jog", "home", "extrude", "set_speed", "set_light", "preheat")   # the AI gets none of the device-panel actions
+           "jog", "home", "extrude", "set_speed", "set_light", "preheat",
+           "skip_objects")   # the AI gets none of the device-panel actions
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer

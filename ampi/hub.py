@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import logging
+import re
 import time
 import uuid
 from collections import OrderedDict, deque
@@ -20,13 +21,15 @@ from .config import Config
 from .db import Database
 from .gcode_check import HEAD_KINDS, analyze, summary_for_ai
 from .i18n import N_, tr, tr_marked
-from .model import ACTIVE, SPEED_MODES, PrinterState
+from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
 from .printers import NotSupported, PrinterDriver, PrinterError, create_driver
 from .printers.base import check_extrude, check_jog, check_level
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
+# An object id goes into a G-code line (Klipper: EXCLUDE_OBJECT NAME=…): nothing in it may end the name or add a command
+UNSAFE_OBJECT_ID = re.compile(r"[\s;#\"'\\]")
 QUIET_ACTIONS = ("jog", "extrude", "set_light")
 from .records import JobLog, Maintenance
 from .speech import sprechtext
@@ -197,6 +200,8 @@ class Hub:
         self._dirty.discard(printer_id)
         state = self.states.get(printer_id)
         if state is not None:
+            # The job the browser sends back with a skip, so it never hits the next print
+            state.job = (self.jobs.current(printer_id) or {}).get("uid", "")
             asyncio.get_running_loop().create_task(self.broadcast({"type": "state", "printer": state.to_dict()}))
 
     def _evaluate(self, state: PrinterState) -> None:
@@ -435,7 +440,48 @@ class Hub:
             return tr("{name}: switch off all heaters", name=name)
         if action == "preheat":
             return make_plan(state, self.materials, params).description
+        if action == "skip_objects":
+            names = ", ".join(o.name for o in self.skip_targets(state, params))
+            return tr("{name}: skip {objects} for the rest of this print", name=name, objects=names)
         raise PrinterError(tr("Unknown action: {action}", action=action))
+
+    def skip_targets(self, state: PrinterState, params: dict) -> list[PrintObject]:
+        """The objects a skip request names, checked against the print running now.
+
+        params: objects (ids or names), job and file of the print they were chosen in. Asked again when a proposal
+        is confirmed, so a skip never reaches the next print or an object that has gone."""
+        name = state.name
+        if not state.skip_supported:
+            raise PrinterError(f"{name}: {state.skip_note or tr('This printer cannot skip objects.')}")
+        if state.status not in ACTIVE:
+            raise PrinterError(tr("{name}: objects can only be skipped while a print runs.", name=name))
+        job = (self.jobs.current(state.id) or {}).get("uid", "")
+        if str(params.get("job") or "") != job or str(params.get("file") or "") != state.filename:
+            raise PrinterError(tr("{name}: a different print is running now; nothing was skipped.", name=name))
+        wanted = params.get("objects")
+        if not isinstance(wanted, list) or not wanted or len(wanted) > 200:
+            raise PrinterError(tr("{name}: choose the objects to skip.", name=name))
+        known: dict[str, PrintObject] = {}
+        for obj in state.objects:
+            known[obj.id.lower()] = obj
+            known.setdefault(obj.name.lower(), obj)
+        chosen: list[PrintObject] = []
+        for item in wanted:
+            obj = known.get(str(item).strip().lower())
+            if obj is None:
+                left = ", ".join(o.name for o in state.objects if not o.skipped) or tr("none")
+                raise PrinterError(tr("{name}: this print has no object “{object}”. Objects: {objects}",
+                                      name=name, object=item, objects=left))
+            if obj.skipped:
+                raise PrinterError(tr("{name}: “{object}” is skipped already.", name=name, object=obj.name))
+            if UNSAFE_OBJECT_ID.search(obj.id):
+                raise PrinterError(tr("{name}: AMPI does not send the unusual object name “{object}” to the printer.",
+                                      name=name, object=obj.id))
+            if obj not in chosen:
+                chosen.append(obj)
+        if all(o.skipped or o in chosen for o in state.objects):
+            raise PrinterError(tr("{name}: that would skip every object left. Cancel the print instead.", name=name))
+        return chosen
 
     async def perform(self, printer_id: str, action: str, params: dict, source: str = "user") -> str:
         driver = self.driver(printer_id)
@@ -472,6 +518,8 @@ class Hub:
             await driver.set_speed(check_level(params["level"]))
         elif action == "set_light":
             await driver.set_light(bool(params.get("on")))
+        elif action == "skip_objects":
+            await driver.skip_objects([o.id for o in self.skip_targets(driver.state, params)])
         if action in QUIET_ACTIONS:      # jogging and the light would flood the event list
             return tr("Done: {action}.", action=description)
         if forced:
@@ -612,6 +660,8 @@ class Hub:
                 "language": i18n.get_language(), "language_setting": self.config.get("general", "language")}
 
     def hello(self) -> dict:
+        for state in self.states.values():
+            state.job = (self.jobs.current(state.id) or {}).get("uid", "")
         return {"type": "hello", "states": [s.to_dict() for s in self.states.values()],
                 "events": list(self.events)[-80:], "chat": list(self.chat_log),
                 "pending": [p.to_dict() for p in self.pending.values()], "client": self.client_config(),

@@ -16,7 +16,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from . import __version__
-from .assistant import summarize_state
+from .assistant import print_objects, skip_params, summarize_state
 from .i18n import tr
 
 if TYPE_CHECKING:
@@ -72,9 +72,17 @@ TOOLS = [
            "soak": {"type": "boolean", "description": "Use the profile's heat soak (default true)"}}, [], False),
     _tool("start_print", "Start print", "Proposes to print a file stored on the printer. Needs confirmation in "
           "AMPI; the G-code check runs before the start.", {**_PRINTER, **_FILE}, ["file"], False),
+    _tool("list_print_objects", "List print objects", "The labelled objects of the running print with their status "
+          "(active, printing now, skipped), and whether this printer can skip objects.", _PRINTER, [], True),
+    _tool("skip_print_objects", "Skip print objects", "Proposes to leave objects of the running print out for the "
+          "rest of it, e.g. one that came loose; the others go on printing. Cannot be undone. Needs confirmation in "
+          "AMPI.", {**_PRINTER, "objects": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                                             "description": "Names or ids as returned by list_print_objects"}},
+          ["objects"], False),
 ]
 CONTROL = {"pause_print": "pause", "resume_print": "resume", "cancel_print": "cancel", "heaters_off": "heaters_off",
-           "set_temperature": "set_temperature", "start_print": "start_print", "preheat": "preheat"}
+           "set_temperature": "set_temperature", "start_print": "start_print", "preheat": "preheat",
+           "skip_print_objects": "skip_objects"}
 
 
 def _result(mid, result: dict) -> dict:
@@ -152,6 +160,8 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
     state = hub.assistant._resolve(args.get("printer"))
     if name == "get_printer_status":
         return _text(summarize_state(state, hub.maintenance.status(state.id)))
+    if name == "list_print_objects":
+        return _text({"printer": state.name, "file": state.filename, **print_objects(state)})
     if name == "list_files":
         files = await hub.list_files(state.id)
         return _text({"files": [f["name"] for f in files[:100]]})
@@ -178,6 +188,8 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
     elif action == "preheat":
         params = {"material": str(args.get("material") or ""), "head": str(args.get("head") or ""),
                   "soak": args.get("soak", True) is not False}
+    elif action == "skip_objects":
+        params = skip_params(hub, state, args.get("objects"))
     pending = hub.propose(state.id, action, params, source="mcp")
     return _text({"status": "waiting for confirmation in AMPI", "action": pending.description,
                   "valid_seconds": round(pending.expires - pending.created)})
