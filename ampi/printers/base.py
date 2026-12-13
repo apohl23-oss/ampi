@@ -174,6 +174,28 @@ class PrinterDriver(ABC):
         """Writes material and colour of a slot to the printer (values from check_slot)."""
         raise NotSupported(tr("AMPI cannot write the filament of a slot to this printer."))
 
+    def upload_path(self, filename: str) -> str:
+        """Where upload() stores a file, as list_storage names it; "" when AMPI cannot manage that storage."""
+        return ""
+
+    def cache_folder(self) -> str:
+        """The folder of storage_folders() where the printer keeps files sent to it (age limit); "" = none."""
+        return ""
+
+    def storage_folders(self) -> list[tuple[str, str]]:
+        """Folders of the printer's storage AMPI lists and may delete in, as (path, label); drivers with
+        state.can_manage_storage. Never system folders, never their subfolders."""
+        return []
+
+    async def list_storage(self, folders: list[str] | None = None) -> list[dict]:
+        """The files in storage_folders() (or the given ones of them): [{"path", "label", "files": [{name, path,
+        size (bytes), modified (epoch seconds or None)}]}], without folders this printer does not have."""
+        raise NotSupported(tr("AMPI cannot manage the storage of this printer."))
+
+    async def delete_storage(self, paths: list[str]) -> list[str]:
+        """Deletes files (paths as list_storage gave them); returns those deleted. Checked by the hub first."""
+        raise NotSupported(tr("AMPI cannot manage the storage of this printer."))
+
     async def thumbnail(self, filename: str = "") -> tuple[bytes, str] | None:
         """Preview image of a file on the printer, or of the running print without a name (state.can_thumbnail)."""
         return None

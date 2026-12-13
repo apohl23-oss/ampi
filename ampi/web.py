@@ -160,6 +160,7 @@ async def put_config(request: web.Request) -> web.Response:
     data = await request.json()
     if not isinstance(data, dict):
         raise ValueError(tr("Invalid configuration"))
+    data.pop("storage", None)           # changed only by its own route: a settings page opened earlier holds old values
     server = data.get("server") if isinstance(data.get("server"), dict) else None
     if server is not None:
         token, read = server.get("access_token", ""), server.get("read_token", "")
@@ -331,6 +332,26 @@ async def printer_thumbnail(request: web.Request) -> web.Response:
 
 async def printer_slots(request: web.Request) -> web.Response:
     return web.json_response(request.app[HUB].slot_choices(request.match_info["pid"]))
+
+
+async def storage_list(request: web.Request) -> web.Response:
+    """The files in the printer's storage folders (FTPS; takes a few seconds)."""
+    return web.json_response(await request.app[HUB].storage_overview(request.match_info["pid"]))
+
+
+async def storage_delete(request: web.Request) -> web.Response:
+    """Deletes files in the printer's storage: {"paths": ["/cache/a.gcode", …]} as listed by storage_list."""
+    data = await request.json()
+    if not isinstance(data, dict) or not isinstance(data.get("paths"), list):
+        raise ValueError(tr("No files chosen."))
+    deleted = await request.app[HUB].delete_storage(request.match_info["pid"], data["paths"])
+    return web.json_response({"ok": True, "deleted": deleted})
+
+
+async def storage_settings(request: web.Request) -> web.Response:
+    """Changes how AMPI tidies up the printer's storage: {"own_uploads": bool, "cache_days": int}."""
+    settings = request.app[HUB].set_storage_settings(request.match_info["pid"], await request.json())
+    return web.json_response({"ok": True, "settings": settings})
 
 
 async def printer_report(request: web.Request) -> web.Response:
@@ -639,6 +660,9 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/printers/{pid}/files", printer_files)
     r.add_get("/api/printers/{pid}/thumbnail", printer_thumbnail)
     r.add_get("/api/printers/{pid}/slots", printer_slots)
+    r.add_get("/api/printers/{pid}/storage", storage_list)
+    r.add_post("/api/printers/{pid}/storage/delete", storage_delete)
+    r.add_put("/api/printers/{pid}/storage/settings", storage_settings)
     r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
     r.add_get("/api/printers/{pid}/report", printer_report)
     r.add_post("/api/chat", chat)

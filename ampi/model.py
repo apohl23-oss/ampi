@@ -138,6 +138,8 @@ class PrinterState:
     totals: dict | None = None         # the printer's own counters: {"filament_m": float, "print_h": float}
     can_thumbnail: bool = False        # preview images of its files and of the running print
     can_set_slots: bool = False        # material and colour of a slot can be written to the printer
+    can_manage_storage: bool = False   # files on the printer's storage can be listed and deleted
+    disk_free_gb: float | None = None  # free space on the printer's storage, if it reports it
     plate_clear: bool = False          # print queue: somebody confirmed the plate is clear (set by the hub)
     queued: int = 0                    # print queue: entries waiting or printing (set by the hub)
     preheat: dict | None = None        # running preheat (set by the hub, not the driver): material, phase, until

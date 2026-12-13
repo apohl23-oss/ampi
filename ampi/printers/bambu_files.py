@@ -18,6 +18,7 @@ import re
 import socket
 import ssl
 import tempfile
+import time
 import zipfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -183,21 +184,95 @@ def load_plate(host: str, access_code: str, gcode_file: str, subtask_name: str, 
             ftp.close()
 
 
-def upload_file(host: str, access_code: str, name: str, data: bytes, timeout: float = 30.0) -> None:
-    """Stores a file in the root of the printer's storage, where Bambu Studio puts the files it sends in LAN mode.
+MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+                                      "Dec"), start=1)}
 
-    Blocking (FTPS): run it in a thread. name is a plain file name without folders (checked by the caller)."""
+
+def parse_list_line(line: str, now: float | None = None) -> dict | None:
+    """One line of the printer's LIST answer, ls -l style: "-rw-rw-rw- 1 root root 1189250 Jun 12 2026 name" or, for
+    files of the last months, "… Dec 13 20:58 name". None for folders and lines it cannot read."""
+    parts = line.split(None, 8)
+    if len(parts) < 9 or not parts[0].startswith("-") or not parts[4].isdigit():
+        return None
+    month, day, year_or_time = MONTHS.get(parts[5]), parts[6], parts[7]
+    stamp = None
+    if month and day.isdigit():
+        now_tm = time.localtime(now)
+        if ":" in year_or_time:
+            hour, _, minute = year_or_time.partition(":")
+            year = now_tm.tm_year
+            stamp = time.mktime((year, month, int(day), int(hour or 0), int(minute or 0), 0, 0, 0, -1))
+            if stamp > (now or time.time()) + 86400:          # "Dec 13 20:58" seen in January: last year
+                stamp = time.mktime((year - 1, month, int(day), int(hour or 0), int(minute or 0), 0, 0, 0, -1))
+        elif year_or_time.isdigit():
+            stamp = time.mktime((int(year_or_time), month, int(day), 0, 0, 0, 0, 0, -1))
+    return {"name": parts[8], "size": int(parts[4]), "modified": stamp}
+
+
+def _session(host: str, access_code: str, timeout: float) -> _ImplicitFTPS:
     ftp = _ImplicitFTPS(context=_context(), timeout=timeout)
     ftp.connect(host, FTPS_PORT, timeout)
     try:
         ftp.login("bblp", access_code)
         ftp.prot_p()
+    except BaseException:
+        _close(ftp)                          # e.g. a wrong access code: do not leave the connection open
+        raise
+    return ftp
+
+
+def _close(ftp: ftplib.FTP) -> None:
+    try:
+        ftp.quit()
+    except Exception:
+        ftp.close()
+
+
+def list_dirs(host: str, access_code: str, folders: list[str], timeout: float = 20.0) -> dict[str, list[dict] | None]:
+    """The files of some folders on the printer (name, size, modified), in one connection; subfolders are left out,
+    None for a folder this model does not have. Blocking: run in a thread."""
+    ftp = _session(host, access_code, timeout)
+    found: dict[str, list[dict] | None] = {}
+    try:
+        for folder in folders:
+            lines: list[str] = []
+            try:
+                ftp.retrlines("LIST " + folder, lines.append)
+            except ftplib.error_perm:              # 550: no such folder
+                found[folder] = None
+                continue
+            found[folder] = [f for f in map(parse_list_line, lines) if f]
+        return found
+    finally:
+        _close(ftp)
+
+
+def delete_files(host: str, access_code: str, paths: list[str], timeout: float = 20.0) -> list[str]:
+    """Deletes files on the printer; returns the paths it deleted (a missing file is skipped). Blocking: run in a
+    thread. The caller decides which paths are allowed."""
+    ftp = _session(host, access_code, timeout)
+    deleted = []
+    try:
+        for path in paths:
+            try:
+                ftp.delete(path)
+                deleted.append(path)
+            except ftplib.error_perm as exc:
+                log.info("Bambu: %s not deleted: %s", path, exc)
+        return deleted
+    finally:
+        _close(ftp)
+
+
+def upload_file(host: str, access_code: str, name: str, data: bytes, timeout: float = 30.0) -> None:
+    """Stores a file in the root of the printer's storage, where Bambu Studio puts the files it sends in LAN mode.
+
+    Blocking (FTPS): run it in a thread. name is a plain file name without folders (checked by the caller)."""
+    ftp = _session(host, access_code, timeout)
+    try:
         ftp.storbinary("STOR " + name, io.BytesIO(data))
     finally:
-        try:
-            ftp.quit()
-        except Exception:
-            ftp.close()
+        _close(ftp)
 
 
 # --- Reading the file ---------------------------------------------------------------------------------------------

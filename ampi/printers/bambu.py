@@ -48,6 +48,9 @@ JOG_FEED = {"x": 3000, "y": 3000, "z": 900}
 SDCARD_URL_MODELS = ("x1", "p1", "a1")      # take file:///sdcard/…; newer models (P2S, H2 …) take ftp:///…
 NO_SEND_MODELS = ("h3", "p3")               # tool changers: ams_mapping also needs the nozzle, not built yet
 START_ACK_S = 15.0
+# Storage AMPI may list and delete in: where sent files and Bambu Studio's prints land, and the timelapse videos.
+# Never logger, recorder, model, image or ipcam (the printer's own), never subfolders.
+STORAGE_FOLDERS = (("/", N_("Main folder")), ("/cache", N_("Cache")), ("/timelapse", N_("Timelapse videos")))
 
 
 def tray_number(slot: str) -> int | None:
@@ -448,6 +451,7 @@ class BambuPrinter(PrinterDriver):
         # Sending needs LAN control, and one nozzle: two nozzles and tool changers also map trays to a nozzle
         self.state.can_upload = (self.state.can_control and len(self.state.heaters_of("nozzle")) == 1
                                  and not self.model.startswith(NO_SEND_MODELS))
+        self.state.can_manage_storage = self.state.can_control       # FTPS with the LAN access code
         self._map_objects()
         self.state.camera = bool(self._camera_mode)
         self.publish()
@@ -663,6 +667,58 @@ class BambuPrinter(PrinterDriver):
         if result and result != "success":
             reason = str(reply.get("reason") or reply.get("err_code") or reply.get("result") or "")
             raise PrinterError(tr("The printer refused to start the print ({reason}).", reason=reason))
+
+    # --- Storage (FTPS) ----------------------------------------------------
+    def storage_folders(self) -> list[tuple[str, str]]:
+        return [(path, tr_marked(label)) for path, label in STORAGE_FOLDERS]
+
+    def upload_path(self, filename: str) -> str:
+        return "/" + filename                # upload() stores in the root, as Bambu Studio does in LAN mode
+
+    def cache_folder(self) -> str:
+        return "/cache"                      # where Bambu Studio's prints pile up
+
+    @staticmethod
+    def _storage_path(path: str) -> str:
+        """A path in one of STORAGE_FOLDERS, directly (no subfolder, no ".."), or PrinterError."""
+        folder, _, name = str(path or "").rpartition("/")
+        if (folder or "/") not in {f for f, _ in STORAGE_FOLDERS} or not name or name in (".", "..") \
+                or "\\" in name or not path.startswith("/"):
+            raise PrinterError(tr("AMPI does not touch “{path}” on the printer.", path=path))
+        return path
+
+    async def list_storage(self, folders: list[str] | None = None) -> list[dict]:
+        if not self.state.can_manage_storage:
+            raise NotSupported(f"{self.state.name}: {tr_marked(CLOUD_NOTE)}")
+        known = dict(self.storage_folders())
+        wanted = [f for f in (folders or known) if f in known]
+        if folders and len(wanted) != len(folders):
+            raise PrinterError(tr("AMPI does not touch “{path}” on the printer.",
+                                  path=next(f for f in folders if f not in known)))
+        try:
+            found = await asyncio.to_thread(bambu_files.list_dirs, self.cfg["host"], self.cfg["access_code"], wanted)
+        except (OSError, EOFError, ftplib.Error, ssl.SSLError) as exc:
+            raise PrinterError(tr("The printer's storage could not be read: {error}", error=exc)) from exc
+        result = []
+        for folder in wanted:
+            if found.get(folder) is None:
+                continue
+            base = folder.rstrip("/")
+            files = [{**f, "path": f"{base}/{f['name']}"} for f in found[folder]]
+            result.append({"path": folder, "label": known[folder], "files": files})
+        return result
+
+    async def delete_storage(self, paths: list[str]) -> list[str]:
+        if not self.state.can_manage_storage:
+            raise NotSupported(f"{self.state.name}: {tr_marked(CLOUD_NOTE)}")
+        paths = [self._storage_path(p) for p in paths]
+        try:
+            deleted = await asyncio.to_thread(bambu_files.delete_files, self.cfg["host"], self.cfg["access_code"],
+                                              paths)
+        except (OSError, EOFError, ftplib.Error, ssl.SSLError) as exc:
+            raise PrinterError(tr("Files on the printer could not be deleted: {error}", error=exc)) from exc
+        log.info("%s: deleted %d of %d files on the printer", self.state.name, len(deleted), len(paths))
+        return deleted
 
     def _request_pushall(self) -> None:
         self._last_pushall = time.time()

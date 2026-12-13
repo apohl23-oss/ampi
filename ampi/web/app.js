@@ -1361,6 +1361,7 @@ const ICONS = {
   home: "M4 11l8-7 8 7M6 10v10h12V10M10 20v-5h4v5",
   zoff: "M3 20h18M12 4v12M8.5 7.5L12 4l3.5 3.5M8.5 12.5L12 16l3.5-3.5",
   power: "M12 3v8M7 6.6a7.5 7.5 0 1 0 10 0",
+  sd: "M7 3h7l4 4v14H7zM10 6v3M13 6v3",
 };
 const SVGNS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs = {}, ...kids) {
@@ -1498,6 +1499,9 @@ function buildPanel(s, act) {
     s.z_offset === null || s.z_offset === undefined ? null
       : row(icon("zoff"), t("Z offset"), `${fmtZ(s.z_offset)} mm`, () => zDialog(s), !ctl || !s.online, { id: "dev-z" }),
     s.auto_off ? row(icon("power"), t("Switch off after print"), autoOffText(s), () => autoOffDialog(s, act), !ctl, { id: "dev-auto-off" }) : null,
+    s.can_manage_storage ? row(icon("sd"), t("Storage"), storageText(s), () => storageDialog(s), !s.online, { id: "dev-storage" })
+      : s.disk_free_gb === null || s.disk_free_gb === undefined ? null : h("div", { class: "dev-row" }, icon("sd"),
+        h("span", {}, h("small", {}, t("Storage")), h("b", { id: "dev-storage" }, storageText(s)))),
     s.light === null || s.light === undefined ? null : h("div", { class: "dev-row" }, icon("bulb"),
       h("span", {}, h("small", {}, t("Lighting")), h("b", { id: "dev-light-text" }, s.light ? t("on") : t("off"))),
       h("button", { class: "switch", type: "button", role: "switch", id: "dev-light", "aria-checked": String(!!s.light), "aria-label": t("Lighting"), disabled: !ctl,
@@ -1568,6 +1572,7 @@ function updatePanel(s) {
   set("#z-now", `${fmtZ(s.z_offset)} mm`);
   set("#dev-auto-off", autoOffText(s));
   if (s.totals) set("#dev-totals", totalsText(s));
+  set("#dev-storage", storageText(s));
   set("#dev-light-text", s.light ? t("on") : t("off"));
   $("#dev-light")?.setAttribute("aria-checked", String(!!s.light));
   $("#dev-pos")?.replaceChildren(...positionText(s));
@@ -1682,6 +1687,97 @@ function autoOffDialog(s, act) {
     mode(!now.on, t("Stay on"), false, 0),
     [10, 30, 60].map((m) => mode(now.on && now.minutes === m, t("Switch off {n} min after the print", { n: m }), true, m)),
     h("p", { class: "muted" }, t("The printer switches itself off. AMPI then shows it as offline until it is switched on again."))));
+}
+
+const fmtSize = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toLocaleString(locale(), { maximumFractionDigits: 1 })} GB`
+  : `${(bytes / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`);
+const storageText = (s) => (s.disk_free_gb === null || s.disk_free_gb === undefined ? t("Files on the printer")
+  : t("{n} GB free", { n: s.disk_free_gb.toLocaleString(locale(), { maximumFractionDigits: 1 }) }));
+
+// Files in the printer's storage: what takes room, which AMPI sent, and how AMPI tidies up by itself
+function storageDialog(s) {
+  const pid = encodeURIComponent(s.id);
+  const write = S.access !== "read";
+  const box = h("div", { class: "storage" });
+  const d = openPanelDialog(t("Storage of {name}", { name: s.name }), box);
+
+  async function saveRules(own, days) {
+    try {
+      await api(`/api/printers/${pid}/storage/settings`, { method: "PUT", body: { own_uploads: own.checked, cache_days: Number(days.value) } });
+      toast(t("Saved."));
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  }
+
+  async function load() {
+    box.replaceChildren(h("p", { class: "muted" }, t("Reading the printer's storage …")));
+    let data;
+    try {
+      data = await api(`/api/printers/${pid}/storage`);
+    } catch (e) {
+      return box.replaceChildren(h("p", { class: "muted" }, e.message));
+    }
+    if (!d.open) return;
+    const chosen = new Map();                 // path → size
+    const del = h("button", { type: "button", class: "danger", disabled: true, onclick: () => remove() }, t("Delete selected"));
+    const tally = () => {
+      const size = [...chosen.values()].reduce((a, b) => a + b, 0);
+      del.disabled = !chosen.size;
+      del.textContent = chosen.size ? t("Delete {n} file(s), {size}", { n: chosen.size, size: fmtSize(size) }) : t("Delete selected");
+    };
+    const pick = (f, on) => { if (on) chosen.set(f.path, f.size); else chosen.delete(f.path); };
+    const folder = (dir) => {
+      const boxes = [];
+      const rows = dir.files.map((f) => {
+        const cb = h("input", { type: "checkbox", disabled: !write || f.in_use, "aria-label": f.name,
+          onchange: (e) => { pick(f, e.target.checked); tally(); } });
+        boxes.push([cb, f]);
+        return h("label", { class: "st-file" + (f.in_use ? " in-use" : "") }, cb,
+          h("span", { class: "st-name", title: f.name }, f.name),
+          f.own ? h("span", { class: "chip on" }, t("sent by AMPI")) : null,
+          f.in_use ? h("span", { class: "chip warn" }, t("running print")) : null,
+          h("small", { class: "muted" }, f.modified ? new Date(f.modified * 1000).toLocaleDateString(locale()) : "–"),
+          h("small", { class: "st-size" }, fmtSize(f.size)));
+      });
+      const all = h("input", { type: "checkbox", disabled: !write || !dir.files.some((f) => !f.in_use),
+        "aria-label": t("Select all in “{folder}”", { folder: dir.label }), onchange: (e) => {
+          for (const [cb, f] of boxes) if (!cb.disabled) { cb.checked = e.target.checked; pick(f, cb.checked); }
+          tally();
+        } });
+      return h("section", { class: "st-folder" },
+        h("div", { class: "st-head" }, all, h("b", {}, dir.label),
+          h("span", { class: "muted" }, t("{n} file(s) · {size}", { n: dir.files.length, size: fmtSize(dir.total) }))),
+        dir.files.length ? h("div", { class: "st-files" }, rows) : h("p", { class: "muted" }, t("No files.")));
+    };
+    async function remove() {
+      const n = chosen.size;
+      if (!n || !(await confirmBox(t("Delete {n} file(s) on {name}? They cannot be restored.", { n, name: s.name }), t("Delete")))) return;
+      try {
+        const res = await api(`/api/printers/${pid}/storage/delete`, { method: "POST", body: { paths: [...chosen.keys()] } });
+        toast(t("{n} file(s) deleted.", { n: res.deleted.length }));
+      } catch (e) {
+        toast(e.message, "warn");
+      }
+      if (d.open) load();
+    }
+    const total = data.folders.reduce((a, dir) => a + dir.total, 0);
+    const own = h("input", { type: "checkbox", checked: data.settings.own_uploads, disabled: !write, onchange: () => saveRules(own, days) });
+    const choices = [...new Set([0, 7, 14, 30, 60, 90, data.settings.cache_days])].sort((a, b) => a - b);
+    const days = h("select", { disabled: !write, onchange: () => saveRules(own, days) },
+      choices.map((n) => h("option", { value: n, selected: n === data.settings.cache_days }, n ? t("older than {n} days", { n }) : t("keep"))));
+    box.replaceChildren(
+      h("p", { class: "muted" }, data.free_gb === null || data.free_gb === undefined
+        ? t("These folders hold {size}. The printer does not report how much room is left on its card.", { size: fmtSize(total) })
+        : t("These folders hold {size}; {free} GB free.", { size: fmtSize(total), free: data.free_gb })),
+      ...data.folders.map(folder),
+      write ? h("div", { class: "row kp-actions" }, del) : h("p", { class: "muted" }, t("Deleting needs the full access token.")),
+      h("h4", { class: "dev-sub" }, t("Tidy up automatically")),
+      h("label", { class: "field check" }, own, t("Delete a file AMPI sent once its print has finished")),
+      data.cache_folder ? h("label", { class: "field" }, t("Delete files in the cache"), days) : null,
+      h("p", { class: "muted" }, t("Bambu Studio leaves every print it sends in the cache. AMPI looks every 6 hours, never during a print, and keeps files without a date and those of the running print.")));
+  }
+  load();
 }
 
 // Material and colour of a head as the printer stores them: only its own materials and palette colours

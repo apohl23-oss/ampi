@@ -256,6 +256,8 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
     filament, minutes_total = _num(detail.get("cumulativeFilament")), _num(detail.get("cumulativePrintTime"))
     state.totals = {"filament_m": round(filament, 1), "print_h": round(minutes_total / 60, 1)} \
         if filament is not None and minutes_total is not None and filament >= 0 and minutes_total >= 0 else None
+    free = _num(detail.get("remainingDiskSpace"))     # GB; there is no delete command over the LAN interface
+    state.disk_free_gb = round(free, 2) if free is not None and free >= 0 else None
     state.model = model
     volume, _open = model_info(model)
     state.build_volume = list(volume) if volume else None

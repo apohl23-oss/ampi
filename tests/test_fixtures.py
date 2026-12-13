@@ -61,3 +61,5 @@ def test_known_details_of_the_maintainers_printers():
     assert ["chamber", "chamber", True] in c5["heaters"]                  # the Pro heats its chamber
     assert [(f[1], f[2]) for f in c5["filaments"]] == [("PETG", "#21CC3D"), ("PETG", "#F82D29"),
                                                        ("PETG", "#1B1B1B"), ("PETG", "#FFFFFF")]
+    c5_state = diagnose.replay(load(next(p for p in FIXTURES if p.stem == "flashforge-creator5pro")))
+    assert c5_state.disk_free_gb == 4.01 and not c5_state.can_manage_storage     # free space, but no delete command

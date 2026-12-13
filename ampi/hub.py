@@ -25,6 +25,8 @@ from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
 from .printers import NotSupported, PrinterDriver, PrinterError, create_driver
+from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, file_list, normalize_settings,
+                            same_print, size_text)
 from .printqueue import PrintQueue, check_copies
 from .printers.base import check_auto_off, check_extrude, check_jog, check_level, check_z_offset
 
@@ -54,6 +56,7 @@ MAX_IMAGES = 300
 PENDING_TTL = 90.0    # seconds an action proposed by the AI stays confirmable
 QUEUE_READY = ("standby", "complete", "cancelled")   # a queued copy starts only from these
 QUEUE_START_GRACE_S = 180.0   # a copy sent this long ago without a print showing up stops the queue
+MAX_DELETE = 500              # files in one delete request
 
 
 class CheckBlocked(PrinterError):
@@ -131,6 +134,8 @@ class Hub:
         self.queue = PrintQueue(self.db, data_dir / "queue")
         self.plates: dict[str, bool] = {}               # print queue: plate confirmed clear since the last print
         self._dispatching: set[str] = set()
+        self.uploads = UploadLog(self.db)              # files AMPI sent, deleted after their print if wanted
+        self._storage_checked: dict[str, float] = {}   # last look for old cache files, by printer
         self.catalog = Catalog(data_dir)              # SpoolmanDB, downloaded on request
         self._print_slots: dict[str, set[str]] = {}     # slots loaded while a print ran (single nozzle)
         self._ending: set[str] = set()                   # printers whose job end event is on its way
@@ -194,6 +199,7 @@ class Hub:
                         self.pending.pop(pid, None)
                         await self._send_pending()
                 await self._queue_tick(now)
+                self._storage_tick(now)
                 if now - last_maintenance > 60:
                     last_maintenance = now
                     for state in list(self.states.values()):
@@ -274,6 +280,8 @@ class Hub:
             event.job = current["uid"] if current else ""
         if event.kind == "print_started":
             self.plates[event.printer_id] = False          # any print uses the plate, queued or not
+            if event.job and state is not None:
+                self.uploads.link(event.printer_id, event.job, state.filename)
             entry = self.queue.printing(event.printer_id)
             if entry is not None and not entry["job"] and event.job:
                 entry = self.queue.note_job(entry["id"], event.job)
@@ -299,6 +307,8 @@ class Hub:
         await self.broadcast({"type": "event", "event": record})
         if self.should_announce(event):
             await self.say(event.text, severity=event.severity)
+        if event.kind == "print_finished" and event.job:
+            asyncio.get_running_loop().create_task(self._delete_own_upload(event.printer_id, event.job))
         if event.kind in END_EVENTS:
             await self._queue_after(event)
 
@@ -629,6 +639,9 @@ class Hub:
             raise PrinterError(tr("Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 "
                                   "with head 1, filament 2 with head 2 and so on."))
         await driver.upload(name, data)
+        path = driver.upload_path(name)
+        if path and state.can_manage_storage:
+            self.uploads.add(printer_id, path)
         if start:
             await driver.start_print(name, mappings=mappings, leveling=leveling, plate=report.get("plate"))
             description = tr("{name}: send “{file}” and start the print", name=state.name, file=name)
@@ -638,6 +651,116 @@ class Hub:
             description = tr("{name}: send “{file}”", name=state.name, file=name)
         await self._action_event(printer_id, state.name, description, source, forced and start)
         return tr("Done: {action}.", action=description)
+
+    # --- Printer storage ------------------------------------------------
+    def storage_settings(self, printer_id: str) -> dict:
+        return normalize_settings((self.config.get("storage") or {}).get(printer_id))
+
+    def set_storage_settings(self, printer_id: str, settings: dict) -> dict:
+        """Changes how AMPI tidies up one printer's storage (own uploads, age limit of the cache)."""
+        self.driver(printer_id)                                   # an unknown printer is an error
+        if not isinstance(settings, dict):
+            raise ValueError(tr("Invalid storage settings."))
+        storage = dict(self.config.get("storage") or {})
+        storage[printer_id] = normalize_settings({**self.storage_settings(printer_id), **settings})
+        self.config.update({"storage": storage})
+        self._storage_checked.pop(printer_id, None)               # a new age limit is looked at soon
+        return self.storage_settings(printer_id)
+
+    def _in_use(self, printer_id: str):
+        """A test for files the printer may be using now: those of the running print. While a print runs whose file
+        AMPI does not know, every file counts as in use."""
+        state = self.states.get(printer_id)
+        if state is None or not (state.status in ACTIVE or state.status == "busy"):
+            return lambda name: False
+        current = state.filename
+        if not current:
+            return lambda name: True
+        return lambda name: same_print(name, current)
+
+    async def storage_overview(self, printer_id: str) -> dict:
+        """The files in the printer's storage folders with their sizes, which of them AMPI sent and which the running
+        print may use."""
+        driver = self.driver(printer_id)
+        folders = await driver.list_storage()
+        in_use, own = self._in_use(printer_id), self.uploads.paths(printer_id)
+        for folder in folders:
+            folder["files"].sort(key=lambda f: f.get("modified") or 0, reverse=True)
+            for f in folder["files"]:
+                f["in_use"] = in_use(f["path"])
+                f["own"] = f["path"] in own
+            folder["total"] = sum(f["size"] for f in folder["files"])
+        return {"printer_id": printer_id, "folders": folders, "free_gb": driver.state.disk_free_gb,
+                "cache_folder": driver.cache_folder(), "settings": self.storage_settings(printer_id)}
+
+    async def delete_storage(self, printer_id: str, paths: list, source: str = "user") -> list[str]:
+        """Deletes chosen files in the printer's storage; never one the running print may use."""
+        driver = self.driver(printer_id)
+        name = driver.state.name
+        paths = list(dict.fromkeys(str(p) for p in (paths or []) if p))
+        if not paths:
+            raise ValueError(tr("No files chosen."))
+        if len(paths) > MAX_DELETE:
+            raise ValueError(tr("At most {count} files at once.", count=MAX_DELETE))
+        in_use = self._in_use(printer_id)
+        busy = [p for p in paths if in_use(p)]
+        if busy:
+            raise PrinterError(tr("{name}: “{file}” may belong to the running print; nothing was deleted.",
+                                  name=name, file=busy[0].rpartition("/")[2]))
+        deleted = await driver.delete_storage(paths)
+        if deleted:
+            await self._action_event(printer_id, name, tr("{name}: delete on the printer: {files}", name=name,
+                                                          files=file_list(deleted)), source, False)
+        return deleted
+
+    async def _delete_own_upload(self, printer_id: str, job: str) -> None:
+        """After a finished print: deletes the file AMPI sent for it, if that is switched on for the printer. The
+        print queue keeps its own copy, so a later copy is sent again."""
+        paths = self.uploads.take(printer_id, job)
+        driver = self.drivers.get(printer_id)
+        if not paths or driver is None or not self.storage_settings(printer_id)["own_uploads"]:
+            return
+        try:
+            deleted = await driver.delete_storage(paths)
+            log.info("%s: deleted after its print: %s", driver.state.name, ", ".join(deleted))
+        except (PrinterError, NotSupported, OSError) as exc:
+            log.warning("%s: %s not deleted after its print: %s", driver.state.name, ", ".join(paths), exc)
+
+    def _storage_tick(self, now: float) -> None:
+        """Every few hours, for each printer with an age limit: delete older files in its cache, between prints."""
+        for printer_id, state in list(self.states.items()):
+            driver = self.drivers.get(printer_id)
+            days = self.storage_settings(printer_id)["cache_days"]
+            if not days or driver is None or not driver.cache_folder() or not state.can_manage_storage:
+                continue
+            last = self._storage_checked.setdefault(printer_id, now - CHECK_EVERY_S + FIRST_CHECK_S)
+            if (now - last < CHECK_EVERY_S or not state.online or state.status in ACTIVE or state.status == "busy"
+                    or printer_id in self._ending or printer_id in self._dispatching):
+                continue
+            self._storage_checked[printer_id] = now
+            asyncio.get_running_loop().create_task(self._tidy_cache(printer_id, days))
+
+    async def _tidy_cache(self, printer_id: str, days: int) -> None:
+        """Deletes the files in the printer's cache older than days. A file whose date the printer does not know
+        (clock not set) stays, as does one the running print may use."""
+        driver = self.drivers.get(printer_id)
+        if driver is None:
+            return
+        name, folder = driver.state.name, driver.cache_folder()
+        try:
+            listed = await driver.list_storage([folder])
+            limit, in_use = time.time() - days * 86400, self._in_use(printer_id)
+            old = [f for d in listed for f in d["files"]
+                   if f.get("modified") and SANE_TIME < f["modified"] < limit and not in_use(f["path"])]
+            deleted = set(await driver.delete_storage([f["path"] for f in old])) if old else set()
+        except (PrinterError, NotSupported, OSError) as exc:
+            log.warning("%s: old files in the cache not deleted: %s", name, exc)
+            return
+        if deleted:
+            size = sum(f["size"] for f in old if f["path"] in deleted)
+            text = tr("{name}: clear out the cache – {count} file(s) older than {days} days, {size}", name=name,
+                      count=len(deleted), days=days, size=size_text(size))
+            await self._action_event(printer_id, name, text, tr("storage cleanup"), False)
 
     # --- Print queue ----------------------------------------------------
     @staticmethod

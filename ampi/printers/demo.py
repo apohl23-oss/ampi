@@ -14,9 +14,9 @@ import time
 from pathlib import Path
 
 from ..gcode_check import model_info
-from ..i18n import tr
+from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, PrintObject
-from .bambu import map_report
+from .bambu import STORAGE_FOLDERS, BambuPrinter, map_report
 from .base import PrinterDriver, PrinterError, check_speed, check_target
 from .moonraker import build_state, skip_lock
 
@@ -126,6 +126,22 @@ def demo_gcode(name: str) -> bytes:
     return "\n".join(lines).encode()
 
 
+def demo_card(filename: str, now: float) -> dict[str, tuple[int, float | None]]:
+    """The card of a demo Bambu printer as it looks after some weeks with Bambu Studio: path → (size, modified)."""
+    day = 86400.0
+    return {
+        "/" + filename: (2_400_000, now - 3600),
+        "/test_strip_PLA.gcode.3mf": (80_000, now - 2 * day),
+        "/cache/phone_stand_plate_1.gcode": (20_860_000, now - 211 * day),
+        "/cache/gear_set_plate_2.gcode": (25_150_000, now - 211 * day),
+        "/cache/vase_spiral_plate_1.gcode": (18_650_000, now - 218 * day),
+        "/cache/name_tag_plate_1.3mf": (1_189_250, now - 184 * day),
+        "/cache/calibration_cube_plate_1.gcode": (310_000, now - 3 * day),
+        "/cache/" + filename.rsplit(".", 1)[0] + "_plate_1.gcode": (2_100_000, now - 3600),
+        "/timelapse/video_demo.mp4": (61_000_000, now - 12 * day),
+    }
+
+
 class DemoPrinter(PrinterDriver):
     kind = "demo"
 
@@ -154,6 +170,7 @@ class DemoPrinter(PrinterDriver):
         self.skipped: set[str] = set()
         self.level = 2
         self.light = self.model != "a1mini"
+        self.card = None if self.model in KLIPPER_MODELS else demo_card(self.filename or "demo.3mf", time.time())
 
     # --- Simulation ---------------------------------------------------
     def _progress(self) -> float:
@@ -180,6 +197,7 @@ class DemoPrinter(PrinterDriver):
         self.state.can_control = True
         self.state.can_list_files = True
         self.state.model, self.state.nozzle_diameter = self.model, 0.4
+        self.state.can_manage_storage = self.card is not None
         # Object skipping as on the real printers: the demo U1 is locked like a U1 with firmware 2.0.0
         lock = skip_lock(self.model, "2.0.0.205_20260914173503") if self.model in KLIPPER_MODELS else ""
         self.state.skip_supported = (self.model in KLIPPER_MODELS and not lock) or self.model in DEMO_BAMBU_OBJECTS
@@ -345,6 +363,34 @@ class DemoPrinter(PrinterDriver):
     async def set_light(self, on: bool) -> None:
         self.light = on
         self._changed()
+
+    # --- Storage of a demo Bambu printer (in memory, like BambuPrinter over FTPS) ---------------
+    def upload_path(self, filename: str) -> str:
+        return "/" + filename if self.card is not None else ""
+
+    def cache_folder(self) -> str:
+        return "/cache" if self.card is not None else ""
+
+    def storage_folders(self) -> list[tuple[str, str]]:
+        return [(path, tr_marked(label)) for path, label in STORAGE_FOLDERS] if self.card is not None else []
+
+    async def list_storage(self, folders: list[str] | None = None) -> list[dict]:
+        if self.card is None:
+            return await super().list_storage(folders)
+        result = []
+        for path, label in self.storage_folders():
+            if folders and path not in folders:
+                continue
+            files = [{"name": p.rpartition("/")[2], "path": p, "size": size, "modified": modified}
+                     for p, (size, modified) in self.card.items() if (p.rpartition("/")[0] or "/") == path]
+            result.append({"path": path, "label": label, "files": files})
+        return result
+
+    async def delete_storage(self, paths: list[str]) -> list[str]:
+        if self.card is None:
+            return await super().delete_storage(paths)
+        paths = [BambuPrinter._storage_path(p) for p in paths]
+        return [p for p in paths if self.card.pop(p, None) is not None]
 
     async def list_files(self) -> list[dict]:
         now = time.time()

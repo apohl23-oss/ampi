@@ -491,5 +491,19 @@
   "{name}: queue stopped – copy {copy} of {copies} of “{file}” did not finish. Check the printer, then try the entry again or remove it.": "{name}: Warteschlange angehalten – Druck {copy} von {copies} von „{file}“ ist nicht fertig geworden. Bitte den Drucker prüfen, dann den Auftrag erneut versuchen oder entfernen.",
   "No print showed up, or AMPI could not tell how it ended.": "Es ist kein Druck angelaufen, oder AMPI konnte nicht erkennen, wie er geendet hat.",
   "{name}: queue stopped – copy {copy} of {copies} of “{file}” is not running, and AMPI could not tell how it ended. Check the printer, then try the entry again or remove it.": "{name}: Warteschlange angehalten – Druck {copy} von {copies} von „{file}“ läuft nicht, und AMPI konnte nicht erkennen, wie er geendet hat. Bitte den Drucker prüfen, dann den Auftrag erneut versuchen oder entfernen.",
-  "Queued: “{file}”, {copies} ×.": "Eingereiht: „{file}“, {copies} ×."
+  "Queued: “{file}”, {copies} ×.": "Eingereiht: „{file}“, {copies} ×.",
+  "Main folder": "Hauptordner",
+  "Cache": "Cache",
+  "Timelapse videos": "Zeitraffer-Videos",
+  "AMPI cannot manage the storage of this printer.": "AMPI kann den Speicher dieses Druckers nicht verwalten.",
+  "AMPI does not touch “{path}” on the printer.": "AMPI fasst „{path}“ auf dem Drucker nicht an.",
+  "The printer's storage could not be read: {error}": "Der Speicher des Druckers ließ sich nicht lesen: {error}",
+  "Files on the printer could not be deleted: {error}": "Dateien auf dem Drucker ließen sich nicht löschen: {error}",
+  "Invalid storage settings.": "Ungültige Speichereinstellungen.",
+  "No files chosen.": "Keine Dateien gewählt.",
+  "At most {count} files at once.": "Höchstens {count} Dateien auf einmal.",
+  "{name}: “{file}” may belong to the running print; nothing was deleted.": "{name}: „{file}“ gehört womöglich zum laufenden Druck; es wurde nichts gelöscht.",
+  "{name}: delete on the printer: {files}": "{name}: auf dem Drucker löschen: {files}",
+  "{name}: clear out the cache – {count} file(s) older than {days} days, {size}": "{name}: Cache aufräumen – {count} Datei(en) älter als {days} Tage, {size}",
+  "storage cleanup": "Speicherpflege"
 }

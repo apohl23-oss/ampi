@@ -9,6 +9,7 @@ from typing import Any
 
 from .i18n import N_, tr, tr_marked
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
+from .printer_files import normalize_settings as normalize_storage
 from .storage import read_json, restrict, slugify, write_json
 
 log = logging.getLogger(__name__)
@@ -109,6 +110,9 @@ DEFAULTS: dict[str, Any] = {
     },
     # Update check (updater.py): asks GitHub every interval_h hours whether there is something newer
     "updates": {"check": True, "interval_h": 6},
+    # Printer storage by printer id: {own_uploads: delete AMPI's upload after its print, cache_days: 0 = keep}.
+    # Changed only through /api/printers/{id}/storage/settings, never by saving the settings page.
+    "storage": {},
 }
 
 
@@ -299,6 +303,8 @@ class Config:
         data["webhooks"] = hooks
         data["vision"] = normalize_vision(data.get("vision") or {})
         data["materials"] = normalize_materials(data.get("materials") or {})
+        storage = data.get("storage") if isinstance(data.get("storage"), dict) else {}
+        data["storage"] = {pid: normalize_storage(v) for pid, v in storage.items() if pid in seen}
         return data
 
     def get(self, *keys: str, default: Any = None) -> Any:
