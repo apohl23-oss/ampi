@@ -221,6 +221,13 @@ In LAN-only mode the printer is not connected to the Bambu cloud; other tools (H
 then connect over LAN with the access code. Camera: P1/A1/A1 mini directly (port 6000), X1/H2/H3C/P2/P3C via
 RTSPS (port 322, "LAN liveview" must be on, needs `ffmpeg`).
 
+**Sending a print (developer mode):** check a sliced 3MF (`.gcode.3mf`, in Bambu Studio or OrcaSlicer "export plate
+sliced file") under **G-code check** for the printer and press *Send and print*. AMPI proposes an AMS slot for each
+filament – same material, nearest colour – which you can change, copies the file to the printer and starts it with
+that plate and those slots, as Bambu Studio does in LAN mode. For now for printers with one nozzle (not H2D/H2C or the
+tool changers), and the external spool only for single-filament prints. Implemented after ha-bambulab and Bambu
+Studio, not yet confirmed on a real printer.
+
 Model series in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (also H2D Pro), H2S, H2C and H3C. The series sets the
 build volume for the G-code check and the temperature limits for preheating. The H2 generation and the tool changers
 H3C and P3C report temperatures in a newer format, which AMPI reads; on H2D and H2C both nozzles appear separately

@@ -227,6 +227,13 @@ Im Nur-LAN-Modus ist der Drucker nicht mit der Bambu-Cloud verbunden; andere Pro
 müssen ihn dann im LAN mit Zugangscode ansprechen. Kamera: P1/A1/A1 mini direkt (Port 6000), X1/H2/H3C/P2/P3C über
 RTSPS (Port 322, „LAN-Liveview“ muss an sein, braucht `ffmpeg`).
 
+**Druck senden (Entwicklermodus):** Eine geslicte 3MF (`.gcode.3mf`, in Bambu Studio oder OrcaSlicer „Geslicte
+Druckplatte exportieren“) unter **G-Code prüfen** für den Drucker prüfen und *Senden und drucken* drücken. AMPI schlägt
+für jedes Filament einen AMS-Platz vor – gleiches Material, nächste Farbe –, den du ändern kannst, kopiert die Datei auf
+den Drucker und startet sie mit dieser Druckplatte und diesen Plätzen, so wie Bambu Studio im LAN-Modus. Vorerst für
+Drucker mit einer Düse (nicht H2D/H2C und die Werkzeugwechsler), die externe Spule nur bei Drucken mit einem Filament.
+Nach ha-bambulab und Bambu Studio umgesetzt, an einem echten Drucker noch nicht bestätigt.
+
 Modellreihen in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (auch H2D Pro), H2S, H2C und H3C. Die Reihe bestimmt den
 Bauraum für die G-Code-Prüfung und die Temperaturgrenzen beim Vorheizen. Die H2-Generation und die Werkzeugwechsler
 H3C und P3C melden Temperaturen in einem neueren Format, das AMPI ausliest; bei H2D und H2C erscheinen beide Düsen

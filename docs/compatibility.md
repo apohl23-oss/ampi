@@ -21,7 +21,10 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 | Bambu Lab A1 mini, external spool | 01.08.01.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | FlashForge Creator 5 Pro (4 heads) | 2.0.0 | ✅ at rest: 4 heads, bed, chamber, material station, light · ❔ while printing · files ⁴ | ✅ | 🟡 | 🟡 light ✅ · speed, Z offset, filament of a head ⁵ · ➖ fans | 🟡 error codes | 🟡 |
 
-¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode.
+¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Sending a
+sliced 3MF to a Bambu Lab printer with one nozzle and starting it with the chosen AMS slots (FTPS upload, then
+`print.project_file` with `ams_mapping`) is implemented after ha-bambulab and Bambu Studio, not yet confirmed on a real
+printer.
 ² Jog, home, extrude/retract, light and speed modes – locked while a print runs.
 ³ "Settings" means AMPI reads which detections are switched on; "alerts" means a real alert was announced.
 ⁴ Creator 5 Pro, firmware 2.0.0: the file list (`/gcodeList`) shows only the 10 most recently used files. The
