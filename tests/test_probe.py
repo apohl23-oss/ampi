@@ -10,6 +10,7 @@ from ampi.hub import Hub
 from ampi.printers import flashforge, probe
 from ampi.web import create_app
 from tests.test_flashforge import CODE, SERIAL, FakeCreator5
+from tests.test_server import FakeDriver
 
 
 def free_port() -> int:
@@ -40,6 +41,21 @@ async def with_creator(fake: FakeCreator5, monkeypatch, scenario):
 def test_working_printer_reports_its_state(monkeypatch):
     result = asyncio.run(with_creator(FakeCreator5(), monkeypatch, lambda: probe.check_connection(creator())))
     assert result == {"ok": True, "message": "Verbindung steht: C5 meldet „bereit“.", "hint": ""}
+
+
+def test_result_is_taken_before_the_driver_stops(monkeypatch):
+    """Bambu reports offline while it disconnects; the test must still say that the connection worked."""
+    class OfflineOnClose(FakeDriver):
+        async def run(self):
+            self.state.online, self.state.status = True, "standby"
+            self.publish()
+            await asyncio.sleep(3600)
+
+        async def close(self):
+            self.set_offline()
+    monkeypatch.setattr(probe, "create_driver", lambda cfg, on_update: OfflineOnClose(cfg, on_update))
+    result = asyncio.run(probe.check_connection({"id": "x1c", "name": "X1C", "type": "bambu", "host": "127.0.0.1"}))
+    assert result == {"ok": True, "message": "Verbindung steht: X1C meldet „bereit“.", "hint": ""}
 
 
 def test_refused_login_is_shown_without_a_type_hint(monkeypatch):

@@ -98,15 +98,16 @@ async def check_connection(cfg: dict, timeout: float = TIMEOUT_S) -> dict:
                              "switched on?", host=cfg.get("host", ""), seconds=round(timeout)))
                 break
             await asyncio.sleep(0.2)
+        # Taken before stopping: closing reports the printer offline (Bambu's disconnect callback does)
+        online, status, note = driver.state.online, driver.state.status, driver.state.message
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await driver.close()
-    state = driver.state
-    if state.online:
-        message = tr("Connection works: {name} reports “{status}”.", name=state.name,
-                     status=status_label(state.status))
-        return {"ok": True, "message": " ".join(filter(None, (message, state.message))), "hint": ""}
+    if online:
+        message = tr("Connection works: {name} reports “{status}”.", name=driver.state.name,
+                     status=status_label(status))
+        return {"ok": True, "message": " ".join(filter(None, (message, note))), "hint": ""}
     # A reason from the driver means the right kind of printer answered (or fields are missing); only RepRapFirmware
     # says "nothing found here" that way, which may just as well be the wrong type
     guess = not told or cfg.get("type") == "reprap"
