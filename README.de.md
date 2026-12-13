@@ -242,21 +242,32 @@ LAN-Schnittstelle des Druckers (Port 8898, Kamera auf Port 8080), eine Firmware-
 2. In AMPI: *FlashForge-Drucker hinzufügen*, dann IP-Adresse, Seriennummer (Druckereinstellungen unter „Über“ oder
    „Netzwerk“), Prüfcode und Modell eintragen.
 
-AMPI zeigt Status, die vier Köpfe, Bett, Kammer (Pro), das Filament der Materialstation, Lüfter und Kamera. Es kann
-pausieren, fortsetzen, abbrechen, Temperaturen setzen, das Licht schalten und Dateien starten, die auf dem Drucker
-liegen – der Drucker nennt über das Netz nur seine zuletzt verwendeten Dateien (10 beim Creator 5 Pro), ältere
-startest du am Drucker selbst. **Eine neue Datei prüfst du unter G-Code prüfen für diesen Drucker und drückst
-*Senden und drucken***: AMPI schickt sie an den Drucker und startet sie mit dem Kopf, den du für jedes Filament einer
-.3mf gewählt hast (eine reine G-Code-Datei druckt Filament 1 mit Kopf 1, Filament 2 mit Kopf 2 und so weiter). Über
-diese Schnittstelle lässt sich der Drucker nicht
-verfahren, nicht referenzieren und nicht extrudieren, die Lüfter lassen sich nicht einstellen, und Dateien auf dem
-Drucker lassen sich für die G-Code-Prüfung nicht herunterladen – prüfe sie unter **G-Code prüfen**. Im Nur-LAN-Modus ist der Drucker nicht mit der FlashForge-Cloud verbunden. Mit einer Firmware-Mod, die
-Moonraker einschaltet (z. B. Z-Mod), den Drucker stattdessen als Klipper/Moonraker eintragen.
+AMPI zeigt Status, die vier Köpfe, Bett, Kammer (Pro), das Filament der Materialstation, Lüfter, die Tür (Pro), die
+Gesamtzähler des Druckers für Filament und Druckzeit, Vorschaubilder seiner Dateien und des laufenden Drucks sowie die
+Kamera. Es kann pausieren, fortsetzen, abbrechen, Temperaturen, Geschwindigkeit, Bauteillüfter und Z-Offset setzen (in
+kleinen Schritten, auch während die erste Schicht druckt), das Licht schalten, den Drucker nach dem Druck ausschalten
+und Dateien starten, die auf dem Drucker liegen – der Drucker nennt über das Netz nur seine zuletzt verwendeten Dateien
+(10 beim Creator 5 Pro), ältere startest du am Drucker selbst. **Eine neue Datei prüfst du unter G-Code prüfen für
+diesen Drucker und drückst *Senden und drucken***: AMPI schickt sie an den Drucker und startet sie mit dem Kopf, den du
+für jedes Filament einer .3mf gewählt hast (eine reine G-Code-Datei druckt Filament 1 mit Kopf 1, Filament 2 mit Kopf 2
+und so weiter).
+
+**Filament eines Kopfs:** Unter *Steuerung → Gerät → Filament* einen Kopf antippen, um Material und Farbe am Drucker
+einzutragen. Der Drucker speichert nur seine eigenen 21 Materialien und 24 Farben; AMPI schlägt deshalb die nächsten
+zur Spule vor, die du in der Filament-Bibliothek zugewiesen hast, und liest danach zurück, ob der Drucker sie übernommen
+hat.
+
+Über diese Schnittstelle lässt sich der Drucker nicht verfahren, nicht referenzieren und nicht extrudieren, die Köpfe
+wechseln nur über die Druckdatei (T0–T3), die Kammerlüfter regelt der Drucker selbst, und Dateien auf dem Drucker lassen
+sich für die G-Code-Prüfung nicht herunterladen – prüfe sie unter **G-Code prüfen**. Im Nur-LAN-Modus ist der Drucker
+nicht mit der FlashForge-Cloud verbunden. Mit einer Firmware-Mod, die Moonraker einschaltet (z. B. Z-Mod), den Drucker
+stattdessen als Klipper/Moonraker eintragen.
 
 Die Schnittstelle ist nach der Community-Dokumentation der Firmware 1.9.2–1.9.8 umgesetzt
 ([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)). Ein Creator 5 Pro mit
-Firmware 2.0.0 bestätigt Status, Temperaturen und Dateiliste; Senden und Drucken sind an einem echten Drucker noch
-nicht bestätigt. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
+Firmware 2.0.0 bestätigt Status, Temperaturen und Dateiliste; Senden und Drucken, Geschwindigkeit, Bauteillüfter,
+Z-Offset, Ausschalten, das Filament eines Kopfs und die Vorschaubilder sind an einem echten Drucker noch nicht
+bestätigt. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
 
 ### RepRapFirmware (Duet)
 
