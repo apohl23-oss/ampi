@@ -7,9 +7,11 @@ mode enabled. Reading usually works without them.
 from __future__ import annotations
 
 import asyncio
+import ftplib
 import itertools
 import json
 import logging
+import re
 import shutil
 import ssl
 import struct
@@ -20,7 +22,7 @@ from functools import reduce
 
 import aiohttp
 
-from ..gcode_check import model_info
+from ..gcode_check import color_distance, material_key, model_info
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from . import bambu_files
@@ -42,6 +44,22 @@ NOZZLES = {0: ("nozzle", N_("Right nozzle")), 1: ("nozzle_left", N_("Left nozzle
 JOG_GCODE = ("M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 {axis}{distance:.1f} F{feed}\n"
              "M1002 pop_ref_mode\nM211 R\n")
 JOG_FEED = {"x": 3000, "y": 3000, "z": 900}
+# Sending a print (FTPS upload, then print.project_file as Bambu Studio and ha-bambulab send it in LAN mode)
+SDCARD_URL_MODELS = ("x1", "p1", "a1")      # take file:///sdcard/…; newer models (P2S, H2 …) take ftp:///…
+NO_SEND_MODELS = ("h3", "p3")               # tool changers: ams_mapping also needs the nozzle, not built yet
+START_ACK_S = 15.0
+
+
+def tray_number(slot: str) -> int | None:
+    """A slot's number in ams_mapping: AMS id × 4 + tray, an AMS HT its own id (from 128); None for the external
+    spool or an unknown slot. AMPI's slot ids count from 1 ("1-2" = AMS 1, tray 2)."""
+    match = re.fullmatch(r"(\d+)-(\d+)", slot or "")
+    if not match:
+        return None
+    unit, tray = int(match.group(1)) - 1, int(match.group(2)) - 1
+    if unit >= 128:
+        return unit
+    return unit * 4 + tray if unit >= 0 and 0 <= tray < 4 else None
 # HMS: module = top byte of attr, severity = upper 16 bits of code.
 # Texts are English source strings, translated where they are used.
 HMS_MODULES = {0x03: N_("Motion control"), 0x05: N_("Mainboard"), 0x07: N_("AMS"), 0x08: N_("Print head"),
@@ -427,6 +445,9 @@ class BambuPrinter(PrinterDriver):
         if "gcode_state" not in self._store and "nozzle_temper" not in self._store:
             return  # no complete picture yet
         map_report(self.state, self._store, self.model)
+        # Sending needs LAN control, and one nozzle: two nozzles and tool changers also map trays to a nozzle
+        self.state.can_upload = (self.state.can_control and len(self.state.heaters_of("nozzle")) == 1
+                                 and not self.model.startswith(NO_SEND_MODELS))
         self._map_objects()
         self.state.camera = bool(self._camera_mode)
         self.publish()
@@ -518,6 +539,121 @@ class BambuPrinter(PrinterDriver):
         if result and result != "success":
             reason = str(reply.get("reason") or reply.get("result") or "")
             raise PrinterError(tr("The printer refused to skip the objects ({reason}).", reason=reason))
+
+    # --- Sending and printing a file ----------------------------------------
+    def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
+        """The tray for each filament as Bambu Studio proposes it: a loaded one of the same material whose colour is
+        nearest, a different tray for each filament where there is one. Filaments without such a tray are left out."""
+        trays = [f for f in self.state.filaments if f.present]
+        taken: set[str] = set()
+        proposal: dict[str, str] = {}
+        for tool in tools:
+            same = [f for f in trays if not tool.get("material") or material_key(f.material) == tool["material"]]
+            if not same:
+                continue
+
+            def rank(f: Filament) -> tuple:
+                gap = color_distance(tool.get("color") or "", f.color or "")
+                return (f.slot in taken, f.slot == "ext", gap if gap is not None else 999.0)
+            best = min(same, key=rank)
+            proposal[str(tool["index"])] = best.slot
+            taken.add(best.slot)
+        return proposal
+
+    def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[dict, list[str]]:
+        """use_ams and ams_mapping for print.project_file: position = filament number − 1 of the file, value = the
+        tray (tray_number), -1 = not used. chosen: {filament index: slot id such as "1-2" or "ext"}; filaments left
+        out follow slot_proposal. The external spool only for a print with one filament: its number in ams_mapping
+        differs between models (254 or 255), so AMPI then prints without the AMS, as ha-bambulab does."""
+        if not tools:
+            raise PrinterError(tr("The file uses no filament."))
+        chosen = {str(k): str(v) for k, v in (chosen or {}).items()}
+        used = {str(int(t["index"])) for t in tools}
+        extra = sorted(set(chosen) - used, key=lambda k: int(k) if k.isdigit() else 99)
+        if extra:
+            raise PrinterError(tr("The file does not use filament {n}.", n=int(extra[0]) + 1 if extra[0].isdigit()
+                                  else extra[0]))
+        proposal = self.slot_proposal(tools)
+        slots = {f.slot: f for f in self.state.filaments}
+        picks: dict[int, Filament] = {}
+        for tool in tools:
+            index = int(tool["index"])
+            slot = chosen.get(str(index)) or proposal.get(str(index))
+            if not slot:
+                raise PrinterError(tr("Choose a slot for filament {n}: no loaded slot holds {type}.", n=index + 1,
+                                      type=tool.get("type") or "?"))
+            filament = slots.get(slot)
+            if filament is None or (slot != "ext" and tray_number(slot) is None):
+                raise PrinterError(tr("{name} has no slot “{slot}”.", name=self.state.name, slot=slot))
+            if not filament.present:
+                raise PrinterError(tr("{slot} of {name} holds no filament.", slot=filament.label, name=self.state.name))
+            picks[index] = filament
+        words = [tr("filament {n} → {slot}", n=i + 1, slot=f.label) for i, f in sorted(picks.items())]
+        if any(f.slot == "ext" for f in picks.values()):
+            if len(picks) > 1:
+                raise PrinterError(tr("AMPI prints from the external spool only when the file uses one filament. "
+                                      "Load the filaments into the AMS, or start this print on the printer."))
+            return {"use_ams": False, "ams_mapping": [0]}, words
+        mapping = [-1] * (max(picks) + 1)
+        for index, filament in picks.items():
+            mapping[index] = tray_number(filament.slot)
+        return {"use_ams": True, "ams_mapping": mapping}, words
+
+    def _check_send(self) -> None:
+        if not self.state.can_upload:
+            raise NotSupported(tr("{name}: AMPI cannot send files to this printer yet.", name=self.state.name))
+        if self.state.status in ACTIVE or self.state.status == "busy":
+            raise PrinterError(tr("The printer is busy; nothing was sent."))
+
+    async def upload(self, filename: str, data: bytes) -> None:
+        """Stores a sliced 3MF in the root of the printer's storage (FTPS), where Bambu Studio puts what it sends."""
+        if not filename.lower().endswith(".3mf"):
+            raise PrinterError(tr("Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the "
+                                  "plate as a sliced file (.gcode.3mf)."))
+        self._check_send()
+        try:
+            await asyncio.to_thread(bambu_files.upload_file, self.cfg["host"], self.cfg["access_code"], filename, data)
+        except (OSError, EOFError, ftplib.Error, ssl.SSLError) as exc:
+            raise PrinterError(tr("The file could not be sent to the printer: {error}", error=exc)) from exc
+
+    async def start_print(self, filename: str, mappings: dict | None = None, leveling: bool = False,
+                          plate: int | None = None) -> None:
+        """Prints a 3MF that upload stored (print.project_file). Only from "Send and print": without the plate and
+        the trays AMPI would start a file blind."""
+        if mappings is None:
+            raise NotSupported(tr("Start prints on Bambu printers from the G-code check (Send and print), so AMPI "
+                                  "knows the plate and the AMS slots."))
+        self._check_send()
+        stem = filename[:-len(".gcode.3mf")] if filename.lower().endswith(".gcode.3mf") else filename.rsplit(".", 1)[0]
+        url = f"file:///sdcard/{filename}" if self.model.startswith(SDCARD_URL_MODELS) else f"ftp:///{filename}"
+        seq = str(next(self._seq))
+        waiting = asyncio.get_running_loop().create_future()
+        self._acks[seq] = ("project_file", waiting)
+        try:
+            # The booleans and their 0/1 forms: newer models (P2S) read only the numbers and calibrate without them
+            self._command("project_file", seq=seq, param=f"Metadata/plate_{int(plate or 1)}.gcode", url=url,
+                          subtask_name=stem, project_id="0", profile_id="0", task_id="0", subtask_id="0",
+                          bed_type="auto", timelapse=False, bed_leveling=bool(leveling),
+                          auto_bed_leveling=1 if leveling else 0, flow_cali=False, extrude_cali_flag=0,
+                          vibration_cali=False, layer_inspect=False, use_ams=bool(mappings.get("use_ams")),
+                          ams_mapping=list(mappings.get("ams_mapping") or [0]))
+            try:
+                reply = await asyncio.wait_for(waiting, START_ACK_S)
+            except asyncio.TimeoutError:
+                # Not the file name: a reprint of the same file still shows it from the last print
+                started = str(self._store.get("gcode_state") or "").upper() in ("PREPARE", "SLICING", "RUNNING")
+                if started or self.state.status in ACTIVE:
+                    return
+                raise PrinterError(tr("The printer has not confirmed the start yet. Watch the printer: it may still "
+                                      "be preparing.")) from None
+        finally:
+            self._acks.pop(seq, None)
+        log.info("%s: project_file %s answered: %s", self.state.name, filename,
+                 {k: reply.get(k) for k in ("result", "reason", "err_code") if k in reply})
+        result = str(reply.get("result") or "").lower()
+        if result and result != "success":
+            reason = str(reply.get("reason") or reply.get("err_code") or reply.get("result") or "")
+            raise PrinterError(tr("The printer refused to start the print ({reason}).", reason=reason))
 
     def _request_pushall(self) -> None:
         self._last_pushall = time.time()

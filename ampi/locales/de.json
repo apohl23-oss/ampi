@@ -429,7 +429,6 @@
   "{name}: the printer is busy; nothing was sent.": "{name}: Der Drucker ist beschäftigt; es wurde nichts gesendet.",
   "Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 with head 1, filament 2 with head 2 and so on.": "Köpfe lassen sich nur bei 3MF-Dateien wählen: Eine reine G-Code-Datei druckt Filament 1 mit Kopf 1, Filament 2 mit Kopf 2 und so weiter.",
   "{name}: send “{file}” and start the print": "{name}: „{file}“ senden und den Druck starten",
-  "filament {n} → head {slot}": "Filament {n} → Kopf {slot}",
   "{name}: send “{file}”": "{name}: „{file}“ senden",
   "The head assignment could not be read.": "Die Kopfzuordnung ließ sich nicht lesen.",
   "AMPI cannot set the Z offset of this printer.": "AMPI kann den Z-Offset dieses Druckers nicht einstellen.",
@@ -463,5 +462,15 @@
   "The Creator 5 runs its fans itself: it confirms a fan command over the network but does not carry it out.": "Der Creator 5 regelt seine Lüfter selbst: Er bestätigt einen Lüfterbefehl über das Netz, führt ihn aber nicht aus.",
   "The printer accepted the command, but still reports a speed of {value}. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, meldet aber weiter eine Geschwindigkeit von {value}. Diese Firmware unterstützt ihn vermutlich nicht.",
   "The printer accepted the command, but still reports a Z offset of {value} mm. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, meldet aber weiter einen Z-Offset von {value} mm. Diese Firmware unterstützt ihn vermutlich nicht.",
-  "The printer accepted the command, but its switch-off setting did not change. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, seine Abschalt-Einstellung hat sich aber nicht geändert. Diese Firmware unterstützt ihn vermutlich nicht."
+  "The printer accepted the command, but its switch-off setting did not change. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, seine Abschalt-Einstellung hat sich aber nicht geändert. Diese Firmware unterstützt ihn vermutlich nicht.",
+  "filament {n} → {slot}": "Filament {n} → {slot}",
+  "The file uses no filament.": "Die Datei verwendet kein Filament.",
+  "Choose a slot for filament {n}: no loaded slot holds {type}.": "Bitte einen Platz für Filament {n} wählen: In keinem belegten Platz liegt {type}.",
+  "{slot} of {name} holds no filament.": "{slot} von {name} enthält kein Filament.",
+  "AMPI prints from the external spool only when the file uses one filament. Load the filaments into the AMS, or start this print on the printer.": "Von der externen Spule druckt AMPI nur, wenn die Datei ein einziges Filament verwendet. Die Filamente ins AMS einlegen oder diesen Druck am Drucker starten.",
+  "Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the plate as a sliced file (.gcode.3mf).": "Bambu-Drucker drucken geslicte 3MF-Dateien: in Bambu Studio oder OrcaSlicer die Druckplatte als geslicte Datei exportieren (.gcode.3mf).",
+  "The file could not be sent to the printer: {error}": "Die Datei ließ sich nicht an den Drucker schicken: {error}",
+  "Start prints on Bambu printers from the G-code check (Send and print), so AMPI knows the plate and the AMS slots.": "Drucke auf Bambu-Druckern bitte aus der G-Code-Prüfung starten (Senden und drucken), damit AMPI Druckplatte und AMS-Plätze kennt.",
+  "The printer has not confirmed the start yet. Watch the printer: it may still be preparing.": "Der Drucker hat den Start noch nicht bestätigt. Bitte am Drucker nachsehen: Er bereitet sich womöglich noch vor.",
+  "The printer refused to start the print ({reason}).": "Der Drucker hat den Druckstart abgelehnt ({reason})."
 }

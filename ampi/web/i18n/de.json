@@ -589,5 +589,10 @@
   "The printer only stores its own materials and these {n} colours. AMPI checks afterwards whether it took them.": "Der Drucker speichert nur seine eigenen Materialien und diese {n} Farben. AMPI prüft danach, ob er sie übernommen hat.",
   "Enter on the printer": "Am Drucker eintragen",
   "Plain G-code: AMPI cannot send a head assignment. The slicer assigned: {list}. To choose the heads, send a .3mf file.": "Reiner G-Code: AMPI kann keine Kopfzuordnung mitschicken. Der Slicer hat zugeordnet: {list}. Um die Köpfe zu wählen, eine .3mf-Datei senden.",
-  "{filament} → head {n}": "{filament} → Kopf {n}"
+  "{filament} → head {n}": "{filament} → Kopf {n}",
+  "Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the plate as a sliced file (.gcode.3mf).": "Bambu-Drucker drucken geslicte 3MF-Dateien: in Bambu Studio oder OrcaSlicer die Druckplatte als geslicte Datei exportieren (.gcode.3mf).",
+  "Slot for {filament}": "Platz für {filament}",
+  "choose a slot": "Platz wählen",
+  "Different material: the file expects {file}, the slot holds {slot}.": "Anderes Material: Die Datei erwartet {file}, im Platz liegt {slot}.",
+  "Choose the AMS slot or the external spool for each filament of the file.": "Für jedes Filament der Datei den AMS-Platz oder die externe Spule wählen."
 }

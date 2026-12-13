@@ -134,7 +134,16 @@ class PrinterDriver(ABC):
 
     async def upload(self, filename: str, data: bytes) -> None:
         """Stores a file on the printer without starting it (drivers with state.can_upload; their start_print then
-        takes the keywords mappings and leveling)."""
+        takes the keywords mappings – from filament_mapping –, leveling and plate)."""
+        raise NotSupported(tr("AMPI cannot send files to this printer yet."))
+
+    def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
+        """Which slot each filament of a checked file would print from, {filament index: slot}; {} for none."""
+        return {}
+
+    def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[object, list[str]]:
+        """What start_print needs to print each filament of a sliced 3MF from a slot, and the same in words for the
+        event list ("filament 1 → AMS 1 slot 2"). chosen: {filament index (0-based): slot}."""
         raise NotSupported(tr("AMPI cannot send files to this printer yet."))
 
     async def skip_objects(self, ids: list[str]) -> None:

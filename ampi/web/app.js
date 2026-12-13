@@ -1734,32 +1734,41 @@ function sendCard(r, file) {
   const s = S.states[r.printer_id];
   if (!s || !s.can_upload || !file) return null;
   const is3mf = /\.3mf$/i.test(file.name);
-  const slots = (s.filaments || []).filter((f) => /^\d+$/.test(f.slot));
+  // FlashForge: heads 1–4 (sent as numbers); Bambu: AMS trays and the external spool (sent as slot ids)
+  const heads = s.kind === "flashforge";
+  const slots = heads ? (s.filaments || []).filter((f) => /^\d+$/.test(f.slot)) : (s.filaments || []);
+  const valueOf = (f) => (heads ? String(Number(f.slot) + 1) : f.slot);
   const base = (m) => String(m || "").toUpperCase().split(/[\s_-]/)[0];
   const choice = {};
   // The head the slicer gave each filament (filament_map), else head n for filament n
   const ownHead = (tool) => (Number.isInteger(tool.head) && tool.head >= 0 ? tool.head : tool.index);
+  const proposed = (tool) => (heads ? String(ownHead(tool) + 1) : (r.slot_proposal || {})[String(tool.index)] || "");
   const remapped = r.tools.filter((tool) => ownHead(tool) !== tool.index);
-  const rows = !is3mf
-    ? [h("p", { class: "muted" }, remapped.length
+  const plain = !heads
+    ? t("Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the plate as a sliced file (.gcode.3mf).")
+    : remapped.length
       ? t("Plain G-code: AMPI cannot send a head assignment. The slicer assigned: {list}. To choose the heads, send a .3mf file.",
         { list: remapped.map((tool) => t("{filament} → head {n}", { filament: tool.label, n: ownHead(tool) + 1 })).join(", ") })
-      : t("Plain G-code: the printer prints filament 1 with head 1, filament 2 with head 2 and so on. To choose the heads, send a .3mf file."))]
+      : t("Plain G-code: the printer prints filament 1 with head 1, filament 2 with head 2 and so on. To choose the heads, send a .3mf file.");
+  const rows = !is3mf
+    ? [h("p", { class: "muted" }, plain)]
     : r.tools.map((tool) => {
-      const fits = slots.some((f) => Number(f.slot) === ownHead(tool));
-      const sel = h("select", { "aria-label": t("Head for {filament}", { filament: tool.label }) },
-        fits ? null : h("option", { value: "", selected: true }, t("choose a head")),
-        slots.map((f) => h("option", { value: String(Number(f.slot) + 1), disabled: f.present === false, selected: Number(f.slot) === ownHead(tool) },
+      const want = proposed(tool);
+      const fits = slots.some((f) => valueOf(f) === want);
+      const sel = h("select", { "aria-label": heads ? t("Head for {filament}", { filament: tool.label }) : t("Slot for {filament}", { filament: tool.label }) },
+        fits ? null : h("option", { value: "", selected: true }, heads ? t("choose a head") : t("choose a slot")),
+        slots.map((f) => h("option", { value: valueOf(f), disabled: f.present === false, selected: valueOf(f) === want },
           `${f.label} · ${f.material || t("empty")}`)));
       const swatch = h("i", { class: "swatch" });
       const note = h("span", { class: "muted" });
       const update = () => {
-        const f = slots.find((x) => Number(x.slot) + 1 === Number(sel.value));
-        if (sel.value) choice[tool.index] = Number(sel.value);
+        const f = slots.find((x) => valueOf(x) === sel.value);
+        if (sel.value) choice[tool.index] = heads ? Number(sel.value) : sel.value;
         else delete choice[tool.index];
         swatch.style.background = (f && f.color) || "transparent";
-        note.textContent = f && tool.type && f.material && base(f.material) !== base(tool.type)
-          ? t("Different material: the file expects {file}, the head holds {head}.", { file: tool.type, head: f.material }) : "";
+        note.textContent = !(f && tool.type && f.material && base(f.material) !== base(tool.type)) ? ""
+          : heads ? t("Different material: the file expects {file}, the head holds {head}.", { file: tool.type, head: f.material })
+            : t("Different material: the file expects {file}, the slot holds {slot}.", { file: tool.type, slot: f.material });
       };
       sel.addEventListener("change", update);
       update();
@@ -1773,7 +1782,8 @@ function sendCard(r, file) {
   startBox.addEventListener("change", caption);
   caption();
   const ready = s.online && !["printing", "paused", "busy"].includes(s.status);
-  btn.disabled = !ready;
+  const sendable = ready && (is3mf || heads);           // Bambu prints sliced 3MF files only
+  btn.disabled = !sendable;
   const send = async (force) => {
     const q = new URLSearchParams({ name: file.name, start: startBox.checked ? "1" : "0", leveling: levelBox.checked ? "1" : "0",
       force: force ? "1" : "0", mapping: JSON.stringify(is3mf ? choice : {}) });
@@ -1800,7 +1810,8 @@ function sendCard(r, file) {
   });
   return h("div", { class: "card send-card" },
     h("h3", {}, t("Send to {printer}", { printer: s.name })),
-    is3mf && r.tools.length ? h("p", { class: "muted" }, t("Choose the head that prints each filament of the file.")) : null,
+    is3mf && r.tools.length ? h("p", { class: "muted" }, heads ? t("Choose the head that prints each filament of the file.")
+      : t("Choose the AMS slot or the external spool for each filament of the file.")) : null,
     rows,
     h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
     h("label", { class: "check" }, levelBox, h("span", {}, t("Measure the bed before printing"))),

@@ -87,6 +87,45 @@ def slot_color(color: str) -> str:
     return min(ranked)[1] if ranked else ""
 
 
+HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+def material_mappings(state: PrinterState, tools: list[dict], chosen: dict | None) -> list[dict]:
+    """Filament → slot mapping for a print on a material station, one element per filament the file uses.
+
+    chosen: {filament index (0-based): slot number (1-based)}. A filament left out prints from the head the slicer
+    assigned it (filament_map, e.g. Flash Studio puts filament 5 on head 1 of a Creator 5), else from slot index + 1,
+    as the printer does without a mapping. toolId is the slicer's filament number − 1 – the T number in the file, even
+    beyond the number of heads – and slotId the station slot."""
+    chosen = {str(k): v for k, v in (chosen or {}).items()}
+    used = {str(int(t["index"])) for t in tools}
+    extra = sorted(set(chosen) - used, key=lambda k: int(k) if k.isdigit() else 99)
+    if extra:
+        raise PrinterError(tr("The file does not use filament {n}.", n=int(extra[0]) + 1 if extra[0].isdigit()
+                              else extra[0]))
+    slots = {int(f.slot) + 1: f for f in state.filaments if str(f.slot).isdigit()}
+    out = []
+    for tool in tools:
+        index = int(tool["index"])
+        own = tool.get("head")
+        try:
+            slot = int(chosen.get(str(index), (own if isinstance(own, int) and own >= 0 else index) + 1))
+        except (TypeError, ValueError):
+            raise PrinterError(tr("Choose a head for filament {n}.", n=index + 1)) from None
+        filament = slots.get(slot)
+        if filament is None:
+            raise PrinterError(tr("{name} has no head {slot} for filament {n}.", name=state.name, slot=slot,
+                                  n=index + 1))
+        if filament.present is False:
+            raise PrinterError(tr("Head {slot} of {name} has no filament.", slot=slot, name=state.name))
+        slot_color = filament.color if HEX_COLOR.fullmatch(filament.color or "") else "#FFFFFF"
+        tool_color = str(tool.get("color") or "")
+        out.append({"toolId": index, "slotId": slot, "materialName": tool.get("type") or filament.material or "",
+                    "toolMaterialColor": tool_color if HEX_COLOR.fullmatch(tool_color) else slot_color,
+                    "slotMaterialColor": slot_color})
+    return out
+
+
 def image_type(data: bytes) -> str:
     """MIME type of a preview image from its first bytes (the printer's own headers are not to be trusted)."""
     for magic, mime in ((b"\x89PNG", "image/png"), (b"\xff\xd8", "image/jpeg"), (b"BM", "image/bmp")):
@@ -489,7 +528,14 @@ class FlashForgePrinter(PrinterDriver):
             raise PrinterError(api_error(answer.get("code"), str(answer.get("message") or "")))
         self._thumbs.pop(filename, None)          # a file of the same name was replaced
 
-    async def start_print(self, filename: str, mappings: list[dict] | None = None, leveling: bool = False) -> None:
+    def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[list[dict], list[str]]:
+        mappings = material_mappings(self.state, tools, chosen)
+        labels = {int(f.slot) + 1: f.label for f in self.state.filaments if str(f.slot).isdigit()}
+        return mappings, [tr("filament {n} → {slot}", n=m["toolId"] + 1, slot=labels.get(m["slotId"], m["slotId"]))
+                          for m in mappings]
+
+    async def start_print(self, filename: str, mappings: list[dict] | None = None, leveling: bool = False,
+                          plate: int | None = None) -> None:
         """Starts a file from the printer's list. mappings: one element per filament of the file (toolId = filament
         number − 1, slotId 1–4); without them the printer prints filament 1 from slot 1, filament 2 from slot 2 …
         The printer applies them to .3mf files only."""

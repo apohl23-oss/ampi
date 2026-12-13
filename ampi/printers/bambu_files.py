@@ -172,6 +172,23 @@ def load_plate(host: str, access_code: str, gcode_file: str, subtask_name: str, 
             ftp.close()
 
 
+def upload_file(host: str, access_code: str, name: str, data: bytes, timeout: float = 30.0) -> None:
+    """Stores a file in the root of the printer's storage, where Bambu Studio puts the files it sends in LAN mode.
+
+    Blocking (FTPS): run it in a thread. name is a plain file name without folders (checked by the caller)."""
+    ftp = _ImplicitFTPS(context=_context(), timeout=timeout)
+    ftp.connect(host, FTPS_PORT, timeout)
+    try:
+        ftp.login("bblp", access_code)
+        ftp.prot_p()
+        ftp.storbinary("STOR " + name, io.BytesIO(data))
+    finally:
+        try:
+            ftp.quit()
+        except Exception:
+            ftp.close()
+
+
 # --- Reading the file ---------------------------------------------------------------------------------------------
 def read_plate(archive: IO[bytes], hint: int | None = None) -> PlateObjects:
     """Objects of one sliced plate of a .3mf: ids and names from slice_info.config, outlines from the G-code.
