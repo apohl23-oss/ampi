@@ -151,6 +151,11 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .spool i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .35); display: inline-block; box-shadow: inset 0 -2px 3px rgba(0, 0, 0, .35); }
 .spool.empty { opacity: .45; }
 .camera { width: 100%; border-radius: var(--radius-sm); background: #000; aspect-ratio: 16 / 9; object-fit: contain; border: 1px solid var(--line); }
+.camera-box { position: relative; }
+.camera-box .camera { display: block; }
+/* Old image (camera asleep): says from when it is, so nobody takes it for the live view */
+.camera-note { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: var(--radius-sm);
+  font-size: 13px; color: #fff; background: rgba(0, 0, 0, .72); border-left: 3px solid var(--warn); }
 .notice { padding: 8px 12px; border-radius: var(--radius-sm); font-size: 14px; color: var(--warn);
   background: color-mix(in srgb, var(--warn) 12%, transparent); border-left: 3px solid var(--warn); }
 .notice.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); border-left-color: var(--bad); }

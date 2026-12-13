@@ -158,6 +158,11 @@ Adresse eintragen (Port 80 über die Weboberfläche oder 7125 direkt zu Moonrake
 Lüfter, Filamentsensoren, die Kamera und beim Snapmaker U1 das eingelegte Filament je Kopf, den Bauraum und die
 eingebaute Fehlererkennung.
 
+Die Kamera des U1 macht erst neue Bilder, wenn sie geweckt wurde (`camera.start_monitor`, siehe
+`Snapmaker/u1-moonraker`, `components/repeater.py`). AMPI weckt sie, solange jemand das Bild ansieht, und legt sie nach
+fünf Minuten ohne Zuschauer wieder schlafen – aber nur, wenn AMPI sie geweckt hat, damit eine offene Snapmaker-App ihr
+Bild behält. Wacht die Kamera nicht auf, steht am Bild „Nicht live“ mit der Uhrzeit der Aufnahme.
+
 Die Fehlererkennung des U1 (quelloffen: `Snapmaker/u1-klipper`, `klippy/extras/defect_detection.py`) lässt sich am
 Touchscreen oder per G-Code einschalten:
 

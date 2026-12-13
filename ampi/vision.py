@@ -105,6 +105,8 @@ class Vision:
             shot = await asyncio.wait_for(driver.snapshot(), 15)
             if not shot or not shot[0]:
                 raise ValueError(tr("{name}: no camera image.", name=state.name))
+            if getattr(driver, "stale_image_time", None):     # an old image says nothing about the print
+                raise ValueError(tr("{name}: the camera image is not current.", name=state.name))
             data, mime = shot
             if self.cfg.get("backend") == "obico":
                 result = await self._obico(data, mime)

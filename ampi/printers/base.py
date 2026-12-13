@@ -33,6 +33,9 @@ class PrinterDriver(ABC):
         self.state = PrinterState(id=cfg["id"], name=cfg["name"], kind=self.kind)
         self._task: asyncio.Task | None = None
         self._stopping = False
+        # Set by snapshot(): when the camera served an old image (e.g. it is asleep), the time it was
+        # taken (epoch seconds); None for a live image or when the camera does not tell.
+        self.stale_image_time: float | None = None
 
     # --- Lifecycle ----------------------------------------------------
     async def start(self) -> None:

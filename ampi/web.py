@@ -214,8 +214,10 @@ async def printer_snapshot(request: web.Request) -> web.Response:
     if not result:
         return web.json_response({"error": tr("No camera image available")}, status=404)
     body, content_type = result
-    return web.Response(body=body, content_type=content_type.split(";")[0],
-                        headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": "no-store"}
+    if driver.stale_image_time:              # old image (camera asleep): the UI shows from when
+        headers["X-Image-Time"] = f"{driver.stale_image_time:.0f}"
+    return web.Response(body=body, content_type=content_type.split(";")[0], headers=headers)
 
 
 async def chat(request: web.Request) -> web.Response:

@@ -156,6 +156,11 @@ Enter the address (port 80 via the web UI or 7125 directly to Moonraker). AMPI d
 filament sensors, the camera and – on the Snapmaker U1 – the loaded filaments per head, the build volume and the
 printer's own failure detection.
 
+The U1 camera only takes new pictures after it has been woken up (`camera.start_monitor`, see
+`Snapmaker/u1-moonraker`, `components/repeater.py`). AMPI wakes it while someone is watching the image, and after five
+minutes without a viewer it puts it back to sleep – but only if AMPI woke it, so an open Snapmaker app keeps its
+picture. If the camera does not wake up, the image is marked “Not live” with the time it was taken.
+
 Snapmaker U1 failure detection (open source: `Snapmaker/u1-klipper`, `klippy/extras/defect_detection.py`) can be
 switched on at the touchscreen or with G-code:
 

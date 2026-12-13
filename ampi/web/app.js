@@ -299,25 +299,33 @@ function renderAll() {
 const cams = {};
 function cameraFor(id) {
   if (!cams[id]) {
-    cams[id] = h("img", { class: "camera", alt: t("Camera image") });
+    const img = h("img", { class: "camera", alt: t("Camera image") });
+    const note = h("span", { class: "camera-note", hidden: true });
+    cams[id] = { box: h("div", { class: "camera-box" }, img, note), img, note };
     refreshCam(id);
   }
-  return cams[id];
+  return cams[id].box;
 }
+// Time of an old camera image: the clock time if it is from today, else date and time
+const fmtTaken = (ts) => (new Date(ts * 1000).toDateString() === new Date().toDateString() ? fmtClock(ts * 1000) : fmtDate(ts));
 async function refreshCam(id) {
-  const img = cams[id];
-  if (!img || img.dataset.loading) return;
-  img.dataset.loading = "1";
+  const cam = cams[id];
+  if (!cam || cam.img.dataset.loading) return;
+  cam.img.dataset.loading = "1";
   try {
     const res = await fetch(`/api/printers/${encodeURIComponent(id)}/snapshot`, { cache: "no-store", credentials: "same-origin" });
     if (res.ok) {
+      // The server sends X-Image-Time only when the camera served an old image (e.g. it is asleep)
+      const taken = Number(res.headers.get("X-Image-Time")) || 0;
       const url = URL.createObjectURL(await res.blob());
-      const old = img.src;
-      img.src = url;
+      const old = cam.img.src;
+      cam.img.src = url;
       if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+      cam.note.textContent = taken ? t("Not live – image from {time}", { time: fmtTaken(taken) }) : "";
+      cam.note.hidden = !taken;
     }
   } catch { /* next attempt */ } finally {
-    delete img.dataset.loading;
+    delete cam.img.dataset.loading;
   }
 }
 setInterval(() => {

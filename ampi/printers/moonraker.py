@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
+from email.utils import parsedate_to_datetime
+from typing import NamedTuple
 from urllib.parse import quote
 
 import aiohttp
@@ -21,6 +24,18 @@ FIXED_OBJECTS = ("print_stats", "display_status", "virtual_sdcard", "webhooks", 
                  "heater_bed", "toolhead", "fan", "idle_timeout", "print_task_config",
                  "exception_manager", "defect_detection", "gcode_move")
 MAX_DOWNLOAD = 400 * 1024 * 1024
+GCODE_TIMEOUT_S = 60
+HOME_TIMEOUT_S = 300          # the U1 homes four heads; that can take well over a minute
+
+# Snapmaker U1: its camera service only renews camera/monitor.jpg after camera.start_monitor
+# (u1-moonraker components/repeater.py, WebSocket only). Once woken it runs for about ten minutes
+# (measured), so AMPI repeats the call while someone is watching.
+MONITOR_FILE = "/server/files/camera/monitor.jpg"
+CAMERA_FRESH_S = 10           # an image at most this old counts as live
+CAMERA_KEEPALIVE_S = 30       # repeat camera.start_monitor this often while someone is watching
+CAMERA_RETRY_S = 15           # the camera did not wake up: try again at the earliest after this
+CAMERA_WAIT_S = 4.0           # after waking, wait this long at most for a fresh image (measured: ~1.2 s)
+CAMERA_IDLE_S = 300           # nobody asked for an image this long: put the camera AMPI woke back to sleep
 
 # Snapmaker U1: module IDs of the exception_manager (klippy/exception_manager.py in Snapmaker's open Klipper).
 # Texts are English source strings, translated where they are used.
@@ -270,6 +285,25 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None) -> 
     state.detection = detection_flags(status)
 
 
+def http_time(value: str | None) -> float | None:
+    """Epoch seconds of an HTTP date header (Date, Last-Modified), None if missing or unreadable."""
+    try:
+        return parsedate_to_datetime(value).timestamp() if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+class Shot(NamedTuple):
+    body: bytes
+    content_type: str
+    taken: float | None       # Last-Modified of the image, if the camera tells
+    age: float | None         # seconds between taking and serving, both by the printer's clock
+
+    @property
+    def live(self) -> bool:
+        return self.age is not None and self.age <= CAMERA_FRESH_S
+
+
 class MoonrakerPrinter(PrinterDriver):
     kind = "moonraker"
 
@@ -285,6 +319,13 @@ class MoonrakerPrinter(PrinterDriver):
         self._meta_file: str | None = None
         self._camera_url: str | None = None
         self._machine: dict = {}
+        self._ws: aiohttp.ClientWebSocketResponse | None = None
+        self._calls: dict[int, asyncio.Future] = {}
+        self._call_id = 100
+        self._monitor_camera = False      # camera = U1 monitor.jpg that has to be woken
+        self._camera_owned = False        # AMPI woke the camera, so AMPI puts it back to sleep
+        self._woken_at = float("-inf")
+        self._sleep_task: asyncio.Task | None = None
 
     @property
     def _headers(self) -> dict:
@@ -296,6 +337,12 @@ class MoonrakerPrinter(PrinterDriver):
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
                                                   headers={"User-Agent": f"AMPI/{__version__}"})
         return self._session
+
+    async def stop(self) -> None:
+        if self._sleep_task:
+            self._sleep_task.cancel()
+        await self._release_camera(timeout=2.0)
+        await super().stop()
 
     async def close(self) -> None:
         if self._session and not self._session.closed:
@@ -321,8 +368,8 @@ class MoonrakerPrinter(PrinterDriver):
         while True:
             await self._wait_klippy_ready()
             objects = (await self._request("GET", "/printer/objects/list"))["result"]["objects"]
-            await self._detect_camera()
             await self._read_machine(objects)
+            await self._detect_camera()
             if not await self._subscribe(select_objects(objects)):
                 return
 
@@ -361,31 +408,62 @@ class MoonrakerPrinter(PrinterDriver):
         """Subscribes to the object status. True = Klipper is restarting, False = connection closed."""
         session = await self._ensure_session()
         async with session.ws_connect(self.ws_url, headers=self._headers, heartbeat=30) as ws:
-            await ws.send_json({"jsonrpc": "2.0", "method": "printer.objects.subscribe",
-                                "params": {"objects": {o: None for o in objects}}, "id": 1})
-            async for msg in ws:
-                if msg.type != aiohttp.WSMsgType.TEXT:
-                    if msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                        break
-                    continue
-                data = msg.json()
-                if data.get("id") == 1:
-                    if "error" in data:
-                        raise PrinterError(str(data["error"]))
-                    self._status = data["result"]["status"]
-                    self._apply()
-                    continue
-                method = data.get("method")
-                if method == "notify_status_update":
-                    for obj, values in (data.get("params") or [{}])[0].items():
-                        _merge(self._status.setdefault(obj, {}), values)
-                    self._apply()
-                elif method in ("notify_klippy_disconnected", "notify_klippy_shutdown"):
-                    self.state.status = "busy"
-                    self.state.message = tr("Klipper is restarting")
-                    self.publish()
-                    return True
+            self._ws = ws
+            try:
+                return await self._listen(ws, objects)
+            finally:
+                self._ws = None
+
+    async def _listen(self, ws: aiohttp.ClientWebSocketResponse, objects: list[str]) -> bool:
+        await ws.send_json({"jsonrpc": "2.0", "method": "printer.objects.subscribe",
+                            "params": {"objects": {o: None for o in objects}}, "id": 1})
+        async for msg in ws:
+            if msg.type != aiohttp.WSMsgType.TEXT:
+                if msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                    break
+                continue
+            data = msg.json()
+            call = self._calls.get(data.get("id"))
+            if call is not None:                     # answer to one of AMPI's own calls (_call)
+                if not call.done():
+                    error = data.get("error")
+                    if error:
+                        call.set_exception(PrinterError(str(error.get("message") if isinstance(error, dict) else error)))
+                    else:
+                        call.set_result(data.get("result"))
+                continue
+            if data.get("id") == 1:
+                if "error" in data:
+                    raise PrinterError(str(data["error"]))
+                self._status = data["result"]["status"]
+                self._apply()
+                continue
+            method = data.get("method")
+            if method == "notify_status_update":
+                for obj, values in (data.get("params") or [{}])[0].items():
+                    _merge(self._status.setdefault(obj, {}), values)
+                self._apply()
+            elif method in ("notify_klippy_disconnected", "notify_klippy_shutdown"):
+                self.state.status = "busy"
+                self.state.message = tr("Klipper is restarting")
+                self.publish()
+                return True
         return False
+
+    async def _call(self, method: str, params: dict | None = None, timeout: float = 5.0):
+        """A JSON-RPC call over the open WebSocket, for methods Moonraker does not offer over HTTP."""
+        ws = self._ws
+        if ws is None or ws.closed:
+            raise ConnectionError("WebSocket not connected")
+        self._call_id += 1
+        call_id = self._call_id
+        future = asyncio.get_running_loop().create_future()
+        self._calls[call_id] = future
+        try:
+            await ws.send_json({"jsonrpc": "2.0", "method": method, "params": params or {}, "id": call_id})
+            return await asyncio.wait_for(future, timeout)
+        finally:
+            self._calls.pop(call_id, None)
 
     def refresh(self) -> None:
         if self._status:
@@ -417,37 +495,102 @@ class MoonrakerPrinter(PrinterDriver):
             self._apply()
 
     async def _detect_camera(self) -> None:
-        if self.cfg.get("camera_url"):
-            self._camera_url = self.cfg["camera_url"]
-            return
-        self._camera_url = None
+        self._camera_url = self.cfg.get("camera_url") or await self._find_camera()
+        self._monitor_camera = bool(self._camera_url) and self._camera_url.endswith(MONITOR_FILE)
+
+    async def _find_camera(self) -> str | None:
         try:
             cams = (await self._request("GET", "/server/webcams/list")).get("result", {}).get("webcams") or []
             for cam in cams:
                 url = cam.get("snapshot_url") or ""
                 if url:
-                    self._camera_url = url if url.startswith("http") else self.base + "/" + url.lstrip("/")
-                    return
+                    return url if url.startswith("http") else self.base + "/" + url.lstrip("/")
+            # The U1 writes monitor.jpg only once its camera has been woken, so it may still be missing.
+            if self._machine.get("model") == "u1":
+                return self.base + MONITOR_FILE
             files = (await self._request("GET", "/server/files/list?root=camera")).get("result") or []
             if any(f.get("path") == "monitor.jpg" for f in files):
-                self._camera_url = self.base + "/server/files/camera/monitor.jpg"
+                return self.base + MONITOR_FILE
         except Exception as exc:
             log.debug("Camera detection failed: %s", exc)
+        return None
 
     async def snapshot(self) -> tuple[bytes, str] | None:
         if not self._camera_url:
             return None
+        shot = await self._fetch_image()
+        if self._monitor_camera:
+            try:
+                shot = await self._keep_camera_awake(shot)
+            finally:
+                self._schedule_camera_sleep()      # the idle time counts from the last delivered image
+        if shot is None:
+            return None
+        # The camera serves an old image (e.g. it is asleep): the web view says from when it is.
+        self.stale_image_time = shot.taken if shot.age is not None and not shot.live else None
+        return shot.body, shot.content_type
+
+    async def _fetch_image(self) -> Shot | None:
         session = await self._ensure_session()
         async with session.get(self._camera_url, headers=self._headers,
                                timeout=aiohttp.ClientTimeout(total=10)) as resp:
             if resp.status != 200:
                 return None
-            return await resp.read(), resp.headers.get("Content-Type", "image/jpeg")
+            body = await resp.read()
+            taken = http_time(resp.headers.get("Last-Modified"))
+            served = http_time(resp.headers.get("Date")) or time.time()
+            age = None if taken is None else max(0.0, served - taken)
+            return Shot(body, resp.headers.get("Content-Type", "image/jpeg"), taken, age)
+
+    async def _keep_camera_awake(self, shot: Shot | None) -> Shot | None:
+        """U1: wakes the camera when its image is old and keeps it awake while someone is watching."""
+        if self._sleep_task:
+            self._sleep_task.cancel()              # someone is watching again
+        now = time.monotonic()
+        live = shot is not None and shot.live
+        if now - self._woken_at < (CAMERA_KEEPALIVE_S if live else CAMERA_RETRY_S):
+            return shot
+        if not live:
+            self._camera_owned = True      # it was asleep: AMPI wakes it, so AMPI puts it back to sleep
+        self._woken_at = now
+        try:
+            await self._call("camera.start_monitor", {"domain": "lan", "interval": 0})
+        except Exception as exc:
+            log.info("%s: camera could not be woken (%s)", self.cfg["name"], exc)
+            return shot
+        deadline = now + CAMERA_WAIT_S
+        while not live and time.monotonic() < deadline:
+            await asyncio.sleep(0.4)
+            fresh = await self._fetch_image()
+            if fresh is not None:
+                shot, live = fresh, fresh.live
+        return shot
+
+    def _schedule_camera_sleep(self) -> None:
+        if self._sleep_task:
+            self._sleep_task.cancel()
+        self._sleep_task = asyncio.get_running_loop().create_task(self._sleep_camera_later())
+
+    async def _sleep_camera_later(self) -> None:
+        await asyncio.sleep(CAMERA_IDLE_S)
+        await self._release_camera()
+
+    async def _release_camera(self, timeout: float = 5.0) -> None:
+        """Stops the camera, but only if AMPI woke it: an open Snapmaker app keeps its picture."""
+        if not self._camera_owned:
+            return
+        self._camera_owned = False
+        self._woken_at = float("-inf")
+        try:
+            await self._call("camera.stop_monitor", {"domain": "lan"}, timeout=timeout)
+        except Exception as exc:
+            log.debug("Camera could not be put to sleep: %s", exc)
 
     # --- Commands -----------------------------------------------------
-    async def gcode(self, script: str) -> None:
+    async def gcode(self, script: str, timeout: float = GCODE_TIMEOUT_S) -> None:
+        # Moonraker answers only when the G-code has finished, so the limit has to cover its run time.
         await self._request("POST", "/printer/gcode/script", params={"script": script},
-                            timeout=aiohttp.ClientTimeout(total=60))
+                            timeout=aiohttp.ClientTimeout(total=timeout))
 
     async def pause(self) -> None:
         await self._request("POST", "/printer/print/pause")
@@ -481,7 +624,7 @@ class MoonrakerPrinter(PrinterDriver):
                                     "RESTORE_GCODE_STATE NAME=ampi_jog"]))
 
     async def home(self) -> None:
-        await self.gcode("G28")
+        await self.gcode("G28", timeout=HOME_TIMEOUT_S)
 
     async def extrude(self, heater_id: str, length: float) -> None:
         active = (self._status.get("toolhead") or {}).get("extruder") or "extruder"

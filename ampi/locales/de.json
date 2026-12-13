@@ -314,6 +314,7 @@
   "AMPI is reachable on the network, so it needs an access token.": "AMPI ist im Netzwerk erreichbar und braucht deshalb ein Zugangstoken.",
   "The monitoring token must differ from the access token.": "Das Überwachungstoken muss sich vom Zugangstoken unterscheiden.",
   "{name}: no camera image.": "{name}: kein Kamerabild.",
+  "{name}: the camera image is not current.": "{name}: Das Kamerabild ist nicht aktuell.",
   "Enter the address of the Obico ML API and the address under which it reaches AMPI.": "Trage die Adresse der Obico-ML-API ein und die Adresse, unter der sie AMPI erreicht.",
   "The Obico ML API answered {status}: {message}": "Die Obico-ML-API antwortete {status}: {message}",
   "score {score:.2f}": "Wert {score:.2f}",
