@@ -418,5 +418,19 @@
   "This print was sliced without object labels, so the printer cannot leave objects out.": "Dieser Druck wurde ohne Objektbeschriftung geslict, deshalb kann der Drucker keine Objekte auslassen.",
   "Choose the objects to skip.": "Wähle die Objekte aus, die übersprungen werden sollen.",
   "The printer has not confirmed the skip yet. Skipped objects turn grey as soon as it reports them.": "Der Drucker hat das Überspringen noch nicht bestätigt. Übersprungene Objekte werden grau, sobald er sie meldet.",
-  "The printer refused to skip the objects ({reason}).": "Der Drucker hat das Überspringen abgelehnt ({reason})."
+  "The printer refused to skip the objects ({reason}).": "Der Drucker hat das Überspringen abgelehnt ({reason}).",
+  "AMPI cannot send files to this printer yet.": "AMPI kann an diesen Drucker noch keine Dateien senden.",
+  "The printer is busy; nothing was sent.": "Der Drucker ist beschäftigt; es wurde nichts gesendet.",
+  "Only .gcode and .3mf files can be sent to a printer.": "An einen Drucker lassen sich nur .gcode- und .3mf-Dateien senden.",
+  "The file does not use filament {n}.": "Die Datei verwendet kein Filament {n}.",
+  "Choose a head for filament {n}.": "Wähle einen Kopf für Filament {n}.",
+  "{name} has no head {slot} for filament {n}.": "{name} hat keinen Kopf {slot} für Filament {n}.",
+  "Head {slot} of {name} has no filament.": "Kopf {slot} von {name} hat kein Filament.",
+  "{name}: AMPI cannot send files to this printer yet.": "{name}: AMPI kann an diesen Drucker noch keine Dateien senden.",
+  "{name}: the printer is busy; nothing was sent.": "{name}: Der Drucker ist beschäftigt; es wurde nichts gesendet.",
+  "Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 with head 1, filament 2 with head 2 and so on.": "Köpfe lassen sich nur bei 3MF-Dateien wählen: Eine reine G-Code-Datei druckt Filament 1 mit Kopf 1, Filament 2 mit Kopf 2 und so weiter.",
+  "{name}: send “{file}” and start the print": "{name}: „{file}“ senden und den Druck starten",
+  "filament {n} → head {slot}": "Filament {n} → Kopf {slot}",
+  "{name}: send “{file}”": "{name}: „{file}“ senden",
+  "The head assignment could not be read.": "Die Kopfzuordnung ließ sich nicht lesen."
 }

@@ -61,6 +61,56 @@ class CheckBlocked(PrinterError):
         self.code = code     # gcode_check = errors found, unchecked = the printer's files cannot be read
 
 
+UPLOAD_SUFFIXES = (".gcode", ".gco", ".g", ".3mf")
+MAX_UPLOAD_NAME = 120
+HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+def upload_name(name: str) -> str:
+    """The name a file is stored under on the printer: no folders, no control characters, a known ending."""
+    base = re.split(r"[\\/]", str(name or ""))[-1]
+    base = "".join(ch for ch in base if ch >= " " and ch != "\x7f").strip()
+    if not base.lower().endswith(UPLOAD_SUFFIXES) or base.startswith("."):
+        raise PrinterError(tr("Only .gcode and .3mf files can be sent to a printer."))
+    if len(base) > MAX_UPLOAD_NAME:
+        stem, dot, suffix = base.rpartition(".")
+        base = stem[:MAX_UPLOAD_NAME - len(suffix) - 1] + dot + suffix
+    return base
+
+
+def material_mappings(state: PrinterState, tools: list[dict], chosen: dict | None) -> list[dict]:
+    """Filament → slot mapping for a print on a material station, one element per filament the file uses.
+
+    chosen: {filament index (0-based): slot number (1-based)}. A filament left out prints from slot index + 1, as the
+    printer does without a mapping. toolId is the slicer's filament number − 1, slotId the station slot."""
+    chosen = {str(k): v for k, v in (chosen or {}).items()}
+    used = {str(int(t["index"])) for t in tools}
+    extra = sorted(set(chosen) - used, key=lambda k: int(k) if k.isdigit() else 99)
+    if extra:
+        raise PrinterError(tr("The file does not use filament {n}.", n=int(extra[0]) + 1 if extra[0].isdigit()
+                              else extra[0]))
+    slots = {int(f.slot) + 1: f for f in state.filaments if str(f.slot).isdigit()}
+    out = []
+    for tool in tools:
+        index = int(tool["index"])
+        try:
+            slot = int(chosen.get(str(index), index + 1))
+        except (TypeError, ValueError):
+            raise PrinterError(tr("Choose a head for filament {n}.", n=index + 1)) from None
+        filament = slots.get(slot)
+        if filament is None:
+            raise PrinterError(tr("{name} has no head {slot} for filament {n}.", name=state.name, slot=slot,
+                                  n=index + 1))
+        if filament.present is False:
+            raise PrinterError(tr("Head {slot} of {name} has no filament.", slot=slot, name=state.name))
+        slot_color = filament.color if HEX_COLOR.fullmatch(filament.color or "") else "#FFFFFF"
+        tool_color = str(tool.get("color") or "")
+        out.append({"toolId": index, "slotId": slot, "materialName": tool.get("type") or filament.material or "",
+                    "toolMaterialColor": tool_color if HEX_COLOR.fullmatch(tool_color) else slot_color,
+                    "slotMaterialColor": slot_color})
+    return out
+
+
 @dataclass
 class PendingAction:
     id: str
@@ -522,6 +572,10 @@ class Hub:
             await driver.skip_objects([o.id for o in self.skip_targets(driver.state, params)])
         if action in QUIET_ACTIONS:      # jogging and the light would flood the event list
             return tr("Done: {action}.", action=description)
+        await self._action_event(printer_id, driver.state.name, description, source, forced)
+        return tr("Done: {action}.", action=description)
+
+    async def _action_event(self, printer_id: str, name: str, description: str, source: str, forced: bool) -> None:
         if forced:
             text = tr("Executed (user, G-code check skipped): {action}", action=description)
         elif source == "user":
@@ -530,11 +584,50 @@ class Hub:
             text = tr("Executed (confirmed): {action}", action=description)
         else:
             text = tr("Executed ({source}): {action}", source=source, action=description)
-        record = Event(printer_id, driver.state.name, "action", "info", text)
+        record = Event(printer_id, name, "action", "info", text)
         self.events.append(record.to_dict())
         self.db.add_event(record.to_dict())
         self.webhooks.dispatch(record.to_dict())
         await self.broadcast({"type": "event", "event": record.to_dict()})
+
+    async def send_file(self, printer_id: str, filename: str, data: bytes, *, start: bool = True,
+                        mapping: dict | None = None, leveling: bool = False, force: bool = False,
+                        source: str = "user") -> str:
+        """Sends a file to the printer and, with start, prints it with the chosen filament → slot mapping.
+
+        The file in hand is checked like before every print start (an error stops the start; only a user may print
+        anyway). The mapping goes with the start, never with the upload (see FlashForgePrinter.upload)."""
+        driver = self.driver(printer_id)
+        state = driver.state
+        if not state.can_upload:
+            raise NotSupported(tr("{name}: AMPI cannot send files to this printer yet.", name=state.name))
+        name = upload_name(filename)
+        if not data:
+            raise ValueError(tr("No file received."))
+        if start and (state.status in ACTIVE or state.status == "busy"):
+            raise PrinterError(tr("{name}: the printer is busy; nothing was sent.", name=state.name))
+        forced = bool(force) and source == "user"
+        report = await self.analyze_printer_file(printer_id, name, data)
+        if start and not forced and report.get("verdict") == "fehler":
+            errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
+            raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
+                                  name=state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
+        mappings = None
+        if name.lower().endswith(".3mf"):
+            mappings = material_mappings(state, report.get("tools") or [], mapping) if start else None
+        elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
+            raise PrinterError(tr("Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 "
+                                  "with head 1, filament 2 with head 2 and so on."))
+        await driver.upload(name, data)
+        if start:
+            await driver.start_print(name, mappings=mappings, leveling=leveling)
+            description = tr("{name}: send “{file}” and start the print", name=state.name, file=name)
+            if mappings:
+                description += " (" + ", ".join(tr("filament {n} → head {slot}", n=m["toolId"] + 1, slot=m["slotId"])
+                                                for m in mappings) + ")"
+        else:
+            description = tr("{name}: send “{file}”", name=state.name, file=name)
+        await self._action_event(printer_id, state.name, description, source, forced and start)
         return tr("Done: {action}.", action=description)
 
     def propose(self, printer_id: str, action: str, params: dict, source: str = "ai", turn: str = "") -> PendingAction:

@@ -1485,7 +1485,7 @@ function speedDialog(s, act) {
 }
 
 /* ---------- G-code check ---------- */
-const G = { file: null, report: null, busy: false };
+const G = { file: null, report: null, busy: false, reportFile: null };   // reportFile: the local file the report is of
 const VERDICT = { ok: ["No issues found", "ok"], warnung: ["Printable – review the warnings", "warn"], fehler: ["Do not print like this", "bad"] };
 const LEVEL = { fehler: "Error", warnung: "Warning", hinweis: "Note" };
 
@@ -1515,12 +1515,14 @@ $("#gcode-file").addEventListener("change", (e) => setGcodeFile(e.target.files[0
 $("#gcode-run").addEventListener("click", () => {
   if (!G.file) return;
   const printer = $("#gcode-printer").value;
+  G.reportFile = G.file;
   runGcodeCheck(G.file.name, () => api(`/api/gcode/analyze?name=${encodeURIComponent(G.file.name)}&printer=${encodeURIComponent(printer)}`,
     { method: "POST", body: G.file }));
 });
 async function checkRemote(pid, file) {
   switchTab("gcode");
   $("#gcode-printer").value = pid;
+  G.reportFile = null;               // a file on the printer: nothing to send
   await runGcodeCheck(file, () => api(`/api/printers/${encodeURIComponent(pid)}/files/analyze`, { method: "POST", body: { file } }));
 }
 async function runGcodeCheck(label, call) {
@@ -1578,7 +1580,7 @@ function renderGcodeReport() {
     }
   });
 
-  $("#gcode-result").replaceChildren(h("div", { class: "card gcode-report" },
+  $("#gcode-result").replaceChildren(...[h("div", { class: "card gcode-report" },
     h("div", { class: "card-head" }, h("h3", {}, shortFile(r.file)), h("span", { class: `verdict ${vClass}` }, t(vText))),
     h("div", { class: "gcode-top" },
       r.thumbnail ? h("img", { class: "thumb", src: r.thumbnail, alt: t("Slicer preview") }) : null,
@@ -1589,7 +1591,81 @@ function renderGcodeReport() {
       : h("p", {}, t("None – the file looks good.")),
     h("h4", {}, t("Filaments")),
     tools.length ? tools : h("p", { class: "muted" }, t("No extrusion found.")),
-    h("div", { class: "row" }, reviewBtn), review));
+    h("div", { class: "row" }, reviewBtn), review), sendCard(r, G.reportFile)].filter(Boolean));   // never pass null
+}
+
+// Sends the checked file to the printer it was checked for and, if wanted, prints it. On a material station each
+// filament of a .3mf goes to a chosen slot (the printer's own default: filament 1 → slot 1 …).
+function sendCard(r, file) {
+  const s = S.states[r.printer_id];
+  if (!s || !s.can_upload || !file) return null;
+  const is3mf = /\.3mf$/i.test(file.name);
+  const slots = (s.filaments || []).filter((f) => /^\d+$/.test(f.slot));
+  const base = (m) => String(m || "").toUpperCase().split(/[\s_-]/)[0];
+  const choice = {};
+  const rows = !is3mf
+    ? [h("p", { class: "muted" }, t("Plain G-code: the printer prints filament 1 with head 1, filament 2 with head 2 and so on. To choose the heads, send a .3mf file."))]
+    : r.tools.map((tool) => {
+      const fits = slots.some((f) => Number(f.slot) === tool.index);
+      const sel = h("select", { "aria-label": t("Head for {filament}", { filament: tool.label }) },
+        fits ? null : h("option", { value: "", selected: true }, t("choose a head")),
+        slots.map((f) => h("option", { value: String(Number(f.slot) + 1), disabled: f.present === false, selected: Number(f.slot) === tool.index },
+          `${f.label} · ${f.material || t("empty")}`)));
+      const swatch = h("i", { class: "swatch" });
+      const note = h("span", { class: "muted" });
+      const update = () => {
+        const f = slots.find((x) => Number(x.slot) + 1 === Number(sel.value));
+        if (sel.value) choice[tool.index] = Number(sel.value);
+        else delete choice[tool.index];
+        swatch.style.background = (f && f.color) || "transparent";
+        note.textContent = f && tool.type && f.material && base(f.material) !== base(tool.type)
+          ? t("Different material: the file expects {file}, the head holds {head}.", { file: tool.type, head: f.material }) : "";
+      };
+      sel.addEventListener("change", update);
+      update();
+      return h("div", { class: "tool-row" }, h("i", { class: "swatch", style: `background:${tool.color || "transparent"}` }),
+        h("b", {}, `${tool.label}: ${tool.type || "?"}`), h("span", {}, "→"), sel, swatch, note);
+    });
+  const startBox = h("input", { type: "checkbox", checked: true });
+  const levelBox = h("input", { type: "checkbox" });
+  const btn = h("button", { type: "button" });
+  const caption = () => { btn.textContent = startBox.checked ? t("Send and print") : t("Send only"); };
+  startBox.addEventListener("change", caption);
+  caption();
+  const ready = s.online && !["printing", "paused", "busy"].includes(s.status);
+  btn.disabled = !ready;
+  const send = async (force) => {
+    const q = new URLSearchParams({ name: file.name, start: startBox.checked ? "1" : "0", leveling: levelBox.checked ? "1" : "0",
+      force: force ? "1" : "0", mapping: JSON.stringify(is3mf ? choice : {}) });
+    btn.disabled = true;
+    toast(t("Sending {file} to {printer} …", { file: shortFile(file.name), printer: s.name }));
+    try {
+      const res = await api(`/api/printers/${encodeURIComponent(r.printer_id)}/send?${q}`, { method: "POST", body: file });
+      toast(res.message);
+    } catch (e) {
+      // The check found errors: only a person can decide to print anyway
+      if (e.code === "gcode_check" && startBox.checked && !force
+          && await confirmBox(`${e.message} ${t("Print anyway, without the check?")}`, t("Print anyway"))) {
+        return send(true);
+      }
+      toast(e.message, "warn");
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  btn.addEventListener("click", async () => {
+    const vars = { file: shortFile(file.name), printer: s.name };
+    if (await confirmBox(startBox.checked ? t("Send {file} to {printer} and start the print?", vars) : t("Send {file} to {printer}?", vars),
+      btn.textContent)) send(false);
+  });
+  return h("div", { class: "card send-card" },
+    h("h3", {}, t("Send to {printer}", { printer: s.name })),
+    is3mf && r.tools.length ? h("p", { class: "muted" }, t("Choose the head that prints each filament of the file.")) : null,
+    rows,
+    h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
+    h("label", { class: "check" }, levelBox, h("span", {}, t("Measure the bed before printing"))),
+    ready ? null : h("div", { class: "notice" }, t("{printer} is not ready: it is printing, busy or offline.", { printer: s.name })),
+    h("div", { class: "row" }, btn));
 }
 
 /* ---------- Assistant ---------- */

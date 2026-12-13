@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import re
 from pathlib import Path
@@ -443,6 +444,23 @@ async def gcode_analyze(request: web.Request) -> web.Response:
     return web.json_response(report)
 
 
+async def printer_send(request: web.Request) -> web.Response:
+    """Sends a file to the printer: the raw file in the body; name, start, leveling, force and the filament → slot
+    mapping ({"0": 3, …} as JSON) as query parameters. Checked by the hub like every print start."""
+    data = await request.read()
+    query = request.query
+    try:
+        mapping = json.loads(query.get("mapping") or "{}")
+    except ValueError:
+        mapping = None
+    if not isinstance(mapping, dict):
+        raise ValueError(tr("The head assignment could not be read."))
+    message = await request.app[HUB].send_file(
+        request.match_info["pid"], query.get("name", ""), data, start=query.get("start", "1") == "1",
+        mapping=mapping, leveling=query.get("leveling") == "1", force=query.get("force") == "1")
+    return web.json_response({"message": message})
+
+
 async def printer_file_analyze(request: web.Request) -> web.Response:
     data = await request.json()
     report = await request.app[HUB].analyze_printer_file(request.match_info["pid"], str(data.get("file", "")))
@@ -529,6 +547,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/language", set_language)
     r.add_post("/api/printer-test", try_printer)
     r.add_post("/api/printers/{pid}/action", printer_action)
+    r.add_post("/api/printers/{pid}/send", printer_send)
     r.add_post("/api/printers/{pid}/preheat-plan", preheat_plan)
     r.add_get("/api/materials", materials)
     r.add_get("/api/spools", spools_list)

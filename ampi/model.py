@@ -116,6 +116,7 @@ class PrinterState:
     error: str = ""
     camera: bool = False
     can_list_files: bool = True
+    can_upload: bool = False          # AMPI can send a checked file to the printer (and start it there)
     can_control: bool = True          # False = monitoring only (e.g. Bambu in cloud mode)
     control_note: str = ""            # reason, if it cannot be controlled
     alerts: list[Alert] = field(default_factory=list)

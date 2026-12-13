@@ -6,7 +6,8 @@ there is no session. Klipper runs inside, but the stock firmware keeps Moonraker
 The protocol facts follow the community documentation of firmware 1.9.2 to 1.9.8
 (github.com/Parallel-7/flashforge-api-docs). Confirmed on hardware so far: /detail of a Creator 5 Pro with firmware
 2.0.0 at rest (tests/fixtures/printers/flashforge-creator5pro.json) and its file list, which names only the 10 most
-recently used files (the Creator 5 has no other way to list them). Printing and control are still unconfirmed.
+recently used files (the Creator 5 has no other way to list them), and that temperatures can be set. Sending a file
+(/uploadGcode) and printing it with a head per filament (/printGcode with materialMappings) are still unconfirmed.
 Reports from owners (``ampi diagnose`` or the page's report button) turn into test fixtures.
 """
 
@@ -38,6 +39,7 @@ PIDS = {0x28: "creator5", 0x29: "creator5pro"}
 STATUS = {"ready": "standby", "completed": "complete", "cancel": "cancelled", "error": "error",
           "printing": "printing", "pause": "paused", "pausing": "printing", "canceling": "printing"}
 NO_SENSOR = -100.0   # the Creator 5 without "Pro" reports -108 °C for its missing chamber sensor
+UPLOAD_TIMEOUT_S = 600   # a large file over the printer's Wi-Fi
 
 
 def _num(value, default=None):
@@ -154,6 +156,7 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
     state.build_volume = list(volume) if volume else None
     state.nozzle_diameter = _diameter(detail.get("nozzleModel"))
     state.can_list_files = True
+    state.can_upload = True
 
 
 def api_error(code, message: str = "") -> str:
@@ -196,9 +199,13 @@ class FlashForgePrinter(PrinterDriver):
         body = {"serialNumber": self.cfg.get("serial", ""), "checkCode": self.cfg.get("access_code", ""), **fields}
         session = await self._ensure_session()
         async with session.post(self.base + path, json=body) as resp:
-            text = await resp.text()
-            if resp.status != 200:
-                raise PrinterError(tr("The printer answered with HTTP {status}.", status=resp.status))
+            return await self._answer(resp)
+
+    @staticmethod
+    async def _answer(resp: aiohttp.ClientResponse) -> dict:
+        text = await resp.text()
+        if resp.status != 200:
+            raise PrinterError(tr("The printer answered with HTTP {status}.", status=resp.status))
         try:
             data = json.loads(text)
         except ValueError:
@@ -284,12 +291,34 @@ class FlashForgePrinter(PrinterDriver):
         names = (await self.call("/gcodeList")).get("gcodeList") or []
         return [{"name": name, "size": None, "modified": None} for name in names if isinstance(name, str)][:300]
 
-    async def start_print(self, filename: str) -> None:
+    async def upload(self, filename: str, data: bytes) -> None:
+        """Stores a file in the printer's file list (/uploadGcode, multipart field gcodeFile) without starting it.
+
+        Never sends a tool mapping here: the printer keeps one from an upload until the next print ends, so it could
+        reach an unrelated print. The mapping goes with /printGcode instead (start_print)."""
+        if self.state.status in ACTIVE or self.state.status == "busy":
+            raise PrinterError(tr("The printer is busy; nothing was sent."))
+        form = aiohttp.FormData()
+        form.add_field("gcodeFile", data, filename=filename, content_type="application/octet-stream")
+        headers = {"serialNumber": self.cfg.get("serial", ""), "checkCode": self.cfg.get("access_code", ""),
+                   "fileSize": str(len(data)), "printNow": "false", "levelingBeforePrint": "false",
+                   "flowCalibration": "false", "timeLapseVideo": "false"}   # booleans as the strings the printer reads
+        session = await self._ensure_session()
+        async with session.post(self.base + "/uploadGcode", data=form, headers=headers,
+                                timeout=aiohttp.ClientTimeout(total=UPLOAD_TIMEOUT_S)) as resp:
+            answer = await self._answer(resp)
+        if answer.get("code") not in (0, "0"):
+            raise PrinterError(api_error(answer.get("code"), str(answer.get("message") or "")))
+
+    async def start_print(self, filename: str, mappings: list[dict] | None = None, leveling: bool = False) -> None:
+        """Starts a file from the printer's list. mappings: one element per filament of the file (toolId = filament
+        number − 1, slotId 1–4); without them the printer prints filament 1 from slot 1, filament 2 from slot 2 …
+        The printer applies them to .3mf files only."""
         if self.state.status in ACTIVE or self.state.status == "busy":
             raise PrinterError(tr("The printer is already printing."))
-        # Without materialMappings the printer uses filament 1 → head 1, filament 2 → head 2 …
-        data = await self.post("/printGcode", fileName=filename, levelingBeforePrint=False,
-                               flowCalibration=False, timeLapseVideo=False)
+        extra = {"materialMappings": mappings} if mappings else {}
+        data = await self.post("/printGcode", fileName=filename, levelingBeforePrint=bool(leveling),
+                               flowCalibration=False, timeLapseVideo=False, **extra)
         if data.get("code") in (3, "3"):
             raise PrinterError(tr("File “{file}” does not exist on the printer.", file=filename))
         if data.get("code") not in (0, "0"):
