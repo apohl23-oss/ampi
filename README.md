@@ -225,8 +225,10 @@ RTSPS (port 322, "LAN liveview" must be on, needs `ffmpeg`).
 sliced file") under **G-code check** for the printer and press *Send and print*. AMPI proposes an AMS slot for each
 filament – same material, nearest colour – which you can change, copies the file to the printer and starts it with
 that plate and those slots, as Bambu Studio does in LAN mode. For now for printers with one nozzle (not H2D/H2C or the
-tool changers), and the external spool only for single-filament prints. Implemented after ha-bambulab and Bambu
-Studio, not yet confirmed on a real printer.
+tool changers), and the external spool only for single-filament prints. Confirmed on an A1 mini (firmware
+01.09.00.00): the file was on the printer in 1.4 s, the printer accepted the start and printed from the chosen AMS
+slot. Prints with several AMS slots follow the same format (after ha-bambulab and Bambu Studio) but are not yet
+confirmed.
 
 Model series in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (also H2D Pro), H2S, H2C and H3C. The series sets the
 build volume for the G-code check and the temperature limits for preheating. The H2 generation and the tool changers

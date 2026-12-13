@@ -232,7 +232,9 @@ Druckplatte exportieren“) unter **G-Code prüfen** für den Drucker prüfen un
 für jedes Filament einen AMS-Platz vor – gleiches Material, nächste Farbe –, den du ändern kannst, kopiert die Datei auf
 den Drucker und startet sie mit dieser Druckplatte und diesen Plätzen, so wie Bambu Studio im LAN-Modus. Vorerst für
 Drucker mit einer Düse (nicht H2D/H2C und die Werkzeugwechsler), die externe Spule nur bei Drucken mit einem Filament.
-Nach ha-bambulab und Bambu Studio umgesetzt, an einem echten Drucker noch nicht bestätigt.
+Bestätigt an einem A1 mini (Firmware 01.09.00.00): Die Datei war in 1,4 s auf dem Drucker, er hat den Start angenommen
+und aus dem gewählten AMS-Platz gedruckt. Drucke mit mehreren AMS-Plätzen folgen demselben Format (nach ha-bambulab
+und Bambu Studio), sind aber noch nicht bestätigt.
 
 Modellreihen in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (auch H2D Pro), H2S, H2C und H3C. Die Reihe bestimmt den
 Bauraum für die G-Code-Prüfung und die Temperaturgrenzen beim Vorheizen. Die H2-Generation und die Werkzeugwechsler
