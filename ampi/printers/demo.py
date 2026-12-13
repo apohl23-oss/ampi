@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..gcode_check import model_info
 from ..i18n import tr
-from ..model import ACTIVE, SPEED_MODES
+from ..model import ACTIVE, SPEED_MODES, PrintObject
 from .bambu import map_report
 from .base import PrinterDriver, PrinterError, check_speed, check_target
 from .moonraker import build_state, skip_lock
@@ -50,6 +50,13 @@ DEMO_OBJECTS = {
     "voron": [*[(f"BRACKET.STL_ID_0_COPY_{i}", 85 + 60 * (i % 4), 110 + 55 * (i // 4),
                  _rect(85 + 60 * (i % 4), 110 + 55 * (i // 4), 40, 30)) for i in range(8)],
               *[(f"CLIP.STL_ID_1_COPY_{i}", 85 + 60 * i, 250, _round(85 + 60 * i, 250, 12, 8)) for i in range(4)]],
+}
+
+# Objects as a Bambu file has them: the printer's ids (identify_id in slice_info.config), copies numbered by AMPI
+DEMO_BAMBU_OBJECTS = {
+    "x1": [*[(str(47 + 11 * i), f"Cable clip {i + 1}", 68 + 60 * i, 70, _rect(68 + 60 * i, 70, 40, 24))
+             for i in range(3)],
+           ("92", "Hook", 98, 170, _round(98, 170, 32, 12)), ("103", "Spacer", 190, 170, _rect(190, 170, 50, 50))],
 }
 
 DEMO_FILES = {
@@ -175,7 +182,7 @@ class DemoPrinter(PrinterDriver):
         self.state.model, self.state.nozzle_diameter = self.model, 0.4
         # Object skipping as on the real printers: the demo U1 is locked like a U1 with firmware 2.0.0
         lock = skip_lock(self.model, "2.0.0.205_20260914173503") if self.model in KLIPPER_MODELS else ""
-        self.state.skip_supported = self.model in KLIPPER_MODELS and not lock
+        self.state.skip_supported = (self.model in KLIPPER_MODELS and not lock) or self.model in DEMO_BAMBU_OBJECTS
         self.state.skip_note = lock
         self.state.bed = [0.0, 0.0, float(self.volume[0]), float(self.volume[1])]
 
@@ -262,8 +269,12 @@ class DemoPrinter(PrinterDriver):
                                                         for i, (t, c, s, r) in enumerate(trays)]}]}
         else:
             store["vt_tray"] = {"tray_type": "PLA" if self.scenario == "alert" else "TPU", "tray_color": "2E8B57FF"}
+        objects = DEMO_BAMBU_OBJECTS.get(self.model, []) if self.active else []
+        store["s_obj"] = sorted(int(i) for i in self.skipped)        # what the printer reports as left out
         self.raw = ("bambu", store)
         map_report(self.state, store, self.model)
+        self.state.objects = [PrintObject(id=ident, name=name, center=[cx, cy], polygon=poly, skipped=ident in self.skipped)
+                              for ident, name, cx, cy, poly in objects]
 
     async def run(self) -> None:
         while True:

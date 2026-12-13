@@ -206,7 +206,7 @@ def test_demo_printers_show_both_cases(tmp_path):
     async def scenario():
         hub = Hub(tmp_path)
         for cfg in json.loads(json.dumps(DEMO_PRINTERS)):
-            if cfg["model"] in ("u1", "voron"):
+            if cfg["model"] in ("u1", "voron", "x1"):
                 driver = create_driver(cfg, hub._on_state)
                 driver.refresh()
                 hub.drivers[cfg["id"]], hub.states[cfg["id"]] = driver, driver.state
@@ -215,4 +215,11 @@ def test_demo_printers_show_both_cases(tmp_path):
         await hub.perform("demo-voron", "skip_objects", {"objects": ["CLIP 4"], "job": "", "file": voron.filename})
         hub.drivers["demo-voron"].refresh()
         assert [o.name for o in hub.states["demo-voron"].objects if o.skipped] == ["CLIP 4"]
+        # The Bambu demo: the printer's own ids, sent as such and reported back in s_obj
+        x1c = hub.states["demo-x1c"]
+        assert x1c.skip_supported and [o.id for o in x1c.objects][:3] == ["47", "58", "69"]
+        await hub.perform("demo-x1c", "skip_objects", {"objects": ["Hook"], "job": "", "file": x1c.filename})
+        hub.drivers["demo-x1c"].refresh()
+        assert [o.name for o in hub.states["demo-x1c"].objects if o.skipped] == ["Hook"]
+        assert hub.drivers["demo-x1c"].raw[1]["s_obj"] == [92]
     asyncio.run(scenario())
