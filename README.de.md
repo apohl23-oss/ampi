@@ -288,6 +288,9 @@ außer du legst ein Profil PETG HF an.
   eingestellt (Standard 15 Minuten), und schaltet sie dann aus, wenn kein Druck gestartet wurde. Klipper-Drucker
   schalten untätige Heizungen selbst ab (`idle_timeout`, beim U1 5 Minuten); für ein Vorheizen verlängert AMPI das
   mit `SET_IDLE_TIMEOUT` und stellt es danach zurück. Während eines Vorheizens schweigt die Regel *Heizung ohne Druck*.
+  Scheitert das Abschalten, meldet AMPI das und versucht es weiter; ein Verbindungsabbruch beendet das Vorheizen
+  nicht, AMPI schaltet ab, sobald der Drucker wieder erreichbar ist. Scheitert beim Start ein Heizbefehl, setzt AMPI
+  die schon eingeschalteten Heizungen wieder auf 0.
 
 ## Filament-Bibliothek
 

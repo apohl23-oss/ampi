@@ -173,6 +173,107 @@ def test_preheat_ends_quietly_when_a_print_starts_and_reports_heaters_switched_o
     asyncio.run(scenario())
 
 
+def test_failed_start_switches_back_what_was_already_sent(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        state = tool_changer(active="Head 1")
+        driver = add_printer(hub, state)
+        broken, dead = {"extruder"}, set()
+
+        async def flaky(heater_id, target):                  # heating the nozzle fails, e.g. no answer
+            driver.calls.append(("temp", heater_id, target))
+            if (heater_id in broken and target) or heater_id in dead:
+                raise PrinterError("no answer")
+            state.find_heater(heater_id).target = target
+        driver.set_temperature = flaky
+        with pytest.raises(PrinterError, match="no answer") as err:
+            await hub.perform("u1", "preheat", {})
+        assert "Noch eingeschaltet" not in str(err.value)
+        assert driver.calls == [("temp", "heater_bed", 65.0), ("temp", "extruder", 220.0),
+                                ("temp", "heater_bed", 0), ("temp", "extruder", 0)]
+        assert state.find_heater("heater_bed").target == 0 and state.preheat is None and not hub.preheater.active
+
+        dead.add("heater_bed")                               # connection gone: switching back off fails too
+        with pytest.raises(PrinterError) as err:
+            await hub.perform("u1", "preheat", {})
+        assert "Noch eingeschaltet: Bed" in str(err.value)
+        assert "u1" in hub.preheater.active and state.preheat is None        # watched, but not shown as preheated
+        await hub.preheater.tick(1e12)                       # the nozzle target shows 0, AMPI switches off anyway
+        assert driver.calls[-1] == "heaters_off" and not hub.preheater.active
+        assert "fehlgeschlagenen Vorheizens" in hub.events[-1]["text"]
+    asyncio.run(scenario())
+
+
+def test_no_second_message_when_someone_switched_off_meanwhile(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        state = tool_changer(active="Head 1")
+        driver = add_printer(hub, state)
+        await hub.perform("u1", "preheat", {})
+        state.heaters[0].actual, state.heaters[4].actual = 220.0, 65.0
+        await hub.preheater.tick(state.preheat["until"] - 60)
+        switch_off = driver.heaters_off
+
+        async def heaters_off():
+            # While AMPI switches off, the user presses "heaters off" too, which ends the preheat (hub.perform)
+            await hub.preheater.stop("u1")
+            await switch_off()
+        driver.heaters_off = heaters_off
+        await hub.preheater.tick(state.preheat["until"] + 1)
+        assert not hub.preheater.active and not any("no print" in e["text"] or "Kein Druck" in e["text"]
+                                                    for e in hub.events)
+    asyncio.run(scenario())
+
+
+def test_switch_off_failure_is_reported_once_and_tried_again(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        state = tool_changer(active="Head 1")
+        driver = add_printer(hub, state)
+        await hub.perform("u1", "preheat", {})
+        state.heaters[0].actual, state.heaters[4].actual = 220.0, 65.0
+        await hub.preheater.tick(state.preheat["until"] - 60)
+        assert state.preheat["phase"] == "ready"
+        failures = {"left": 2}
+        switch_off = driver.heaters_off
+
+        async def heaters_off():
+            if failures["left"]:
+                failures["left"] -= 1
+                driver.calls.append("heaters_off failed")
+                raise PrinterError("busy")
+            await switch_off()
+        driver.heaters_off = heaters_off
+        until = state.preheat["until"]
+        for now in (until + 1, until + 6):                   # fails twice: one warning, still watched
+            await hub.preheater.tick(now)
+        ends = [e for e in hub.events if e["kind"] == "preheat_end"]
+        assert len(ends) == 1 and ends[0]["severity"] == "warn" and "busy" in ends[0]["text"]
+        assert state.preheat is not None and state.find_heater("heater_bed").target == 65.0
+        await hub.preheater.tick(until + 11)                 # third try works
+        assert driver.calls[-1] == "heaters_off" and state.preheat is None
+        assert hub.events[-1]["kind"] == "preheat_end" and hub.events[-1]["severity"] == "info"
+    asyncio.run(scenario())
+
+
+def test_connection_loss_during_a_preheat_keeps_watching(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        state = tool_changer(active="Head 1")
+        driver = add_printer(hub, state)
+        await hub.perform("u1", "preheat", {})
+        until = state.preheat["until"]
+        state.online = False                                 # Wi-Fi gone while the heaters are on
+        await hub.preheater.tick(until + 1)
+        assert state.preheat is not None and "heaters_off" not in driver.calls
+        state.online = True                                  # back: AMPI still switches them off
+        await hub.preheater.tick(until + 6)
+        assert state.preheat["phase"] == "ready"             # the 20 min were over: ready (with a warning)
+        await hub.preheater.tick(state.preheat["until"] + 1)
+        assert driver.calls[-1] == "heaters_off" and state.preheat is None
+    asyncio.run(scenario())
+
+
 def test_heating_idle_rule_ignores_a_preheat(tmp_path):
     hub = Hub(tmp_path)
     rules = hub.config.get("rules")

@@ -282,7 +282,9 @@ profile.
 - **Switching off.** After "ready" AMPI keeps the heaters on for the time set under *Keep warm after preheating*
   (default 15 minutes), then switches them off unless a print has started. Klipper printers switch idle heaters off
   by themselves (`idle_timeout`, 5 minutes on the U1); for a preheat AMPI extends it with `SET_IDLE_TIMEOUT` and sets
-  it back afterwards. While a preheat runs, the rule *Heating without a print* stays quiet.
+  it back afterwards. While a preheat runs, the rule *Heating without a print* stays quiet. If switching off fails,
+  AMPI says so and keeps trying; a lost connection does not end the preheat, AMPI switches off once the printer is
+  back. If a heat command fails at the start, the heaters already switched on are set back to 0.
 
 ## Filament library
 

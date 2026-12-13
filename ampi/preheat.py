@@ -148,11 +148,31 @@ class Preheater:
         return float(self.hub.config.get("materials", "hold_min", default=DEFAULT_HOLD_MIN)) * 60
 
     async def start(self, plan: Plan) -> None:
+        """Heats and then follows the preheat. If a command fails part-way, the heaters already sent are set back
+        to 0, so nothing heats without AMPI watching it. (The preheat is registered only afterwards: registered
+        first, the tick could see a target still at 0 between two commands and end it as "switched off".)"""
         driver = self.hub.driver(plan.printer_id)
-        for heater_id, target in plan.targets.items():
-            await driver.set_temperature(heater_id, target)
-        # Klipper switches idle heaters off after its idle_timeout (5 min on the U1): ask for the whole preheat
-        await driver.keep_heaters_on(plan.soak_s + MAX_HEATUP_S + self.hold_s)
+        sent: list[str] = []
+        try:
+            for heater_id, target in plan.targets.items():
+                sent.append(heater_id)               # before the await: a failed command may still have arrived
+                await driver.set_temperature(heater_id, target)
+            # Klipper switches idle heaters off after its idle_timeout (5 min on the U1): ask for the whole preheat
+            await driver.keep_heaters_on(plan.soak_s + MAX_HEATUP_S + self.hold_s)
+        except Exception as exc:
+            still_on = await self._undo(driver, sent)
+            if not still_on:
+                raise
+            # Not even switching back off worked (connection gone?): keep these heaters on the list, so the tick
+            # goes on trying to switch them off instead of leaving them heating unwatched
+            now = time.time()
+            self.active[plan.printer_id] = {
+                "material": plan.material, "profile": plan.profile["name"], "targets": plan.targets,
+                "phase": "ready", "started": now, "until": now, "aborted": True, "off_failed": True}
+            labels = {h.id: h.label for h in (plan.head, plan.bed) if h is not None}
+            raise PrinterError(tr("{error} Still switched on: {heaters}. AMPI keeps trying to switch them off – check "
+                                  "the printer.", error=exc, heaters=", ".join(labels.get(i, i) for i in still_on))
+                               ) from exc
         now = time.time()
         self.active[plan.printer_id] = {
             "material": plan.material, "profile": plan.profile["name"], "targets": plan.targets,
@@ -160,10 +180,26 @@ class Preheater:
             "until": now + plan.soak_s if plan.soak_s else now + MAX_HEATUP_S}
         self._publish(plan.printer_id)
 
-    async def stop(self, printer_id: str) -> None:
-        """Ends a preheat without a message (heaters off, print started, printer gone)."""
+    @staticmethod
+    async def _undo(driver, heater_ids: list[str]) -> list[str]:
+        """Sets these heaters back to 0 after a failed start; returns those that could not be switched off."""
+        still_on = []
+        for heater_id in heater_ids:
+            try:
+                await driver.set_temperature(heater_id, 0)
+            except Exception as exc:
+                still_on.append(heater_id)
+                log.warning("Heater %s not switched off after a failed preheat: %s", heater_id, exc)
+        try:
+            await driver.end_heat_hold()
+        except Exception as exc:
+            log.debug("Idle timeout not restored after a failed preheat: %s", exc)
+        return still_on
+
+    async def stop(self, printer_id: str) -> bool:
+        """Ends a preheat without a message (heaters off, print started, printer gone). False if none was running."""
         if self.active.pop(printer_id, None) is None:
-            return
+            return False
         self._publish(printer_id)
         driver = self.hub.drivers.get(printer_id)
         if driver is not None:
@@ -171,23 +207,29 @@ class Preheater:
                 await driver.end_heat_hold()
             except Exception as exc:
                 log.debug("Idle timeout of %s not restored: %s", printer_id, exc)
+        return True
 
     def _publish(self, printer_id: str) -> None:
         state = self.hub.states.get(printer_id)
         if state is None:
             return
         entry = self.active.get(printer_id)
-        state.preheat = {k: entry[k] for k in ("material", "profile", "phase", "until")} if entry else None
+        shown = entry is not None and not entry.get("aborted")      # a failed start is not "preheated" in the UI
+        state.preheat = {k: entry[k] for k in ("material", "profile", "phase", "until")} if shown else None
         self.hub._on_state(state)
 
     async def tick(self, now: float) -> None:
         for printer_id, entry in list(self.active.items()):
             state = self.hub.states.get(printer_id)
-            if state is None or not state.online or state.status in ACTIVE:
-                await self.stop(printer_id)          # gone, or the print has started: nothing to do
+            if state is None or state.status in ACTIVE:
+                await self.stop(printer_id)          # printer removed, or the print has started: nothing to do
                 continue
+            if not state.online:
+                continue                             # connection lost: keep watching, switch off once it is back
             heaters = {h.id: h for h in state.heaters}
-            if any(not (heaters.get(hid) and heaters[hid].target) for hid in entry["targets"]):
+            # After a failed start some targets may never have arrived: switch off regardless of what they show
+            if not entry.get("aborted") and any(not (heaters.get(hid) and heaters[hid].target)
+                                                for hid in entry["targets"]):
                 await self.stop(printer_id)
                 await self._event(state, "preheat_end", tr("{name}: preheating ended – the printer switched the "
                                                            "heating off.", name=state.name))
@@ -201,15 +243,27 @@ class Preheater:
                     await self._event(state, "preheat_ready", self._ready_text(state, entry, reached),
                                       "info" if reached else "warn")
             elif now >= entry["until"]:
-                await self.stop(printer_id)
+                # Switch off first and end the preheat only when that worked: a failure is reported once and
+                # tried again with every tick instead of being forgotten
                 try:
                     await self.hub.driver(printer_id).heaters_off()
                 except Exception as exc:
                     log.info("%s: heaters not switched off after preheating: %s", state.name, exc)
+                    if not entry.get("off_failed"):
+                        entry["off_failed"] = True
+                        await self._event(state, "preheat_end", tr(
+                            "{name}: the heaters could not be switched off after preheating ({error}). AMPI keeps "
+                            "trying – please check the printer.", name=state.name, error=exc), "warn")
                     continue
-                await self._event(state, "preheat_end", tr(
-                    "{name}: no print within {minutes:.0f} min after preheating – heaters switched off.",
-                    name=state.name, minutes=self.hold_s / 60))
+                if not await self.stop(printer_id):
+                    continue                         # someone switched off meanwhile: that already told the user
+                if entry.get("aborted"):
+                    await self._event(state, "preheat_end", tr(
+                        "{name}: the heaters of the failed preheat are switched off now.", name=state.name))
+                else:
+                    await self._event(state, "preheat_end", tr(
+                        "{name}: no print within {minutes:.0f} min after preheating – heaters switched off.",
+                        name=state.name, minutes=self.hold_s / 60))
 
     @staticmethod
     def _ready_text(state: PrinterState, entry: dict, reached: bool) -> str:
