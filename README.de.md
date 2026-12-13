@@ -14,7 +14,8 @@ PC und auf dem Handy und lässt sich auf iPhone und Android als App installieren
 
 <p align="center">
   <a href="https://youtu.be/Yuraj-hM5Hw"><img src="docs/images/video-de.jpg" alt="Die 90-Sekunden-Tour durch AMPI auf YouTube ansehen" width="720"></a><br>
-  <sub><b><a href="https://youtu.be/Yuraj-hM5Hw">▶ 90-Sekunden-Tour auf YouTube ansehen</a></b> · <a href="https://youtu.be/RVM1ihFxMTY">englische Fassung</a></sub>
+  <sub><b><a href="https://youtu.be/Yuraj-hM5Hw">▶ 90-Sekunden-Tour auf YouTube ansehen</a></b> · <a href="https://youtu.be/RVM1ihFxMTY">englische Fassung</a></sub><br>
+  <sub><b><a href="https://youtu.be/IWhwrrILRDo">▶ Neu in 0.3: Auto-Update, Filament-KI &amp; Objekte überspringen (3 Min.)</a></b> · <a href="https://youtu.be/lJMP6BFibm4">englische Fassung</a></sub>
 </p>
 
 ![AMPI in Aktion: Übersicht, Designs, Geräteansicht und G-Code-Prüfung (Demo-Modus)](docs/images/ampi-demo.gif)

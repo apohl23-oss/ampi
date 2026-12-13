@@ -14,7 +14,8 @@ and can be installed as an app on iPhone and Android. English and German, nine d
 
 <p align="center">
   <a href="https://youtu.be/RVM1ihFxMTY"><img src="docs/images/video-en.jpg" alt="Watch the 90-second AMPI tour on YouTube" width="720"></a><br>
-  <sub><b><a href="https://youtu.be/RVM1ihFxMTY">▶ Watch the 90-second tour on YouTube</a></b> · <a href="https://youtu.be/Yuraj-hM5Hw">German version</a></sub>
+  <sub><b><a href="https://youtu.be/RVM1ihFxMTY">▶ Watch the 90-second tour on YouTube</a></b> · <a href="https://youtu.be/Yuraj-hM5Hw">German version</a></sub><br>
+  <sub><b><a href="https://youtu.be/lJMP6BFibm4">▶ New in 0.3: auto-update, filament AI &amp; skip objects (3 min)</a></b> · <a href="https://youtu.be/IWhwrrILRDo">German version</a></sub>
 </p>
 
 ![AMPI in action: overview, designs, device panel and G-code check (demo mode)](docs/images/ampi-demo.gif)
