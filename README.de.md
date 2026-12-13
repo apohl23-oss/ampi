@@ -401,7 +401,7 @@ oder alle.
 AMPI bietet seine Drucker KI-Clients wie Claude Code oder Claude Desktop als MCP-Server unter `/mcp` an. Sie können
 Status, Dateien, Kamerabilder und Ereignisse lesen, Dateien prüfen und Aktionen vorschlagen. Eine vorgeschlagene
 Aktion wartet in AMPI, bis du sie dort bestätigst (innerhalb von 90 Sekunden), und vor jedem Druckstart läuft die
-G-Code-Prüfung. Ein Überwachungstoken erlaubt nur die lesenden Werkzeuge.
+G-Code-Prüfung. Ein Überwachungstoken sieht und nutzt nur die lesenden Werkzeuge.
 
 ```
 claude mcp add --transport http ampi http://127.0.0.1:8770/mcp --header "Authorization: Bearer <token>"

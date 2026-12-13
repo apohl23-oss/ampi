@@ -391,7 +391,7 @@ Under **Settings → Webhooks** AMPI sends events to other services: important e
 AMPI offers its printers to AI clients such as Claude Code or Claude Desktop as an MCP server at `/mcp`. They can
 read status, files, camera images and events, check files, and propose actions. A proposed action waits in AMPI
 until you confirm it there (within 90 seconds), and the G-code check runs before every print start. A monitoring
-token only allows the reading tools.
+token only sees and uses the reading tools.
 
 ```
 claude mcp add --transport http ampi http://127.0.0.1:8770/mcp --header "Authorization: Bearer <token>"

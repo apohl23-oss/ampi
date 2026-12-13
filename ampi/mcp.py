@@ -110,8 +110,14 @@ async def handle(hub: "Hub", message, level: str, header_version: str = "") -> t
                            {"supported": list(SUPPORTED), "requested": requested})
     if "id" not in message:                          # notifications (initialized, cancelled …)
         return 202, None
+    if not isinstance(mid, (str, int)) or isinstance(mid, bool):     # MCP: a string or integer, never null
+        return 400, _error(None, -32600, "Invalid Request")
+    params = message.get("params")
+    if params is not None and not isinstance(params, dict):
+        return 200, _error(mid, -32602, "Invalid params")
+    params = params or {}
     if method == "initialize":
-        version = (message.get("params") or {}).get("protocolVersion")
+        version = params.get("protocolVersion")
         return 200, _result(mid, {
             "protocolVersion": version if version in SUPPORTED else SUPPORTED[0],
             "capabilities": {"tools": {"listChanged": False}},
@@ -119,12 +125,12 @@ async def handle(hub: "Hub", message, level: str, header_version: str = "") -> t
             "instructions": INSTRUCTIONS})
     if method == "ping":
         return 200, _result(mid, {})
-    if method == "tools/list":
-        return 200, _result(mid, {"tools": TOOLS})
+    if method == "tools/list":                       # a monitoring token only sees what it may use
+        return 200, _result(mid, {"tools": [t for t in TOOLS
+                                            if level == "full" or t["annotations"]["readOnlyHint"]]})
     if method == "tools/call":
-        params = message.get("params") or {}
         name, args = params.get("name"), params.get("arguments") or {}
-        if name not in {t["name"] for t in TOOLS}:
+        if not isinstance(name, str) or name not in {t["name"] for t in TOOLS}:
             return 200, _error(mid, -32602, f"Unknown tool: {name}")
         try:
             return 200, _result(mid, await call_tool(hub, name, args if isinstance(args, dict) else {}, level))

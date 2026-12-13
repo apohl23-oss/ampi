@@ -174,9 +174,11 @@ def test_mcp_server(tmp_path):
             assert "2025-11-25" in err["error"]["data"]["supported"]
             assert (await call(rpc("ping"), full, Origin="http://evil.example"))[0] == 403
 
-            _, tools = await call(rpc("tools/list"), read)
+            _, tools = await call(rpc("tools/list"), read)              # monitoring: only the read tools
             names = [t["name"] for t in tools["result"]["tools"]]
-            assert "get_printer_status" in names and "start_print" in names
+            assert "get_printer_status" in names and "start_print" not in names and "preheat" not in names
+            _, tools = await call(rpc("tools/list"), full)
+            assert {"start_print", "preheat", "pause_print"} <= {t["name"] for t in tools["result"]["tools"]}
             _, printers = await call(rpc("tools/call", {"name": "list_printers", "arguments": {}}), read)
             assert printers["result"]["structuredContent"]["printers"][0]["status"] == "printing"
             _, image = await call(rpc("tools/call", {"name": "get_camera_image", "arguments": {}}), read)
@@ -190,6 +192,17 @@ def test_mcp_server(tmp_path):
             assert unknown["error"]["code"] == -32602
             _, missing = await call(rpc("resources/list"), full)
             assert missing["error"]["code"] == -32601
+
+            # Malformed requests get JSON-RPC errors, never an internal error (500)
+            for message in ({**rpc("tools/call"), "params": ["pause_print"]}, {**rpc("initialize"), "params": [1]}):
+                status, err = await call(message, full)
+                assert status == 200 and err["error"]["code"] == -32602
+            status, err = await call(rpc("tools/call", {"name": {"x": 1}, "arguments": {}}), full)
+            assert status == 200 and err["error"]["code"] == -32602
+            for bad_id in (None, {"x": 1}, True):
+                status, err = await call({**rpc("ping"), "id": bad_id}, full)
+                assert status == 400 and err["error"]["code"] == -32600 and err["id"] is None
+            assert len(hub.pending) == 1                                 # none of them proposed anything
 
     asyncio.run(scenario())
 
