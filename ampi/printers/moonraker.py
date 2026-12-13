@@ -18,7 +18,7 @@ from .. import __version__
 from ..gcode_check import COLOR_DIFFERENT, colors_of, material_key, model_info, set_distance
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
-from .base import PrinterDriver, PrinterError, check_speed, check_target
+from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,6 @@ UPLOAD_TIMEOUT_S = 900        # a 100 MB file over a slow WLAN
 # /printer/print/start runs SDCARD_PRINT_FILE: tool n on head n, T4 and above on head 1.
 U1_HEADS = 4
 U1_START_TIMEOUT_S = 120.0    # the printer may still be reading the metadata of a large upload
-U1_GCODE_ONLY = N_("The Snapmaker U1 prints G-code files: export the plate as .gcode in the slicer.")
 GCODE_TIMEOUT_S = 60
 HOME_TIMEOUT_S = 300          # the U1 homes four heads; that can take well over a minute
 
@@ -588,7 +587,7 @@ class MoonrakerPrinter(PrinterDriver):
         configured = "exclude_object" in self._status
         self.state.skip_supported = configured and not lock
         self.state.skip_note = lock or ("" if configured else tr_marked(NO_EXCLUDE))
-        self.state.can_upload = self.is_u1            # send and print: only the U1 for now (head assignment)
+        self.state.can_upload = True                  # Moonraker's file upload; a head assignment only on the U1
         self.publish()
 
     async def _load_metadata(self, filename: str) -> None:
@@ -887,10 +886,8 @@ class MoonrakerPrinter(PrinterDriver):
 
     async def upload(self, filename: str, data: bytes) -> None:
         """Stores a file in the printer's gcodes folder without starting it (Moonraker file upload)."""
-        if not self.is_u1:
-            return await super().upload(filename, data)
         if not filename.lower().endswith(".gcode"):
-            raise PrinterError(tr_marked(U1_GCODE_ONLY))
+            raise PrinterError(tr_marked(GCODE_ONLY))
         form = aiohttp.FormData()
         form.add_field("root", "gcodes")
         form.add_field("file", data, filename=filename, content_type="application/octet-stream")
@@ -916,7 +913,8 @@ class MoonrakerPrinter(PrinterDriver):
     async def start_print(self, filename: str, mappings: list[list[int]] | None = None, leveling: bool = False,
                           plate: int | None = None) -> None:
         """Starts a file from the printer's list. On the U1 with mappings (from filament_mapping) through
-        start_local_print with the map table and bed levelling; otherwise as Moonraker's plain print start."""
+        start_local_print with the map table and bed levelling; otherwise as Moonraker's plain print start, which
+        prints every tool as the file says (bed levelling is up to the slicer's start G-code there)."""
         if self.state.status in ACTIVE:
             raise PrinterError(tr("The printer is already printing."))
         if not (self.is_u1 and mappings is not None):

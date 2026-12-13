@@ -8,6 +8,7 @@ tests/fixtures/printers.
 import asyncio
 import copy
 import json
+import zlib
 from urllib.parse import unquote
 
 from aiohttp import web
@@ -171,6 +172,7 @@ class FakeDuet:
         self.seqs = {"state": 1, "job": 1, "heat": 1, "tools": 1, "fans": 1, "move": 1, "sensors": 1, "boards": 1}
         self.codes: list[str] = []
         self.raw_queries: list[str] = []
+        self.uploads: list[tuple] = []
         self.files = {"0:/gcodes": [{"type": "d", "name": "teile", "size": 0, "date": "2026-12-01T10:00:00"},
                                     {"type": "f", "name": "Würfel.gcode", "size": 1234, "date": "2026-12-10T08:30:00"}],
                       "0:/gcodes/teile": [{"type": "f", "name": "Halter.gcode", "size": 10000,
@@ -182,9 +184,11 @@ class FakeDuet:
             app.router.add_post("/machine/code", self.machine_code)
             app.router.add_get("/machine/directory/{path}", self.machine_directory)
             app.router.add_get("/machine/file/{path}", self.machine_file)
+            app.router.add_put("/machine/file/{path}", self.machine_put)
         else:
             for name in ("rr_connect", "rr_model", "rr_gcode", "rr_filelist", "rr_download"):
                 app.router.add_get(f"/{name}", getattr(self, name))
+            app.router.add_post("/rr_upload", self.rr_upload)
         self.app = app
 
     def authorised(self, request):
@@ -255,6 +259,19 @@ class FakeDuet:
         if items is None:
             raise web.HTTPNotFound()
         return web.json_response(items)
+
+    async def rr_upload(self, request):
+        """Like RRF: the body is the file; a crc32 that does not match is refused with err 1."""
+        data = await request.read()
+        if request.query.get("crc32") != format(zlib.crc32(data) & 0xFFFFFFFF, "x"):
+            return web.json_response({"err": 1})
+        self.uploads.append((request.query["name"], request.query.get("time"), data))
+        return web.json_response({"err": 0})
+
+    async def machine_put(self, request):
+        self.uploads.append((unquote(request.match_info["path"]), request.query.get("timeModified"),
+                             await request.read()))
+        return web.Response(status=201)
 
     async def machine_file(self, request):
         if unquote(request.match_info["path"]) != "0:/gcodes/teile/Halter.gcode":
@@ -388,3 +405,43 @@ def test_report_is_anonymised_and_replays():
     assert report["object_model"]["job"]["file"]["fileName"] == "print-job.gcode"
     assert report["expected"] == summarize(replay(report)) and report["expected"]["status"] == "printing"
     assert json.loads(text)["kind"] == "reprap"
+
+
+def test_upload_and_start_in_both_modes():
+    async def scenario(p):
+        await p.connect()
+        await p.load()
+        p.refresh()
+        await p.upload("Würfel 2.gcode", b"G28\nG1 X10\n")
+        await p.start_print("Würfel 2.gcode", mappings=None, leveling=True)
+        try:
+            await p.upload("teil.gcode.3mf", b"PK")
+        except PrinterError as exc:
+            return p.state.can_upload, str(exc)
+    for fake in (FakeDuet(), FakeDuet(sbc=True)):
+        upload_ok, refused = with_duet(fake, scenario)
+        name, stamp, data = fake.uploads[0]
+        assert upload_ok and name == "0:/gcodes/Würfel 2.gcode" and data == b"G28\nG1 X10\n" and len(stamp) == 19
+        assert fake.codes[-1] == 'M32 "0:/gcodes/Würfel 2.gcode"' and "G-Code-Dateien" in refused
+
+
+def test_a_refused_upload_is_reported():
+    fake = FakeDuet()
+
+    async def refuse(request):
+        await request.read()
+        return web.json_response({"err": 1})
+    fake.rr_upload = refuse                       # the route calls the bound method looked up at start
+    app = web.Application()
+    for name in ("rr_connect", "rr_model", "rr_gcode", "rr_filelist", "rr_download"):
+        app.router.add_get(f"/{name}", getattr(fake, name))
+    app.router.add_post("/rr_upload", refuse)
+    fake.app = app
+
+    async def scenario(p):
+        await p.connect()
+        try:
+            await p.upload("a.gcode", b"G28\n")
+        except PrinterError as exc:
+            return str(exc)
+    assert with_duet(fake, scenario) == "Der Drucker hat die Datei nicht gespeichert (err 1)."

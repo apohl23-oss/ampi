@@ -11,7 +11,7 @@ from typing import Callable
 
 import aiohttp
 
-from ..i18n import tr
+from ..i18n import N_, tr
 from ..model import SPEED_MODES, PrinterState
 
 log = logging.getLogger(__name__)
@@ -19,6 +19,9 @@ log = logging.getLogger(__name__)
 
 class PrinterError(Exception):
     """Error whose text may be shown to the user."""
+
+
+GCODE_ONLY = N_("This printer prints G-code files: export the plate as .gcode in the slicer.")
 
 
 class NotSupported(PrinterError):

@@ -17,19 +17,22 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import time
+import zlib
 from urllib.parse import quote
 
 import aiohttp
 from yarl import URL
 
 from ..gcode_check import MAX_BYTES
-from ..i18n import tr
+from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
-from .base import PrinterDriver, PrinterError, check_speed, check_target, fetch_snapshot
+from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target, fetch_snapshot
 
 log = logging.getLogger(__name__)
 
 GCODES = "0:/gcodes"
+UPLOAD_TIMEOUT_S = 900        # a large file over a slow WiFi module
 KEYS = ("state", "job", "heat", "tools", "fans", "move", "sensors", "boards")
 FULL = "d99vo"         # depth 99, verbose, with obsolete fields (bedHeaters next to bedHeaterMapping)
 LIVE = "d99fo"         # only the frequently changing values, plus the seqs counters
@@ -241,6 +244,7 @@ def map_model(state: PrinterState, model: dict, memo: dict | None = None) -> Non
     state.model = ""
     state.nozzle_diameter = None
     state.can_list_files = True
+    state.can_upload = True                   # send and print as sliced: RRF tools are fixed in config.g
 
 
 class RepRapPrinter(PrinterDriver):
@@ -505,7 +509,45 @@ class RepRapPrinter(PrinterDriver):
         files.sort(key=lambda f: f.get("modified") or 0, reverse=True)
         return files
 
-    async def start_print(self, filename: str) -> None:
+    async def upload(self, filename: str, data: bytes) -> None:
+        """Stores a file in 0:/gcodes without starting it, as Duet Web Control does (Duet3D/Connectors):
+        standalone POST rr_upload (name, time, crc32; answer {"err": 0}), SBC PUT machine/file/<path>."""
+        if not filename.lower().endswith(".gcode"):
+            raise PrinterError(tr_marked(GCODE_ONLY))
+        path = f"{GCODES}/{filename}"
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+        session = await self._ensure_session()
+        timeout = aiohttp.ClientTimeout(total=UPLOAD_TIMEOUT_S)
+        started = time.monotonic()
+        try:
+            if self.mode == "sbc":
+                url = self._url("/machine/file/" + quote(path, safe=""), {"timeModified": stamp})
+                async with session.put(url, data=data, headers=self._headers(), timeout=timeout) as resp:
+                    if resp.status in (401, 403):
+                        raise _Unauthorized()
+                    if resp.status >= 400:
+                        raise PrinterError(tr("The printer answered with HTTP {status}.", status=resp.status))
+            elif self.mode == "standalone":
+                url = self._url("/rr_upload", {"name": path, "time": stamp,
+                                               "crc32": format(zlib.crc32(data) & 0xFFFFFFFF, "x")})
+                async with session.post(url, data=data, headers=self._headers(), timeout=timeout) as resp:
+                    if resp.status in (401, 403):
+                        raise _Unauthorized()
+                    if resp.status >= 400:
+                        raise PrinterError(tr("The printer answered with HTTP {status}.", status=resp.status))
+                    answer = json.loads(await resp.text() or "{}")
+                if not isinstance(answer, dict) or answer.get("err") != 0:
+                    raise PrinterError(tr("The printer did not store the file (err {err}).",
+                                          err=(answer or {}).get("err", "?") if isinstance(answer, dict) else "?"))
+            else:
+                raise PrinterError(tr("The printer is not connected."))
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            raise PrinterError(tr("The file could not be sent: {error}", error=exc or type(exc).__name__)) from exc
+        log.info("%s: %s sent in %.1f s", self.state.name, filename, time.monotonic() - started)
+
+    async def start_print(self, filename: str, mappings=None, leveling: bool = False, plate: int | None = None) -> None:
+        """Starts a file from 0:/gcodes with M32; tools print as the file says (mappings and leveling do not apply:
+        bed compensation is part of the slicer's start G-code)."""
         if self.state.status in ACTIVE or self.state.status == "busy":
             raise PrinterError(tr("The printer is already printing."))
         await self.gcode(f'M32 "{_quoted(GCODES + "/" + filename.lstrip("/"))}"')

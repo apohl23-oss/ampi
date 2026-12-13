@@ -655,5 +655,7 @@
   "Remove colour {n}": "Farbe {n} entfernen",
   "+ colour": "+ Farbe",
   "Rainbow": "Regenbogen",
-  "The Snapmaker U1 prints G-code files: export the plate as .gcode in the slicer.": "Der Snapmaker U1 druckt G-Code-Dateien: exportiere die Platte im Slicer als .gcode."
+  "The Snapmaker U1 prints G-code files: export the plate as .gcode in the slicer.": "Der Snapmaker U1 druckt G-Code-Dateien: exportiere die Platte im Slicer als .gcode.",
+  "This printer prints G-code files: export the plate as .gcode in the slicer.": "Dieser Drucker druckt G-Code-Dateien: exportiere die Platte im Slicer als .gcode.",
+  "The printer prints the file as sliced: filament 1 with tool T0, filament 2 with T1 and so on. Bed levelling is part of the slicer's start G-code.": "Der Drucker druckt die Datei so, wie sie geslict ist: Filament 1 mit Werkzeug T0, Filament 2 mit T1 und so weiter. Die Bettvermessung steht im Start-G-Code des Slicers."
 }

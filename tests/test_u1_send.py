@@ -83,14 +83,40 @@ def test_a_chosen_head_becomes_a_map_table_pair():
         driver.filament_mapping(two, {"1": 3})
 
 
-def test_other_klipper_printers_do_not_send_yet():
-    status = {k: v for k, v in REPORT["status"].items() if k != "defect_detection"}
-    driver = u1(status=status)
-    driver._machine["model"] = ""
-    driver._apply()
-    assert not driver.state.can_upload and not driver.remaps_gcode and driver.slot_proposal(tools()) == {}
+def test_other_klipper_printers_send_without_a_head_choice(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        status = {k: v for k, v in REPORT["status"].items() if k != "defect_detection"}
+        driver = u1(hub._on_state, status=status)
+        driver._machine["model"] = ""
+        driver._apply()
+        hub.drivers["u1"], hub.states["u1"] = driver, driver.state
+        sent = []
+
+        async def upload(name, data):
+            sent.append(name)
+        driver.upload = upload
+        message = await hub.send_file("u1", "zwei.gcode", FILE, start=True, leveling=True)
+        try:
+            await hub.send_file("u1", "zwei.gcode", FILE, start=True, mapping={"0": 1, "1": 4})
+            refused = ""
+        except PrinterError as exc:
+            refused = str(exc)
+        return driver, message, sent, refused
+    driver, message, sent, refused = asyncio.run(scenario())
+    assert driver.state.can_upload and not driver.remaps_gcode and driver.slot_proposal(tools()) == {}
     with pytest.raises(NotSupported):
         driver.filament_mapping(tools((0, "PLA", "#FFFFFF", None)), None)
+    assert sent == ["zwei.gcode"] and "Filament" not in message                   # printed as sliced
+    assert driver.requests == [("POST", "/printer/print/start", {"filename": "zwei.gcode"})] and not driver.calls
+    assert "3MF" in refused                                                         # no head choice on plain Klipper
+
+
+def test_klipper_takes_gcode_only():
+    driver = u1()
+    driver._machine["model"] = ""
+    with pytest.raises(PrinterError, match="druckt G-Code-Dateien"):
+        asyncio.run(driver.upload("teil.gcode.3mf", FILE))
 
 
 # --- Upload and start ----------------------------------------------------------------
@@ -114,7 +140,7 @@ def test_upload_and_start_with_map_table_and_levelling():
             driver.base = str(server.make_url("")).rstrip("/")
             await driver.upload("zwei.gcode", FILE)
             with pytest.raises(PrinterError, match="G-Code"):
-                await driver.upload("zwei.gcode.3mf", FILE)                 # the U1 takes G-code only
+                await driver.upload("zwei.gcode.3mf", FILE)                 # Klipper takes G-code only
             await driver.start_print("zwei.gcode", mappings=[[0, 0], [1, 3]], leveling=True)
             start = driver.calls[-1]
             driver.answer = {"state": "error", "message": "Printer is busy, cannot start print"}

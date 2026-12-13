@@ -1988,9 +1988,13 @@ function sendCard(r, file) {
   const is3mf = /\.3mf$/i.test(file.name);
   // FlashForge and Snapmaker U1: heads 1–4 (sent as numbers); Bambu: AMS trays and the external spool (slot ids).
   // The U1 prints G-code and takes the head assignment with the start; the others take it for sliced 3MF files only.
-  const u1 = s.kind === "moonraker";
+  // Other Klipper printers and RepRapFirmware print G-code as sliced: no choice, bed levelling is up to the slicer's
+  // start G-code.
+  const u1 = s.kind === "moonraker" && s.model === "u1";
+  const gcodeOnly = s.kind === "moonraker" || s.kind === "reprap";
+  const asSliced = gcodeOnly && !u1;
   const heads = s.kind === "flashforge" || u1;
-  const choosable = u1 ? !is3mf : is3mf;
+  const choosable = u1 ? !is3mf : !gcodeOnly && is3mf;
   const slots = heads ? (s.filaments || []).filter((f) => /^\d+$/.test(f.slot)) : (s.filaments || []);
   const valueOf = (f) => (heads ? String(Number(f.slot) + 1) : f.slot);
   const base = (m) => String(m || "").toUpperCase().split(/[\s_-]/)[0];
@@ -1999,8 +2003,11 @@ function sendCard(r, file) {
   const ownHead = (tool) => (Number.isInteger(tool.head) && tool.head >= 0 ? tool.head : tool.index);
   const proposed = (tool) => (r.slot_proposal || {})[String(tool.index)] || (heads ? String(ownHead(tool) + 1) : "");
   const remapped = r.tools.filter((tool) => ownHead(tool) !== tool.index);
-  const plain = u1
+  const plain = u1 && is3mf
     ? t("The Snapmaker U1 prints G-code files: export the plate as .gcode in the slicer.")
+    : gcodeOnly
+    ? (is3mf ? t("This printer prints G-code files: export the plate as .gcode in the slicer.")
+      : t("The printer prints the file as sliced: filament 1 with tool T0, filament 2 with T1 and so on. Bed levelling is part of the slicer's start G-code."))
     : !heads
     ? t("Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the plate as a sliced file (.gcode.3mf).")
     : remapped.length
@@ -2039,7 +2046,7 @@ function sendCard(r, file) {
   startBox.addEventListener("change", caption);
   caption();
   const ready = s.online && !["printing", "paused", "busy"].includes(s.status);
-  const sendable = ready && (u1 ? !is3mf : is3mf || heads);     // Bambu: sliced 3MF only; U1: G-code only
+  const sendable = ready && (gcodeOnly ? !is3mf : is3mf || heads);   // Bambu: sliced 3MF only; Klipper, RRF: G-code
   btn.disabled = !sendable;
   const send = async (force) => {
     const q = new URLSearchParams({ name: file.name, start: startBox.checked ? "1" : "0", leveling: levelBox.checked ? "1" : "0",
@@ -2070,7 +2077,7 @@ function sendCard(r, file) {
   const copies = h("input", { type: "number", min: 1, max: 999, value: 1, class: "q-copies", "aria-label": t("Copies") });
   const reference = h("input", { type: "text", maxlength: 100, class: "q-reference", "aria-label": t("Reference"),
     placeholder: t("Reference, e.g. an order number (optional)") });
-  const queueBtn = h("button", { type: "button", class: "plain", disabled: !(s.online && (u1 ? !is3mf : is3mf || heads)) }, t("Add to queue"));
+  const queueBtn = h("button", { type: "button", class: "plain", disabled: !(s.online && (gcodeOnly ? !is3mf : is3mf || heads)) }, t("Add to queue"));
   queueBtn.addEventListener("click", async () => {
     const q = new URLSearchParams({ name: file.name, copies: copies.value || "1", leveling: levelBox.checked ? "1" : "0",
       reference: reference.value, mapping: JSON.stringify(choosable ? choice : {}) });
@@ -2090,7 +2097,7 @@ function sendCard(r, file) {
       : t("Choose the AMS slot or the external spool for each filament of the file.")) : null,
     rows,
     h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
-    h("label", { class: "check" }, levelBox, h("span", {}, t("Measure the bed before printing"))),
+    asSliced ? null : h("label", { class: "check" }, levelBox, h("span", {}, t("Measure the bed before printing"))),
     ready ? null : h("div", { class: "notice" }, t("{printer} is not ready: it is printing, busy or offline.", { printer: s.name })),
     h("div", { class: "row" }, btn),
     h("div", { class: "queue-add" }, h("h4", { class: "dev-sub" }, t("Print queue")),
