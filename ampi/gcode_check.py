@@ -17,6 +17,7 @@ import time
 import zipfile
 
 from .i18n import tr
+from .speech import farbname
 
 MAX_BYTES = 400 * 1024 * 1024
 
@@ -93,6 +94,30 @@ def material_key(name: str) -> str:
         if text.startswith(key):
             return key
     return ""
+
+
+# Colours that differ this much (CIE76 ΔE in L*a*b*) look clearly different: black and dark grey stay below it,
+# black and wine red or red and orange lie above. Below 40, a slicer's placeholder colour would cause noise.
+COLOR_DIFFERENT = 40.0
+
+
+def _lab(color: str) -> tuple[float, float, float] | None:
+    """CIE L*a*b* (D65) of a #RRGGBB colour, or None. Lab distances follow what the eye sees, RGB ones do not."""
+    match = re.fullmatch(r"#?([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?", (color or "").strip())
+    if not match:
+        return None
+    rgb = [int(match.group(1)[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb)
+    xyz = ((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b,
+           (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883)
+    fx, fy, fz = (t ** (1 / 3) if t > 216 / 24389 else (24389 / 27 * t + 16) / 116 for t in xyz)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def color_distance(a: str, b: str) -> float | None:
+    """How different two colours look (ΔE); None if one of them is not a #RRGGBB colour."""
+    la, lb = _lab(a), _lab(b)
+    return None if la is None or lb is None else math.dist(la, lb)
 
 
 def model_key(text: str) -> str:
@@ -789,8 +814,37 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                 if tool["material"] and available and tool["material"] not in available:
                     add("hinweis", "missing_filament", tr("{type} ({tool}) is not loaded on the printer right now.",
                                                           type=tool["type"], tool=tool["label"]))
-        # Filament library: is enough left on the assigned spools, and how much remains afterwards?
+        # Colour: the part comes out in the colour that is loaded, not in the one the file was sliced with. Only a
+        # hint, and only for clearly different colours (slicer colours are often just the profile's default).
         multi = target.get("kind") in HEAD_KINDS and target.get("nozzles", 0) > 1
+        coloured = [f for f in loaded if f.get("present") is not False and _lab(f.get("color", ""))]
+        for tool in tools:
+            if not _lab(tool.get("color", "")):
+                continue
+            if multi:                                    # head n prints tool n
+                candidates = [f for f in coloured if str(f.get("slot")) == str(tool["index"])]
+            else:                                        # one nozzle: the filament of this material that is in it,
+                same = [f for f in coloured                # else any loaded one the printer could map to it
+                        if not tool["material"] or material_key(f.get("material", "")) == tool["material"]]
+                feeding = [f for f in same if f.get("loaded")]
+                candidates = feeding if len(tools) == 1 and feeding else same
+            gaps = [(color_distance(tool["color"], f["color"]), f) for f in candidates]
+            if not gaps or min(gap for gap, _ in gaps) <= COLOR_DIFFERENT:
+                continue
+            if len(candidates) == 1:
+                slot = candidates[0]
+                add("hinweis", "other_color", tr("{tool}: the file expects {wanted} ({wanted_hex}), the filament at "
+                                                 "{slot} is {have} ({have_hex}). The part will come out in the "
+                                                 "loaded colour.", tool=tool["label"],
+                                                 wanted=farbname(tool["color"]), wanted_hex=tool["color"],
+                                                 slot=slot.get("label"), have=farbname(slot["color"]),
+                                                 have_hex=slot["color"]))
+            else:
+                add("hinweis", "no_close_color", tr("{tool}: none of the loaded {type} filaments is close to "
+                                                    "{wanted} ({wanted_hex}).", tool=tool["label"],
+                                                    type=tool["type"], wanted=farbname(tool["color"]),
+                                                    wanted_hex=tool["color"]))
+        # Filament library: is enough left on the assigned spools, and how much remains afterwards?
         with_spool = [f for f in loaded if f.get("spool")]
         for tool in tools:
             if not tool.get("used_g"):

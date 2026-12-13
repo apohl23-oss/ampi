@@ -152,6 +152,8 @@
   "{tool} needs {type}, but there is no filament at {slot}.": "{tool} braucht {type}, an {slot} ist kein Filament.",
   "{tool} was sliced for {type}, but {material} is loaded at {slot}. Assign the heads accordingly when starting, or slice again.": "{tool} ist für {type} geslict, an {slot} ist {material} eingelegt. Beim Start die Köpfe passend zuordnen oder neu slicen.",
   "{type} ({tool}) is not loaded on the printer right now.": "{type} ({tool}) ist am Drucker gerade nicht eingelegt.",
+  "{tool}: the file expects {wanted} ({wanted_hex}), the filament at {slot} is {have} ({have_hex}). The part will come out in the loaded colour.": "{tool}: Die Datei erwartet {wanted} ({wanted_hex}), an {slot} ist {have} ({have_hex}) eingelegt. Das Teil bekommt die eingelegte Farbe.",
+  "{tool}: none of the loaded {type} filaments is close to {wanted} ({wanted_hex}).": "{tool}: Kein eingelegtes {type}-Filament kommt {wanted} ({wanted_hex}) nahe.",
   "Motion": "Bewegung",
   "Print head": "Druckkopf",
   "Camera": "Kamera",

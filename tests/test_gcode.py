@@ -103,6 +103,50 @@ def test_wrong_printer_and_bed_size():
     assert {"wrong_printer", "flavor"} <= codes(report)
 
 
+def coloured(data: bytes, colours: str) -> bytes:
+    """The same file with the slicer's filament colours, e.g. "#800040;#FFFFFF"."""
+    return data.replace(b"; CONFIG_BLOCK_END", f"; filament_colour = {colours}\n; CONFIG_BLOCK_END".encode())
+
+
+def ams(*trays, loaded=None):
+    """A single-nozzle Bambu target with AMS trays (material, colour); loaded = number of the tray in the nozzle."""
+    return {"name": "X1C", "kind": "bambu", "model": "x1", "nozzles": 1, "slots": 4, "nozzle_diameter": 0.4,
+            "filaments": [{"slot": str(i), "label": f"AMS 1 · {i}", "material": m, "color": c, "present": True,
+                           "loaded": i == loaded} for i, (m, c) in enumerate(trays, start=1)]}
+
+
+def test_colour_hint_when_the_loaded_filament_looks_clearly_different():
+    file = coloured(orca_file(GOOD_BODY, model="Bambu Lab X1 Carbon", types="PLA"), "#800040")
+    trays = [("PETG", "#FFFFFF"), ("PETG", "#FFFFFF"), ("PLA", "#000000"), ("PLA", "#000000")]
+    report = analyze(file, "probe.gcode", ams(*trays, loaded=4))          # as on the X1C on 2026-12-13
+    hint = next(f for f in report["findings"] if f["code"] == "other_color")
+    assert hint["level"] == "hinweis" and "#800040" in hint["text"] and "AMS 1 · 4" in hint["text"]
+    assert "Schwarz (#000000)" in hint["text"]
+    assert len([f for f in report["findings"] if f["code"] in ("other_color", "no_close_color")]) == 1
+
+    similar = analyze(file.replace(b"#800040", b"#1A1A1A"), "probe.gcode", ams(*trays, loaded=4))
+    assert not {"other_color", "no_close_color"} & codes(similar)          # black and near black: no noise
+
+    choice = [("PLA", "#D82222"), ("PLA", "#1463D8")]                     # nothing in the nozzle yet
+    green = analyze(coloured(orca_file(GOOD_BODY, model="Bambu Lab X1 Carbon", types="PLA"), "#00AE42"),
+                    "probe.gcode", ams(*choice))
+    assert "no_close_color" in codes(green)
+    red = analyze(coloured(orca_file(GOOD_BODY, model="Bambu Lab X1 Carbon", types="PLA"), "#E02020"),
+                  "probe.gcode", ams(*choice))
+    assert not {"other_color", "no_close_color"} & codes(red)              # a red one is there to map to
+
+    plain = analyze(orca_file(GOOD_BODY, model="Bambu Lab X1 Carbon", types="PLA"), "probe.gcode",
+                    ams(*trays, loaded=4))
+    assert not {"other_color", "no_close_color"} & codes(plain)            # no colour in the file: nothing to say
+
+
+def test_colour_hint_per_head_on_a_tool_changer():
+    target = {**U1, "filaments": [{**U1["filaments"][0], "color": "#FFFFFF"}, {**U1["filaments"][1], "color": ""}]}
+    report = analyze(coloured(orca_file(GOOD_BODY), "#000000;#FF0000"), "box.gcode", target)
+    hint = next(f for f in report["findings"] if f["code"] == "other_color")
+    assert "Kopf 1" in hint["text"] and "Weiß (#FFFFFF)" in hint["text"]
+
+
 def test_wrong_filament_on_u1_head():
     body = GOOD_BODY.replace("T0\n;LAYER_CHANGE", "T1\n;LAYER_CHANGE").replace("M109 T0 S215", "M109 T1 S240")
     body = body.replace("M104 T0 S215", "M104 T1 S240")
