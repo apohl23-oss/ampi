@@ -466,8 +466,8 @@ async def gcode_analyze(request: web.Request) -> web.Response:
 
 
 async def printer_send(request: web.Request) -> web.Response:
-    """Sends a file to the printer: the raw file in the body; name, start, leveling, force and the filament → slot
-    mapping ({"0": 3, …} as JSON) as query parameters. Checked by the hub like every print start."""
+    """Sends a file to the printer: the raw file in the body; name, start, leveling (on unless "0"), force and the
+    filament → slot mapping ({"0": 3, …} as JSON) as query parameters. Checked by the hub like every print start."""
     data = await request.read()
     query = request.query
     try:
@@ -478,7 +478,7 @@ async def printer_send(request: web.Request) -> web.Response:
         raise ValueError(tr("The head assignment could not be read."))
     message = await request.app[HUB].send_file(
         request.match_info["pid"], query.get("name", ""), data, start=query.get("start", "1") == "1",
-        mapping=mapping, leveling=query.get("leveling") == "1", force=query.get("force") == "1")
+        mapping=mapping, leveling=query.get("leveling", "1") != "0", force=query.get("force") == "1")
     return web.json_response({"message": message})
 
 
@@ -487,8 +487,9 @@ async def queue_list(request: web.Request) -> web.Response:
 
 
 async def queue_add(request: web.Request) -> web.Response:
-    """Adds a file to a printer's queue: the raw file in the body; name, copies, leveling, reference (e.g. an order
-    number) and the filament → slot mapping (JSON) as query parameters. Checked now and before every copy."""
+    """Adds a file to a printer's queue: the raw file in the body; name, copies, leveling (on unless "0"), reference
+    (e.g. an order number) and the filament → slot mapping (JSON) as query parameters. Checked now and before every
+    copy."""
     data = await request.read()
     query = request.query
     try:
@@ -499,7 +500,7 @@ async def queue_add(request: web.Request) -> web.Response:
         raise ValueError(tr("The head assignment could not be read."))
     entry = await request.app[HUB].enqueue(
         request.match_info["pid"], query.get("name", ""), data, copies=query.get("copies", "1"), mapping=mapping,
-        leveling=query.get("leveling") == "1", reference=query.get("reference", ""))
+        leveling=query.get("leveling", "1") != "0", reference=query.get("reference", ""))
     return web.json_response({"entry": entry, "message": tr("Queued: “{file}”, {copies} ×.", file=entry["file"],
                                                             copies=entry["copies"])})
 

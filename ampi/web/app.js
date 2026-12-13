@@ -1875,7 +1875,7 @@ function sendCard(r, file) {
         h("b", {}, `${tool.label}: ${tool.type || "?"}`), h("span", {}, "→"), sel, swatch, note);
     });
   const startBox = h("input", { type: "checkbox", checked: true });
-  const levelBox = h("input", { type: "checkbox" });
+  const levelBox = h("input", { type: "checkbox", checked: true });     // measuring the bed is the safe default
   const btn = h("button", { type: "button" });
   const caption = () => { btn.textContent = startBox.checked ? t("Send and print") : t("Send only"); };
   startBox.addEventListener("change", caption);

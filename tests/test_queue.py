@@ -230,9 +230,13 @@ def test_queue_over_the_web(tmp_path):
             await settle()
             gone = await client.delete(f"/api/queue/{entry['id']}", headers=full)
             missing = await client.delete("/api/queue/9999", headers=full)
+            assert entry["leveling"] is True                    # measuring the bed unless leveling=0
+            flat = await client.post(url + "&leveling=0", data=GCODE, headers=full)
+            assert (await flat.json())["entry"]["leveling"] is False
             return (denied.status, added.status, entry["copies"], entry["reference"], len(listed["entries"]),
                     listed["plates"], moved.status, clear.status, gone.status, missing.status, printer.sent)
     result = with_hub(tmp_path, scenario)
     assert result[:7] == (403, 200, 3, "Order 42", 1, {"p1": False}, 200)
     assert result[7] == 200 and result[8] == 400                 # printing now: it cannot be removed
     assert result[9] == 400 and [s[0] for s in result[10]] == ["upload", "start"]
+    assert result[10][1] == ("start", "part.gcode", True)       # the copy measures the bed
