@@ -264,12 +264,13 @@ function handle(m) {
 }
 
 /* ---------- Sections ---------- */
-const TABS = ["overview", "control", "gcode", "assistant", "care", "events", "settings"];
+const TABS = ["overview", "control", "filament", "gcode", "assistant", "care", "events", "settings"];
 function switchTab(tab) {
   S.tab = TABS.includes(tab) ? tab : "overview";
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
   document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("active", s.id === `tab-${S.tab}`));
   if (S.tab === "control") renderControl();
+  if (S.tab === "filament") renderFilament();
   if (S.tab === "gcode") renderGcodeInput();
   if (S.tab === "care") renderCare();
   if (S.tab === "settings") renderSettings(true);
@@ -362,7 +363,10 @@ function buildCard(s) {
     s.filaments.length ? h("div", { class: "filaments" }, s.filaments.map((f) =>
       h("span", { class: "spool" + (f.present === false ? " empty" : ""), title: [f.vendor, f.material].filter(Boolean).join(" ") },
         h("i", { style: `background:${f.color || "transparent"}` }),
-        `${f.label}: ${f.material || t("empty")}${f.remaining !== null && f.remaining !== undefined ? ` · ${f.remaining} %` : ""}`))) : null,
+        `${f.label}: ${f.material || t("empty")}${f.remaining !== null && f.remaining !== undefined ? ` · ${f.remaining} %` : ""}`,
+        // assigned spool of the filament library: rest in grams and as a bar
+        f.spool ? h("b", { class: "spool-left", title: f.spool.name }, `≈ ${fmtGrams(f.spool.remaining)}`) : null,
+        f.spool ? spoolBar(f.spool.remaining, f.spool.net_weight) : null))) : null,
     lightBar(s),
     s.camera && s.online ? cameraFor(s.id) : null,
   );
@@ -606,6 +610,199 @@ function updatePreheat(s) {
     plan.dataset.status = s.status;
     if (!first) plan._refresh?.();
   }
+}
+
+/* ---------- Filament library ----------
+   Spools with their remaining amount. A spool knows its size (net filament) and the empty spool (tare), so the
+   remainder can come from a scale: gross weight minus tare. After a print AMPI takes off what the G-code used. */
+const fmtGrams = (g) => (g >= 1000 ? `${(g / 1000).toLocaleString(locale(), { maximumFractionDigits: 2 })} kg` : `${Math.round(g)} g`);
+const slotOptions = () => Object.values(S.states).flatMap((s) => s.filaments.map((f) => [`${s.id}|${f.slot}`, `${s.name} · ${f.label}${f.material ? ` (${f.material})` : ""}`]));
+const slotName = (sp) => {
+  const s = S.states[sp.printer_id];
+  const f = s && s.filaments.find((x) => String(x.slot) === String(sp.slot));
+  return s ? `${s.name} · ${f ? f.label : sp.slot}` : "";
+};
+function spoolBar(remaining, net) {
+  const share = Math.max(0, Math.min(1, net ? remaining / net : 0));
+  return h("span", { class: `spool-bar${share < 0.15 ? " low" : ""}`, role: "img", "aria-label": t("{left} of {size} left", { left: fmtGrams(remaining), size: fmtGrams(net) }) },
+    h("span", { style: `width:${Math.round(share * 100)}%` }));
+}
+
+async function renderFilament() {
+  const box = $("#filament");
+  let data;
+  try {
+    data = await api("/api/spools");
+  } catch (e) {
+    box.replaceChildren(h("p", { class: "muted" }, e.message));
+    return;
+  }
+  S.spoolSizes = data.sizes;
+  S.typicalTare = data.typical_tare || {};
+  const ctl = S.access !== "read";
+  const cards = data.spools.map((sp) => h("article", { class: "card spool-card" },
+    h("div", { class: "card-head" },
+      h("h3", {}, h("i", { class: "swatch", style: `background:${sp.color || "transparent"}` }), sp.name),
+      h("span", { class: "muted" }, slotName(sp) || t("not in a printer"))),
+    h("div", { class: "muted" }, [sp.vendor, sp.material, sp.color_name, `⌀ ${sp.diameter} mm`].filter(Boolean).join(" · ")),
+    spoolBar(sp.remaining || 0, sp.net_weight),
+    h("div", { class: "facts" },
+      h("span", {}, t("left"), " ", h("b", {}, `≈ ${fmtGrams(sp.remaining || 0)}`)),
+      h("span", {}, t("of"), " ", h("b", {}, fmtGrams(sp.net_weight))),
+      sp.spool_weight !== null ? h("span", {}, t("empty spool"), " ", h("b", {}, fmtGrams(sp.spool_weight))) : null),
+    sp.notes ? h("p", { class: "muted" }, sp.notes) : null,
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", disabled: !ctl, onclick: () => weighSpool(sp) }, t("Weigh the rest")),
+      h("button", { class: "ghost", type: "button", disabled: !ctl, onclick: () => editSpool(sp) }, t("Edit")),
+      h("button", { class: "ghost", type: "button", disabled: !ctl, onclick: async () => {
+        if (!(await confirmBox(t("Archive “{name}”? It disappears from the list and from its printer.", { name: sp.name }), t("Archive")))) return;
+        await spoolCall(`/api/spools/${sp.id}`, "DELETE");
+      } }, t("Archive")))));
+  box.replaceChildren(
+    h("div", { class: "toolbar" },
+      h("button", { class: "primary", type: "button", disabled: !ctl, onclick: () => editSpool(null) }, t("Add spool"))),
+    cards.length ? h("div", { class: "cards" }, cards)
+      : h("p", { class: "muted" }, t("No spools yet. Add your spools here: AMPI then shows the rest under each filament and warns when a print needs more than is left.")));
+}
+
+async function spoolCall(path, method, body) {
+  try {
+    const r = await api(path, { method, body });
+    renderFilament();
+    return r;
+  } catch (e) {
+    toast(e.message, "warn");
+    return null;
+  }
+}
+
+// One dialog element for editing and weighing, built fresh each time
+function spoolDialog(title, content, onSave, saveLabel) {
+  const dialog = h("dialog", { class: "panel-dialog spool-dialog" });
+  const save = h("button", { class: "primary", type: "button" }, saveLabel || t("Save"));
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    if (await onSave()) dialog.close();
+    save.disabled = false;
+  });
+  dialog.append(h("h3", {}, title), content,
+    h("menu", {}, h("button", { class: "ghost", type: "button", onclick: () => dialog.close() }, t("Cancel")), save));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
+const weighSteps = () => [
+  t("Take the spool out of the AMS or dryer and remove the desiccant bag, packaging and labels that are not part of the spool."),
+  t("Put the spool alone on a kitchen or letter scale (1 g steps are enough) and read the total weight."),
+  t("AMPI subtracts the empty spool: from the manufacturer, from the catalogue, or weigh an empty spool of the same kind once and keep the value."),
+  t("Cardboard spools take up moisture and can weigh a few grams more; plastic spools do not."),
+  t("The result is a good estimate: the empty spool weight is usually known to about 10–20 g."),
+];
+const weighGuide = () => h("details", { class: "guide" }, h("summary", {}, t("How to weigh the rest")),
+  h("ol", {}, weighSteps().map((step) => h("li", {}, step))));
+
+function weighSpool(sp) {
+  const gross = h("input", { type: "number", min: "0", step: "1", inputmode: "numeric" });
+  const result = h("p", { class: "muted" });
+  const update = () => {
+    const g = Number(gross.value);
+    result.textContent = sp.spool_weight === null ? t("Enter the empty spool weight under “Edit” first.")
+      : gross.value === "" ? "" : t("Filament left: about {left}", { left: fmtGrams(Math.max(0, g - sp.spool_weight)) });
+  };
+  gross.addEventListener("input", update);
+  update();
+  spoolDialog(t("Weigh the rest of “{name}”", { name: sp.name }), h("div", {},
+    h("label", { class: "field" }, h("span", {}, t("Total weight on the scale (g)")), gross),
+    h("p", { class: "muted" }, sp.spool_weight !== null ? t("Empty spool: {weight}", { weight: fmtGrams(sp.spool_weight) }) : ""),
+    result, weighGuide()), async () => gross.value !== "" && !!(await spoolCall(`/api/spools/${sp.id}/weigh`, "POST", { gross: Number(gross.value) })), t("Save"));
+  setTimeout(() => gross.focus(), 50);
+}
+
+function editSpool(sp) {
+  const v = sp || { name: "", vendor: "", material: "", color: "#808080", color_name: "", diameter: 1.75, density: null, net_weight: 1000, spool_weight: null, remaining: null, printer_id: "", slot: "", notes: "", source: "" };
+  const input = (value, attrs = {}) => h("input", { value: value ?? "", ...attrs });
+  const f = {
+    name: input(v.name), vendor: input(v.vendor), material: input(v.material, { placeholder: "PLA" }),
+    color: h("input", { type: "color", value: v.color || "#808080" }), color_name: input(v.color_name),
+    diameter: input(v.diameter, { type: "number", step: "0.05", min: "1" }),
+    density: input(v.density, { type: "number", step: "0.01", min: "0.5", placeholder: "1.24" }),
+    net_weight: input(v.net_weight, { type: "number", step: "1", min: "1", list: "spool-sizes" }),
+    spool_weight: input(v.spool_weight, { type: "number", step: "1", min: "0" }),
+    remaining: input(sp ? v.remaining : "", { type: "number", step: "1", min: "0", placeholder: t("full") }),
+    notes: input(v.notes),
+  };
+  const slot = h("select", {}, h("option", { value: "" }, t("not in a printer")),
+    slotOptions().map(([value, label]) => h("option", { value, selected: value === `${v.printer_id}|${v.slot}` }, label)));
+  const sizes = h("datalist", { id: "spool-sizes" }, (S.spoolSizes || []).map((g) => h("option", { value: g }, fmtGrams(g))));
+  let source = v.source || "";
+
+  // Catalogue: SpoolmanDB as templates; picking one fills the form
+  const query = h("input", { type: "search", placeholder: t("e.g. Polymaker PLA Pro black") });
+  const hits = h("div", { class: "catalog-hits" });
+  const catalogInfo = h("p", { class: "muted" });
+  const search = async () => {
+    try {
+      const r = await api(`/api/catalog?q=${encodeURIComponent(query.value)}`);
+      catalogInfo.textContent = r.loaded ? `${t("{count} filaments in the catalogue.", { count: r.count })} ${r.attribution}` : t("The catalogue is not downloaded yet.");
+      hits.replaceChildren(...r.results.map((e) => h("button", { type: "button", class: "catalog-hit", onclick: () => {
+        f.vendor.value = e.manufacturer; f.material.value = e.material; f.color_name.value = e.name;
+        if (e.color_hex) f.color.value = e.color_hex.toLowerCase();
+        if (e.diameter) f.diameter.value = e.diameter;
+        if (e.density) f.density.value = e.density;
+        if (e.weight) f.net_weight.value = e.weight;
+        if (e.spool_weight !== null && e.spool_weight !== undefined) f.spool_weight.value = e.spool_weight;
+        f.name.value = `${e.manufacturer} ${e.material} ${e.name}`.trim();
+        source = `spoolmandb:${e.id}`;
+        hits.replaceChildren(h("p", { class: "muted" }, t("Taken over: {name}", { name: f.name.value })));
+      } }, h("i", { class: "swatch", style: `background:${e.color_hex || "transparent"}` }),
+        `${e.manufacturer} · ${e.material} · ${e.name}`, h("small", { class: "muted" }, ` ⌀ ${e.diameter} mm · ${fmtGrams(e.weight || 0)}${e.spool_weight ? ` / ${t("empty")} ${e.spool_weight} g` : ""}`))));
+    } catch (e) {
+      catalogInfo.textContent = e.message;
+    }
+  };
+  let timer;
+  query.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+  const download = h("button", { class: "ghost", type: "button", onclick: async () => {
+    catalogInfo.textContent = t("Loading …");
+    try {
+      await api("/api/catalog/update", { method: "POST" });
+      search();
+    } catch (e) {
+      catalogInfo.textContent = e.message;
+    }
+  } }, t("Download or update the catalogue"));
+  search();
+
+  const row = (label, el, hint) => h("label", { class: "field" }, h("span", {}, label), el, hint ? (hint instanceof Node ? hint : h("small", { class: "hint" }, hint)) : null);
+  // Typical empty spool for the chosen size: only a hint, the real value comes from manufacturer, catalogue or scale
+  const tareHint = h("small", { class: "hint" });
+  const showTare = () => {
+    const [card, plastic] = (S.typicalTare || {})[String(Math.round(Number(f.net_weight.value)))] || [];
+    const typical = [card ? t("cardboard ≈ {grams} g", { grams: card }) : "", plastic ? t("plastic ≈ {grams} g", { grams: plastic }) : ""].filter(Boolean).join(", ");
+    tareHint.textContent = typical ? `${t("needed to weigh the rest")} · ${t("typical: {values}", { values: typical })}` : t("needed to weigh the rest");
+  };
+  f.net_weight.addEventListener("input", showTare);
+  showTare();
+  const form = h("div", {},
+    sp ? null : h("fieldset", { class: "catalog" }, h("legend", {}, t("From the catalogue (SpoolmanDB)")), h("div", { class: "row" }, query, download), catalogInfo, hits),
+    h("div", { class: "fields" },
+      row(t("Name"), f.name), row(t("Manufacturer"), f.vendor), row(t("Material"), f.material),
+      row(t("Colour"), f.color), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),
+      row(t("Density (g/cm³)"), f.density), row(t("Spool size: filament when full (g)"), f.net_weight, t("250 g to 10 kg, or any value")),
+      row(t("Empty spool (g)"), f.spool_weight, tareHint),
+      row(t("Filament left (g)"), f.remaining, t("empty = full; for a started spool enter an estimate or use “Weigh the rest” later")),
+      row(t("In printer"), slot), row(t("Note"), f.notes)),
+    sizes);
+  spoolDialog(sp ? t("Edit spool") : t("Add spool"), form, async () => {
+    const [printer_id, slotId] = slot.value ? slot.value.split("|") : ["", ""];
+    const body = { name: f.name.value, vendor: f.vendor.value, material: f.material.value, color: f.color.value,
+      color_name: f.color_name.value, diameter: f.diameter.value, density: f.density.value, net_weight: f.net_weight.value,
+      spool_weight: f.spool_weight.value, remaining: f.remaining.value === "" ? (sp ? sp.remaining : "") : f.remaining.value,
+      printer_id, slot: slotId, notes: f.notes.value, source };
+    return !!(await spoolCall(sp ? `/api/spools/${sp.id}` : "/api/spools", sp ? "PUT" : "POST", body));
+  });
 }
 
 /* ---------- Device panel ----------

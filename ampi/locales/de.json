@@ -340,5 +340,13 @@
   "AMS HT {unit}": "AMS HT {unit}",
   "Built-in AMS · {slot}": "Eingebautes AMS · {slot}",
   "Left nozzle": "Linke Düse",
-  "Right nozzle": "Rechte Düse"
+  "Right nozzle": "Rechte Düse",
+  "Not a number: {value}": "Keine Zahl: {value}",
+  "Spool": "Spule",
+  "Spool not found.": "Spule nicht gefunden.",
+  "The filament catalogue could not be loaded: {error}": "Der Filamentkatalog konnte nicht geladen werden: {error}",
+  "The weight of the empty spool is missing. Enter it first (manufacturer data, SpoolmanDB or an empty spool of the same kind on the scale).": "Das Gewicht der leeren Spule fehlt. Trag es zuerst ein (Herstellerangabe, SpoolmanDB oder eine leere Spule derselben Art auf der Waage).",
+  "{spool}: {grams:.0f} g used, about {left:.0f} g left": "{spool}: {grams:.0f} g verbraucht, noch etwa {left:.0f} g",
+  "{tool} needs about {need:.0f} g, but the spool at {slot} has only about {have:.0f} g left.": "{tool} braucht etwa {need:.0f} g, aber auf der Spule an {slot} sind nur noch etwa {have:.0f} g.",
+  "{tool} uses about {need:.0f} g; about {left:.0f} g remain on the spool at {slot}.": "{tool} verbraucht etwa {need:.0f} g; auf der Spule an {slot} bleiben etwa {left:.0f} g."
 }

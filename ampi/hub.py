@@ -18,7 +18,7 @@ from . import i18n
 from .assistant import Assistant
 from .config import Config
 from .db import Database
-from .gcode_check import analyze, summary_for_ai
+from .gcode_check import HEAD_KINDS, analyze, summary_for_ai
 from .i18n import tr, tr_marked
 from .model import ACTIVE, SPEED_MODES, PrinterState
 from .monitor import PRINTER_ACTIONS, Event, Monitor
@@ -30,6 +30,8 @@ MOTION_ACTIONS = ("jog", "home", "extrude")
 QUIET_ACTIONS = ("jog", "extrude", "set_light")
 from .records import JobLog, Maintenance
 from .speech import sprechtext
+from .spoolman_db import Catalog
+from .spools import SpoolStore
 from .voice import synthesize
 from .vision import Vision
 from .webhooks import Webhooks
@@ -96,6 +98,9 @@ class Hub:
         self.db.prune_events()
         self.events: deque[dict] = deque(self.db.recent_events(200), maxlen=200)
         self.jobs = JobLog(self.db)
+        self.spools = SpoolStore(self.db)
+        self.catalog = Catalog(data_dir)              # SpoolmanDB, downloaded on request
+        self._print_slots: dict[str, set[str]] = {}     # slots loaded while a print ran (single nozzle)
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
         self.preheater = Preheater(self)
@@ -164,6 +169,12 @@ class Hub:
     # --- States -------------------------------------------------------
     def _on_state(self, state: PrinterState) -> None:
         self.states[state.id] = state
+        for filament in state.filaments:           # the spool from the filament library, if one is assigned
+            filament.spool = self.spools.summary(state.id, filament.slot)
+        if state.status == "printing":
+            loaded = {f.slot for f in state.filaments if f.loaded}
+            if loaded:
+                self._print_slots.setdefault(state.id, set()).update(loaded)
         self._evaluate(state)
         if state.id not in self._dirty:
             self._dirty.add(state.id)
@@ -196,9 +207,52 @@ class Hub:
             job = self.jobs.on_event(event, state)
             if job and job.get("duration_s"):
                 self.maintenance.add_hours(event.printer_id, job["duration_s"] / 3600)
+            if event.kind == "print_started":
+                self._print_slots.pop(event.printer_id, None)
+            elif event.kind in ("print_finished", "print_cancelled"):
+                share = 1.0 if event.kind == "print_finished" else (state.progress or 0.0)
+                asyncio.get_running_loop().create_task(self._use_filament(event.printer_id, state.filename, share))
         await self.broadcast({"type": "event", "event": record})
         if self.should_announce(event):
             await self.say(event.text, severity=event.severity)
+
+    async def _use_filament(self, printer_id: str, filename: str, share: float) -> None:
+        """After a print: takes what the G-code analysis says it used off the assigned spools."""
+        state = self.states.get(printer_id)
+        slots = self._print_slots.pop(printer_id, set())
+        if not filename or share <= 0 or state is None:
+            return
+        assigned = [f.slot for f in state.filaments if self.spools.in_slot(printer_id, f.slot)]
+        if not assigned:
+            return
+        try:
+            report = await self.analyze_printer_file(printer_id, filename)
+        except Exception as exc:                  # e.g. Bambu: the file cannot be downloaded
+            log.info("%s: filament use of %s unknown: %s", state.name, filename, exc)
+            return
+        tools = [t for t in report.get("tools") or [] if t.get("used_g")]
+        used: dict[str, float] = {}
+        if state.kind in HEAD_KINDS and len(state.heaters_of("nozzle")) > 1:
+            used = {str(t["index"]): t["used_g"] * share for t in tools}       # head n prints tool n
+        elif len(tools) == 1:
+            candidates = slots & set(assigned) if slots else set(assigned)
+            if len(candidates) == 1:
+                used = {candidates.pop(): tools[0]["used_g"] * share}
+        texts = []
+        for slot, grams in used.items():
+            spool = self.spools.consume(printer_id, slot, grams)
+            if spool:
+                texts.append(tr("{spool}: {grams:.0f} g used, about {left:.0f} g left", spool=spool["name"],
+                                grams=grams, left=spool["remaining"]))
+        if texts:
+            self.spools_changed()
+            await self.handle_event(Event(printer_id, state.name, "spool_used", "info",
+                                          f"{state.name}: " + "; ".join(texts)))
+
+    def spools_changed(self) -> None:
+        """The filament library changed: show it in every printer's state."""
+        for state in list(self.states.values()):
+            self._on_state(state)
 
     @property
     def image_dir(self) -> Path:

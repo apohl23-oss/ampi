@@ -71,6 +71,7 @@ class Filament:
     remaining: int | None = None  # percent, if known
     loaded: bool = False          # fed into the nozzle right now (Bambu AMS / external spool)
     head: str = ""                # with two nozzles: label of the nozzle it is fed into
+    spool: dict | None = None     # the assigned spool of the filament library (set by the hub)
 
 
 @dataclass

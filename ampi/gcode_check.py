@@ -789,6 +789,30 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                 if tool["material"] and available and tool["material"] not in available:
                     add("hinweis", "missing_filament", tr("{type} ({tool}) is not loaded on the printer right now.",
                                                           type=tool["type"], tool=tool["label"]))
+        # Filament library: is enough left on the assigned spools, and how much remains afterwards?
+        multi = target.get("kind") in HEAD_KINDS and target.get("nozzles", 0) > 1
+        with_spool = [f for f in loaded if f.get("spool")]
+        for tool in tools:
+            if not tool.get("used_g"):
+                continue
+            if multi:
+                slot = next((f for f in with_spool if str(f.get("slot")) == str(tool["index"])), None)
+            elif len(tools) == 1:
+                slot = next((f for f in with_spool if f.get("loaded")), None) or \
+                    (with_spool[0] if len(with_spool) == 1 else None)
+            else:
+                slot = None
+            if slot is None:
+                continue
+            spool, need = slot["spool"], tool["used_g"]
+            if spool["remaining"] < need:
+                add("warnung", "spool_short", tr("{tool} needs about {need:.0f} g, but the spool at {slot} has only "
+                                                 "about {have:.0f} g left.", tool=tool["label"], need=need,
+                                                 slot=slot.get("label"), have=spool["remaining"]))
+            else:
+                add("hinweis", "spool_left", tr("{tool} uses about {need:.0f} g; about {left:.0f} g remain on the "
+                                                "spool at {slot}.", tool=tool["label"], need=need,
+                                                left=spool["remaining"] - need, slot=slot.get("label")))
 
     # --- Summary --------------------------------------------------------
     time_s = parse_duration(s.header.get("estimated printing time (normal mode)", "")) \

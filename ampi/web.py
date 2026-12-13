@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -9,7 +10,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
-from aiohttp import WSMsgType, web
+from aiohttp import ClientSession, WSMsgType, web
 
 from . import __version__, i18n
 from . import mcp as mcp_server
@@ -21,6 +22,8 @@ from .i18n import tr
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
 from .preheat import make_plan
 from .printers import PrinterError
+from .spoolman_db import ATTRIBUTION, CatalogError
+from .spools import SIZES, TYPICAL_TARE
 from .voice import VoiceError, synthesize, transcribe
 
 log = logging.getLogger(__name__)
@@ -200,6 +203,62 @@ async def materials(request: web.Request) -> web.Response:
     hub = request.app[HUB]
     return web.json_response({"profiles": hub.materials, "defaults": DEFAULT_MATERIALS,
                               "hold_min": hub.config.get("materials", "hold_min", default=DEFAULT_HOLD_MIN)})
+
+
+# --- Filament library -----------------------------------------------------
+async def spools_list(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    archived = request.query.get("archived") == "1"
+    return web.json_response({"spools": hub.spools.list(archived=archived), "sizes": list(SIZES),
+                              "typical_tare": {str(k): v for k, v in TYPICAL_TARE.items()}})
+
+
+async def spool_create(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    spool = hub.spools.create(await request.json())
+    hub.spools_changed()
+    return web.json_response(spool)
+
+
+async def spool_update(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    spool = hub.spools.update(int(request.match_info["sid"]), await request.json())
+    hub.spools_changed()
+    return web.json_response(spool)
+
+
+async def spool_weigh(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    data = await request.json()
+    spool = hub.spools.weigh(int(request.match_info["sid"]), float(data.get("gross")))
+    hub.spools_changed()
+    return web.json_response(spool)
+
+
+async def spool_archive(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    hub.spools.archive(int(request.match_info["sid"]))
+    hub.spools_changed()
+    return web.json_response({"ok": True})
+
+
+async def catalog_search(request: web.Request) -> web.Response:
+    catalog = request.app[HUB].catalog
+    if not catalog.loaded:                   # the cached download, if there is one (6 MB: not in the event loop)
+        await asyncio.get_running_loop().run_in_executor(None, catalog.load)
+    results = catalog.search(request.query.get("q", ""), request.query.get("material", ""), limit=40)         if catalog.loaded else []
+    return web.json_response({"loaded": catalog.loaded, "count": catalog.count, "age": catalog.age(),
+                              "attribution": ATTRIBUTION, "results": results})
+
+
+async def catalog_update(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    try:
+        async with ClientSession(headers={"User-Agent": f"AMPI/{__version__}"}) as session:
+            count = await hub.catalog.update(session)
+    except CatalogError as exc:
+        raise PrinterError(tr("The filament catalogue could not be loaded: {error}", error=exc)) from exc
+    return web.json_response({"ok": True, "count": count})
 
 
 async def printer_files(request: web.Request) -> web.Response:
@@ -425,6 +484,13 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/printers/{pid}/action", printer_action)
     r.add_post("/api/printers/{pid}/preheat-plan", preheat_plan)
     r.add_get("/api/materials", materials)
+    r.add_get("/api/spools", spools_list)
+    r.add_post("/api/spools", spool_create)
+    r.add_put("/api/spools/{sid}", spool_update)
+    r.add_post("/api/spools/{sid}/weigh", spool_weigh)
+    r.add_delete("/api/spools/{sid}", spool_archive)
+    r.add_get("/api/catalog", catalog_search)
+    r.add_post("/api/catalog/update", catalog_update)
     r.add_get("/api/printers/{pid}/files", printer_files)
     r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
     r.add_get("/api/printers/{pid}/report", printer_report)

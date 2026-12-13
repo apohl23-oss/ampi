@@ -39,6 +39,7 @@
       <!-- Icons are shown by designs with a side rail (e.g. "Touchscreen lime"); the label carries data-i18n -->
       <button data-tab="overview" class="active"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span data-i18n="Overview">Overview</span></button>
       <button data-tab="control"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18M17 3v18M4 15h6M14 8h6"/></svg><span data-i18n="Control">Control</span></button>
+      <button data-tab="filament"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM12 3v6.5M12 14.5V21"/></svg><span data-i18n="Filament">Filament</span></button>
       <button data-tab="gcode"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 14l2 2 4-4"/></svg><span data-i18n="G-code check">G-code check</span></button>
       <button data-tab="assistant"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01"/></svg><span data-i18n="Assistant">Assistant</span></button>
       <button data-tab="care"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4a4.5 4.5 0 0 0-4.2 6.1L4 16.4 7.6 20l6.3-6.3A4.5 4.5 0 0 0 20 9.5l-2.8 2.8-3-3L17 6.5A4.5 4.5 0 0 0 14.5 4z"/></svg><span data-i18n="Maintenance &amp; stats">Maintenance &amp; stats</span></button>
@@ -68,6 +69,8 @@
       <div class="toolbar"><label><span data-i18n="Printer">Printer</span> <select id="control-printer"></select></label></div>
       <div id="control"></div>
     </section>
+
+    <section id="tab-filament" class="tab"><div id="filament"></div></section>
 
     <section id="tab-gcode" class="tab">
       <div class="card gcode-input">

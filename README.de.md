@@ -286,6 +286,28 @@ außer du legst ein Profil PETG HF an.
   schalten untätige Heizungen selbst ab (`idle_timeout`, beim U1 5 Minuten); für ein Vorheizen verlängert AMPI das
   mit `SET_IDLE_TIMEOUT` und stellt es danach zurück. Während eines Vorheizens schweigt die Regel *Heizung ohne Druck*.
 
+## Filament-Bibliothek
+
+Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchmesser, Dichte, Spulengröße (250 g bis
+10 kg oder ein beliebiger Wert), das Gewicht der leeren Spule und den Rest. Ordne eine Spule einem Platz im Drucker zu
+(U1-Kopf, AMS-Schacht, externe Spule), dann zeigt die Übersicht unter diesem Filament den Rest in Gramm und als Balken.
+
+- **Katalog.** *Katalog laden oder aktualisieren* holt [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) (MIT, rund
+  10.000 Filamente von rund 90 Herstellern) in den Datenordner. Die Suche nach z. B. „polymaker petg blue“ und ein
+  Klick auf einen Treffer füllen das Formular, meist samt Leergewicht der Spule. Eigene Spulen brauchen keinen
+  Katalogeintrag.
+- **Angebrochene Spulen.** Eine Schätzung eintragen oder *Rest wiegen*: die Spule allein auf eine Küchenwaage legen
+  (1-g-Schritte reichen, Trockenmittel und Verpackung entfernt) und das Gesamtgewicht eingeben – AMPI zieht die leere
+  Spule ab. Deren Gewicht kommt vom Hersteller, aus dem Katalog oder von einer leeren Spule derselben Art; der Editor
+  zeigt typische Werte als Hinweis (z. B. 1 kg: Pappe ≈ 155 g, Kunststoff ≈ 190 g). Pappspulen können feucht ein paar
+  Gramm mehr wiegen.
+- **Nach einem Druck** zieht AMPI ab, was der Druck laut G-Code-Analyse verbraucht hat (ein abgebrochener Druck
+  anteilig nach Fortschritt), und vermerkt das in den Ereignissen. Das geht, wo AMPI die Datei herunterladen kann
+  (Klipper, RepRapFirmware); bei mehreren Köpfen druckt Werkzeug *n* mit Kopf *n*. Bei Bambu und FlashForge den Rest
+  von Hand wiegen oder korrigieren.
+- **G-Code-Prüfung.** Hat eine zugeordnete Spule weniger übrig, als der Druck braucht, warnt die Prüfung; sonst sagt
+  sie, wie viel danach übrig bleibt.
+
 ## KI
 
 Unter **Einstellungen → KI** beliebig viele Anbieter anlegen; ihre Reihenfolge ist die Rückfallkette.
@@ -422,3 +444,6 @@ es ebenfalls aus.
 
 MIT – siehe [LICENSE](LICENSE). AMPI ist ein unabhängiges Projekt und nicht mit Bambu Lab, Snapmaker, FlashForge, Duet3D, Klipper,
 Moonraker, Anthropic, OpenAI oder Tailscale verbunden. Deren Namen dienen nur zur Beschreibung der Kompatibilität.
+
+Der Filamentkatalog wird auf Anfrage von [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) geladen (MIT, © Donkie)
+und ist nicht Teil dieses Repositorys.

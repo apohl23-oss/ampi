@@ -281,6 +281,27 @@ profile.
   by themselves (`idle_timeout`, 5 minutes on the U1); for a preheat AMPI extends it with `SET_IDLE_TIMEOUT` and sets
   it back afterwards. While a preheat runs, the rule *Heating without a print* stays quiet.
 
+## Filament library
+
+The tab **Filament** lists your spools: manufacturer, material, colour, diameter, density, spool size (250 g to
+10 kg, or any value), the weight of the empty spool and the filament left. Assign a spool to a printer slot (a U1
+head, an AMS tray, the external spool), and the overview shows the rest under that filament in grams and as a bar.
+
+- **Catalogue.** *Download or update the catalogue* loads [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) (MIT,
+  about 10,000 filaments from about 90 manufacturers) into the data folder. Searching for e.g. "polymaker petg blue"
+  and picking an entry fills the form, usually including the empty spool weight. Own spools need no catalogue entry.
+- **Started spools.** Enter an estimate, or use *Weigh the rest*: put the spool alone on a kitchen scale (1 g steps
+  are enough, desiccant and packaging removed) and enter the total weight – AMPI subtracts the empty spool. Its
+  weight comes from the manufacturer, the catalogue or an empty spool of the same kind; the editor shows typical
+  values as a hint (e.g. 1 kg: cardboard ≈ 155 g, plastic ≈ 190 g). Cardboard spools can weigh a few grams more when
+  damp.
+- **After a print** AMPI takes what the G-code analysis says the print used off the assigned spools (a cancelled
+  print by its progress) and notes it in the event list. This works where AMPI can download the file (Klipper,
+  RepRapFirmware); on printers with several heads, tool *n* is head *n*. For Bambu and FlashForge, weigh or correct
+  the rest by hand.
+- **G-code check.** If an assigned spool has less left than the print needs, the check warns; otherwise it says how
+  much remains afterwards.
+
 ## AI
 
 Under **Settings → AI** add as many providers as you like; their order is the fallback chain.
@@ -425,3 +446,6 @@ addresses, Tailscale machine names, values from your own AMPI configuration and 
 
 MIT – see [LICENSE](LICENSE). AMPI is an independent project and not affiliated with Bambu Lab, Snapmaker, FlashForge, Duet3D, Klipper,
 Moonraker, Anthropic, OpenAI or Tailscale. Their names are used only to describe compatibility.
+
+The filament catalogue is downloaded on request from [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) (MIT, © Donkie)
+and is not part of this repository.

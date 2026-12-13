@@ -1,0 +1,204 @@
+"""Filament library: the user's spools with remaining amount, assigned to the printers' slots.
+
+A spool knows its nominal size (net filament weight, e.g. 1000 g), the weight of the empty spool (tare) and the
+filament left on it. The remaining amount comes from the user (estimate or scale: gross weight minus tare) and goes
+down by what a finished print used according to the G-code analysis.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
+
+from .i18n import tr
+
+if TYPE_CHECKING:
+    from .db import Database
+
+# Common net filament weights in grams (250 g samples up to 8 kg / 10 kg large spools)
+SIZES = (250, 500, 750, 1000, 1100, 2000, 3000, 5000, 8000, 10000)
+# Typical empty spool in grams (cardboard, plastic) – rough values from SpoolmanDB and manufacturer data, only shown
+# as a hint: the real tare comes from the manufacturer, the catalogue or the scale.
+TYPICAL_TARE = {250: (100, 120), 500: (190, 220), 750: (125, 260), 1000: (155, 190), 1100: (120, None),
+                2000: (370, 400), 3000: (425, 450), 5000: (None, 820), 8000: (None, 900), 10000: (None, 1020)}
+FIELDS = ("name", "vendor", "material", "color", "color_name", "diameter", "density", "net_weight", "spool_weight",
+          "remaining", "printer_id", "slot", "source", "notes", "archived")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS spools (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL DEFAULT '', vendor TEXT NOT NULL DEFAULT '', material TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '', color_name TEXT NOT NULL DEFAULT '',
+    diameter REAL NOT NULL DEFAULT 1.75, density REAL, net_weight REAL NOT NULL DEFAULT 1000,
+    spool_weight REAL, remaining REAL,
+    printer_id TEXT NOT NULL DEFAULT '', slot TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', archived INTEGER NOT NULL DEFAULT 0,
+    created REAL NOT NULL, updated REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS spools_slot ON spools(printer_id, slot);
+"""
+_HEX = re.compile(r"^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$")
+
+
+class SpoolError(ValueError):
+    pass
+
+
+def _number(value, low: float, high: float) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise SpoolError(tr("Not a number: {value}", value=value)) from None
+    return min(high, max(low, number))
+
+
+def normalize(data: dict, current: dict | None = None) -> dict:
+    """Clean user input; unknown keys are ignored, missing keys keep the current value."""
+    out = dict(current or {})
+    for key in ("name", "vendor", "material", "color_name", "notes", "source", "printer_id", "slot"):
+        if key in data:
+            out[key] = re.sub(r"\s+", " ", str(data.get(key) or "")).strip()[:200 if key == "notes" else 80]
+    if "color" in data:
+        match = _HEX.match(str(data.get("color") or "").strip())
+        out["color"] = f"#{match.group(1).upper()}" if match else ""
+    if "diameter" in data:
+        out["diameter"] = _number(data["diameter"], 1.0, 3.0) or 1.75
+    if "density" in data:
+        out["density"] = _number(data["density"], 0.5, 3.0)
+    if "net_weight" in data:
+        out["net_weight"] = _number(data["net_weight"], 1, 50000) or 1000
+    if "spool_weight" in data:
+        out["spool_weight"] = _number(data["spool_weight"], 0, 5000)
+    if "remaining" in data:
+        out["remaining"] = _number(data["remaining"], 0, 50000)
+    if "archived" in data:
+        out["archived"] = 1 if data.get("archived") else 0
+    out.setdefault("net_weight", 1000.0)
+    out.setdefault("diameter", 1.75)
+    if out.get("remaining") is None:
+        out["remaining"] = out["net_weight"]          # a new spool is full
+    if not out.get("name"):
+        out["name"] = " ".join(x for x in (out.get("vendor"), out.get("material"), out.get("color_name")) if x) \
+            or tr("Spool")
+    return out
+
+
+def from_scale(gross: float, spool_weight: float | None) -> float:
+    """Filament left on a spool from its weight on a scale: gross weight minus the empty spool."""
+    if spool_weight is None:
+        raise SpoolError(tr("The weight of the empty spool is missing. Enter it first (manufacturer data, "
+                            "SpoolmanDB or an empty spool of the same kind on the scale)."))
+    return max(0.0, float(gross) - float(spool_weight))
+
+
+def grams_to_metres(grams: float, density: float | None, diameter: float = 1.75) -> float | None:
+    """Length of filament: mass / (density × cross-section); density in g/cm³, diameter in mm."""
+    if not density or not diameter:
+        return None
+    area_cm2 = 3.141592653589793 * (diameter / 20) ** 2          # radius in cm
+    return grams / (density * area_cm2) / 100
+
+
+class SpoolStore:
+    def __init__(self, db: "Database"):
+        self.db = db
+        with self._conn() as con:
+            con.executescript(SCHEMA)
+        self._slots: dict[tuple[str, str], dict] = {}
+        self._refresh()
+
+    @contextmanager
+    def _conn(self):
+        """The database's one connection (autocommit) under its lock; never nest these blocks."""
+        with self.db._lock:
+            yield self.db.conn
+
+    def _rows(self, sql: str, args: tuple = ()) -> list[dict]:
+        with self._conn() as con:
+            cur = con.execute(sql, args)
+            names = [c[0] for c in cur.description]
+            return [dict(zip(names, row)) for row in cur.fetchall()]
+
+    def _refresh(self) -> None:
+        """In-memory index of assigned spools, so every state update can show them without a query."""
+        self._slots = {(s["printer_id"], s["slot"]): s for s in self.list() if s["printer_id"] and s["slot"]}
+
+    def list(self, archived: bool = False) -> list[dict]:
+        return self._rows("SELECT * FROM spools WHERE archived = ? ORDER BY printer_id = '', printer_id, slot, "
+                          "updated DESC", (1 if archived else 0,))
+
+    def get(self, spool_id: int) -> dict:
+        rows = self._rows("SELECT * FROM spools WHERE id = ?", (int(spool_id),))
+        if not rows:
+            raise SpoolError(tr("Spool not found."))
+        return rows[0]
+
+    def create(self, data: dict) -> dict:
+        spool = normalize(data)
+        now = time.time()
+        keys = [k for k in FIELDS if k in spool]
+        with self._conn() as con:
+            cur = con.execute(f"INSERT INTO spools ({', '.join(keys)}, created, updated) "
+                              f"VALUES ({', '.join('?' for _ in keys)}, ?, ?)",
+                              (*[spool[k] for k in keys], now, now))
+            spool_id = cur.lastrowid
+        if spool.get("printer_id") and spool.get("slot"):
+            self.assign(spool_id, spool["printer_id"], spool["slot"])
+        self._refresh()
+        return self.get(spool_id)
+
+    def update(self, spool_id: int, data: dict) -> dict:
+        current = self.get(spool_id)
+        spool = normalize(data, current)
+        keys = [k for k in FIELDS if k in spool]
+        with self._conn() as con:
+            con.execute(f"UPDATE spools SET {', '.join(f'{k} = ?' for k in keys)}, updated = ? WHERE id = ?",
+                        (*[spool[k] for k in keys], time.time(), int(spool_id)))
+        if {"printer_id", "slot"} & data.keys() and spool.get("printer_id") and spool.get("slot"):
+            self.assign(spool_id, spool["printer_id"], spool["slot"])
+        self._refresh()
+        return self.get(spool_id)
+
+    def weigh(self, spool_id: int, gross: float) -> dict:
+        spool = self.get(spool_id)
+        return self.update(spool_id, {"remaining": from_scale(gross, spool["spool_weight"])})
+
+    def assign(self, spool_id: int, printer_id: str, slot: str) -> dict:
+        """Puts a spool into a printer slot; a spool that was there before is taken out."""
+        with self._conn() as con:
+            if printer_id and slot:
+                con.execute("UPDATE spools SET printer_id = '', slot = '' WHERE printer_id = ? AND slot = ? AND id != ?",
+                            (printer_id, str(slot), int(spool_id)))
+            con.execute("UPDATE spools SET printer_id = ?, slot = ?, updated = ? WHERE id = ?",
+                        (printer_id or "", str(slot or "") if printer_id else "", time.time(), int(spool_id)))
+        self._refresh()
+        return self.get(spool_id)
+
+    def archive(self, spool_id: int) -> None:
+        with self._conn() as con:
+            con.execute("UPDATE spools SET archived = 1, printer_id = '', slot = '', updated = ? WHERE id = ?",
+                        (time.time(), int(spool_id)))
+        self._refresh()
+
+    def consume(self, printer_id: str, slot: str, grams: float) -> dict | None:
+        """Takes what a print used off the spool in that slot; returns the spool or None if none is assigned."""
+        spool = self._slots.get((printer_id, str(slot)))
+        if spool is None or not grams or grams <= 0:
+            return None
+        left = max(0.0, (spool["remaining"] or 0.0) - grams)
+        return self.update(spool["id"], {"remaining": round(left, 1)})
+
+    def in_slot(self, printer_id: str, slot: str) -> dict | None:
+        return self._slots.get((printer_id, str(slot)))
+
+    def summary(self, printer_id: str, slot: str) -> dict | None:
+        """What the overview shows under a filament: name, remaining grams and share of the nominal size."""
+        spool = self._slots.get((printer_id, str(slot)))
+        if spool is None:
+            return None
+        remaining, net = spool["remaining"] or 0.0, spool["net_weight"] or 1000.0
+        return {"id": spool["id"], "name": spool["name"], "remaining": round(remaining),
+                "net_weight": round(net), "share": round(min(1.0, remaining / net), 3)}

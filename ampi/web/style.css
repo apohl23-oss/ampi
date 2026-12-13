@@ -150,6 +150,20 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 }
 .spool i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .35); display: inline-block; box-shadow: inset 0 -2px 3px rgba(0, 0, 0, .35); }
 .spool.empty { opacity: .45; }
+/* Filament library: rest of the assigned spool under the filament, as grams and a bar */
+.spool { flex-wrap: wrap; }
+.spool-left { font-family: var(--font-mono); font-size: 12px; }
+.spool-bar { flex-basis: 100%; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 30%, transparent); overflow: hidden; }
+.spool-bar > span { display: block; height: 100%; background: var(--ok); }
+.spool-bar.low > span { background: var(--warn); }
+.spool-card .spool-bar { flex: none; height: 8px; margin: 6px 0; }    /* the card is a column: no flex-basis */
+.spool-card h3 { display: flex; align-items: center; gap: 8px; }
+.swatch { width: 16px; height: 16px; border-radius: 50%; display: inline-block; border: 1px solid var(--line); flex: none; }
+.spool-dialog .catalog { margin-bottom: 12px; }
+.catalog-hits { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
+.catalog-hit { display: flex; align-items: center; gap: 8px; text-align: left; justify-content: flex-start; }
+.guide { margin-top: 10px; font-size: 14px; }
+.guide ol { padding-left: 20px; margin: 6px 0 0; }
 .camera { width: 100%; border-radius: var(--radius-sm); background: #000; aspect-ratio: 16 / 9; object-fit: contain; border: 1px solid var(--line); }
 .light-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 13px; color: var(--muted); }
 .light-bar .ico { width: 18px; height: 18px; }
