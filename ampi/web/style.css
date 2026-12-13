@@ -162,6 +162,9 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .spool-dialog .catalog { margin-bottom: 12px; }
 .catalog-hits { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
 .catalog-hit { display: flex; align-items: center; gap: 8px; text-align: left; justify-content: flex-start; }
+.catalog-hit[aria-pressed="true"] { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.catalog-hit[aria-pressed="true"]::after { content: "✓"; margin-left: auto; color: var(--ok); font-weight: 700; }
+.spool-dialog .catalog .row + .row { margin-top: 8px; }
 .guide { margin-top: 10px; font-size: 14px; }
 .guide ol { padding-left: 20px; margin: 6px 0 0; }
 .camera { width: 100%; border-radius: var(--radius-sm); background: #000; aspect-ratio: 16 / 9; object-fit: contain; border: 1px solid var(--line); }

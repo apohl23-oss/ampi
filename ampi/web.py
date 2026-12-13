@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from aiohttp import ClientSession, WSMsgType, web
 
 from . import __version__, i18n
+from . import label as spool_label
 from . import mcp as mcp_server
 from . import metrics
 from .assistant import AIError
@@ -240,6 +241,22 @@ async def spool_archive(request: web.Request) -> web.Response:
     hub.spools.archive(int(request.match_info["sid"]))
     hub.spools_changed()
     return web.json_response({"ok": True})
+
+
+async def read_spool_label(request: web.Request) -> web.Response:
+    """Photo of a spool label in the body: the AI reads it, the catalogue adds matching entries. Not stored."""
+    hub = request.app[HUB]
+    if request.content_type not in spool_label.IMAGE_TYPES:
+        raise ValueError(tr("Send the photo as JPEG, PNG or WebP."))
+    data = await request.read()
+    if not data or len(data) > spool_label.MAX_IMAGE_BYTES:
+        raise ValueError(tr("The photo is empty or larger than 10 MB."))
+    if not hub.catalog.loaded:               # the cached download, if there is one (6 MB: not in the event loop)
+        await asyncio.get_running_loop().run_in_executor(None, hub.catalog.load)
+    label, provider = await spool_label.read_label(hub.assistant, data, request.content_type)
+    found = spool_label.match(hub.catalog, label) if hub.catalog.loaded and label["readable"] else \
+        {"manufacturer": "", "matches": [], "best": None}
+    return web.json_response({"label": label, "provider": provider, "catalog": hub.catalog.loaded, **found})
 
 
 async def catalog_search(request: web.Request) -> web.Response:
@@ -486,6 +503,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/materials", materials)
     r.add_get("/api/spools", spools_list)
     r.add_post("/api/spools", spool_create)
+    r.add_post("/api/spools/label", read_spool_label)
     r.add_put("/api/spools/{sid}", spool_update)
     r.add_post("/api/spools/{sid}/weigh", spool_weigh)
     r.add_delete("/api/spools/{sid}", spool_archive)

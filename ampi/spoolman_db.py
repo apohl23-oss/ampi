@@ -220,6 +220,11 @@ class Catalog:
         """Number of normalised entries currently in memory."""
         return len(self._entries)
 
+    @property
+    def entries(self) -> list[dict]:
+        """All normalised entries (read only; for matching a label against the catalogue)."""
+        return self._entries
+
     # -- cache age ---------------------------------------------------------
 
     def age(self) -> float | None:

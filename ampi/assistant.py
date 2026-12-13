@@ -8,10 +8,10 @@ import re
 import time
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, TypeVar
 
 from .i18n import N_, tr, tr_marked
-from .llm import ChatProvider, ProviderError, create_provider
+from .llm import ChatProvider, Image, ProviderError, create_provider
 from .model import status_label
 from .speech import dauer_kurz, farbname
 
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 CRITICAL = ("start_print", "cancel")     # never confirmed together with other actions by a single "yes"
+T = TypeVar("T")
 
 
 class AIError(Exception):
@@ -179,6 +180,28 @@ class Assistant:
 
     def active_ids(self) -> list[str]:
         return [p["id"] for p in self.settings.get("providers", []) if p.get("enabled", True)]
+
+    async def ask_image(self, prompt: str, question: str, image: Image, parse: Callable[[str], T],
+                        max_tokens: int = 400) -> tuple[T, str]:
+        """One question about one image, without history or tools: the parsed answer and the provider's name.
+
+        Tries the active providers in order and skips one that fails or whose answer `parse` rejects with a
+        ValueError, e.g. a model without image input.
+        """
+        ids = self.active_ids()
+        if not ids:
+            raise ValueError(tr("No AI provider is active. Set one up under Settings → AI."))
+        settings = {**self.settings, "max_tokens": max_tokens}
+        errors = []
+        for provider_id in ids:
+            cfg = next(p for p in self.settings["providers"] if p["id"] == provider_id)
+            try:
+                reply = await create_provider(dict(cfg), settings).chat(
+                    prompt, [], question, None, self.run_tool, images=[image])
+                return parse(reply), cfg["name"]
+            except (ProviderError, ValueError) as exc:
+                errors.append(f"{cfg['name']}: {exc}")
+        raise ValueError(" | ".join(errors))
 
     def system_prompt(self) -> str:
         printers = [summarize_state(s, self.hub.maintenance.status(s.id)) for s in self.hub.states.values()]

@@ -296,6 +296,13 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
   10.000 Filamente von rund 90 Herstellern) in den Datenordner. Die Suche nach z. B. „polymaker petg blue“ und ein
   Klick auf einen Treffer füllen das Formular, meist samt Leergewicht der Spule. Eigene Spulen brauchen keinen
   Katalogeintrag.
+- **Etikett-Foto.** *Foto vom Etikett* (am Handy direkt aus der Kamera) schickt ein Foto des Spulenetiketts an das
+  erste KI-Modell mit Bildeingabe aus deinen KI-Anbietern. Es liest Hersteller, Produktlinie, Material, Farbe,
+  Durchmesser, Nettogewicht und die aufgedruckten Temperaturen; AMPI füllt das Formular, notiert die Temperaturen und
+  sucht die Spule im Katalog. Ein eindeutiger Treffer wird samt Leergewicht übernommen, sonst stehen die Kandidaten
+  mit ihrem Spulentyp zur Wahl, denn dasselbe Filament gibt es oft auf Papp- und auf Kunststoffspule. Der Browser
+  verkleinert das Foto auf 1600 px. AMPI speichert es nicht, es geht aber an den KI-Anbieter – bei einem Cloud-Modell
+  also in die Cloud.
 - **Angebrochene Spulen.** Eine Schätzung eintragen oder *Rest wiegen*: die Spule allein auf eine Küchenwaage legen
   (1-g-Schritte reichen, Trockenmittel und Verpackung entfernt) und das Gesamtgewicht eingeben – AMPI zieht die leere
   Spule ab. Deren Gewicht kommt vom Hersteller, aus dem Katalog oder von einer leeren Spule derselben Art; der Editor

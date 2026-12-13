@@ -290,6 +290,12 @@ head, an AMS tray, the external spool), and the overview shows the rest under th
 - **Catalogue.** *Download or update the catalogue* loads [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) (MIT,
   about 10,000 filaments from about 90 manufacturers) into the data folder. Searching for e.g. "polymaker petg blue"
   and picking an entry fills the form, usually including the empty spool weight. Own spools need no catalogue entry.
+- **Label photo.** *Photo of the label* (on a phone straight from the camera) sends a photo of the spool label to
+  the first vision-capable model of your AI providers. It reads manufacturer, product line, material, colour,
+  diameter, net weight and the printed temperatures; AMPI fills the form, notes the temperatures and looks the spool
+  up in the catalogue. A clear match is taken over with its empty spool weight; otherwise the candidates are listed
+  with their spool type, since the same filament often comes on a cardboard and a plastic spool. The browser shrinks
+  the photo to 1600 px. AMPI does not store it, but it does go to the AI provider – to the cloud, with a cloud model.
 - **Started spools.** Enter an estimate, or use *Weigh the rest*: put the spool alone on a kitchen scale (1 g steps
   are enough, desiccant and packaging removed) and enter the total weight – AMPI subtracts the empty spool. Its
   weight comes from the manufacturer, the catalogue or an empty spool of the same kind; the editor shows typical

@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING
 import aiohttp
 
 from .i18n import get_language, tr
-from .llm import ProviderError, create_provider
 from .monitor import Event
 
 if TYPE_CHECKING:
@@ -154,22 +153,10 @@ class Vision:
         await self.hub.handle_event(event, copy.deepcopy(state))
 
     async def _ai(self, data: bytes, mime: str) -> dict:
-        assistant = self.hub.assistant
-        ids = assistant.active_ids()
-        if not ids:
-            raise ValueError(tr("No AI provider is active. Set one up under Settings → AI."))
         prompt = PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
-        settings = {**assistant.settings, "max_tokens": 400}
-        errors = []
-        for provider_id in ids:
-            cfg = next(p for p in assistant.settings["providers"] if p["id"] == provider_id)
-            try:
-                reply = await create_provider(dict(cfg), settings).chat(
-                    prompt, [], "Check this image.", None, assistant.run_tool, images=[(data, mime)])
-                return {**parse_answer(reply), "provider": cfg["name"]}
-            except (ProviderError, ValueError) as exc:     # e.g. a model without image input: try the next one
-                errors.append(f"{cfg['name']}: {exc}")
-        raise ValueError(" | ".join(errors))
+        answer, provider = await self.hub.assistant.ask_image(prompt, "Check this image.", (data, mime),
+                                                              parse_answer)
+        return {**answer, "provider": provider}
 
     async def _obico(self, data: bytes, mime: str) -> dict:
         cfg = self.cfg

@@ -720,6 +720,24 @@ function weighSpool(sp) {
   setTimeout(() => gross.focus(), 50);
 }
 
+// Cardboard or plastic: the same filament often exists on both, with a different empty spool weight
+const spoolType = (type) => (type === "cardboard" ? ` · ${t("cardboard spool")}` : type === "plastic" ? ` · ${t("plastic spool")}` : "");
+
+// Phone photos have 12+ megapixels; 1600 px on the long edge keep a label legible for the model and the upload small.
+// createImageBitmap turns the image the way the camera held it (EXIF orientation).
+async function shrinkPhoto(file, edge = 1600) {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+    const canvas = h("canvas", { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    if (bitmap.close) bitmap.close();
+    return await new Promise((resolve) => canvas.toBlob((blob) => resolve(blob || file), "image/jpeg", 0.88));
+  } catch {
+    return file;      // the browser cannot decode it (e.g. HEIC on a desktop): the server says what it accepts
+  }
+}
+
 function editSpool(sp) {
   const v = sp || { name: "", vendor: "", material: "", color: "#808080", color_name: "", diameter: 1.75, density: null, net_weight: 1000, spool_weight: null, remaining: null, printer_id: "", slot: "", notes: "", source: "" };
   const input = (value, attrs = {}) => h("input", { value: value ?? "", ...attrs });
@@ -742,26 +760,90 @@ function editSpool(sp) {
   const query = h("input", { type: "search", placeholder: t("e.g. Polymaker PLA Pro black") });
   const hits = h("div", { class: "catalog-hits" });
   const catalogInfo = h("p", { class: "muted" });
+  function takeOver(e) {
+    f.vendor.value = e.manufacturer; f.material.value = e.material; f.color_name.value = e.name;
+    if (e.color_hex) f.color.value = e.color_hex.toLowerCase();
+    if (e.diameter) f.diameter.value = e.diameter;
+    if (e.density) f.density.value = e.density;
+    if (e.weight) f.net_weight.value = e.weight;
+    if (e.spool_weight !== null && e.spool_weight !== undefined) f.spool_weight.value = e.spool_weight;
+    f.name.value = `${e.manufacturer} ${e.material} ${e.name}`.trim();
+    source = `spoolmandb:${e.id}`;
+    showTare();
+    catalogInfo.textContent = t("Taken over: {name}", { name: f.name.value });
+  }
+  // A picked hit stays in the list, marked, so another one can still be chosen
+  const hitButton = (e, picked) => h("button", { type: "button", class: "catalog-hit", "aria-pressed": picked ? "true" : "false", onclick: (ev) => {
+    for (const b of hits.querySelectorAll(".catalog-hit")) b.setAttribute("aria-pressed", "false");
+    ev.currentTarget.setAttribute("aria-pressed", "true");
+    takeOver(e);
+  } }, h("i", { class: "swatch", style: `background:${e.color_hex || "transparent"}` }),
+    `${e.manufacturer} · ${e.material} · ${e.name}`, h("small", { class: "muted" }, ` ⌀ ${e.diameter} mm · ${fmtGrams(e.weight || 0)}${e.spool_weight !== null && e.spool_weight !== undefined ? ` / ${t("empty")} ${e.spool_weight} g` : ""}${spoolType(e.spool_type)}`));
   const search = async () => {
     try {
       const r = await api(`/api/catalog?q=${encodeURIComponent(query.value)}`);
       catalogInfo.textContent = r.loaded ? `${t("{count} filaments in the catalogue.", { count: r.count })} ${r.attribution}` : t("The catalogue is not downloaded yet.");
-      hits.replaceChildren(...r.results.map((e) => h("button", { type: "button", class: "catalog-hit", onclick: () => {
-        f.vendor.value = e.manufacturer; f.material.value = e.material; f.color_name.value = e.name;
-        if (e.color_hex) f.color.value = e.color_hex.toLowerCase();
-        if (e.diameter) f.diameter.value = e.diameter;
-        if (e.density) f.density.value = e.density;
-        if (e.weight) f.net_weight.value = e.weight;
-        if (e.spool_weight !== null && e.spool_weight !== undefined) f.spool_weight.value = e.spool_weight;
-        f.name.value = `${e.manufacturer} ${e.material} ${e.name}`.trim();
-        source = `spoolmandb:${e.id}`;
-        hits.replaceChildren(h("p", { class: "muted" }, t("Taken over: {name}", { name: f.name.value })));
-      } }, h("i", { class: "swatch", style: `background:${e.color_hex || "transparent"}` }),
-        `${e.manufacturer} · ${e.material} · ${e.name}`, h("small", { class: "muted" }, ` ⌀ ${e.diameter} mm · ${fmtGrams(e.weight || 0)}${e.spool_weight ? ` / ${t("empty")} ${e.spool_weight} g` : ""}`))));
+      hits.replaceChildren(...r.results.map((e) => hitButton(e, false)));
     } catch (e) {
       catalogInfo.textContent = e.message;
     }
   };
+
+  // Label photo: the AI reads the label, the catalogue adds the matching entry with the empty spool weight
+  const takeLabel = (l) => {
+    const colour = [l.product, l.color_name || l.color_name_en].filter(Boolean).join(" ");
+    if (l.manufacturer) f.vendor.value = l.manufacturer;
+    if (l.material) f.material.value = l.material;
+    if (colour) f.color_name.value = colour;
+    if (l.color_hex) f.color.value = l.color_hex.toLowerCase();
+    if (l.diameter) f.diameter.value = l.diameter;
+    if (l.net_weight) f.net_weight.value = l.net_weight;
+    if (l.spool_weight) f.spool_weight.value = l.spool_weight;
+    f.name.value = [l.manufacturer, l.material, colour].filter(Boolean).join(" ");
+    const range = (a, b) => (a === b ? `${a}` : `${a}–${b}`);
+    const temps = [l.nozzle_min !== null ? t("nozzle {range} °C", { range: range(l.nozzle_min, l.nozzle_max) }) : "",
+      l.bed_min !== null ? t("bed {range} °C", { range: range(l.bed_min, l.bed_max) }) : ""].filter(Boolean).join(", ");
+    if (temps && !f.notes.value) f.notes.value = t("Label: {temps}", { temps });
+    source = "label";
+    showTare();
+  };
+  const showLabel = (r) => {
+    const l = r.label;
+    if (!l.readable) {
+      hits.replaceChildren();
+      catalogInfo.textContent = t("No filament label found in the photo. Try again closer, straight on and with more light.");
+      return;
+    }
+    takeLabel(l);
+    const best = r.matches.find((e) => e.id === r.best);
+    hits.replaceChildren(...r.matches.map((e) => hitButton(e, e === best)));
+    if (best) {
+      takeOver(best);
+      if (l.spool_weight) f.spool_weight.value = l.spool_weight;     // printed on the label: beats the catalogue
+    }
+    const note = best ? t("Taken over: {name}. Check the values; you can pick another entry below.", { name: f.name.value })
+      : !r.catalog ? t("Filled in from the label. Download the catalogue to get the empty spool weight as well.")
+      : r.matches.length ? t("Filled in from the label. Pick the matching entry below for the empty spool weight.")
+      : l.manufacturer ? t("Filled in from the label. “{name}” is not in the catalogue: enter the empty spool weight yourself.", { name: l.manufacturer })
+      : t("Filled in from the label. The manufacturer is not legible: search the catalogue below.");
+    catalogInfo.textContent = `${t("Read by {provider}.", { provider: r.provider })} ${note}`;
+  };
+  const photo = h("input", { type: "file", accept: "image/*", hidden: true });
+  const photoButton = h("button", { class: "ghost", type: "button", onclick: () => photo.click() }, t("Photo of the label"));
+  photo.addEventListener("change", async () => {
+    const file = photo.files && photo.files[0];
+    if (!file) return;
+    photoButton.disabled = true;
+    catalogInfo.textContent = t("The AI is reading the label …");
+    try {
+      showLabel(await api("/api/spools/label", { method: "POST", body: await shrinkPhoto(file) }));
+    } catch (e) {
+      catalogInfo.textContent = e.message;
+    } finally {
+      photo.value = "";
+      photoButton.disabled = false;
+    }
+  });
   let timer;
   query.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
   const download = h("button", { class: "ghost", type: "button", onclick: async () => {
@@ -786,7 +868,9 @@ function editSpool(sp) {
   f.net_weight.addEventListener("input", showTare);
   showTare();
   const form = h("div", {},
-    sp ? null : h("fieldset", { class: "catalog" }, h("legend", {}, t("From the catalogue (SpoolmanDB)")), h("div", { class: "row" }, query, download), catalogInfo, hits),
+    sp ? null : h("fieldset", { class: "catalog" }, h("legend", {}, t("From a label photo or the catalogue (SpoolmanDB)")),
+      h("div", { class: "row" }, photoButton, photo, h("small", { class: "hint" }, t("The photo goes to your AI provider and is not stored."))),
+      h("div", { class: "row" }, query, download), catalogInfo, hits),
     h("div", { class: "fields" },
       row(t("Name"), f.name), row(t("Manufacturer"), f.vendor), row(t("Material"), f.material),
       row(t("Colour"), f.color), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),
