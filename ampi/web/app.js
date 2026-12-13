@@ -346,6 +346,7 @@ function buildCard(s) {
       h("span", { class: `badge ${s.status}` }, s.status_label)),
     s.error ? h("div", { class: "notice bad" }, s.error) : s.message ? h("div", { class: "notice" }, s.message) : null,
     (s.alerts || []).map((a) => h("div", { class: `notice ${a.level === "critical" ? "bad" : ""}`, title: a.code || "" }, a.text)),
+    s.preheat ? h("div", { class: "notice info" }, preheatText(s.preheat)) : null,
     showJob ? h("div", { class: "file" }, shortFile(s.filename)) : null,
     pct !== null ? h("div", { class: `progress ${s.status === "printing" ? "running" : ""}` }, h("span", { style: `width:${pct}%` })) : null,
     showJob ? h("div", { class: "facts" },
@@ -362,8 +363,30 @@ function buildCard(s) {
       h("span", { class: "spool" + (f.present === false ? " empty" : ""), title: [f.vendor, f.material].filter(Boolean).join(" ") },
         h("i", { style: `background:${f.color || "transparent"}` }),
         `${f.label}: ${f.material || t("empty")}${f.remaining !== null && f.remaining !== undefined ? ` · ${f.remaining} %` : ""}`))) : null,
+    lightBar(s),
     s.camera && s.online ? cameraFor(s.id) : null,
   );
+}
+
+// Light switch right at the camera image: switch it and watch the picture change, without changing tabs
+function lightBar(s) {
+  if (!s.online || s.light === null || s.light === undefined) return null;
+  const ctl = s.can_control !== false && S.access !== "read";
+  const toggle = async (e) => {
+    const btn = e.currentTarget;
+    const on = btn.getAttribute("aria-checked") !== "true";
+    btn.setAttribute("aria-checked", String(on));            // answer at once, the printer's state follows
+    try {
+      await api(`/api/printers/${encodeURIComponent(s.id)}/action`, { method: "POST", body: { action: "set_light", params: { on } } });
+      if (cams[s.id]) [800, 2500].forEach((ms) => setTimeout(() => refreshCam(s.id), ms));
+    } catch (err) {
+      btn.setAttribute("aria-checked", String(!on));
+      toast(err.message, "warn");
+    }
+  };
+  return h("div", { class: "light-bar" }, icon("bulb"), h("span", {}, t("Lighting")),
+    h("button", { class: "switch", type: "button", role: "switch", "aria-checked": String(!!s.light),
+      "aria-label": t("{name}: lighting", { name: s.name }), disabled: !ctl, onclick: toggle }));
 }
 
 function renderCards() {
@@ -483,6 +506,7 @@ function renderControl() {
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
       : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     job,
+    buildPreheat(s, act),
     buildPanel(s, act),
     h("div", { class: "grid2" }, files, detect, report),
   ].filter(Boolean));
@@ -508,7 +532,80 @@ function updateControl(s) {
   $("#ctl-pause").disabled = !ctl || s.status !== "printing";
   $("#ctl-resume").disabled = !ctl || s.status !== "paused";
   $("#ctl-cancel").disabled = !ctl || !active;
+  updatePreheat(s);
   updatePanel(s);
+}
+
+/* ---------- Preheating ----------
+   Profiles come from Settings → Materials. The server works out the plan (head, temperatures, heat soak)
+   and the card shows it before anything heats, so the button never promises something else. */
+function preheatText(p) {
+  if (p.phase === "soak") {
+    const minutes = Math.max(0, Math.ceil((p.until * 1000 - Date.now()) / 60000));
+    return t("Heat soak for {material}: {minutes} min left", { material: p.material, minutes });
+  }
+  if (p.phase === "ready") return t("Preheated for {material} – heaters off at {time} unless a print starts", { material: p.material, time: fmtClock(p.until * 1000) });
+  return t("Preheating for {material} …", { material: p.material });
+}
+async function loadMaterials() {
+  try {
+    S.materials = (await api("/api/materials")).profiles;
+    if (S.tab === "control") renderControl();
+  } catch { /* the card then offers the loaded filament only */ }
+}
+function buildPreheat(s, act) {
+  if (!S.materials) {
+    S.materials = [];
+    loadMaterials();
+  }
+  const ctl = s.can_control !== false && S.access !== "read";
+  const nozzles = s.heaters.filter((x) => x.kind === "nozzle" && x.settable !== false);
+  const material = h("select", { "aria-label": t("Material") }, h("option", { value: "" }, t("Loaded filament")),
+    S.materials.map((p) => h("option", { value: p.name }, p.name)));
+  const head = nozzles.length > 1 ? h("select", { "aria-label": t("Print head") },
+    nozzles.map((x) => h("option", { value: x.id, selected: x.label === s.active_tool }, x.label))) : null;
+  const soak = h("input", { type: "checkbox", checked: true });
+  const soakText = h("span", {}, t("Heat soak"));
+  const soakBox = h("label", { class: "check", hidden: true }, soak, soakText);
+  const plan = h("p", { class: "muted", id: "ctl-preheat-plan" }, "…");
+  const start = h("button", { class: "plain", type: "button", disabled: true }, t("Preheat"));
+  const params = () => ({ material: material.value, head: head ? head.value : "", soak: soak.checked });
+  let current = null;
+  const preview = async () => {
+    current = null;
+    start.disabled = true;
+    try {
+      current = await api(`/api/printers/${encodeURIComponent(s.id)}/preheat-plan`, { method: "POST", body: params() });
+      plan.textContent = current.description;
+      soakBox.hidden = !current.soak_available_min;
+      soakText.textContent = t("Heat soak ({minutes} min)", { minutes: current.soak_available_min });
+      start.disabled = !ctl;
+    } catch (e) {
+      plan.textContent = e.message;      // e.g. "which material?" or "only while idle"
+    }
+  };
+  plan._refresh = preview;
+  [material, head, soak].forEach((el) => el && el.addEventListener("change", preview));
+  start.addEventListener("click", () => current && act("preheat", params(), current.description)());
+  preview();
+  const stop = h("button", { class: "ghost", type: "button", id: "ctl-preheat-stop", hidden: true, disabled: !ctl,
+    onclick: act("heaters_off", {}, t("{name}: end preheating and turn off all heaters?", { name: s.name })) }, t("End preheating"));
+  return h("div", { class: "card" }, h("h3", {}, t("Preheat")),
+    h("div", { class: "row" }, material, head, soakBox, start),
+    plan,
+    h("div", { class: "row" }, h("span", { class: "muted", id: "ctl-preheat-state" }), stop));
+}
+function updatePreheat(s) {
+  const state = $("#ctl-preheat-state");
+  if (!state) return;
+  state.textContent = s.preheat ? preheatText(s.preheat) : "";
+  $("#ctl-preheat-stop").hidden = !s.preheat;
+  const plan = $("#ctl-preheat-plan");
+  if (plan.dataset.status !== s.status) {        // e.g. a print ended: preheating is possible again
+    const first = plan.dataset.status === undefined;
+    plan.dataset.status = s.status;
+    if (!first) plan._refresh?.();
+  }
 }
 
 /* ---------- Device panel ----------
@@ -1343,6 +1440,7 @@ const EVENT_LABELS = {
   printer_offline: "Printer unreachable", printer_online: "Printer reachable again",
   milestone: "Progress milestones", temp_warning: "Temperature deviation",
   temp_limit: "Temperature limit exceeded", heating_idle: "Heating without a print", maintenance_due: "Maintenance due",
+  preheat_ready: "Preheated – ready to print", preheat_end: "Preheating ended",
 };
 const actionOptions = () => [["none", t("announce only")], ["pause", t("pause the print")], ["heaters_off", t("heaters off")], ["pause_heaters_off", t("pause and heaters off")]];
 
@@ -1648,11 +1746,65 @@ async function renderSettings(reload = true) {
     cams.length ? h("div", { class: "row" }, visionPrinter, h("button", { class: "plain", type: "button", onclick: testVision }, t("Check now"))) : null,
     h("p", { class: "hint" }, t("Works for every printer with a camera, independent of the printer's own detection. The first five minutes of a print are ignored, and the AI engine needs two hits in a row.")));
 
+  // Material profiles: one row each; preheat value plus the recommended range for nozzle and bed
+  const changeMaterials = (fn) => () => {
+    S.config = collectConfig();
+    S.config.materials = S.config.materials || { hold_min: 15, profiles: [] };
+    fn(S.config.materials.profiles);
+    renderSettings(false);
+  };
+  const addDefaults = async () => {
+    try {
+      const { defaults } = await api("/api/materials");
+      changeMaterials((list) => {
+        const have = new Set(list.map((p) => p.name.toUpperCase()));
+        for (const p of defaults) if (!have.has(p.name.toUpperCase())) list.push({ ...p });
+      })();
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const cell = (path, type, label, opts = {}) => {
+    const value = getPath(S.config, path);
+    const el = type === "bool" ? h("input", { type: "checkbox", checked: !!value, "aria-label": label })
+      : h("input", { type: type === "num" ? "number" : "text", value: value ?? "", step: type === "num" ? "1" : null, min: type === "num" ? "0" : null,
+        class: type === "num" ? "num" : null, placeholder: opts.placeholder || "", "aria-label": label, title: label });
+    fields.push({ path, type, el });
+    return el;
+  };
+  const temps = (i, kind, name) => h("div", { class: "temps" },
+    cell(`materials.profiles.${i}.${kind}`, "num", kind === "nozzle" ? t("{material}: preheat nozzle", { material: name }) : t("{material}: preheat bed", { material: name })),
+    h("span", { class: "muted" }, " "),
+    cell(`materials.profiles.${i}.${kind}_min`, "num", t("{material}: lowest recommended", { material: name })),
+    "–",
+    cell(`materials.profiles.${i}.${kind}_max`, "num", t("{material}: highest recommended", { material: name })));
+  const profiles = (c.materials && c.materials.profiles) || [];
+  const materials = h("fieldset", {}, h("legend", {}, t("Materials")),
+    h("p", { class: "hint" }, t("“Preheat” in the control tab and the assistant take their temperatures from here. Per material: the preheat value, then the recommended range. A heat soak heats only the bed for that long, so a closed build chamber warms up (ABS, ASA).")),
+    h("div", { class: "table-wrap" }, h("table", { class: "materials" },
+      h("thead", {}, h("tr", {},
+        h("th", {}, t("Material")), h("th", {}, t("Nozzle °C")), h("th", {}, t("Bed °C")),
+        h("th", {}, t("Heat soak (min)")), h("th", {}, t("Enclosure")), h("th", {}, t("Note")), h("th", {}))),
+      h("tbody", {}, profiles.map((p, i) => h("tr", {},
+        h("td", {}, cell(`materials.profiles.${i}.name`, "text", t("Material"), { placeholder: t("e.g. TPU Silk") })),
+        h("td", {}, temps(i, "nozzle", p.name)),
+        h("td", {}, temps(i, "bed", p.name)),
+        h("td", {}, cell(`materials.profiles.${i}.soak_min`, "num", t("{material}: heat soak in minutes", { material: p.name }))),
+        h("td", {}, cell(`materials.profiles.${i}.enclosure`, "bool", t("{material}: enclosure recommended", { material: p.name }))),
+        h("td", {}, cell(`materials.profiles.${i}.notes`, "text", t("{material}: note", { material: p.name }))),
+        h("td", {}, h("button", { class: "ghost", type: "button", title: t("Remove"), "aria-label": t("Remove {material}", { material: p.name }),
+          onclick: changeMaterials((list) => list.splice(i, 1)) }, "✕"))))))),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: changeMaterials((list) => list.push({ name: "", nozzle: 0, nozzle_min: 0, nozzle_max: 0, bed: 0, bed_min: 0, bed_max: 0, soak_min: 0, enclosure: false, notes: "" })) }, t("Add material")),
+      h("button", { class: "ghost", type: "button", onclick: addDefaults }, t("Add missing standard profiles"))),
+    h("div", { class: "fields" },
+      field(t("Keep warm after preheating (min)"), "materials.hold_min", "num", { hint: t("Then AMPI switches the heaters off, unless a print has started.") })));
+
   const save = h("div", { class: "savebar" },
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
-  box.replaceChildren(h("div", { class: "settings" }, look, printers, ai, tts, stt, announce, rules, vision, webhooks, server, save));
+  box.replaceChildren(h("div", { class: "settings" }, look, printers, ai, tts, stt, announce, rules, materials, vision, webhooks, server, save));
 }
 
 async function saveSettings(quiet = false) {
@@ -1665,6 +1817,7 @@ async function saveSettings(quiet = false) {
   }
   try {
     S.config = await api("/api/config", { method: "PUT", body: cfg });
+    S.materials = (S.config.materials && S.config.materials.profiles) || S.materials;
     if (!quiet) {
       toast(t("Settings saved."));
       renderSettings(false);

@@ -151,6 +151,8 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .spool i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .35); display: inline-block; box-shadow: inset 0 -2px 3px rgba(0, 0, 0, .35); }
 .spool.empty { opacity: .45; }
 .camera { width: 100%; border-radius: var(--radius-sm); background: #000; aspect-ratio: 16 / 9; object-fit: contain; border: 1px solid var(--line); }
+.light-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 13px; color: var(--muted); }
+.light-bar .ico { width: 18px; height: 18px; }
 .camera-box { position: relative; }
 .camera-box .camera { display: block; }
 /* Old image (camera asleep): says from when it is, so nobody takes it for the live view */
@@ -159,6 +161,7 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .notice { padding: 8px 12px; border-radius: var(--radius-sm); font-size: 14px; color: var(--warn);
   background: color-mix(in srgb, var(--warn) 12%, transparent); border-left: 3px solid var(--warn); }
 .notice.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); border-left-color: var(--bad); }
+.notice.info { color: var(--text); background: color-mix(in srgb, var(--accent) 12%, transparent); border-left-color: var(--accent); }
 .empty-state { text-align: center; padding: 60px 20px; color: var(--muted); }
 
 /* ---------- Controls ---------- */
@@ -377,6 +380,13 @@ th { color: var(--muted); font-weight: 600; font-family: var(--font-display); te
 
 /* ---------- Settings ---------- */
 .settings { display: flex; flex-direction: column; gap: 16px; max-width: 980px; margin: 0 auto 80px; }
+/* Material profiles: a compact table that scrolls sideways on narrow screens */
+.table-wrap { overflow-x: auto; }
+table.materials td { vertical-align: middle; padding: 5px 6px; }
+table.materials input:not([type="checkbox"]) { width: 100%; min-width: 7em; }
+table.materials input.num { width: 4.6em; min-width: 0; padding-left: 6px; padding-right: 4px; }
+table.materials .temps { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+table.materials .temps input:first-child { font-weight: 700; }
 fieldset {
   border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 0;
   background-color: var(--panel); background-image: var(--panel-image, none); box-shadow: var(--card-shadow, none);

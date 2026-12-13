@@ -1,0 +1,225 @@
+"""Material profiles and preheating: plan, lifecycle, printer limits and the ways to ask for it."""
+
+import asyncio
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from ampi.hub import Hub
+from ampi.materials import DEFAULT_MATERIALS, find_profile, normalize_material, normalize_materials
+from ampi.model import Filament, Heater, PrinterState
+from ampi.monitor import Monitor
+from ampi.preheat import make_plan
+from ampi.printers.base import PrinterError
+from ampi.printers.moonraker import MoonrakerPrinter
+from ampi.web import create_app
+from tests.test_server import FakeDriver
+
+PROFILES = normalize_materials({"profiles": DEFAULT_MATERIALS})["profiles"]
+
+
+def tool_changer(status="standby", active="Head 2") -> PrinterState:
+    """A U1-like printer: four heads with their own filament, bed up to 100 °C, closed chamber."""
+    state = PrinterState(id="u1", name="U1", kind="moonraker", online=True, status=status, active_tool=active)
+    state.heaters = [Heater(f"extruder{i or ''}", f"Head {i + 1}", "nozzle", 25.0, 0.0, max_temp=300.0)
+                     for i in range(4)]
+    state.heaters += [Heater("heater_bed", "Bed", "bed", 25.0, 0.0, max_temp=100.0),
+                      Heater("temperature_sensor cavity", "Chamber", "chamber", 24.0, None, settable=False)]
+    state.filaments = [Filament(str(i), f"Head {i + 1}", m, present=True)
+                       for i, m in enumerate(["PLA Matte", "PETG", "ABS", "PLA"])]
+    return state
+
+
+def test_profiles_match_filament_names():
+    names = {m: (find_profile(PROFILES, m) or {}).get("name") for m in
+             ["PLA Matte", "PLA+", "pla", "PLA-S", "PLA-CF", "PETG HF", "PETG Basic", "ABS-GF", "TPU 95A",
+              "PA6-CF", "PA12-CF", "PA6", "PAHT-CF", "PCTG", "Support W", ""]}
+    assert names == {"PLA Matte": "PLA", "PLA+": "PLA", "pla": "PLA", "PLA-S": "PLA", "PLA-CF": "PLA-CF",
+                     "PETG HF": "PETG HF", "PETG Basic": "PETG", "ABS-GF": "ABS", "TPU 95A": "TPU",
+                     "PA6-CF": "PA-CF", "PA12-CF": "PA-CF", "PA6": "PA", "PAHT-CF": None, "PCTG": None,
+                     "Support W": None, "": None}
+    own = PROFILES + [normalize_material({"name": "PLA Matte", "nozzle": 215, "bed": 60})]
+    assert find_profile(own, "pla matte")["name"] == "PLA Matte"     # an exact own profile wins
+
+
+def test_own_material_with_ranges():
+    silk = normalize_material({"name": " TPU  Silk ", "nozzle": "220", "nozzle_min": 210, "nozzle_max": 230,
+                               "bed": 38, "bed_min": 35, "bed_max": 40, "soak_min": 500, "notes": "selten"})
+    assert silk["name"] == "TPU Silk" and silk["soak_min"] == 120 and silk["notes"] == "selten"
+    assert (silk["nozzle_min"], silk["nozzle"], silk["nozzle_max"]) == (210, 220, 230)
+    wide = normalize_material({"name": "X", "nozzle": 250, "nozzle_min": 260, "nozzle_max": 240})
+    assert wide["nozzle_min"] <= 250 <= wide["nozzle_max"]            # the range always holds the preheat value
+    section = normalize_materials({"hold_min": 0, "profiles": [{"name": ""}, {"name": "PLA"}, {"name": "pla"}]})
+    assert [p["name"] for p in section["profiles"]] == ["PLA"] and section["hold_min"] == 15
+
+
+def test_plan_uses_the_filament_of_the_active_or_named_head():
+    state = tool_changer()
+    plan = make_plan(state, PROFILES, {})
+    assert plan.material == "PETG" and plan.targets == {"heater_bed": 75.0, "extruder1": 240.0}
+    plan = make_plan(state, PROFILES, {"head": "Head 1"})
+    assert plan.material == "PLA Matte" and plan.profile["name"] == "PLA"
+    assert plan.targets == {"heater_bed": 65.0, "extruder": 220.0}
+    plan = make_plan(state, PROFILES, {"material": "pla", "head": "head 4"})
+    assert plan.targets["extruder3"] == 220.0
+
+
+def test_heat_soak_heats_only_the_bed_within_the_printers_limit():
+    plan = make_plan(tool_changer(), PROFILES, {"head": "Head 3"})              # ABS: heat soak, bed 100 °C
+    assert plan.soak_s == 30 * 60 and plan.targets == {"heater_bed": 100.0} and not plan.limited
+    plan = make_plan(tool_changer(), PROFILES, {"head": "Head 3", "material": "PC"})     # PC wants 110 °C
+    assert plan.targets == {"heater_bed": 100.0} and plan.limited and "100" in plan.description
+    plan = make_plan(tool_changer(), PROFILES, {"head": "Head 3", "soak": False})
+    assert plan.soak_s == 0 and plan.targets == {"heater_bed": 100.0, "extruder2": 255.0}
+    open_printer = tool_changer()
+    open_printer.heaters = [h for h in open_printer.heaters if h.kind != "chamber"]
+    assert make_plan(open_printer, PROFILES, {"head": "Head 3"}).soak_s == 0    # no enclosure, no soak
+
+
+def test_plan_refuses_what_it_cannot_do():
+    with pytest.raises(PrinterError):
+        make_plan(tool_changer(status="printing"), PROFILES, {})
+    with pytest.raises(PrinterError):
+        make_plan(tool_changer(), PROFILES, {"material": "PCTG"})                # no profile
+    with pytest.raises(PrinterError):
+        make_plan(tool_changer(), PROFILES, {"head": "Head 9"})
+    ams = PrinterState(id="x1c", name="X1C", kind="bambu", online=True, status="standby")
+    ams.heaters = [Heater("nozzle", "Nozzle", "nozzle", 25.0, 0.0), Heater("bed", "Bed", "bed", 25.0, 0.0)]
+    ams.filaments = [Filament("1-1", "AMS 1 · 1", "PETG", present=True), Filament("1-2", "AMS 1 · 2", "PLA", present=True)]
+    with pytest.raises(PrinterError):
+        make_plan(ams, PROFILES, {})                       # two materials and none loaded: AMPI asks
+    ams.filaments[1].loaded = True
+    assert make_plan(ams, PROFILES, {}).material == "PLA"
+    ams.filaments = [Filament("1-1", "AMS 1 · 1", "PLA Basic", present=True), Filament("1-2", "AMS 1 · 2", "PLA", present=True)]
+    assert make_plan(ams, PROFILES, {}).profile["name"] == "PLA"      # all trays PLA: no question needed
+
+
+
+
+def add_printer(hub: Hub, state: PrinterState) -> FakeDriver:
+    driver = FakeDriver({"id": state.id, "name": state.name}, hub._on_state)
+    driver.state = state
+    calls = driver.calls
+
+    async def set_temperature(heater_id, target):
+        calls.append(("temp", heater_id, target))
+        state.find_heater(heater_id).target = target
+
+    async def heaters_off():
+        calls.append("heaters_off")
+        for heater in state.heaters:
+            if heater.target is not None:
+                heater.target = 0.0
+    driver.set_temperature, driver.heaters_off = set_temperature, heaters_off
+    hub.drivers[state.id], hub.states[state.id] = driver, state
+    return driver
+
+
+def test_preheat_lifecycle_ready_then_heaters_off(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        state = tool_changer(active="Head 1")
+        driver = add_printer(hub, state)
+        await hub.perform("u1", "preheat", {})
+        assert driver.calls == [("temp", "heater_bed", 65.0), ("temp", "extruder", 220.0)]
+        assert state.preheat["phase"] == "heating" and state.preheat["material"] == "PLA Matte"
+        t0 = state.preheat["until"] - 20 * 60
+        await hub.preheater.tick(t0 + 60)
+        assert state.preheat["phase"] == "heating"                         # still cold
+        state.heaters[0].actual, state.heaters[4].actual = 219.0, 64.0
+        await hub.preheater.tick(t0 + 120)
+        assert state.preheat["phase"] == "ready"
+        assert [e["kind"] for e in hub.events][-1] == "preheat_ready"
+        await hub.preheater.tick(state.preheat["until"] + 1)                # nobody started a print
+        assert driver.calls[-1] == "heaters_off" and state.preheat is None
+        assert [e["kind"] for e in hub.events][-1] == "preheat_end"
+    asyncio.run(scenario())
+
+
+def test_preheat_ends_quietly_when_a_print_starts_and_reports_heaters_switched_off(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        state = tool_changer()
+        add_printer(hub, state)
+        await hub.perform("u1", "preheat", {"head": "Head 3"})              # ABS with heat soak
+        assert state.preheat["phase"] == "soak"
+        state.status = "printing"
+        await hub.preheater.tick(state.preheat["until"] - 60)
+        assert state.preheat is None and not any(e["kind"].startswith("preheat") for e in hub.events)
+
+        state.status = "standby"
+        await hub.perform("u1", "preheat", {})
+        state.find_heater("heater_bed").target = 0.0                        # e.g. Klipper's idle timeout
+        await hub.preheater.tick(state.preheat["until"] - 60)
+        assert state.preheat is None and hub.events[-1]["kind"] == "preheat_end"
+
+        await hub.perform("u1", "preheat", {})
+        await hub.perform("u1", "heaters_off", {})                          # heaters off ends it too
+        assert state.preheat is None
+    asyncio.run(scenario())
+
+
+def test_heating_idle_rule_ignores_a_preheat(tmp_path):
+    hub = Hub(tmp_path)
+    rules = hub.config.get("rules")
+    monitor, state = Monitor(), tool_changer()
+    state.heaters[4].target = 65.0
+    state.preheat = {"phase": "heating"}
+    for now in (0, 16 * 60):
+        events = monitor.evaluate(state, rules, now=now)
+    assert not any(e.kind == "heating_idle" for e in events)
+    state.preheat = None                                   # counter-check: plain heating is still reported
+    for now in (17 * 60, 33 * 60):
+        events = monitor.evaluate(state, rules, now=now)
+    assert any(e.kind == "heating_idle" for e in events)
+
+
+def test_klipper_idle_timeout_is_extended_and_set_back():
+    driver = MoonrakerPrinter({"id": "u1", "name": "U1", "host": "localhost"}, lambda state: None)
+    driver._machine = {"idle_timeout": 300.0}
+    sent = []
+
+    async def gcode(script, timeout=60):
+        sent.append(script)
+    driver.gcode = gcode
+
+    async def scenario():
+        await driver.keep_heaters_on(120)                  # shorter than the printer's own limit: nothing to do
+        await driver.keep_heaters_on(2700)
+        driver._status = {"idle_timeout": {"state": "Idle"}, "print_stats": {"state": "standby"}}
+        driver._check_idle_restore()                       # "Idle" from before the preheat does not count
+        await asyncio.sleep(0)
+        assert sent == ["SET_IDLE_TIMEOUT TIMEOUT=2700"]
+        driver._status["idle_timeout"]["state"] = "Ready"
+        driver._check_idle_restore()
+        driver._status["idle_timeout"]["state"] = "Idle"   # the printer switched off by itself
+        driver._check_idle_restore()
+        await asyncio.sleep(0)
+        assert sent == ["SET_IDLE_TIMEOUT TIMEOUT=2700", "SET_IDLE_TIMEOUT TIMEOUT=300"]
+        await driver.end_heat_hold()                       # already set back: nothing more
+        assert len(sent) == 2
+    asyncio.run(scenario())
+
+
+def test_assistant_mcp_and_web_offer_preheating(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            add_printer(hub, tool_changer())
+            result = await hub.assistant.run_tool("preheat", {"printer": "U1", "material": "PLA"})
+            pending = next(iter(hub.pending.values()))
+            assert pending.action == "preheat" and pending.params["material"] == "PLA" and "action" in result
+            assert "PLA" in hub.assistant.system_prompt() and "220/65" in hub.assistant.system_prompt()
+
+            resp = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                                     headers={"MCP-Protocol-Version": "2025-06-18"})
+            assert "preheat" in [t["name"] for t in (await resp.json())["result"]["tools"]]
+
+            data = await (await client.get("/api/materials")).json()
+            assert [p["name"] for p in data["profiles"]] == [p["name"] for p in DEFAULT_MATERIALS]
+            resp = await client.post("/api/printers/u1/preheat-plan", json={"head": "Head 3"})
+            plan = await resp.json()
+            assert plan["profile"] == "ABS" and plan["soak_min"] == 30 and plan["soak_available_min"] == 30
+            resp = await client.post("/api/printers/u1/preheat-plan", json={"material": "PCTG"})
+            assert resp.status == 409 or resp.status == 400
+    asyncio.run(scenario())

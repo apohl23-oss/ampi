@@ -49,6 +49,7 @@ class Heater:
     actual: float | None = None
     target: float | None = None   # None = plain sensor without a target
     settable: bool = True
+    max_temp: float | None = None  # the printer's own limit, if known (Klipper max_temp, Bambu model data)
 
 
 @dataclass
@@ -68,6 +69,7 @@ class Filament:
     vendor: str = ""
     present: bool | None = None
     remaining: int | None = None  # percent, if known
+    loaded: bool = False          # fed into the nozzle right now (Bambu AMS / external spool)
 
 
 @dataclass
@@ -115,6 +117,7 @@ class PrinterState:
     speed_factor: float | None = None  # 1.0 = 100 %
     speed_level: int | None = None     # key of SPEED_MODES
     light: bool | None = None          # chamber or work light
+    preheat: dict | None = None        # running preheat (set by the hub, not the driver): material, phase, until
     updated: float = 0.0
 
     def to_dict(self) -> dict:

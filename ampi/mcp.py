@@ -64,11 +64,17 @@ TOOLS = [
                                                             "as in get_printer_status"},
                                     "target": {"type": "number", "minimum": 0, "maximum": 350}},
           ["heater", "target"], False),
+    _tool("preheat", "Preheat", "Proposes to preheat print head and bed for a filament with the user's material "
+          "profiles in AMPI (with a heat soak for materials such as ABS). Without a material, the loaded filament is "
+          "used. Needs confirmation in AMPI.",
+          {**_PRINTER, "material": {"type": "string", "description": "e.g. PLA, PETG, ABS; empty = loaded filament"},
+           "head": {"type": "string", "description": "Print head name or id; empty = the active head"},
+           "soak": {"type": "boolean", "description": "Use the profile's heat soak (default true)"}}, [], False),
     _tool("start_print", "Start print", "Proposes to print a file stored on the printer. Needs confirmation in "
           "AMPI; the G-code check runs before the start.", {**_PRINTER, **_FILE}, ["file"], False),
 ]
 CONTROL = {"pause_print": "pause", "resume_print": "resume", "cancel_print": "cancel", "heaters_off": "heaters_off",
-           "set_temperature": "set_temperature", "start_print": "start_print"}
+           "set_temperature": "set_temperature", "start_print": "start_print", "preheat": "preheat"}
 
 
 def _result(mid, result: dict) -> dict:
@@ -163,6 +169,9 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
         params = {"heater": str(args.get("heater") or ""), "target": float(args.get("target") or 0)}
     elif action == "start_print":
         params = {"file": str(args.get("file") or "")}
+    elif action == "preheat":
+        params = {"material": str(args.get("material") or ""), "head": str(args.get("head") or ""),
+                  "soak": args.get("soak", True) is not False}
     pending = hub.propose(state.id, action, params, source="mcp")
     return _text({"status": "waiting for confirmation in AMPI", "action": pending.description,
                   "valid_seconds": round(pending.expires - pending.created)})

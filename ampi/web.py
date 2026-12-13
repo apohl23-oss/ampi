@@ -18,6 +18,8 @@ from .assistant import AIError
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
 from .i18n import tr
+from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
+from .preheat import make_plan
 from .printers import PrinterError
 from .voice import VoiceError, synthesize, transcribe
 
@@ -26,7 +28,7 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "ampi_session"
 PUBLIC_PATHS = {"/", "/api/login", "/api/auth", "/manifest.webmanifest", "/favicon.svg"}
 ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
-           "jog", "home", "extrude", "set_speed", "set_light")   # the AI gets none of the device-panel actions
+           "jog", "home", "extrude", "set_speed", "set_light", "preheat")   # the AI gets none of the device-panel actions
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
@@ -182,6 +184,22 @@ async def printer_action(request: web.Request) -> web.Response:
         raise ValueError(tr("Unknown action: {action}", action=action))
     result = await hub.perform(request.match_info["pid"], action, data.get("params") or {})
     return web.json_response({"ok": True, "message": result})
+
+
+async def preheat_plan(request: web.Request) -> web.Response:
+    """What a preheat with these settings would do, without heating: for the button's preview."""
+    hub = request.app[HUB]
+    state = hub.driver(request.match_info["pid"]).state
+    plan = make_plan(state, hub.materials, await request.json())
+    return web.json_response({"description": plan.description, "material": plan.material,
+                              "profile": plan.profile["name"], "soak_min": round(plan.soak_s / 60),
+                              "soak_available_min": plan.soak_available_min})
+
+
+async def materials(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    return web.json_response({"profiles": hub.materials, "defaults": DEFAULT_MATERIALS,
+                              "hold_min": hub.config.get("materials", "hold_min", default=DEFAULT_HOLD_MIN)})
 
 
 async def printer_files(request: web.Request) -> web.Response:
@@ -405,6 +423,8 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_put("/api/config", put_config)
     r.add_post("/api/language", set_language)
     r.add_post("/api/printers/{pid}/action", printer_action)
+    r.add_post("/api/printers/{pid}/preheat-plan", preheat_plan)
+    r.add_get("/api/materials", materials)
     r.add_get("/api/printers/{pid}/files", printer_files)
     r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
     r.add_get("/api/printers/{pid}/report", printer_report)

@@ -40,6 +40,9 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 - **KI-Chat und Sprachsteuerung** – jeder OpenAI-kompatible Server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …)
   oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker.
 - **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware).
+- **Vorheizen mit Materialprofilen** – eine Bestätigung heizt Kopf und Bett für das geladene Filament, bei ABS und
+  ähnlichen Materialien auf geschlossenen Druckern mit Aufheizphase des Betts. Profile mit Temperaturbereichen sind
+  änderbar, eigene Materialien lassen sich anlegen.
 - **Geräteansicht** – wie das Display des Druckers: Temperaturen per Ziffernblock, Lüfter, Geschwindigkeitsmodi
   (Leise, Standard, Sport, Verrückt), Licht, Fahrring für X/Y, Z-Schritte, Referenzfahrt, Extrudieren/Zurückziehen
   und das geladene Filament. Während eines Drucks ist Verfahren gesperrt; die KI kann die Ansicht nicht bedienen.
@@ -252,6 +255,30 @@ kann (FlashForge), ist diese Entscheidung jedes Mal nötig – prüfe die Datei 
 Datei für denselben Druckerzustand wird nur einmal ausgewertet, auch eine große.
 
 ![G-Code-Prüfung mit zwei Warnungen](docs/images/gcode-check.jpg)
+
+## Vorheizen und Materialien
+
+**Steuerung → Vorheizen** heizt einen Drucker für ein Filament auf. Ohne Auswahl nimmt AMPI das Filament des aktiven
+Kopfs (Snapmaker U1), die AMS-Spule, die gerade in der Düse steckt (Bambu), oder das einzige geladene Material;
+sonst fragt es nach. Die Karte zeigt den Plan, bevor etwas heizt, z. B. „U1: Kopf 1 auf 220 °C und Bett auf 65 °C
+vorheizen (PLA Matte, Profil PLA)“. Der Assistent macht dasselbe bei „Heiz den U1 für das geladene Filament vor“ –
+wie immer erst nach einer Bestätigung. MCP-Clients bekommen das Werkzeug `preheat`.
+
+Die Temperaturen stehen unter **Einstellungen → Materialien**: je Material ein Vorheizwert und der empfohlene
+Bereich für Düse und Bett, eine Aufheizphase in Minuten und ob ein Gehäuse empfohlen ist. Die Standardwerte sind
+allgemeine Werte aus Herstellerdatenblättern; ändere sie nach Belieben und lege eigene Materialien an (z. B. TPU
+Silk). Ein Filamentname findet sein Profil über den Anfang: „PLA Matte“ und „PLA+“ nehmen PLA, „PETG HF“ nimmt PETG,
+außer du legst ein Profil PETG HF an.
+
+- **Aufheizphase (ABS, ASA …).** Auf Druckern mit Bauraum heizt während der Aufheizphase nur das Bett, damit der
+  Bauraum warm wird und sich weniger verzieht; die Düse heizt der Druckstart. Tür und Deckel schließen. AMPI meldet,
+  wenn der Bauraum bereit ist, mit seiner Temperatur. Offene Drucker überspringen die Aufheizphase.
+- **Grenzen.** Ziele über dem Maximum des Druckers senkt AMPI darauf ab und sagt es im Plan (U1 Bett 100 °C, X1C Bett
+  110 °C, A1 mini Bett 80 °C). Während eines Drucks lehnt AMPI das Vorheizen ab.
+- **Abschalten.** Nach „bereit“ hält AMPI die Heizungen so lange an, wie unter *Nach dem Vorheizen warm halten*
+  eingestellt (Standard 15 Minuten), und schaltet sie dann aus, wenn kein Druck gestartet wurde. Klipper-Drucker
+  schalten untätige Heizungen selbst ab (`idle_timeout`, beim U1 5 Minuten); für ein Vorheizen verlängert AMPI das
+  mit `SET_IDLE_TIMEOUT` und stellt es danach zurück. Während eines Vorheizens schweigt die Regel *Heizung ohne Druck*.
 
 ## KI
 

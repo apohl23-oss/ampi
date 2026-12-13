@@ -28,8 +28,9 @@ log = logging.getLogger(__name__)
 FORMATS = ("json", "ntfy", "discord", "slack")
 PRESETS = {
     "important": {"print_started", "print_finished", "print_cancelled", "print_error", "printer_alert",
-                  "vision_alert", "printer_offline", "temp_limit"},
-    "jobs": {"print_started", "print_finished", "print_paused", "print_resumed", "print_cancelled", "print_error"},
+                  "vision_alert", "printer_offline", "temp_limit", "preheat_ready"},
+    "jobs": {"print_started", "print_finished", "print_paused", "print_resumed", "print_cancelled", "print_error",
+             "preheat_ready", "preheat_end"},
     "all": None,
 }
 NTFY_PRIORITY = {"critical": "urgent", "warn": "high", "info": "default"}

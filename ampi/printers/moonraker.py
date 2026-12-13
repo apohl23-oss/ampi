@@ -326,6 +326,8 @@ class MoonrakerPrinter(PrinterDriver):
         self._camera_owned = False        # AMPI woke the camera, so AMPI puts it back to sleep
         self._woken_at = float("-inf")
         self._sleep_task: asyncio.Task | None = None
+        self._idle_restore: float | None = None    # configured idle_timeout while a preheat extends it
+        self._idle_seen_active = False
 
     @property
     def _headers(self) -> dict:
@@ -387,6 +389,11 @@ class MoonrakerPrinter(PrinterDriver):
                 sec = settings.get(axis) or {}
                 limits.append(float(sec.get("position_max", 0)) - max(0.0, float(sec.get("position_min", 0))))
             machine["travel"] = limits if all(limits) else None
+            machine["heater_max"] = {name: float(sec["max_temp"]) for name, sec in settings.items()
+                                     if isinstance(sec, dict) and sec.get("max_temp") is not None
+                                     and (name == "heater_bed" or _EXTRUDER.match(name)
+                                          or name.startswith("heater_generic "))}
+            machine["idle_timeout"] = float((settings.get("idle_timeout") or {}).get("timeout") or 0) or None
         except Exception as exc:
             log.debug("Machine data not readable: %s", exc)
         volume, _open = model_info(model)
@@ -477,6 +484,10 @@ class MoonrakerPrinter(PrinterDriver):
             if filename:
                 asyncio.get_running_loop().create_task(self._load_metadata(filename))
         build_state(self.state, self._status, self._meta)
+        limits = self._machine.get("heater_max") or {}
+        for heater in self.state.heaters:
+            heater.max_temp = limits.get(heater.id)
+        self._check_idle_restore()
         self.state.camera = bool(self._camera_url)
         self.state.model = self._machine.get("model", "")
         self.state.build_volume = self._machine.get("volume")
@@ -625,6 +636,40 @@ class MoonrakerPrinter(PrinterDriver):
 
     async def home(self) -> None:
         await self.gcode("G28", timeout=HOME_TIMEOUT_S)
+
+    # Klipper's idle_timeout switches heaters off after a few idle minutes (300 s on the U1). A preheat
+    # extends it with SET_IDLE_TIMEOUT (until Klipper restarts at the latest) and sets it back afterwards.
+    async def keep_heaters_on(self, seconds: float) -> None:
+        configured = self._machine.get("idle_timeout")
+        if not configured or seconds <= configured:
+            return
+        await self.gcode(f"SET_IDLE_TIMEOUT TIMEOUT={int(seconds)}")
+        if self._idle_restore is None:
+            self._idle_restore = configured
+        self._idle_seen_active = False
+
+    async def end_heat_hold(self) -> None:
+        if self._idle_restore is None:
+            return
+        value, self._idle_restore = self._idle_restore, None
+        await self.gcode(f"SET_IDLE_TIMEOUT TIMEOUT={value:g}")
+
+    def _check_idle_restore(self) -> None:
+        """Backup for end_heat_hold: set the idle timeout back once a print runs or the printer went idle."""
+        if self._idle_restore is None:
+            return
+        idle = (self._status.get("idle_timeout") or {}).get("state")
+        if idle in ("Ready", "Printing"):
+            self._idle_seen_active = True       # "Idle" from before the preheat does not count
+        printing = (self._status.get("print_stats") or {}).get("state") == "printing"
+        if printing or (idle == "Idle" and self._idle_seen_active):
+            asyncio.get_running_loop().create_task(self._restore_idle_timeout())
+
+    async def _restore_idle_timeout(self) -> None:
+        try:
+            await self.end_heat_hold()
+        except Exception as exc:
+            log.info("%s: idle timeout not set back: %s", self.cfg["name"], exc)
 
     async def extrude(self, heater_id: str, length: float) -> None:
         active = (self._status.get("toolhead") or {}).get("extruder") or "extruder"

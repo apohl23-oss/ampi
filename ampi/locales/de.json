@@ -320,5 +320,21 @@
   "score {score:.2f}": "Wert {score:.2f}",
   "{name}: the image recognition sees a possible print failure – {reason}": "{name}: Die Bilderkennung sieht einen möglichen Druckfehler – {reason}",
   "Test message from AMPI": "Testnachricht von AMPI",
-  "Unknown webhook – save the settings first.": "Unbekannter Webhook – bitte zuerst die Einstellungen speichern."
+  "Unknown webhook – save the settings first.": "Unbekannter Webhook – bitte zuerst die Einstellungen speichern.",
+  "({heater} limited to {limit:.0f} °C, the printer's maximum)": "({heater} auf {limit:.0f} °C begrenzt, das Maximum des Druckers)",
+  "Material profiles of the user (preheat nozzle/bed in °C, ranges, heat soak): {profiles}\n- To preheat for a filament, use the preheat tool; it takes the temperatures from these profiles.": "Materialprofile des Nutzers (Vorheizen Düse/Bett in °C, Bereiche, Aufheizphase): {profiles}\n- Zum Vorheizen für ein Filament nutzt du das Werkzeug preheat; es nimmt die Temperaturen aus diesen Profilen.",
+  "No material profile for {material}. Add it under Settings → Materials.": "Kein Materialprofil für {material}. Lege es unter Einstellungen → Materialien an.",
+  "Profile {profile} has no temperatures to preheat.": "Das Profil {profile} hat keine Temperaturen zum Vorheizen.",
+  "{material}, profile {profile}": "{material}, Profil {profile}",
+  "{name} has no print head '{head}'.": "{name} hat keinen Druckkopf „{head}“.",
+  "{name} has no print head that AMPI can heat.": "{name} hat keinen Druckkopf, den AMPI heizen kann.",
+  "{name}: heat {bed} to {bed_target:.0f} °C and hold it {minutes:.0f} min so the build chamber warms up ({material})": "{name}: {bed} auf {bed_target:.0f} °C heizen und {minutes:.0f} min halten, damit der Bauraum warm wird ({material})",
+  "{name}: no print within {minutes:.0f} min after preheating – heaters switched off.": "{name}: Kein Druck innerhalb von {minutes:.0f} min nach dem Vorheizen – Heizungen ausgeschaltet.",
+  "{name}: preheat {head} to {nozzle:.0f} °C ({material})": "{name}: {head} auf {nozzle:.0f} °C vorheizen ({material})",
+  "{name}: preheat {head} to {nozzle:.0f} °C and {bed} to {bed_target:.0f} °C ({material})": "{name}: {head} auf {nozzle:.0f} °C und {bed} auf {bed_target:.0f} °C vorheizen ({material})",
+  "{name}: preheated for {material} ({temps}). Ready to print.": "{name}: Vorgeheizt für {material} ({temps}). Bereit zum Drucken.",
+  "{name}: preheating ended – the printer switched the heating off.": "{name}: Vorheizen beendet – der Drucker hat die Heizung ausgeschaltet.",
+  "{name}: preheating for {material} has not reached its temperatures ({temps}).": "{name}: Das Vorheizen für {material} hat seine Temperaturen nicht erreicht ({temps}).",
+  "{name}: preheating is only possible while the printer is idle.": "{name}: Vorheizen geht nur, solange der Drucker nichts tut.",
+  "{name}: which material? Loaded: {loaded}. Profiles: {profiles}.": "{name}: Welches Material? Geladen: {loaded}. Profile: {profiles}."
 }

@@ -39,6 +39,9 @@ paused with an alert, idle) and sample files for the G-code check.
 - **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
   Claude. Several providers form a fallback chain. The AI sees the live state of all printers.
 - **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware).
+- **Preheating with material profiles** – one confirmation heats head and bed for the loaded filament, with a heat
+  soak of the bed for ABS and similar materials on enclosed printers. Profiles with temperature ranges are editable,
+  own materials can be added.
 - **Device panel** – like the printer's own screen: temperatures on a keypad, fans, speed modes (Silent, Standard,
   Sport, Ludicrous), light, a jog ring for X/Y, Z steps, homing, extrude/retract and the loaded filament. Moving is
   locked while a print runs; the AI cannot use the panel.
@@ -247,6 +250,30 @@ choice every time – check the file under **G-code check** first. A check of th
 is reused, so a large file is only analysed once.
 
 ![G-code check with two warnings](docs/images/gcode-check.jpg)
+
+## Preheating and materials
+
+**Control → Preheat** heats a printer for a filament. Without a choice AMPI takes the filament of the active head
+(Snapmaker U1), the AMS tray that is loaded into the nozzle (Bambu) or the only material that is loaded; otherwise it
+asks. The card shows the plan before anything heats, e.g. "U1: preheat Head 1 to 220 °C and Bed to 65 °C (PLA
+Matte, profile PLA)". The assistant does the same on "preheat the U1 for the loaded filament" – after one
+confirmation, as always. MCP clients get the tool `preheat`.
+
+The temperatures come from **Settings → Materials**: per material a preheat value and the recommended range for
+nozzle and bed, a heat soak in minutes and whether an enclosure is recommended. The defaults are generic values from
+manufacturers' data sheets; change them as you like and add your own materials (e.g. TPU Silk). A filament name
+finds its profile by its beginning: "PLA Matte" and "PLA+" use PLA, "PETG HF" uses PETG unless you add a PETG HF
+profile.
+
+- **Heat soak (ABS, ASA …).** On printers with a build chamber the bed alone heats for the soak time, so the
+  chamber warms up and parts warp less; the print start heats the nozzle. Close door and lid. AMPI announces when the
+  chamber is ready, including its temperature. Open printers skip the soak.
+- **Limits.** Targets above the printer's maximum are lowered to it and the plan says so (U1 bed 100 °C, X1C bed
+  110 °C, A1 mini bed 80 °C). Preheating is refused while a print runs.
+- **Switching off.** After "ready" AMPI keeps the heaters on for the time set under *Keep warm after preheating*
+  (default 15 minutes), then switches them off unless a print has started. Klipper printers switch idle heaters off
+  by themselves (`idle_timeout`, 5 minutes on the U1); for a preheat AMPI extends it with `SET_IDLE_TIMEOUT` and sets
+  it back afterwards. While a preheat runs, the rule *Heating without a print* stays quiet.
 
 ## AI
 

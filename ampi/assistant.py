@@ -52,6 +52,16 @@ TOOLS = [
                                         "e.g. 'Part fan' or 'Chamber fan'"},
            "percent": {"type": "number", "description": "0 to 100"}}, ["printer", "fan", "percent"]),
     _tool("heaters_off", f"Switches off all heaters of the printer. {_CONFIRM}", _P, ["printer"]),
+    _tool("preheat", "Preheats a printer for a filament with the user's material profiles: print head and bed in "
+          "one step. Materials with a heat soak (e.g. ABS) heat only the bed for a while, so a closed build chamber "
+          f"warms up. Without a material, the filament in the active head is used. {_CONFIRM}",
+          {**_P, "material": {"type": "string", "description": "Material, e.g. 'PLA' or 'PETG'; empty = the "
+                                                                "loaded filament"},
+           "head": {"type": "string", "description": "Print head as listed under temperatures, e.g. 'Head 2'; "
+                                                     "empty = the active head"},
+           "soak": {"type": "boolean", "description": "Use the heat soak of the profile, if it has one "
+                                                      "(default true)"}},
+          ["printer"]),
     _tool("start_print", f"Starts a print file. {_CONFIRM}",
           {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
           ["printer", "file"]),
@@ -103,6 +113,12 @@ def _filament(filament) -> str:
     vendor = tr("by {vendor}", vendor=filament.vendor) if filament.vendor else ""
     text = " ".join(x for x in (filament.material, farbname(filament.color), vendor) if x)
     return text if filament.present is not False else tr("{filament} (empty)", filament=text)
+
+
+def _profile(p: dict) -> str:
+    soak = f", soak {p['soak_min']} min" if p.get("soak_min") else ""
+    return (f"{p['name']} {p['nozzle']}/{p['bed']} (nozzle {p['nozzle_min']}–{p['nozzle_max']}, "
+            f"bed {p['bed_min']}–{p['bed_max']}{soak})")
 
 
 def summarize_state(state, maintenance: dict | None = None) -> dict:
@@ -182,6 +198,11 @@ class Assistant:
             "- Before you start a print, check the file with check_file and mention errors or warnings.\n"
             "- If there is only one printer, that one is always meant.",
             now=now, printers=json.dumps(printers, ensure_ascii=False))
+        profiles = "; ".join(_profile(p) for p in self.hub.materials)
+        if profiles:
+            prompt += "\n" + tr("Material profiles of the user (preheat nozzle/bed in °C, ranges, heat soak): "
+                                "{profiles}\n- To preheat for a filament, use the preheat tool; it takes the "
+                                "temperatures from these profiles.", profiles=profiles)
         return prompt + (f"\n{extra}" if extra else "")
 
     # --- Tools --------------------------------------------------------
@@ -234,6 +255,10 @@ class Assistant:
                                              "speed": max(0.0, min(100.0, float(args.get("percent", 0)))) / 100}
             elif name == "start_print":
                 action, params = "start_print", {"file": args.get("file", "")}
+            elif name == "preheat":
+                action, params = "preheat", {"material": str(args.get("material") or ""),
+                                             "head": str(args.get("head") or ""),
+                                             "soak": args.get("soak", True) is not False}
             else:
                 return {"error": tr("Unknown tool {name}", name=name)}
             pending = self.hub.propose(state.id, action, params, source="ai", turn=self._turn)

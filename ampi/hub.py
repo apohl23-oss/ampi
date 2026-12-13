@@ -22,6 +22,7 @@ from .gcode_check import analyze, summary_for_ai
 from .i18n import tr, tr_marked
 from .model import ACTIVE, SPEED_MODES, PrinterState
 from .monitor import PRINTER_ACTIONS, Event, Monitor
+from .preheat import Preheater, make_plan
 from .printers import NotSupported, PrinterDriver, PrinterError, create_driver
 from .printers.base import check_extrude, check_jog, check_level
 
@@ -97,6 +98,7 @@ class Hub:
         self.jobs = JobLog(self.db)
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
+        self.preheater = Preheater(self)
         self.maintenance = Maintenance(data_dir / "maintenance.json")
         self.assistant = Assistant(self)
         self.pending: dict[str, PendingAction] = {}
@@ -145,6 +147,7 @@ class Hub:
                     self._evaluate(state)
                 now = time.time()
                 self.vision.tick(now)
+                await self.preheater.tick(now)
                 for pid, pending in list(self.pending.items()):
                     if now > pending.expires:
                         self.pending.pop(pid, None)
@@ -235,6 +238,7 @@ class Hub:
                 done.append(tr("I paused the print."))
             if "heaters_off" in event.action:
                 await driver.heaters_off()
+                await self.preheater.stop(event.printer_id)
                 done.append(tr("The heaters are switched off."))
         except Exception as exc:
             done.append(tr("The automatic reaction failed: {error}", error=exc))
@@ -268,6 +272,11 @@ class Hub:
                               "severity": severity, "kind": kind})
 
     # --- Actions ------------------------------------------------------
+    @property
+    def materials(self) -> list[dict]:
+        """Material profiles for preheating (Settings → Materials)."""
+        return self.config.get("materials", "profiles", default=[]) or []
+
     def driver(self, printer_id: str) -> PrinterDriver:
         driver = self.drivers.get(printer_id)
         if driver is None:
@@ -320,6 +329,8 @@ class Hub:
             return tr("{name}: cancel print", name=name)
         if action == "heaters_off":
             return tr("{name}: switch off all heaters", name=name)
+        if action == "preheat":
+            return make_plan(state, self.materials, params).description
         raise PrinterError(tr("Unknown action: {action}", action=action))
 
     async def perform(self, printer_id: str, action: str, params: dict, source: str = "user") -> str:
@@ -334,6 +345,9 @@ class Hub:
             await driver.cancel()
         elif action == "heaters_off":
             await driver.heaters_off()
+            await self.preheater.stop(printer_id)
+        elif action == "preheat":
+            await self.preheater.start(make_plan(driver.state, self.materials, params))
         elif action == "set_temperature":
             await driver.set_temperature(params["heater"], float(params["target"]))
         elif action == "set_fan":

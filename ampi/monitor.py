@@ -211,7 +211,8 @@ class Monitor:
 
         # --- Heating without printing ---------------------------------------
         idle = rules.get("heating_idle") or {}
-        heating = any(h.target and h.kind in ("nozzle", "bed") for h in state.heaters)
+        # A preheat heats on purpose and switches itself off (preheat.py), so it does not count here
+        heating = not state.preheat and any(h.target and h.kind in ("nozzle", "bed") for h in state.heaters)
         if idle.get("enabled") and heating and cur not in ACTIVE and cur != "busy":
             if mem.idle_heat_since is None:
                 mem.idle_heat_since = now

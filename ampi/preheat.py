@@ -1,0 +1,226 @@
+"""Material profiles and preheating: one confirmation heats head and bed for the loaded filament.
+
+Profiles live in the configuration (Settings → Materials). The defaults are generic values derived from
+manufacturers' data sheets; everyone can change them and add own materials (e.g. TPU Silk).
+
+Materials such as ABS can have a heat soak: the bed alone heats for a while so an enclosed build chamber
+warms up before printing (less warping). The nozzle stays as it is, the print start heats it.
+
+Lifecycle of a preheat: heating (or soak) → ready (announced) → hold → heaters off, if no print started.
+A print start, the printer switching the heaters off or "heaters off" ends it earlier.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from .i18n import tr
+from .materials import DEFAULT_HOLD_MIN, find_profile
+from .materials import key as _key
+from .model import ACTIVE, Heater, PrinterState
+from .monitor import Event
+from .printers.base import PrinterError
+
+if TYPE_CHECKING:
+    from .hub import Hub
+
+log = logging.getLogger(__name__)
+
+MAX_HEATUP_S = 20 * 60         # heating that has not reached its targets by then counts as done anyway
+REACHED_C = 3.0                # a heater this close below its target counts as heated up
+
+
+@dataclass
+class Plan:
+    printer_id: str
+    name: str                     # printer name
+    material: str                 # as loaded or asked for, e.g. "PLA Matte"
+    profile: dict
+    head: Heater | None
+    nozzle_target: float          # 0 = leave the nozzle as it is (heat soak)
+    bed: Heater | None
+    bed_target: float
+    soak_s: float
+    soak_available_min: int = 0   # heat soak this printer could do with this profile (the UI offers it)
+    limited: list[str] = field(default_factory=list)
+
+    @property
+    def targets(self) -> dict[str, float]:
+        out = {}
+        if self.bed is not None and self.bed_target:
+            out[self.bed.id] = self.bed_target
+        if self.head is not None and self.nozzle_target:
+            out[self.head.id] = self.nozzle_target
+        return out
+
+    @property
+    def description(self) -> str:
+        what = self.material if _key(self.material) == _key(self.profile["name"]) else \
+            tr("{material}, profile {profile}", material=self.material, profile=self.profile["name"])
+        if self.soak_s:
+            text = tr("{name}: heat {bed} to {bed_target:.0f} °C and hold it {minutes:.0f} min so the build chamber "
+                      "warms up ({material})", name=self.name, bed=self.bed.label, bed_target=self.bed_target,
+                      minutes=self.soak_s / 60, material=what)
+        elif self.head is not None and self.bed is not None and self.bed_target:
+            text = tr("{name}: preheat {head} to {nozzle:.0f} °C and {bed} to {bed_target:.0f} °C ({material})",
+                      name=self.name, head=self.head.label, nozzle=self.nozzle_target, bed=self.bed.label,
+                      bed_target=self.bed_target, material=what)
+        else:
+            text = tr("{name}: preheat {head} to {nozzle:.0f} °C ({material})", name=self.name,
+                      head=self.head.label, nozzle=self.nozzle_target, material=what)
+        return " ".join([text, *self.limited])
+
+
+def _nozzle(state: PrinterState, wanted: str) -> Heater:
+    nozzles = [h for h in state.heaters if h.kind == "nozzle" and h.settable]
+    if wanted:
+        heater = state.find_heater(wanted)
+        if heater is None or heater not in nozzles:
+            raise PrinterError(tr("{name} has no print head '{head}'.", name=state.name, head=wanted))
+        return heater
+    if not nozzles:
+        raise PrinterError(tr("{name} has no print head that AMPI can heat.", name=state.name))
+    return next((h for h in nozzles if h.label == state.active_tool), nozzles[0])
+
+
+def loaded_material(state: PrinterState, head: Heater, profiles: list[dict]) -> str:
+    """The filament in the given head: the head's own filament (tool changer), the tray loaded into the nozzle
+    (Bambu AMS) or the only material that is present. Empty if that is not clear."""
+    present = [f for f in state.filaments if f.material and f.present is not False]
+    own = next((f for f in present if f.label == head.label), None)
+    if own is None:
+        own = next((f for f in present if f.loaded), None)
+    if own is not None:
+        return own.material
+    kinds = set()
+    for f in present:                      # e.g. an AMS with only PLA in it: then it is PLA, whichever tray
+        profile = find_profile(profiles, f.material)
+        kinds.add(profile["name"] if profile else _key(f.material))
+    return present[0].material if len(kinds) == 1 else ""
+
+
+def make_plan(state: PrinterState, profiles: list[dict], params: dict) -> Plan:
+    name = state.name
+    if not state.online or state.status in (*ACTIVE, "busy", "offline"):
+        raise PrinterError(tr("{name}: preheating is only possible while the printer is idle.", name=name))
+    head = _nozzle(state, str(params.get("head") or "").strip())
+    material = str(params.get("material") or "").strip() or loaded_material(state, head, profiles)
+    if not material:
+        loaded = sorted({f.material for f in state.filaments if f.material and f.present is not False})
+        raise PrinterError(tr("{name}: which material? Loaded: {loaded}. Profiles: {profiles}.", name=name,
+                              loaded=", ".join(loaded) or tr("unknown"),
+                              profiles=", ".join(p["name"] for p in profiles)))
+    profile = find_profile(profiles, material)
+    if profile is None:
+        raise PrinterError(tr("No material profile for {material}. Add it under Settings → Materials.",
+                              material=material))
+    bed = next((h for h in state.heaters if h.kind == "bed" and h.settable), None)
+    # A heat soak only makes sense where there is a build chamber to warm up
+    enclosed = any(h.kind == "chamber" for h in state.heaters)
+    soak_min = profile["soak_min"] if enclosed and bed is not None and profile["bed"] else 0
+    soak = params.get("soak", True) not in (False, 0, "0", "false", "no")
+    soak_s = soak_min * 60.0 if soak else 0.0
+    plan = Plan(state.id, name, material, profile, head, 0.0 if soak_s else float(profile["nozzle"]),
+                bed, float(profile["bed"]) if bed is not None else 0.0, soak_s, soak_min)
+    for heater, attr in ((head, "nozzle_target"), (bed, "bed_target")):
+        limit = heater.max_temp if heater is not None else None
+        if limit and getattr(plan, attr) > limit:
+            setattr(plan, attr, float(limit))
+            plan.limited.append(tr("({heater} limited to {limit:.0f} °C, the printer's maximum)",
+                                   heater=heater.label, limit=limit))
+    if not plan.targets:
+        raise PrinterError(tr("Profile {profile} has no temperatures to preheat.", profile=profile["name"]))
+    return plan
+
+
+class Preheater:
+    """Follows running preheats: announces when they are ready and switches the heaters off again."""
+
+    def __init__(self, hub: "Hub"):
+        self.hub = hub
+        self.active: dict[str, dict] = {}
+
+    @property
+    def hold_s(self) -> float:
+        return float(self.hub.config.get("materials", "hold_min", default=DEFAULT_HOLD_MIN)) * 60
+
+    async def start(self, plan: Plan) -> None:
+        driver = self.hub.driver(plan.printer_id)
+        for heater_id, target in plan.targets.items():
+            await driver.set_temperature(heater_id, target)
+        # Klipper switches idle heaters off after its idle_timeout (5 min on the U1): ask for the whole preheat
+        await driver.keep_heaters_on(plan.soak_s + MAX_HEATUP_S + self.hold_s)
+        now = time.time()
+        self.active[plan.printer_id] = {
+            "material": plan.material, "profile": plan.profile["name"], "targets": plan.targets,
+            "phase": "soak" if plan.soak_s else "heating", "started": now,
+            "until": now + plan.soak_s if plan.soak_s else now + MAX_HEATUP_S}
+        self._publish(plan.printer_id)
+
+    async def stop(self, printer_id: str) -> None:
+        """Ends a preheat without a message (heaters off, print started, printer gone)."""
+        if self.active.pop(printer_id, None) is None:
+            return
+        self._publish(printer_id)
+        driver = self.hub.drivers.get(printer_id)
+        if driver is not None:
+            try:
+                await driver.end_heat_hold()
+            except Exception as exc:
+                log.debug("Idle timeout of %s not restored: %s", printer_id, exc)
+
+    def _publish(self, printer_id: str) -> None:
+        state = self.hub.states.get(printer_id)
+        if state is None:
+            return
+        entry = self.active.get(printer_id)
+        state.preheat = {k: entry[k] for k in ("material", "profile", "phase", "until")} if entry else None
+        self.hub._on_state(state)
+
+    async def tick(self, now: float) -> None:
+        for printer_id, entry in list(self.active.items()):
+            state = self.hub.states.get(printer_id)
+            if state is None or not state.online or state.status in ACTIVE:
+                await self.stop(printer_id)          # gone, or the print has started: nothing to do
+                continue
+            heaters = {h.id: h for h in state.heaters}
+            if any(not (heaters.get(hid) and heaters[hid].target) for hid in entry["targets"]):
+                await self.stop(printer_id)
+                await self._event(state, "preheat_end", tr("{name}: preheating ended – the printer switched the "
+                                                           "heating off.", name=state.name))
+                continue
+            if entry["phase"] in ("heating", "soak"):
+                reached = all((heaters[hid].actual or 0) >= target - REACHED_C
+                              for hid, target in entry["targets"].items())
+                if (entry["phase"] == "heating" and reached) or now >= entry["until"]:
+                    entry["phase"], entry["until"] = "ready", now + self.hold_s
+                    self._publish(printer_id)
+                    await self._event(state, "preheat_ready", self._ready_text(state, entry, reached),
+                                      "info" if reached else "warn")
+            elif now >= entry["until"]:
+                await self.stop(printer_id)
+                try:
+                    await self.hub.driver(printer_id).heaters_off()
+                except Exception as exc:
+                    log.info("%s: heaters not switched off after preheating: %s", state.name, exc)
+                    continue
+                await self._event(state, "preheat_end", tr(
+                    "{name}: no print within {minutes:.0f} min after preheating – heaters switched off.",
+                    name=state.name, minutes=self.hold_s / 60))
+
+    @staticmethod
+    def _ready_text(state: PrinterState, entry: dict, reached: bool) -> str:
+        # The chamber is listed too: after a heat soak it is the temperature that matters
+        temps = ", ".join(f"{h.label} {h.actual:.0f} °C" for h in state.heaters
+                          if h.actual is not None and (h.id in entry["targets"] or h.kind == "chamber"))
+        if not reached:
+            return tr("{name}: preheating for {material} has not reached its temperatures ({temps}).",
+                      name=state.name, material=entry["material"], temps=temps)
+        return tr("{name}: preheated for {material} ({temps}). Ready to print.", name=state.name,
+                  material=entry["material"], temps=temps)
+
+    async def _event(self, state: PrinterState, kind: str, text: str, severity: str = "info") -> None:
+        await self.hub.handle_event(Event(state.id, state.name, kind, severity, text), state)

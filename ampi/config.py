@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .i18n import N_, tr, tr_marked
+from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
 from .storage import read_json, slugify, write_json
 
 MASK = "********"
@@ -69,6 +70,8 @@ DEFAULTS: dict[str, Any] = {
             "temp_limit": True,
             "heating_idle": True,
             "maintenance_due": True,
+            "preheat_ready": True,
+            "preheat_end": True,
         },
     },
     "rules": {
@@ -79,6 +82,8 @@ DEFAULTS: dict[str, Any] = {
                        "action": "pause_heaters_off"},
         "heating_idle": {"enabled": True, "after_min": 15, "action": "none"},
     },
+    # Material profiles for preheating (materials.py); hold_min: keep warm after "ready", then heaters off
+    "materials": {"hold_min": DEFAULT_HOLD_MIN, "profiles": copy.deepcopy(DEFAULT_MATERIALS)},
     # access_token: full access; read_token: monitoring only (status, camera, history – no control, no settings)
     "server": {"access_token": "", "read_token": ""},
     # Outgoing webhooks: {id, name, url, enabled, format: json|ntfy|discord|slack, events: important|jobs|all, secret}
@@ -281,6 +286,7 @@ class Config:
                 hooks.append(normalize_webhook(w, {h["id"] for h in hooks}))
         data["webhooks"] = hooks
         data["vision"] = normalize_vision(data.get("vision") or {})
+        data["materials"] = normalize_materials(data.get("materials") or {})
         return data
 
     def get(self, *keys: str, default: Any = None) -> Any:

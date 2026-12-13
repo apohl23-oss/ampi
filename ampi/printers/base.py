@@ -137,6 +137,12 @@ class PrinterDriver(ABC):
     async def snapshot(self) -> tuple[bytes, str] | None:
         return None
 
+    async def keep_heaters_on(self, seconds: float) -> None:
+        """A preheat needs the heaters this long. Only printers that switch idle heaters off act on it."""
+
+    async def end_heat_hold(self) -> None:
+        """The preheat is over: undo what keep_heaters_on changed."""
+
 
 MAX_FRAME = 4_000_000
 
@@ -177,7 +183,7 @@ def check_target(state: PrinterState, heater_id: str, target: float):
     if heater is None or not heater.settable:
         raise PrinterError(tr("Unknown or non-adjustable heater: {heater}", heater=heater_id))
     target = float(target)
-    limit = TEMP_MAX.get(heater.kind, 300.0)
+    limit = min(TEMP_MAX.get(heater.kind, 300.0), heater.max_temp or float("inf"))
     if not 0 <= target <= limit:
         raise PrinterError(tr("Target temperature {target:.0f} °C is outside 0–{limit:.0f} °C.",
                               target=target, limit=limit))
