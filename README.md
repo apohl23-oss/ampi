@@ -39,7 +39,10 @@ paused with an alert, idle) and sample files for the G-code check.
   volumetric flow, missing filament, missing top/bottom layers, truncated files and more. Optional AI review.
 - **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
   Claude. Several providers form a fallback chain. The AI sees the live state of all printers.
-- **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware).
+- **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware); send checked
+  files and print them with the chosen heads or AMS slots (FlashForge, Bambu Lab).
+- **Print queue** – one queue per printer for series of the same part or jobs from a web shop: after each print you
+  confirm the plate is clear, and the next copy starts; webhooks report each copy with its order reference.
 - **Preheating with material profiles** – one confirmation heats head and bed for the loaded filament, with a heat
   soak of the bed for ABS and similar materials on enclosed printers. Profiles with temperature ranges are editable,
   own materials can be added.
@@ -227,8 +230,8 @@ filament – same material, nearest colour – which you can change, copies the 
 that plate and those slots, as Bambu Studio does in LAN mode. For now for printers with one nozzle (not H2D/H2C or the
 tool changers), and the external spool only for single-filament prints. Confirmed on an A1 mini (firmware
 01.09.00.00): the file was on the printer in 1.4 s, the printer accepted the start and printed from the chosen AMS
-slot. Prints with several AMS slots follow the same format (after ha-bambulab and Bambu Studio) but are not yet
-confirmed.
+slot; a two-colour print from two AMS slots came out in the right colours. AMPI measures the bed before every print
+unless you untick it.
 
 Model series in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (also H2D Pro), H2S, H2C and H3C. The series sets the
 build volume for the G-code check and the temperature limits for preheating. The H2 generation and the tool changers
@@ -443,6 +446,34 @@ one alarm. An alarm is announced, stored with the image, sent to webhooks and �
 
 ## Connections to other programs
 
+### Print queue
+
+Every printer AMPI can send files to (FlashForge Creator 5, Bambu Lab printers with one nozzle) has its own queue –
+for a series of the same part, or for jobs handed in from outside.
+
+- **Add:** under **G-code check**, choose the printer, then *Add to queue* with the number of copies and an optional
+  reference such as an order number. The file is checked right away, and one with errors is refused: nobody stands by
+  to decide "print anyway" when its turn comes. Before every copy AMPI checks it again against the filament loaded then.
+- **Plate clear:** after every print the printer counts as occupied until somebody presses **Plate clear** (printer
+  card, control tab or API) – AMPI never assumes the plate is clear by itself. That confirmation starts the next copy.
+- **Stops:** when a copy does not start or does not finish (cancelled, error, no print showing up), that printer's
+  queue stops with the reason until you try the entry again or remove it.
+
+A web shop, n8n or a script adds jobs over the REST API with the full access token:
+
+```bash
+curl -X POST -H "Authorization: Bearer <full access token>" --data-binary @clip.gcode.3mf \
+  "http://192.168.1.50:8770/api/printers/<printer id>/queue?name=clip.gcode.3mf&copies=5&reference=Order%2017"
+```
+
+The bed is measured before every copy unless you add `leveling=0`; `mapping` (JSON, filament → head or AMS slot, as for
+*Send and print*) is optional – without it AMPI uses its proposal. `GET /api/queue` lists the entries and which plates are clear; `POST /api/printers/<id>/plate-clear`
+confirms a plate; `DELETE /api/queue/<entry>`, `POST /api/queue/<entry>/move?step=-1` (or `1`) and
+`POST /api/queue/<entry>/retry` manage entries. The webhooks (selection *print jobs*) report `queue_added`,
+`queue_started`, `queue_next` (clear the plate), `queue_done` and `queue_failed`; these and the printer's own start and
+end of a queued copy carry a `queue` object (entry, file, reference, copy, copies, status) – enough for a shop system to
+print the shipping label when its order is done.
+
 ### Webhooks
 
 Under **Settings → Webhooks** AMPI sends events to other services: important events, print jobs only, or all.
@@ -457,6 +488,8 @@ Under **Settings → Webhooks** AMPI sends events to other services: important e
 {"source": "ampi", "event": "print_finished", "severity": "info", "printer_id": "u1", "printer": "U1",
  "text": "U1: Print finished – box.", "time": "2026-12-12T18:30:00+00:00", "state": {"status": "complete", "progress": 1.0}}
 ```
+
+Events of a print also carry its `job` id, those of a queued print a `queue` object (see *Print queue*).
 
 ### MCP server for AI clients
 

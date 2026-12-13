@@ -40,7 +40,11 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
   fehlendes Filament, fehlende Deck-/Bodenschichten, abgeschnittene Dateien und mehr. Auf Wunsch mit KI-Gutachten.
 - **KI-Chat und Sprachsteuerung** – jeder OpenAI-kompatible Server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …)
   oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker.
-- **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware).
+- **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware);
+  geprüfte Dateien senden und mit den gewählten Köpfen bzw. AMS-Plätzen drucken (FlashForge, Bambu Lab).
+- **Warteschlange** – je Drucker eine Warteschlange für Serien desselben Teils oder Aufträge aus einem Webshop: nach
+  jedem Druck bestätigst du, dass die Platte frei ist, dann startet der nächste; Webhooks melden jeden Druck mit seiner
+  Bestellreferenz.
 - **Vorheizen mit Materialprofilen** – eine Bestätigung heizt Kopf und Bett für das geladene Filament, bei ABS und
   ähnlichen Materialien auf geschlossenen Druckern mit Aufheizphase des Betts. Profile mit Temperaturbereichen sind
   änderbar, eigene Materialien lassen sich anlegen.
@@ -233,8 +237,8 @@ für jedes Filament einen AMS-Platz vor – gleiches Material, nächste Farbe �
 den Drucker und startet sie mit dieser Druckplatte und diesen Plätzen, so wie Bambu Studio im LAN-Modus. Vorerst für
 Drucker mit einer Düse (nicht H2D/H2C und die Werkzeugwechsler), die externe Spule nur bei Drucken mit einem Filament.
 Bestätigt an einem A1 mini (Firmware 01.09.00.00): Die Datei war in 1,4 s auf dem Drucker, er hat den Start angenommen
-und aus dem gewählten AMS-Platz gedruckt. Drucke mit mehreren AMS-Plätzen folgen demselben Format (nach ha-bambulab
-und Bambu Studio), sind aber noch nicht bestätigt.
+und aus dem gewählten AMS-Platz gedruckt; ein Zweifarbdruck aus zwei AMS-Plätzen kam in den richtigen Farben heraus.
+AMPI vermisst das Bett vor jedem Druck, außer du nimmst den Haken heraus.
 
 Modellreihen in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (auch H2D Pro), H2S, H2C und H3C. Die Reihe bestimmt den
 Bauraum für die G-Code-Prüfung und die Temperaturgrenzen beim Vorheizen. Die H2-Generation und die Werkzeugwechsler
@@ -461,6 +465,36 @@ wenn du es so einstellst – pausiert den Druck. *Jetzt prüfen* testet die Einr
 
 ## Anbindung an andere Programme
 
+### Warteschlange
+
+Jeder Drucker, an den AMPI Dateien schicken kann (FlashForge Creator 5, Bambu-Lab-Drucker mit einer Düse), hat seine
+eigene Warteschlange – für eine Serie desselben Teils oder für Aufträge, die von außen kommen.
+
+- **Einreihen:** unter **G-Code prüfen** den Drucker wählen, dann *In Warteschlange* mit Anzahl und optionaler
+  Referenz, etwa einer Bestellnummer. Die Datei wird sofort geprüft; eine mit Fehlern wird abgelehnt, denn wenn sie an
+  der Reihe ist, steht niemand daneben, um „trotzdem drucken“ zu entscheiden. Vor jedem Druck prüft AMPI sie erneut
+  gegen das dann eingelegte Filament.
+- **Platte frei:** Nach jedem Druck gilt der Drucker als belegt, bis jemand **Platte frei** drückt (Druckerkarte,
+  Steuerung oder API) – AMPI nimmt nie von selbst an, dass die Platte frei ist. Diese Bestätigung startet den nächsten
+  Druck.
+- **Anhalten:** Startet ein Druck nicht oder wird nicht fertig (abgebrochen, Fehler, kein Druck angelaufen), hält die
+  Warteschlange dieses Druckers mit Grund an, bis du den Auftrag erneut versuchst oder entfernst.
+
+Ein Webshop, n8n oder ein Skript reiht Aufträge über die REST-API mit dem vollen Zugangstoken ein:
+
+```bash
+curl -X POST -H "Authorization: Bearer <volles Zugangstoken>" --data-binary @clip.gcode.3mf \
+  "http://192.168.1.50:8770/api/printers/<Drucker-ID>/queue?name=clip.gcode.3mf&copies=5&reference=Bestellung%2017"
+```
+
+Vor jedem Druck wird das Bett vermessen, außer mit `leveling=0`; `mapping` (JSON, Filament → Kopf bzw. AMS-Platz wie bei
+*Senden und drucken*) ist optional – ohne nimmt AMPI seinen Vorschlag. `GET /api/queue` listet die Aufträge und welche Platten frei sind; `POST /api/printers/<id>/plate-clear`
+bestätigt eine Platte; `DELETE /api/queue/<Auftrag>`, `POST /api/queue/<Auftrag>/move?step=-1` (oder `1`) und
+`POST /api/queue/<Auftrag>/retry` verwalten Aufträge. Die Webhooks (Auswahl *Druckaufträge*) melden `queue_added`,
+`queue_started`, `queue_next` (Platte abräumen), `queue_done` und `queue_failed`; diese und der vom Drucker gemeldete
+Start und das Ende eines eingereihten Drucks tragen ein `queue`-Objekt (Auftrag, Datei, Referenz, Druck, Anzahl,
+Status) – genug, damit ein Shop-System das Versandetikett druckt, wenn seine Bestellung fertig ist.
+
 ### Webhooks
 
 Unter **Einstellungen → Webhooks** schickt AMPI Ereignisse an andere Dienste: wichtige Ereignisse, nur Druckaufträge
@@ -476,6 +510,9 @@ oder alle.
 {"source": "ampi", "event": "print_finished", "severity": "info", "printer_id": "u1", "printer": "U1",
  "text": "U1: Druck fertig – Box.", "time": "2026-12-12T18:30:00+00:00", "state": {"status": "complete", "progress": 1.0}}
 ```
+
+Ereignisse eines Drucks tragen zusätzlich seine `job`-ID, die eines eingereihten Drucks ein `queue`-Objekt (siehe
+*Warteschlange*).
 
 ### MCP-Server für KI-Clients
 

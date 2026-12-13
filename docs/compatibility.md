@@ -24,8 +24,8 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 ¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Sending a
 sliced 3MF to a Bambu Lab printer with one nozzle and starting it with the chosen AMS slots (FTPS upload, then
 `print.project_file` with `ams_mapping`): ✅ confirmed on an A1 mini with AMS lite (firmware 01.09.00.00, 13 Dec 2026)
-– 62 KB uploaded in 1.4 s, `project_file` answered with `success`, printed from the chosen slot (`ams_mapping [0]`).
-Several slots in one print follow ha-bambulab and Bambu Studio but are not yet confirmed. The upload closes the data
+– 62 KB uploaded in 1.4 s, `project_file` answered with `success`, printed from the chosen slot (`ams_mapping [0]`);
+a two-colour print with `ams_mapping [0, 1]` switched between both slots and came out in the right colours. The upload closes the data
 channel without a TLS shutdown: the printer never answers one, and an upload waiting for it timed out.
 ² Jog, home, extrude/retract, light and speed modes – locked while a print runs.
 ³ "Settings" means AMPI reads which detections are switched on; "alerts" means a real alert was announced.
