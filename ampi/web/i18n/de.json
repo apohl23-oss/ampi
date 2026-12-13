@@ -646,5 +646,13 @@
   "Tidy up automatically": "Automatisch aufräumen",
   "Delete a file AMPI sent once its print has finished": "Von AMPI gesendete Datei löschen, sobald ihr Druck fertig ist",
   "Delete files in the cache": "Dateien im Cache löschen",
-  "Bambu Studio leaves every print it sends in the cache. AMPI looks every 6 hours, never during a print, and keeps files without a date and those of the running print.": "Bambu Studio lässt jeden gesendeten Druck im Cache liegen. AMPI schaut alle 6 Stunden nach, nie während eines Drucks, und behält Dateien ohne Datum und die des laufenden Drucks."
+  "Bambu Studio leaves every print it sends in the cache. AMPI looks every 6 hours, never during a print, and keeps files without a date and those of the running print.": "Bambu Studio lässt jeden gesendeten Druck im Cache liegen. AMPI schaut alle 6 Stunden nach, nie während eines Drucks, und behält Dateien ohne Datum und die des laufenden Drucks.",
+  "Colour type": "Farbart",
+  "One colour": "Eine Farbe",
+  "Gradient – changes along the filament": "Verlauf – wechselt entlang des Filaments",
+  "Several colours side by side": "Mehrere Farben nebeneinander",
+  "Colour {n}": "Farbe {n}",
+  "Remove colour {n}": "Farbe {n} entfernen",
+  "+ colour": "+ Farbe",
+  "Rainbow": "Regenbogen"
 }

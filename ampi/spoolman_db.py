@@ -114,6 +114,9 @@ def normalize(entry: dict) -> dict | None:
     # If color_hex is None but color_hexes has entries, use the first
     if color_hex is None and color_hexes:
         color_hex = color_hexes[0]
+    # Several colours: "longitudinal" changes along the filament (gradient), "coaxial" runs them side by side
+    direction = str(entry.get("multi_color_direction") or "").strip().lower()
+    color_type = ("single" if len(color_hexes) < 2 else "gradient" if direction == "longitudinal" else "multi")
 
     # -- numeric fields ----------------------------------------------------
     def _float(v: Any) -> float | None:
@@ -172,6 +175,7 @@ def normalize(entry: dict) -> dict | None:
         "material": str(material),
         "color_hex": color_hex,
         "color_hexes": color_hexes,
+        "color_type": color_type,
         "density": density,
         "diameter": diameter,
         "weight": weight,

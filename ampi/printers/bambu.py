@@ -22,7 +22,7 @@ from functools import reduce
 
 import aiohttp
 
-from ..gcode_check import color_distance, material_key, model_info
+from ..gcode_check import color_list, color_type, colors_of, material_key, model_info, set_distance
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from . import bambu_files
@@ -146,6 +146,16 @@ def _num(value, default=None):
 def _color(value) -> str:
     text = str(value or "")
     return f"#{text[:6].upper()}" if len(text) >= 6 else ""
+
+
+def _tray_colors(tray: dict) -> dict:
+    """colors and color_type of a tray whose filament has several colours: "cols" lists them, "ctype" says how they
+    run (Bambu Studio: 0 gradient along the filament, 1 side by side). Empty for one colour."""
+    colors = color_list(tray.get("cols") or [])
+    if len(colors) < 2:
+        return {}
+    kind = {0: "gradient", 1: "multi"}.get(int(_num(tray.get("ctype"), 1) or 0), "multi")
+    return {"colors": colors, "color_type": color_type(kind, len(colors))}
 
 
 def _packed(value) -> tuple[float | None, float | None]:
@@ -273,13 +283,13 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
                 slot=f"{unit_id + 1}-{tray_id + 1}", label=_tray_label(unit_id, tray_id), material=material,
                 color=_color(tray.get("tray_color")), vendor=str(tray.get("tray_sub_brands") or ""),
                 present=bool(material), remaining=int(remain) if remain is not None and remain >= 0 else None,
-                loaded=head is not None, head=head or ""))
+                loaded=head is not None, head=head or "", **_tray_colors(tray)))
     external = store.get("vt_tray") or {}
     if external.get("tray_type"):
         head = feeds.get("ext")
         filaments.append(Filament(slot="ext", label=tr("External spool"), material=str(external["tray_type"]),
                                   color=_color(external.get("tray_color")), present=True,
-                                  loaded=head is not None, head=head or ""))
+                                  loaded=head is not None, head=head or "", **_tray_colors(external)))
     state.filaments = filaments
 
     hms = [item for item in store.get("hms") or [] if isinstance(item, dict)]
@@ -556,8 +566,8 @@ class BambuPrinter(PrinterDriver):
             if not same:
                 continue
 
-            def rank(f: Filament) -> tuple:
-                gap = color_distance(tool.get("color") or "", f.color or "")
+            def rank(f: Filament) -> tuple:              # the tray's colours and those of the spool in it
+                gap = set_distance(colors_of(tool), colors_of(f) + (colors_of(f.spool) if f.spool else []))
                 return (f.slot in taken, f.slot == "ext", gap if gap is not None else 999.0)
             best = min(same, key=rank)
             proposal[str(tool["index"])] = best.slot

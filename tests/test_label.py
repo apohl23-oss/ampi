@@ -63,7 +63,8 @@ def test_parse_label_cleans_the_model_answer():
                         '"net_weight_g": "1 kg", "spool_weight_g": "null", "spool_type": "Cardboard", '
                         '"nozzle_min": "220", "nozzle_max": 190, "bed_min": 60, "bed_max": null}\n```')
     assert label == {"manufacturer": "Polymaker", "product": "PolyLite", "material": "PLA+",
-                     "color_name": "Schwarz", "color_name_en": "Black", "color_hex": "#1A1A1A", "diameter": 1.75,
+                     "color_name": "Schwarz", "color_name_en": "Black", "color_hex": "#1A1A1A",
+                     "color_hexes": [], "color_type": "single", "diameter": 1.75,
                      "net_weight": 1000.0, "spool_weight": None, "spool_type": "cardboard",
                      "nozzle_min": 190, "nozzle_max": 220, "bed_min": 60, "bed_max": 60, "readable": True}
 

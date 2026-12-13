@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Callable, TypeVar
 from .i18n import N_, tr, tr_marked
 from .llm import ChatProvider, Image, ProviderError, create_provider
 from .model import ACTIVE, status_label
+from .gcode_check import color_words, colors_of
 from .speech import dauer_kurz, farbname
 
 if TYPE_CHECKING:
@@ -118,7 +119,9 @@ def _temperature(heater) -> str:
 
 def _filament(filament) -> str:
     vendor = tr("by {vendor}", vendor=filament.vendor) if filament.vendor else ""
-    text = " ".join(x for x in (filament.material, farbname(filament.color), vendor) if x)
+    spool = filament.spool or {}                 # a several-coloured spool says more than the printer's one colour
+    colors = color_words(spool if len(colors_of(spool)) > 1 else filament)
+    text = " ".join(x for x in (filament.material, colors, vendor) if x)
     return text if filament.present is not False else tr("{filament} (empty)", filament=text)
 
 

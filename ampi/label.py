@@ -35,6 +35,10 @@ PROMPT = (
     "color_name (the colour name as printed), "
     "color_name_en (the same colour name in English), "
     "color_hex (\"#RRGGBB\" of the filament colour, if the filament or a colour field is visible), "
+    "color_hexes (a list of \"#RRGGBB\", only for a filament with several colours, e.g. rainbow or dual colour, "
+    "in their order), "
+    "color_type (\"gradient\" if the colour changes along the filament, e.g. rainbow; \"multi\" if several colours "
+    "run side by side, e.g. dual or tri colour silk; null for one colour), "
     "diameter_mm (number), "
     "net_weight_g (number: the filament alone, net weight or N.W., not the gross weight; kg converted to g), "
     "spool_weight_g (number: the empty spool, only if the label states it), "
@@ -84,6 +88,17 @@ def _number(value, low: float, high: float, grams: bool = False) -> float | None
     return round(number, 2) if low <= number <= high else None
 
 
+def _several_colors(data: dict) -> dict:
+    """color_hexes and color_type of a several-coloured filament as the model read them; one colour: empty list."""
+    from .gcode_check import color_list, color_type
+    raw = data.get("color_hexes")
+    colors = color_list(raw if isinstance(raw, list) else [])
+    kind = _text(data.get("color_type"), 20).casefold()
+    if len(colors) < 2:
+        return {"color_hexes": [], "color_type": "single"}
+    return {"color_hexes": colors, "color_type": color_type(kind, len(colors))}
+
+
 def _range(low, high, floor: float, ceiling: float) -> tuple[int | None, int | None]:
     a, b = _number(low, floor, ceiling), _number(high, floor, ceiling)
     a, b = a if a is not None else b, b if b is not None else a      # one value printed: min = max
@@ -112,6 +127,7 @@ def parse_label(text: str) -> dict:
         "color_name": _text(data.get("color_name")),
         "color_name_en": _text(data.get("color_name_en")),
         "color_hex": f"#{hex_match.group(1).upper()}" if hex_match else "",
+        **_several_colors(data),
         "diameter": _number(data.get("diameter_mm"), 1.0, 3.5),
         "net_weight": _number(data.get("net_weight_g"), 50, 50000, grams=True),
         "spool_weight": _number(data.get("spool_weight_g"), 10, 5000, grams=True),

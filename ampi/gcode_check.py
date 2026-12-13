@@ -120,6 +120,54 @@ def color_distance(a: str, b: str) -> float | None:
     return None if la is None or lb is None else math.dist(la, lb)
 
 
+# Filaments with more than one colour: "gradient" changes colour along the filament (rainbow, SpoolmanDB
+# "longitudinal", Bambu ctype 0), "multi" has its colours side by side (dual/tri colour, "coaxial", Bambu ctype 1).
+COLOR_TYPES = ("single", "gradient", "multi")
+MAX_COLORS = 8
+
+
+def color_list(value) -> list[str]:
+    """#RRGGBB colours, upper case, from a list or a text ("#FF0000 #00FF00", also 8-digit RGBA); at most MAX_COLORS."""
+    items = value if isinstance(value, (list, tuple)) else re.split(r"[\s,;]+", str(value or ""))
+    out = []
+    for item in items:
+        match = re.fullmatch(r"#?([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?", str(item or "").strip())
+        if match:
+            out.append("#" + match.group(1).upper())
+    return out[:MAX_COLORS]
+
+
+def color_type(value, count: int) -> str:
+    """One of COLOR_TYPES; "single" for fewer than two colours."""
+    return "single" if count < 2 else value if value in ("gradient", "multi") else "multi"
+
+
+def colors_of(item) -> list[str]:
+    """Every colour a filament, spool or slicer filament shows: its colour list, else its one colour. Takes dicts and
+    objects."""
+    get = item.get if isinstance(item, dict) else (lambda key, default=None: getattr(item, key, default))
+    many = color_list(get("colors") or [])
+    return many if len(many) > 1 else color_list(get("color") or "")[:1]
+
+
+def set_distance(a: list[str], b: list[str]) -> float | None:
+    """How different two sets of colours look: ΔE of their closest pair; None without colours."""
+    gaps = [d for x in a for y in b if (d := color_distance(x, y)) is not None]
+    return min(gaps) if gaps else None
+
+
+def color_words(item) -> str:
+    """The colours of a filament in words: "Green", "a gradient of Red, Yellow and Blue", "multicolour Red/Black"."""
+    colors = colors_of(item)
+    get = item.get if isinstance(item, dict) else (lambda key, default=None: getattr(item, key, default))
+    names = list(dict.fromkeys(n for n in map(farbname, colors) if n))
+    if len(colors) < 2 or len(names) < 2:
+        return names[0] if names else ""
+    if color_type(get("color_type"), len(colors)) == "gradient":
+        return tr("a gradient of {colors}", colors=", ".join(names))
+    return tr("multicolour {colors}", colors="/".join(names))
+
+
 def model_key(text: str) -> str:
     low = (text or "").lower()
     for key, pattern, _volume, _open in MODELS:
@@ -568,6 +616,9 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
 
     types = _list(cfg.get("filament_type", ""))
     colors = _list(cfg.get("filament_colour", ""))
+    # Bambu Studio 2.x: every filament's colours, separated by spaces, and their kind (0 gradient, 1 side by side)
+    multi_colors = _list(cfg.get("filament_multi_colour", ""))
+    color_kinds = _list(cfg.get("filament_colour_type", ""))
     vendors = _list(cfg.get("filament_vendor", ""))
     profiles = _list(cfg.get("filament_settings_id", ""))
     nozzle_d = _floats(cfg.get("nozzle_diameter", ""))
@@ -596,9 +647,13 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         density = _pick(densities, i, 1.24) or 1.24
         grams = _pick(used_g_header, i) if len(used_g_header) > i else length_m * 1000 * area / 1000 * density
         temps = sorted(t["temps"])
+        several = color_list(_pick(multi_colors, i, "") or "")
+        several = several if len(several) > 1 else []
+        kind = {"0": "gradient", "1": "multi"}.get(str(_pick(color_kinds, i, "") or "").strip(), "multi")
         tools.append({
             "index": i, "label": tr("Filament {n}", n=i + 1), "type": typ, "material": key,
             "color": (_pick(colors, i, "") or "").upper()[:7], "vendor": _pick(vendors, i, "") or "",
+            "colors": several, "color_type": color_type(kind, len(several)),
             "profile": _pick(profiles, i, "") or "", "used_m": round(length_m, 2),
             "used_g": round(grams, 1) if grams is not None else None,
             "temp_min": temps[0] if temps else None, "temp_max": temps[-1] if temps else None,
@@ -843,10 +898,23 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                                                           type=tool["type"], tool=tool["label"]))
         # Colour: the part comes out in the colour that is loaded, not in the one the file was sliced with. Only a
         # hint, and only for clearly different colours (slicer colours are often just the profile's default).
+        # A filament shows its own colours and those of the library spool in it: a printer that knows only one colour
+        # per slot (a rainbow spool stands there as "brown") is not taken for the whole truth.
         multi = target.get("kind") in HEAD_KINDS and target.get("nozzles", 0) > 1
-        coloured = [f for f in loaded if f.get("present") is not False and _lab(f.get("color", ""))]
+
+        def shows(f: dict) -> list[str]:
+            return list(dict.fromkeys(colors_of(f) + (colors_of(f["spool"]) if f.get("spool") else [])))
+
+        def described(f: dict) -> dict:               # what the hint names: a several-coloured spool, else the slot
+            spool = f.get("spool") or {}
+            return spool if len(colors_of(spool)) > 1 else f
+
+        def hexes(item: dict) -> str:
+            return " ".join(colors_of(item))
+
+        coloured = [f for f in loaded if f.get("present") is not False and shows(f)]
         for tool in tools:
-            if not _lab(tool.get("color", "")):
+            if not colors_of(tool):
                 continue
             if multi:                                    # each tool has its own head
                 candidates = [f for f in coloured if str(f.get("slot")) == str(head_of(tool))]
@@ -855,30 +923,31 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                         if not tool["material"] or material_key(f.get("material", "")) == tool["material"]]
                 feeding = [f for f in same if f.get("loaded")]
                 candidates = feeding if len(tools) == 1 and feeding else same
-            gaps = [(color_distance(tool["color"], f["color"]), f) for f in candidates]
+            gaps = [(set_distance(colors_of(tool), shows(f)), f) for f in candidates]
             if not gaps or min(gap for gap, _ in gaps) <= COLOR_DIFFERENT:
                 continue
             if len(candidates) == 1:
                 slot = candidates[0]
-                wanted, have = farbname(tool["color"]), farbname(slot["color"])
-                if wanted and wanted == have:      # e.g. olive and bright green: in words both are just "green"
+                wanted, have = color_words(tool), color_words(described(slot))
+                several = len(colors_of(tool)) > 1 or len(shows(slot)) > 1
+                if wanted and wanted == have and not several:   # e.g. olive and bright green: both just "green"
                     add("hinweis", "other_color", tr("{tool}: the file expects a different {color} ({wanted_hex}) "
                                                      "than the filament at {slot} ({have_hex}). The part will come "
                                                      "out in the loaded colour.", tool=tool["label"], color=wanted,
-                                                     wanted_hex=tool["color"], slot=slot.get("label"),
-                                                     have_hex=slot["color"]))
+                                                     wanted_hex=hexes(tool), slot=slot.get("label"),
+                                                     have_hex=hexes(described(slot))))
                     continue
                 add("hinweis", "other_color", tr("{tool}: the file expects {wanted} ({wanted_hex}), the filament at "
                                                  "{slot} is {have} ({have_hex}). The part will come out in the "
                                                  "loaded colour.", tool=tool["label"],
-                                                 wanted=wanted, wanted_hex=tool["color"],
+                                                 wanted=wanted, wanted_hex=hexes(tool),
                                                  slot=slot.get("label"), have=have,
-                                                 have_hex=slot["color"]))
+                                                 have_hex=hexes(described(slot))))
             else:
                 add("hinweis", "no_close_color", tr("{tool}: none of the loaded {type} filaments is close to "
                                                     "{wanted} ({wanted_hex}).", tool=tool["label"],
-                                                    type=tool["type"], wanted=farbname(tool["color"]),
-                                                    wanted_hex=tool["color"]))
+                                                    type=tool["type"], wanted=color_words(tool),
+                                                    wanted_hex=hexes(tool)))
         # Filament library: is enough left on the assigned spools, and how much remains afterwards?
         with_spool = [f for f in loaded if f.get("spool")]
         for tool in tools:

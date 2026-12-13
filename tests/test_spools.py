@@ -36,7 +36,7 @@ def test_store_assign_weigh_consume(tmp_path):
     a = store.create({"name": "A", "net_weight": 1000, "spool_weight": 190, "printer_id": "u1", "slot": "0"})
     b = store.create({"name": "B", "net_weight": 1000, "remaining": 400})
     assert store.summary("u1", "0") == {"id": a["id"], "name": "A", "remaining": 1000, "net_weight": 1000,
-                                        "share": 1.0}
+                                        "share": 1.0, "color": "", "colors": [], "color_type": "single"}
     store.assign(b["id"], "u1", "0")                     # B takes the slot, A leaves it
     assert store.in_slot("u1", "0")["id"] == b["id"] and store.get(a["id"])["slot"] == ""
     assert store.weigh(a["id"], 640)["remaining"] == 450

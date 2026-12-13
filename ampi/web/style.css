@@ -171,6 +171,11 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .spool-card h3 { display: flex; align-items: center; gap: 8px; }
 .swatch { width: 16px; height: 16px; border-radius: 50%; display: inline-block; border: 1px solid var(--line); flex: none; }
 .spool-dialog .catalog { margin-bottom: 12px; }
+.color-editor { display: flex; flex-direction: column; gap: 6px; }
+input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; }
+.color-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.color-item { display: inline-flex; align-items: center; gap: 2px; }
+.color-preview { width: 96px; height: 18px; border-radius: 9px; border: 1px solid var(--line); display: inline-block; }
 .catalog-hits { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
 /* Safari (WebKit, every browser on iOS) shrinks buttons in a height-limited flex column below their text, so the
    rows overlap; they keep their height and the list scrolls instead */

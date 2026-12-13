@@ -442,7 +442,7 @@ function buildCard(s) {
         x.target ? h("em", {}, ` / ${Math.round(x.target)}°`) : null))) : null,
     s.filaments.length ? h("div", { class: "filaments" }, s.filaments.map((f) =>
       h("span", { class: "spool" + (f.present === false ? " empty" : ""), title: [f.vendor, f.material].filter(Boolean).join(" ") },
-        h("i", { style: `background:${f.color || "transparent"}` }),
+        h("i", { style: `background:${fillOf(f)}` }),
         `${f.label}: ${f.material || t("empty")}${f.remaining !== null && f.remaining !== undefined ? ` · ${f.remaining} %` : ""}`,
         // assigned spool of the filament library: rest in grams and as a bar
         f.spool ? h("b", { class: "spool-left", title: f.spool.name }, `≈ ${fmtGrams(f.spool.remaining)}`) : null,
@@ -1086,7 +1086,7 @@ function spoolFilters(spools, drawList) {
 function spoolCard(sp, ctl) {
   return h("article", { class: "card spool-card" },
     h("div", { class: "card-head" },
-      h("h3", {}, h("i", { class: "swatch", style: `background:${sp.color || "transparent"}` }), sp.name),
+      h("h3", {}, h("i", { class: "swatch", style: `background:${colorFill(sp) || "transparent"}` }), sp.name),
       h("span", { class: "muted" }, slotName(sp) || t("not in a printer"))),
     h("div", { class: "muted" }, [sp.vendor, sp.material, sp.color_name, `⌀ ${sp.diameter} mm`].filter(Boolean).join(" · ")),
     spoolBar(sp.remaining || 0, sp.net_weight),
@@ -1190,7 +1190,7 @@ function editSpool(sp, round = 0) {
   const input = (value, attrs = {}) => h("input", { value: value ?? "", ...attrs });
   const f = {
     name: input(v.name), vendor: input(v.vendor), material: input(v.material, { placeholder: "PLA" }),
-    color: h("input", { type: "color", value: v.color || "#808080" }), color_name: input(v.color_name),
+    color_name: input(v.color_name),
     diameter: input(v.diameter, { type: "number", step: "0.05", min: "1" }),
     density: input(v.density, { type: "number", step: "0.01", min: "0.5", placeholder: "1.24" }),
     net_weight: input(v.net_weight, { type: "number", step: "1", min: "1", list: "spool-sizes" }),
@@ -1198,6 +1198,7 @@ function editSpool(sp, round = 0) {
     remaining: input(sp ? v.remaining : "", { type: "number", step: "1", min: "0", placeholder: t("full") }),
     notes: input(v.notes),
   };
+  const colorsEd = colorEditor(v);
   const slot = h("select", {}, h("option", { value: "" }, t("not in a printer")),
     slotOptions().map(([value, label]) => h("option", { value, selected: value === `${v.printer_id}|${v.slot}` }, label)));
   const sizes = h("datalist", { id: "spool-sizes" }, (S.spoolSizes || []).map((g) => h("option", { value: g }, fmtGrams(g))));
@@ -1209,7 +1210,8 @@ function editSpool(sp, round = 0) {
   const catalogInfo = h("p", { class: "muted" });
   function takeOver(e) {
     f.vendor.value = e.manufacturer; f.material.value = e.material; f.color_name.value = e.name;
-    if (e.color_hex) f.color.value = e.color_hex.toLowerCase();
+    if ((e.color_hexes || []).length > 1) colorsEd.set(e.color_hex, e.color_hexes, e.color_type);
+    else if (e.color_hex) colorsEd.set(e.color_hex);
     if (e.diameter) f.diameter.value = e.diameter;
     if (e.density) f.density.value = e.density;
     if (e.weight) f.net_weight.value = e.weight;
@@ -1224,7 +1226,7 @@ function editSpool(sp, round = 0) {
     for (const b of hits.querySelectorAll(".catalog-hit")) b.setAttribute("aria-pressed", "false");
     ev.currentTarget.setAttribute("aria-pressed", "true");
     takeOver(e);
-  } }, h("i", { class: "swatch", style: `background:${e.color_hex || "transparent"}` }),
+  } }, h("i", { class: "swatch", style: `background:${colorFill({ color: e.color_hex, colors: e.color_hexes, color_type: e.color_type }) || "transparent"}` }),
     h("span", { class: "hit-name" }, `${e.manufacturer} · ${e.material} · ${e.name}`),
     h("small", { class: "hit-meta muted" }, `⌀ ${e.diameter} mm · ${fmtGrams(e.weight || 0)}${e.spool_weight !== null && e.spool_weight !== undefined ? ` / ${t("empty")} ${e.spool_weight} g` : ""}${spoolType(e.spool_type)}`));
   const search = async () => {
@@ -1244,7 +1246,8 @@ function editSpool(sp, round = 0) {
     if (l.manufacturer) f.vendor.value = l.manufacturer;
     if (l.material) f.material.value = l.material;
     if (colour) f.color_name.value = colour;
-    if (l.color_hex) f.color.value = l.color_hex.toLowerCase();
+    if ((l.color_hexes || []).length > 1) colorsEd.set(l.color_hex, l.color_hexes, l.color_type);
+    else if (l.color_hex) colorsEd.set(l.color_hex);
     if (l.diameter) f.diameter.value = l.diameter;
     if (l.net_weight) f.net_weight.value = l.net_weight;
     if (l.spool_weight) f.spool_weight.value = l.spool_weight;
@@ -1323,7 +1326,7 @@ function editSpool(sp, round = 0) {
       h("div", { class: "row" }, query, download), catalogInfo, hits),
     h("div", { class: "fields" },
       row(t("Name"), f.name), row(t("Manufacturer"), f.vendor), row(t("Material"), f.material),
-      row(t("Colour"), f.color), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),
+      h("div", { class: "field" }, h("span", {}, t("Colour")), colorsEd.el), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),
       row(t("Density (g/cm³)"), f.density), row(t("Spool size: filament when full (g)"), f.net_weight, t("250 g to 10 kg, or any value")),
       row(t("Empty spool (g)"), f.spool_weight, tareHint),
       row(t("Filament left (g)"), f.remaining, t("empty = full; for a started spool enter an estimate or use “Weigh the rest” later")),
@@ -1331,7 +1334,7 @@ function editSpool(sp, round = 0) {
     sizes);
   spoolDialog(sp ? t("Edit spool") : t("Add spool"), form, async () => {
     const [printer_id, slotId] = slot.value ? slot.value.split("|") : ["", ""];
-    const body = { name: f.name.value, vendor: f.vendor.value, material: f.material.value, color: f.color.value,
+    const body = { name: f.name.value, vendor: f.vendor.value, material: f.material.value, ...colorsEd.value(),
       color_name: f.color_name.value, diameter: f.diameter.value, density: f.density.value, net_weight: f.net_weight.value,
       spool_weight: f.spool_weight.value, remaining: f.remaining.value === "" ? (sp ? sp.remaining : "") : f.remaining.value,
       printer_id, slot: slotId, notes: f.notes.value, source };
@@ -1384,6 +1387,60 @@ function tempText(x) {
   const actual = x.actual === null || x.actual === undefined ? "–" : Math.round(x.actual);
   return x.target === null || x.target === undefined ? `${actual} °C` : `${actual} / ${Math.round(x.target)} °C`;
 }
+// Filaments with several colours: a gradient changes along the filament, "multi" runs its colours side by side
+function colorFill(item) {
+  const many = ((item && item.colors) || []).filter(Boolean);
+  if (many.length > 1) {
+    if (item.color_type === "gradient") return `linear-gradient(90deg, ${many.join(", ")})`;
+    const step = 100 / many.length;
+    return `linear-gradient(90deg, ${many.map((c, i) => `${c} ${(i * step).toFixed(1)}% ${((i + 1) * step).toFixed(1)}%`).join(", ")})`;
+  }
+  return (item && item.color) || "";
+}
+// What a printer slot shows: a several-coloured spool of the library says more than the printer's one colour
+const slotLook = (f) => (f && f.spool && (f.spool.colors || []).length > 1 ? f.spool : f);
+const fillOf = (f) => colorFill(slotLook(f)) || "transparent";
+const inkOf = (f) => { const x = slotLook(f) || {}; return inkFor((x.colors || [])[0] || x.color); };
+const RAINBOW = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5", "#8e24aa"];
+
+// Colours of a spool: one, or several as a gradient or side by side
+function colorEditor(start) {
+  let kind = (start.colors || []).length > 1 ? start.color_type || "multi" : "single";
+  let colors = (start.colors || []).length > 1 ? [...start.colors] : [start.color || "#808080"];
+  const box = h("div", { class: "color-editor" });
+  const type = h("select", { "aria-label": t("Colour type") },
+    [["single", t("One colour")], ["gradient", t("Gradient – changes along the filament")], ["multi", t("Several colours side by side")]]
+      .map(([value, label]) => h("option", { value }, label)));
+  const preview = h("i", { class: "color-preview" });
+  const look = () => ({ color: colors[0], colors: kind === "single" ? [] : colors, color_type: kind });
+  const draw = () => {
+    if (kind === "single") colors = colors.slice(0, 1);
+    while (kind !== "single" && colors.length < 2) colors.push(colors.length ? "#ffffff" : "#808080");
+    type.value = kind;
+    preview.style.background = colorFill(look());
+    box.replaceChildren(h("div", { class: "row" }, type, preview),
+      h("div", { class: "color-list" }, colors.map((c, i) => h("span", { class: "color-item" },
+        h("input", { type: "color", value: c.toLowerCase(), "aria-label": t("Colour {n}", { n: i + 1 }),
+          oninput: (e) => { colors[i] = e.target.value; preview.style.background = colorFill(look()); } }),
+        kind !== "single" && colors.length > 2 ? h("button", { type: "button", class: "ghost", "aria-label": t("Remove colour {n}", { n: i + 1 }),
+          onclick: () => { colors.splice(i, 1); draw(); } }, "−") : null)),
+        kind !== "single" && colors.length < 8 ? h("button", { type: "button", class: "ghost", onclick: () => { colors.push(colors[colors.length - 1]); draw(); } }, t("+ colour")) : null,
+        kind === "gradient" ? h("button", { type: "button", class: "ghost", onclick: () => { colors = [...RAINBOW]; draw(); } }, t("Rainbow")) : null));
+  };
+  type.addEventListener("change", () => { kind = type.value; draw(); });
+  draw();
+  return {
+    el: box,
+    set(color, list, ctype) {
+      const many = (list || []).filter(Boolean);
+      kind = many.length > 1 ? (ctype === "gradient" ? "gradient" : "multi") : "single";
+      colors = many.length > 1 ? many.map((c) => c.toLowerCase()) : [(color || colors[0]).toLowerCase()];
+      draw();
+    },
+    value: () => ({ color: colors[0], colors: kind === "single" ? [] : [...colors], color_type: kind }),
+  };
+}
+
 function inkFor(color) {   // readable text on a filament colour
   const m = /^#?([0-9a-f]{6})/i.exec(color || "");
   if (!m) return "";
@@ -1475,7 +1532,7 @@ function filamentStrip(s) {
       title: [f.label, f.vendor, f.material].filter(Boolean).join(" · "),
       type: pick ? "button" : null, onclick: pick ? () => slotDialog(s, f) : null },
       h("small", {}, slotTag(f)),
-      h("div", { class: "fil-body", style: f.color && !empty ? `--fil:${f.color};--fil-ink:${inkFor(f.color)}` : "" }, material || "?"),
+      h("div", { class: "fil-body", style: f.color && !empty ? `--fil:${fillOf(f)};--fil-ink:${inkOf(f)}` : "" }, material || "?"),
       h("small", { class: "muted" }, f.remaining !== null && f.remaining !== undefined ? `${f.remaining} %` : rest.join(" ")));
   }));
 }
@@ -1523,7 +1580,7 @@ function buildPanel(s, act) {
     nozzles.length > 1 ? h("div", { class: "head-chips" }, nozzles.map((x, i) => {
       const fil = s.filaments.find((f) => f.label === x.label);
       return h("button", { type: "button", class: "head-chip" + (x === nozzle ? " active" : ""), title: x.label, disabled: !ctl,
-        style: fil && fil.color ? `--chip:${fil.color};--chip-ink:${inkFor(fil.color)}` : "", onclick: () => keypad(x, act) }, String(i + 1));
+        style: fil && fil.color ? `--chip:${fillOf(fil)};--chip-ink:${inkOf(fil)}` : "", onclick: () => keypad(x, act) }, String(i + 1));
     })) : null,
     h("button", { class: "round-btn ex-btn", type: "button", "aria-label": t("Retract 10 mm"), title: t("Retract 10 mm"),
       onclick: () => act("extrude", { heater: nozzle.id, length: -10 })() }, "▲"),
@@ -1887,7 +1944,7 @@ function renderGcodeReport() {
   ].filter(([, v]) => v !== "" && v !== null && v !== undefined);
 
   const tools = r.tools.map((x) => h("div", { class: "tool-row" },
-    h("i", { class: "swatch", style: `background:${x.color || "transparent"}` }),
+    h("i", { class: "swatch", style: `background:${colorFill(x) || "transparent"}` }),
     h("b", {}, `${x.label}: ${x.type || "?"}`),
     h("span", { class: "muted" }, [x.vendor, x.profile].filter(Boolean).join(" · ")),
     h("span", {}, `${x.used_m} m · ${x.used_g ?? "?"} g`),
@@ -1960,14 +2017,14 @@ function sendCard(r, file) {
         const f = slots.find((x) => valueOf(x) === sel.value);
         if (sel.value) choice[tool.index] = heads ? Number(sel.value) : sel.value;
         else delete choice[tool.index];
-        swatch.style.background = (f && f.color) || "transparent";
+        swatch.style.background = f ? fillOf(f) : "transparent";
         note.textContent = !(f && tool.type && f.material && base(f.material) !== base(tool.type)) ? ""
           : heads ? t("Different material: the file expects {file}, the head holds {head}.", { file: tool.type, head: f.material })
             : t("Different material: the file expects {file}, the slot holds {slot}.", { file: tool.type, slot: f.material });
       };
       sel.addEventListener("change", update);
       update();
-      return h("div", { class: "tool-row" }, h("i", { class: "swatch", style: `background:${tool.color || "transparent"}` }),
+      return h("div", { class: "tool-row" }, h("i", { class: "swatch", style: `background:${colorFill(tool) || "transparent"}` }),
         h("b", {}, `${tool.label}: ${tool.type || "?"}`), h("span", {}, "→"), sel, swatch, note);
     });
   const startBox = h("input", { type: "checkbox", checked: true });

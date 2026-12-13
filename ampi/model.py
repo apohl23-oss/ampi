@@ -65,7 +65,9 @@ class Filament:
     slot: str
     label: str
     material: str = ""
-    color: str = ""               # "#RRGGBB"
+    color: str = ""               # "#RRGGBB"; with several colours the first
+    colors: list[str] = field(default_factory=list)   # all colours of a several-coloured filament (else empty)
+    color_type: str = "single"    # single | gradient (changes along the filament) | multi (colours side by side)
     vendor: str = ""
     present: bool | None = None
     remaining: int | None = None  # percent, if known

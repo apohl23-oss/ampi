@@ -12,6 +12,7 @@ import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from .gcode_check import color_list, color_type
 from .i18n import tr
 
 if TYPE_CHECKING:
@@ -23,8 +24,8 @@ SIZES = (250, 500, 750, 1000, 1100, 2000, 3000, 5000, 8000, 10000)
 # as a hint: the real tare comes from the manufacturer, the catalogue or the scale.
 TYPICAL_TARE = {250: (100, 120), 500: (190, 220), 750: (125, 260), 1000: (155, 190), 1100: (120, None),
                 2000: (370, 400), 3000: (425, 450), 5000: (None, 820), 8000: (None, 900), 10000: (None, 1020)}
-FIELDS = ("name", "vendor", "material", "color", "color_name", "diameter", "density", "net_weight", "spool_weight",
-          "remaining", "printer_id", "slot", "source", "notes", "archived")
+FIELDS = ("name", "vendor", "material", "color", "colors", "color_type", "color_name", "diameter", "density",
+          "net_weight", "spool_weight", "remaining", "printer_id", "slot", "source", "notes", "archived")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spools (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -38,6 +39,8 @@ CREATE TABLE IF NOT EXISTS spools (
 );
 CREATE INDEX IF NOT EXISTS spools_slot ON spools(printer_id, slot);
 """
+# Columns added after the first release: name → definition (added to older databases on start)
+ADDED_COLUMNS = {"colors": "TEXT NOT NULL DEFAULT ''", "color_type": "TEXT NOT NULL DEFAULT 'single'"}
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$")
 
 
@@ -64,6 +67,17 @@ def normalize(data: dict, current: dict | None = None) -> dict:
     if "color" in data:
         match = _HEX.match(str(data.get("color") or "").strip())
         out["color"] = f"#{match.group(1).upper()}" if match else ""
+        if "colors" not in data:                  # one colour given: the spool has one colour now
+            out["colors"], out["color_type"] = [], "single"
+    if "colors" in data:                          # several colours: the first is also "color" (older clients)
+        colors = color_list(data.get("colors") or [])
+        if len(colors) > 1:
+            out["colors"], out["color"] = colors, colors[0]
+            out["color_type"] = color_type(data.get("color_type", out.get("color_type")), len(colors))
+        else:
+            out["colors"], out["color_type"] = [], "single"
+            if colors and "color" not in data:
+                out["color"] = colors[0]
     if "diameter" in data:
         out["diameter"] = _number(data["diameter"], 1.0, 3.0) or 1.75
     if "density" in data:
@@ -107,6 +121,10 @@ class SpoolStore:
         self.db = db
         with self._conn() as con:
             con.executescript(SCHEMA)
+            have = {row[1] for row in con.execute("PRAGMA table_info(spools)")}
+            for name, definition in ADDED_COLUMNS.items():
+                if name not in have:
+                    con.execute(f"ALTER TABLE spools ADD COLUMN {name} {definition}")
         self._slots: dict[tuple[str, str], dict] = {}
         self._refresh()
 
@@ -120,7 +138,11 @@ class SpoolStore:
         with self._conn() as con:
             cur = con.execute(sql, args)
             names = [c[0] for c in cur.description]
-            return [dict(zip(names, row)) for row in cur.fetchall()]
+            rows = [dict(zip(names, row)) for row in cur.fetchall()]
+        for row in rows:                                  # stored as "#RRGGBB #RRGGBB", handed out as a list
+            if "colors" in row:
+                row["colors"] = color_list(row["colors"] or "")
+        return rows
 
     def _refresh(self) -> None:
         """In-memory index of assigned spools, so every state update can show them without a query."""
@@ -136,6 +158,10 @@ class SpoolStore:
             raise SpoolError(tr("Spool not found."))
         return rows[0]
 
+    @staticmethod
+    def _stored(spool: dict, key: str):
+        return " ".join(spool[key]) if key == "colors" else spool[key]
+
     def create(self, data: dict) -> dict:
         spool = normalize(data)
         now = time.time()
@@ -143,7 +169,7 @@ class SpoolStore:
         with self._conn() as con:
             cur = con.execute(f"INSERT INTO spools ({', '.join(keys)}, created, updated) "
                               f"VALUES ({', '.join('?' for _ in keys)}, ?, ?)",
-                              (*[spool[k] for k in keys], now, now))
+                              (*[self._stored(spool, k) for k in keys], now, now))
             spool_id = cur.lastrowid
         if spool.get("printer_id") and spool.get("slot"):
             self.assign(spool_id, spool["printer_id"], spool["slot"])
@@ -156,7 +182,7 @@ class SpoolStore:
         keys = [k for k in FIELDS if k in spool]
         with self._conn() as con:
             con.execute(f"UPDATE spools SET {', '.join(f'{k} = ?' for k in keys)}, updated = ? WHERE id = ?",
-                        (*[spool[k] for k in keys], time.time(), int(spool_id)))
+                        (*[self._stored(spool, k) for k in keys], time.time(), int(spool_id)))
         if {"printer_id", "slot"} & data.keys() and spool.get("printer_id") and spool.get("slot"):
             self.assign(spool_id, spool["printer_id"], spool["slot"])
         self._refresh()
@@ -218,9 +244,6 @@ class SpoolStore:
         return {slot: spool["id"] for (pid, slot), spool in self._slots.items() if pid == printer_id}
 
     def in_slot(self, printer_id: str, slot: str) -> dict | None:
-        return self._slots.get((printer_id, str(slot)))
-
-    def in_slot(self, printer_id: str, slot: str) -> dict | None:
         """The spool assigned to a printer slot with all its fields, or None."""
         spool = self._slots.get((printer_id, str(slot)))
         return dict(spool) if spool else None
@@ -232,4 +255,6 @@ class SpoolStore:
             return None
         remaining, net = spool["remaining"] or 0.0, spool["net_weight"] or 1000.0
         return {"id": spool["id"], "name": spool["name"], "remaining": round(remaining),
-                "net_weight": round(net), "share": round(min(1.0, remaining / net), 3)}
+                "net_weight": round(net), "share": round(min(1.0, remaining / net), 3),
+                "color": spool.get("color") or "", "colors": spool.get("colors") or [],
+                "color_type": spool.get("color_type") or "single"}
