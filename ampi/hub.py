@@ -32,6 +32,7 @@ from .records import JobLog, Maintenance
 from .speech import sprechtext
 from .spoolman_db import Catalog
 from .spools import SpoolStore
+from .updater import Updater
 from .voice import synthesize
 from .vision import Vision
 from .webhooks import Webhooks
@@ -111,6 +112,7 @@ class Hub:
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
         self.preheater = Preheater(self)
+        self.updater = Updater(self)
         self.maintenance = Maintenance(data_dir / "maintenance.json")
         self.assistant = Assistant(self)
         self.pending: dict[str, PendingAction] = {}
@@ -160,6 +162,8 @@ class Hub:
                 now = time.time()
                 self.vision.tick(now)
                 await self.preheater.tick(now)
+                if self.updater.due(now):
+                    asyncio.get_running_loop().create_task(self.updater.check())
                 for pid, pending in list(self.pending.items()):
                     if now > pending.expires:
                         self.pending.pop(pid, None)
@@ -610,7 +614,8 @@ class Hub:
     def hello(self) -> dict:
         return {"type": "hello", "states": [s.to_dict() for s in self.states.values()],
                 "events": list(self.events)[-80:], "chat": list(self.chat_log),
-                "pending": [p.to_dict() for p in self.pending.values()], "client": self.client_config()}
+                "pending": [p.to_dict() for p in self.pending.values()], "client": self.client_config(),
+                "update": self.updater.status}
 
     async def broadcast(self, message: dict) -> None:
         for ws in list(self.clients):

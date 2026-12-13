@@ -13,7 +13,8 @@ def ui_strings() -> list[str]:
     page = (WEB / "index.html").read_text(encoding="utf-8")
     strings = re.findall(r'\bt\("((?:[^"\\]|\\.)*)"', js)
     # Tables whose entries are translated later via t(variable)
-    for block in re.findall(r"const (?:THEMES|EVENT_LABELS|VERDICT|LEVEL|JOB_RESULTS|SPEED_MODES|KP_HELP) = (\{.*?\}|\[.*?\]);",
+    for block in re.findall(r"const (?:THEMES|EVENT_LABELS|VERDICT|LEVEL|JOB_RESULTS|SPEED_MODES|KP_HELP|UPDATE_KINDS) = "
+                            r"(\{.*?\}|\[.*?\]);",
                             js, re.S):
         strings += [s for s in re.findall(r'"([^"]*)"', block) if s[:1].isupper()]
     strings += [html.unescape(s) for s in re.findall(r'data-i18n(?:-[a-z-]+)?="([^"]+)"', page)]

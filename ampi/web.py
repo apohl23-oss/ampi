@@ -243,6 +243,20 @@ async def spool_archive(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+# --- Updates ----------------------------------------------------------------
+async def update_status(request: web.Request) -> web.Response:
+    return web.json_response(request.app[HUB].updater.status)
+
+
+async def update_check(request: web.Request) -> web.Response:
+    return web.json_response(await request.app[HUB].updater.check())
+
+
+async def update_apply(request: web.Request) -> web.Response:
+    """Installs the update and restarts AMPI (a monitoring token never gets here: POST needs full access)."""
+    return web.json_response({"message": await request.app[HUB].updater.apply()})
+
+
 async def read_spool_label(request: web.Request) -> web.Response:
     """Photo of a spool label in the body: the AI reads it, the catalogue adds matching entries. Not stored."""
     hub = request.app[HUB]
@@ -504,6 +518,9 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/spools", spools_list)
     r.add_post("/api/spools", spool_create)
     r.add_post("/api/spools/label", read_spool_label)
+    r.add_get("/api/update", update_status)
+    r.add_post("/api/update/check", update_check)
+    r.add_post("/api/update/apply", update_apply)
     r.add_put("/api/spools/{sid}", spool_update)
     r.add_post("/api/spools/{sid}/weigh", spool_weigh)
     r.add_delete("/api/spools/{sid}", spool_archive)

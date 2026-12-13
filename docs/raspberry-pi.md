@@ -90,6 +90,12 @@ To reach AMPI from your phone when you are away, install Tailscale on the Pi as 
 
 ## 5. Update
 
+AMPI asks GitHub several times a day for new versions and shows them in a bar at the top. **Update now** installs the
+new version into its pipx environment by itself and restarts; on a Pi 3B that takes a few minutes. It never updates
+while a printer prints or preheats.
+
+By hand, or once for a version without the update bar:
+
 ```
 pipx reinstall ampi
 systemctl --user restart ampi

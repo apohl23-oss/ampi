@@ -127,6 +127,23 @@ On a Synology NAS: copy the folder, create a project in **Container Manager** wi
 images of Bambu X1/H2/P2 need `ffmpeg`, which the image includes. In the container AMPI listens on the network, so on
 its first start it creates an access token: `docker exec ampi ampi token` shows it.
 
+### Updates
+
+AMPI asks GitHub every 6 hours (Settings → Updates) whether there is something newer, and shows it in a bar at the
+top with what changed. How it can update depends on how it was installed, which AMPI finds out by itself:
+
+| Installed as | Compared with | "Update now" |
+|---|---|---|
+| git checkout | every new commit on `main` | `git pull --ff-only` – only on a clean checkout on `main` |
+| source folder (e.g. unpacked from a GitHub archive) | every new commit on `main` | unpacks the new state over the folder; `data` stays |
+| Python package (pip) | every new commit on `main` | `pip install` of the new state |
+| Windows installer | releases | downloads the setup, checks it against the release's `SHA256SUMS`, installs it silently |
+| Linux archive, macOS app | releases | link to the release |
+| Docker | releases | shows `docker compose pull && docker compose up -d` |
+
+An update is never installed while a printer prints or preheats, only with the full access token, and only from
+this project's repository. AMPI then restarts by itself (the printers are not affected) and the page reloads.
+
 ## Access from your phone
 
 AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailscale](https://tailscale.com):

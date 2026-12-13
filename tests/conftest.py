@@ -3,9 +3,12 @@
 Tests for English output switch explicitly with ``i18n.set_language("en")``.
 """
 
+from pathlib import Path
+
 import pytest
 
 from ampi import i18n
+from ampi import updater
 
 
 @pytest.fixture(autouse=True)
@@ -14,3 +17,19 @@ def german(monkeypatch):
     i18n.set_language("de")
     yield
     i18n.set_language("de")
+
+
+@pytest.fixture(autouse=True)
+def never_update_this_checkout(monkeypatch):
+    """No test may install an update into the real AMPI source tree it runs from (every Hub has an Updater for
+    it): the steps that change files refuse that folder. Tests use updaters on temporary folders instead."""
+    real = updater.ROOT.resolve()
+
+    def guard(step):
+        def guarded(self, *args, **kwargs):
+            if Path(self.root).resolve() == real:
+                raise AssertionError(f"a test tried to run {step.__name__} on the real AMPI checkout")
+            return step(self, *args, **kwargs)
+        return guarded
+    for name in ("_apply_git", "_apply_source", "_apply_pip", "_apply_windows", "_pip_editable"):
+        monkeypatch.setattr(updater.Updater, name, guard(getattr(updater.Updater, name)))

@@ -102,6 +102,8 @@ DEFAULTS: dict[str, Any] = {
         "sensitivity": 1.0,
         "action": "none",         # none = announce only; pause = also pause the print
     },
+    # Update check (updater.py): asks GitHub every interval_h hours whether there is something newer
+    "updates": {"check": True, "interval_h": 6},
 }
 
 

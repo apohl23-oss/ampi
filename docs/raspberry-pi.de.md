@@ -91,6 +91,12 @@ selbst lauschen: `ampi install --host 127.0.0.1 --no-shortcuts`.
 
 ## 5. Aktualisieren
 
+AMPI fragt mehrmals täglich bei GitHub nach neuen Ständen und zeigt sie oben in einer Leiste. Mit **Jetzt
+aktualisieren** installiert es den neuen Stand selbst in seine pipx-Umgebung und startet neu; auf einem Pi 3B dauert
+das einige Minuten. Während eines Drucks oder Vorheizens wird nie aktualisiert.
+
+Von Hand, oder einmalig bei einer Version ohne Update-Leiste:
+
 ```
 pipx reinstall ampi
 systemctl --user restart ampi

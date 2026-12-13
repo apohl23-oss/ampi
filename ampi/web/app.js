@@ -224,7 +224,14 @@ function handle(m) {
       S.pending = m.pending;
       S.client = m.client;
       if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
+      reloadAfterUpdate(m.update);
+      S.update = m.update;
       renderAll();
+      renderUpdate();
+      break;
+    case "update":
+      S.update = m.update;
+      renderUpdate();
       break;
     case "printers":
       S.states = Object.fromEntries(m.states.map((s) => [s.id, s]));
@@ -263,8 +270,54 @@ function handle(m) {
   }
 }
 
+/* ---------- Updates ----------
+   The server asks GitHub several times a day (updater.py). The bar shows what is new; the button installs it
+   where the installation allows it, and after the restart the page meets the new version and reloads itself. */
+function reloadAfterUpdate(u) {
+  if (!u) return;
+  const build = `${u.version}|${u.commit}`;
+  if (S.build && S.build !== build) location.reload();
+  S.build = build;
+}
+const UPDATE_KINDS = { git: "Git checkout", source: "Source folder", pip: "Python package", installer: "Installer", docker: "Docker" };
+function updateText(u) {
+  if (u.channel === "commits") {
+    return u.ahead_by === 1 ? t("Update available: 1 new change since your version.")
+      : t("Update available: {count} new changes since your version.", { count: u.ahead_by });
+  }
+  return t("Update available: AMPI {version}.", { version: (u.release || {}).version || "" });
+}
+function renderUpdate() {
+  const bar = $("#update-bar");
+  const u = S.update;
+  if (!bar) return;
+  if (!u || !u.available || S.updateHidden === u.target) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+  const changes = (u.changes || []).slice(0, 10);
+  const list = h("ul", { class: "update-changes", hidden: true }, changes.map((c) => h("li", {}, h("code", {}, c.sha), " ", c.title)));
+  const more = changes.length ? h("button", { class: "ghost", type: "button", onclick: () => { list.hidden = !list.hidden; } }, t("What changed"))
+    : u.release && u.release.url ? h("a", { href: u.release.url, target: "_blank", rel: "noopener" }, t("What changed")) : null;
+  const install = u.can_apply && S.access !== "read" ? h("button", { class: "primary", type: "button", onclick: installUpdate }, t("Update now")) : null;
+  bar.hidden = false;
+  bar.replaceChildren(h("div", { class: "row" }, h("b", {}, updateText(u)), more, install,
+    u.manual ? h("span", { class: "muted" }, u.manual) : null,
+    h("button", { class: "ghost", type: "button", title: t("Hide until the next update"), "aria-label": t("Hide until the next update"),
+      onclick: () => { S.updateHidden = u.target; renderUpdate(); } }, "×")), list);
+}
+async function installUpdate() {
+  if (!(await confirmBox(t("Install the update now? AMPI restarts and is away for about a minute; the printers are not affected."), t("Update now")))) return;
+  try {
+    toast((await api("/api/update/apply", { method: "POST" })).message);
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+}
+
 /* ---------- Sections ---------- */
-const TABS = ["overview", "control", "filament", "gcode", "assistant", "care", "events", "settings"];
+const TABS =["overview", "control", "filament", "gcode", "assistant", "care", "events", "settings"];
 function switchTab(tab) {
   S.tab = TABS.includes(tab) ? tab : "overview";
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
@@ -2060,6 +2113,30 @@ async function renderSettings(reload = true) {
       field(t("Monitoring token (optional)"), "server.read_token", "secret", { hint: t("Shows status, camera, history and statistics, but allows no control and no settings – for a dashboard or Home Assistant.") })),
     h("p", { class: "hint" }, t("For other programs, with a token as “Authorization: Bearer …”: AI clients (MCP) at {mcp}, Prometheus metrics at {metrics}.", { mcp: `${location.origin}/mcp`, metrics: `${location.origin}/metrics` })));
 
+  const u = S.update || {};
+  const state = u.error ? u.error
+    : !u.checked ? t("Not checked yet.")
+      : u.available ? updateText(u) : t("Up to date (checked {time}).", { time: fmtDate(u.checked) });
+  const updates = h("fieldset", {}, h("legend", {}, t("Updates")),
+    h("div", { class: "fields" },
+      field(t("Check for updates"), "updates.check", "bool"),
+      field(t("Check every (hours)"), "updates.interval_h", "num", { step: "1" })),
+    h("p", { class: "hint" }, t("Installed: AMPI {version} – {kind}", { version: u.version || "?", kind: t(UPDATE_KINDS[u.kind] || "Installer") }),
+      u.commit ? ` · ${u.commit.slice(0, 7)}` : ""),
+    h("p", { class: "hint" }, state),
+    h("div", { class: "row" }, h("button", { class: "plain", type: "button", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        S.update = await api("/api/update/check", { method: "POST" });
+        renderUpdate();
+        rerender();
+      } catch (e) {
+        toast(e.message, "warn");
+        ev.target.disabled = false;
+      }
+    } }, t("Check now"))),
+    h("p", { class: "hint" }, t("AMPI asks GitHub several times a day whether there is something newer. Installed from the source, every new change on the main branch counts; the installers and the Docker image get releases. An update is never installed while a printer prints or preheats.")));
+
   // Webhooks: new ones only get their id when saved, so a test saves first and looks the webhook up by index
   const hooks = c.webhooks || [];
   const changeHooks = (fn) => () => {
@@ -2187,7 +2264,7 @@ async function renderSettings(reload = true) {
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
-  box.replaceChildren(h("div", { class: "settings" }, look, printers, ai, tts, stt, announce, rules, materials, vision, webhooks, server, save));
+  box.replaceChildren(h("div", { class: "settings" }, look, printers, ai, tts, stt, announce, rules, materials, vision, webhooks, updates, server, save));
 }
 
 async function saveSettings(quiet = false) {

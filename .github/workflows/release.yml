@@ -37,6 +37,8 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           [[ "$GITHUB_REF_TYPE" == "tag" ]] || v="0.0.0-dev"
           echo "VERSION=$v" >> "$GITHUB_ENV"
+      # The update check compares the commit a build was made from with GitHub
+      - run: python packaging/stamp_build.py
       - run: python -m pip install . pyinstaller
       - run: pyinstaller packaging/ampi.spec --noconfirm
 
@@ -77,6 +79,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: python packaging/stamp_build.py
       - run: python -m pip install build && python -m build
       - uses: actions/upload-artifact@v4
         with:
@@ -88,6 +91,7 @@ jobs:
     if: github.ref_type == 'tag'
     steps:
       - uses: actions/checkout@v4
+      - run: python3 packaging/stamp_build.py
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -119,6 +123,8 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # The Windows update only runs an installer whose SHA-256 matches this list
+      - run: cd artifacts && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
