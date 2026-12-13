@@ -70,6 +70,7 @@ class Filament:
     present: bool | None = None
     remaining: int | None = None  # percent, if known
     loaded: bool = False          # fed into the nozzle right now (Bambu AMS / external spool)
+    head: str = ""                # with two nozzles: label of the nozzle it is fed into
 
 
 @dataclass

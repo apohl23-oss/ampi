@@ -1516,7 +1516,7 @@ async function renderSettings(reload = true) {
         ...(p.type === "bambu" ? [
           field(t("Serial number"), `printers.${i}.serial`),
           field(t("Access code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer in the network or LAN Only settings.") }),
-          field(t("Model series"), `printers.${i}.model`, "select", { options: [["p1", "P1P / P1S"], ["a1", "A1"], ["a1mini", "A1 mini"], ["x1", "X1 / X1C / X1E"], ["p2", "P2S"], ["h2", "H2D / H2S"]] }),
+          field(t("Model series"), `printers.${i}.model`, "select", { options: [["p1", "P1P / P1S"], ["a1", "A1"], ["a1mini", "A1 mini"], ["x1", "X1 / X1C / X1E"], ["p2", "P2S"], ["p3c", "P3C"], ["h2", "H2D / H2D Pro"], ["h2s", "H2S"], ["h2c", "H2C"], ["h3c", "H3C"]] }),
           field(t("Allow control (developer mode only)"), `printers.${i}.control`, "bool", { wide: true }),
         ] : p.type === "reprap" ? [
           field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 unless the web interface runs on another port.") }),

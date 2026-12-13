@@ -31,8 +31,9 @@ and replayed by the test suite, so a change in AMPI cannot silently break it.
 
 | Printer family | Why it should work | Known limits |
 |---|---|---|
-| Bambu Lab P1P, P1S, A1, P2S, H2S | same MQTT protocol as X1C and A1 mini; G-code profiles included | ❔ |
-| Bambu Lab H2D | same protocol | ❔ only one of the two nozzles is shown so far |
+| Bambu Lab P1P, P1S, A1, P2S | same MQTT protocol as X1C and A1 mini; G-code profiles included | ❔ |
+| Bambu Lab H2S, H2D, H2C | 🟡 newer report format (temperatures packed with their targets in `device.*.info`) implemented after Bambu Studio and ha-bambulab; H2D/H2C show both nozzles and set them separately (`set_nozzle_temp`) | ❔ active chamber heating is shown but not set; the H2C hotend rack is not shown |
+| Bambu Lab H3C, P3C (tool changers) | 🟡 as the H2 series; the loaded tray comes from `device.extruder.info[].snow`, the built-in AMS is listed | ❔ only the active tool's nozzle temperature; P3C firmware not seen yet |
 | Voron, RatRig and other self-built Klipper printers | standard Moonraker; heads, fans, lights and sensors are detected from the Klipper objects | ❔ G-code check uses the travel limits as build volume |
 | Sovol SV08, Elegoo Neptune 4 series, Qidi Q1 Pro / Plus4 | Klipper with Moonraker from the factory | ❔ |
 | Creality K1 / K1 Max / K2 | Klipper; Moonraker usually needs root or a helper script | ❔ |

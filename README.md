@@ -192,8 +192,14 @@ stay available to third-party software; control commands need Bambu Studio/Bambu
 | P1 | Settings → WLAN → "LAN Only mode" → Yes → scroll down → "Developer Mode" → read the notice → Enable |
 
 In LAN-only mode the printer is not connected to the Bambu cloud; other tools (Home Assistant, Bambu Studio) must
-then connect over LAN with the access code. Camera: P1/A1/A1 mini directly (port 6000), X1/H2/P2 via RTSPS
-(port 322, "LAN liveview" must be on, needs `ffmpeg`).
+then connect over LAN with the access code. Camera: P1/A1/A1 mini directly (port 6000), X1/H2/H3C/P2/P3C via
+RTSPS (port 322, "LAN liveview" must be on, needs `ffmpeg`).
+
+Model series in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (also H2D Pro), H2S, H2C and H3C. The series sets the
+build volume for the G-code check and the temperature limits for preheating. The H2 generation and the tool changers
+H3C and P3C report temperatures in a newer format, which AMPI reads; on H2D and H2C both nozzles appear separately
+(right and left). These newer models are implemented after Bambu Studio and ha-bambulab without an own device –
+reports are welcome.
 
 ### FlashForge Creator 5 / 5 Pro
 

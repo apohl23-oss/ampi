@@ -90,7 +90,7 @@ def loaded_material(state: PrinterState, head: Heater, profiles: list[dict]) -> 
     """The filament in the given head: the head's own filament (tool changer), the tray loaded into the nozzle
     (Bambu AMS) or the only material that is present. Empty if that is not clear."""
     present = [f for f in state.filaments if f.material and f.present is not False]
-    own = next((f for f in present if f.label == head.label), None)
+    own = next((f for f in present if head.label in (f.label, f.head)), None)
     if own is None:
         own = next((f for f in present if f.loaded), None)
     if own is not None:

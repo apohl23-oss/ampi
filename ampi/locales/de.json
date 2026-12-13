@@ -336,5 +336,9 @@
   "{name}: preheating ended – the printer switched the heating off.": "{name}: Vorheizen beendet – der Drucker hat die Heizung ausgeschaltet.",
   "{name}: preheating for {material} has not reached its temperatures ({temps}).": "{name}: Das Vorheizen für {material} hat seine Temperaturen nicht erreicht ({temps}).",
   "{name}: preheating is only possible while the printer is idle.": "{name}: Vorheizen geht nur, solange der Drucker nichts tut.",
-  "{name}: which material? Loaded: {loaded}. Profiles: {profiles}.": "{name}: Welches Material? Geladen: {loaded}. Profile: {profiles}."
+  "{name}: which material? Loaded: {loaded}. Profiles: {profiles}.": "{name}: Welches Material? Geladen: {loaded}. Profile: {profiles}.",
+  "AMS HT {unit}": "AMS HT {unit}",
+  "Built-in AMS · {slot}": "Eingebautes AMS · {slot}",
+  "Left nozzle": "Linke Düse",
+  "Right nozzle": "Rechte Düse"
 }

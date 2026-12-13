@@ -53,7 +53,7 @@ Vom Drucker brauchst du vier Angaben:
 | IP-Adresse | Druckerdisplay: Netzwerk- bzw. WLAN-Einstellungen; oder die Geräteliste deines Routers |
 | Seriennummer | Druckereinstellungen unter den Geräteinformationen, im Geräte-Tab von Bambu Studio oder auf dem Aufkleber |
 | Zugangscode | Druckerdisplay: Seite „Nur LAN“ (bzw. Netzwerk) – 8 Zeichen |
-| Modellreihe | X1, P1, P2, A1, A1 mini oder H2 |
+| Modellreihe | X1, P1, P2S, P3C, A1, A1 mini, H2D, H2S, H2C oder H3C |
 
 **Cloud- oder LAN-Modus?** Im Cloud-Modus beobachtet AMPI den Drucker nur (Status, Temperaturen, AMS,
 HMS-Meldungen, Kamera), Bambu Handy funktioniert weiter. Um ihn aus AMPI zu steuern – Pause, Temperaturen,

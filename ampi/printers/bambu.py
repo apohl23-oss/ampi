@@ -26,9 +26,16 @@ from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_
 
 log = logging.getLogger(__name__)
 
-JPEG_CAMERA_MODELS = ("p1", "a1")          # camera image via TLS socket on port 6000 (also a1mini)
-CHAMBER_MODELS = ("x1", "h2", "p2")        # models with a real chamber sensor
+JPEG_CAMERA_MODELS = ("p1", "a1")          # camera image via TLS socket on port 6000 (also a1mini); others: RTSPS 322
+CHAMBER_MODELS = ("x1", "h2", "p2", "h3", "p3")    # models with a real chamber sensor
 FAN_CODES = {"part": "P1", "aux": "P2", "chamber": "P3"}
+# Maximum nozzle and bed temperature per model series (Bambu spec sheets, wiki and Bambu Studio's printer
+# files; X1 at 220–240 V). Most specific first, because "a1mini" also starts with "a1".
+HEATER_LIMITS = (("a1mini", 300.0, 80.0), ("a1", 300.0, 100.0), ("p1", 300.0, 100.0), ("p3c", 300.0, 110.0),
+                 ("x1", 300.0, 110.0), ("h2", 350.0, 120.0), ("h3c", 350.0, 120.0))
+NO_TRAY, EXTERNAL_TRAY = 255, 254         # ams.tray_now: nothing loaded / the external spool
+# Dual-nozzle printers (H2D, H2C): device.extruder.info[].id 0 is the right (main) nozzle, 1 the left one
+NOZZLES = {0: ("nozzle", N_("Right nozzle")), 1: ("nozzle_left", N_("Left nozzle"))}
 # Jog as the slicer's device tab does it: soft endstops on, relative move, previous mode restored
 JOG_GCODE = ("M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 {axis}{distance:.1f} F{feed}\n"
              "M1002 pop_ref_mode\nM211 R\n")
@@ -98,6 +105,50 @@ def _color(value) -> str:
     return f"#{text[:6].upper()}" if len(text) >= 6 else ""
 
 
+def _packed(value) -> tuple[float | None, float | None]:
+    """H2-generation firmware packs a temperature with its target: current in the low 16 bits, target above."""
+    raw = _num(value)
+    if raw is None:
+        return None, None
+    raw = int(raw)
+    return float(raw & 0xFFFF), float(raw >> 16)
+
+
+def _tray_label(unit_id: int, tray_id: int) -> str:
+    if unit_id >= 128:                      # AMS HT: one tray per unit, ids from 128
+        return tr("AMS HT {unit}", unit=unit_id - 127)
+    if unit_id >= 32:                       # the AMS built into H3C (id 32) and P3C (id 36)
+        return tr("Built-in AMS · {slot}", slot=tray_id + 1)
+    return tr("AMS {unit} · {slot}", unit=unit_id + 1, slot=tray_id + 1)
+
+
+def _loaded_trays(store: dict, extruders: list[dict], heaters: list[Heater]) -> dict:
+    """Which tray feeds which nozzle: {(ams id, tray id) or "ext": nozzle label ("" with one nozzle)}.
+
+    Newer firmware: device.extruder.info[].snow = AMS id << 8 | tray, 0xFFFF none, AMS id 254/255 the external
+    spool. Older firmware: ams.tray_now = AMS id × 4 + tray, AMS HT with its own id, 254 external, 255 none."""
+    feeds: dict = {}
+    if extruders:
+        labels = {h.id: h.label for h in heaters}
+        for e in extruders:
+            snow = _num(e.get("snow"))
+            if snow is None or int(snow) == 0xFFFF:
+                continue
+            ams_id, tray_id = int(snow) >> 8, int(snow) & 0xFF
+            ident = NOZZLES.get(int(_num(e.get("id"), 0) or 0)) if len(extruders) > 1 else None
+            head = labels.get(ident[0], "") if ident else ""
+            feeds["ext" if ams_id in (254, 255) else (ams_id, tray_id)] = head
+        return feeds
+    now = int(_num((store.get("ams") or {}).get("tray_now"), NO_TRAY) or 0)
+    if now == EXTERNAL_TRAY:
+        feeds["ext"] = ""
+    elif now >= 128 and now != NO_TRAY:
+        feeds[(now, 0)] = ""
+    elif now < 16:
+        feeds[(now >> 2, now & 3)] = ""
+    return feeds
+
+
 def map_report(state: PrinterState, store: dict, model: str, now: float | None = None) -> None:
     """Maps the merged report onto the common model (labels in the current language)."""
     now = now or time.time()
@@ -126,19 +177,35 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     state.layer = int(layer) if layer not in (None, "") else None
     state.total_layers = int(total) if total else None
 
+    device = store.get("device") or {}
+    extruders = sorted((e for e in (device.get("extruder") or {}).get("info") or [] if isinstance(e, dict)),
+                       key=lambda e: int(_num(e.get("id"), 0) or 0))
     heaters = []
-    if "nozzle_temper" in store:
+    if len(extruders) > 1:
+        # Two nozzles (H2D, H2C): the top-level nozzle fields only show the active one
+        for e in extruders:
+            actual, target = _packed(e.get("temp"))
+            ident = NOZZLES.get(int(_num(e.get("id"), 0) or 0))
+            if ident:
+                heaters.append(Heater(ident[0], tr_marked(ident[1]), "nozzle", actual, target))
+        active = (int(_num((device.get("extruder") or {}).get("state"), 0) or 0) >> 4) & 0xF
+        state.active_tool = tr_marked(NOZZLES[active][1]) if active in NOZZLES else ""
+    elif "nozzle_temper" in store:
         heaters.append(Heater("nozzle", tr("Nozzle"), "nozzle", _num(store.get("nozzle_temper")),
                               _num(store.get("nozzle_target_temper"))))
     if "bed_temper" in store:
         heaters.append(Heater("bed", tr("Bed"), "bed", _num(store.get("bed_temper")),
                               _num(store.get("bed_target_temper"))))
-    # Firmware 01.12 and later report the chamber in device.ctc ("chamber temperature control") instead
-    chamber = store.get("chamber_temper")
+    # Newer firmware (X1 01.12+, H2, H3C, P3C) reports the chamber only in device.ctc, packed with its target
+    chamber, chamber_target = _num(store.get("chamber_temper")), None
     if chamber is None:
-        chamber = (((store.get("device") or {}).get("ctc") or {}).get("info") or {}).get("temp")
+        chamber, chamber_target = _packed(((device.get("ctc") or {}).get("info") or {}).get("temp"))
     if chamber is not None and model.startswith(CHAMBER_MODELS):
-        heaters.append(Heater("chamber", tr("Chamber"), "chamber", _num(chamber), None, settable=False))
+        heaters.append(Heater("chamber", tr("Chamber"), "chamber", chamber, chamber_target or None, settable=False))
+    limits = next(((n, b) for prefix, n, b in HEATER_LIMITS if model.startswith(prefix)), None)
+    if limits:
+        for heater in heaters:
+            heater.max_temp = {"nozzle": limits[0], "bed": limits[1]}.get(heater.kind)
     state.heaters = heaters
 
     fans = []
@@ -151,21 +218,25 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     state.fans = fans
 
     filaments = []
+    feeds = _loaded_trays(store, extruders, heaters)
     for unit in (store.get("ams") or {}).get("ams") or []:
-        unit_no = int(_num(unit.get("id"), 0) or 0) + 1
+        unit_id = int(_num(unit.get("id"), 0) or 0)
         for tray in unit.get("tray") or []:
-            slot_no = int(_num(tray.get("id"), 0) or 0) + 1
+            tray_id = int(_num(tray.get("id"), 0) or 0)
             material = str(tray.get("tray_type") or "")
             remain = _num(tray.get("remain"))
+            head = feeds.get((unit_id, tray_id))
             filaments.append(Filament(
-                slot=f"{unit_no}-{slot_no}", label=tr("AMS {unit} · {slot}", unit=unit_no, slot=slot_no),
-                material=material,
+                slot=f"{unit_id + 1}-{tray_id + 1}", label=_tray_label(unit_id, tray_id), material=material,
                 color=_color(tray.get("tray_color")), vendor=str(tray.get("tray_sub_brands") or ""),
-                present=bool(material), remaining=int(remain) if remain is not None and remain >= 0 else None))
+                present=bool(material), remaining=int(remain) if remain is not None and remain >= 0 else None,
+                loaded=head is not None, head=head or ""))
     external = store.get("vt_tray") or {}
     if external.get("tray_type"):
+        head = feeds.get("ext")
         filaments.append(Filament(slot="ext", label=tr("External spool"), material=str(external["tray_type"]),
-                                  color=_color(external.get("tray_color")), present=True))
+                                  color=_color(external.get("tray_color")), present=True,
+                                  loaded=head is not None, head=head or ""))
     state.filaments = filaments
 
     alerts = [a for a in (hms_alert(item) for item in store.get("hms") or [] if isinstance(item, dict)) if a]
@@ -340,6 +411,11 @@ class BambuPrinter(PrinterDriver):
 
     async def set_temperature(self, heater_id: str, target: float) -> None:
         heater, target = check_target(self.state, heater_id, target)
+        if heater.kind == "nozzle" and len(self.state.heaters_of("nozzle")) > 1:
+            # Two nozzles: M104 would only reach the active one, so name the nozzle as Bambu Studio does
+            index = next(i for i, (ident, _label) in NOZZLES.items() if ident == heater.id)
+            self._command("set_nozzle_temp", extruder_index=index, target_temp=round(target))
+            return
         code = {"nozzle": "M104", "bed": "M140"}.get(heater.id)
         if code is None:
             raise PrinterError(tr("This heater cannot be set on Bambu printers."))
@@ -350,6 +426,11 @@ class BambuPrinter(PrinterDriver):
         self._gcode(f"M106 {FAN_CODES[fan.id]} S{round(speed * 255)}")
 
     async def heaters_off(self) -> None:
+        if len(self.state.heaters_of("nozzle")) > 1:
+            for index in NOZZLES:
+                self._command("set_nozzle_temp", extruder_index=index, target_temp=0)
+            self._gcode("M140 S0")
+            return
         self._gcode("M104 S0\nM140 S0")
 
     async def jog(self, axis: str, distance: float) -> None:

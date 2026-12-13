@@ -46,15 +46,21 @@ MODELS = [
     ("p1", re.compile(r"\bp1[ps]?\b"), (256, 256, 256), None),
     ("p2", re.compile(r"\bp2s?\b"), (256, 256, 256), False),
     ("x1", re.compile(r"\bx1(c|e)?\b|x1 carbon"), (256, 256, 256), False),
-    ("h2", re.compile(r"\bh2[dsc]?\b"), (325, 320, 325), False),
+    ("h2s", re.compile(r"\bh2s\b"), (340, 320, 340), False),
+    ("h2c", re.compile(r"\bh2c\b"), (330, 320, 325), False),      # both nozzles together: 300 × 320 × 320
+    ("h2", re.compile(r"\bh2d?\b"), (325, 320, 325), False),        # H2D and H2D Pro
+    ("h3c", re.compile(r"\bh3c\b"), (330, 320, 325), False),
+    ("p3c", re.compile(r"\bp3c\b"), (256, 256, 260), False),
     ("u1", re.compile(r"snapmaker u1|\bu1\b"), (270, 270, 270), False),
     ("creator5pro", re.compile(r"creator\s*5\s*pro"), (256, 256, 256), False),
     ("creator5", re.compile(r"creator\s*5\b"), (256, 256, 256), True),
 ]
 MODEL_NAMES = {"a1mini": "Bambu Lab A1 mini", "a1": "Bambu Lab A1", "p1": "Bambu Lab P1", "p2": "Bambu Lab P2S",
-               "x1": "Bambu Lab X1", "h2": "Bambu Lab H2", "u1": "Snapmaker U1",
+               "x1": "Bambu Lab X1", "h2": "Bambu Lab H2D", "h2s": "Bambu Lab H2S", "h2c": "Bambu Lab H2C",
+               "h3c": "Bambu Lab H3C", "p3c": "Bambu Lab P3C", "u1": "Snapmaker U1",
                "creator5": "FlashForge Creator 5", "creator5pro": "FlashForge Creator 5 Pro"}
-TOOL_CHANGERS = ("u1", "creator5", "creator5pro")      # one head per filament, no purging between colors
+# one head per filament, no purging between colors (H3C/P3C: SwapTek tool changer)
+TOOL_CHANGERS = ("u1", "creator5", "creator5pro", "h3c", "p3c")
 KLIPPER_KINDS = ("moonraker", "flashforge")            # FlashForge runs Klipper behind its own interface
 HEAD_KINDS = ("moonraker", "flashforge", "reprap")      # one heater per print head, filament per head
 RRF_FLAVORS = ("reprapfirmware", "reprap")
@@ -750,7 +756,8 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
     if len(used) > 1:
         tower = cfg.get("enable_prime_tower", "")
         if tower in ("0", "false"):
-            if target.get("kind") == "bambu" or (not target and file_model and file_model not in TOOL_CHANGERS):
+            single = (target.get("kind") == "bambu" and t_model not in TOOL_CHANGERS) or                 (not target and file_model and file_model not in TOOL_CHANGERS)
+            if single:
                 add("warnung", "no_tower", tr("Multicolor without a prime tower: with a single nozzle the colors "
                                               "smear."))
             else:

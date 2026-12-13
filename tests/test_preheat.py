@@ -10,6 +10,7 @@ from ampi.materials import DEFAULT_MATERIALS, find_profile, normalize_material, 
 from ampi.model import Filament, Heater, PrinterState
 from ampi.monitor import Monitor
 from ampi.preheat import make_plan
+from ampi.printers.bambu import map_report
 from ampi.printers.base import PrinterError
 from ampi.printers.moonraker import MoonrakerPrinter
 from ampi.web import create_app
@@ -94,6 +95,19 @@ def test_plan_refuses_what_it_cannot_do():
     assert make_plan(ams, PROFILES, {}).profile["name"] == "PLA"      # all trays PLA: no question needed
 
 
+def test_bambu_reports_the_loaded_tray_and_its_limits():
+    state = PrinterState(id="a1", name="A1 mini", kind="bambu")
+    store = {"gcode_state": "IDLE", "nozzle_temper": 25, "nozzle_target_temper": 0, "bed_temper": 25,
+             "bed_target_temper": 0,
+             "ams": {"tray_now": "1", "ams": [{"id": "0", "tray": [{"id": "0", "tray_type": "PETG"},
+                                                                  {"id": "1", "tray_type": "PLA"}]}]},
+             "vt_tray": {"tray_type": "TPU"}}
+    map_report(state, store, "a1mini")
+    assert [f.loaded for f in state.filaments] == [False, True, False]
+    assert {h.kind: h.max_temp for h in state.heaters} == {"nozzle": 300.0, "bed": 80.0}
+    store["ams"]["tray_now"] = "254"
+    map_report(state, store, "a1mini")
+    assert [f.loaded for f in state.filaments] == [False, False, True]
 
 
 def add_printer(hub: Hub, state: PrinterState) -> FakeDriver:

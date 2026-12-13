@@ -53,7 +53,7 @@ You need four things from the printer:
 | IP address | printer screen: network or WLAN settings; or your router's device list |
 | Serial number | printer settings under device information, in Bambu Studio's device tab, or on the sticker |
 | Access code | printer screen: the "LAN Only" (or network) page – 8 characters |
-| Model series | X1, P1, P2, A1, A1 mini or H2 |
+| Model series | X1, P1, P2S, P3C, A1, A1 mini, H2D, H2S, H2C or H3C |
 
 **Cloud mode or LAN mode?** In cloud mode AMPI only monitors the printer (status, temperatures, AMS, HMS
 messages, camera) and Bambu Handy keeps working. To control it from AMPI – pause, temperatures, the device panel –
