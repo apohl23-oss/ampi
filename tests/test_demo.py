@@ -13,7 +13,7 @@ from ampi.printers.demo import DEMO_FILES, DEMO_PRINTERS, demo_gcode, seed
 def test_seed_writes_printers_and_events(tmp_path):
     seed(tmp_path)
     printers = Config(tmp_path / "config.json").data["printers"]
-    assert [p["type"] for p in printers] == ["demo"] * 4
+    assert [p["type"] for p in printers] == ["demo"] * 5
     assert {p["scenario"] for p in printers} == {"printing", "alert", "idle"}
     events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert any(e["kind"] == "printer_alert" for e in events)

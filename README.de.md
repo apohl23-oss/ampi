@@ -291,6 +291,27 @@ Datei für denselben Druckerzustand wird nur einmal ausgewertet, auch eine groß
 
 ![G-Code-Prüfung mit zwei Warnungen](docs/images/gcode-check.jpg)
 
+## Objekte überspringen
+
+Hat sich ein Teil einer Platte gelöst, während die anderen gut drucken? Während eines Drucks zeigt die **Steuerung**
+die Objekte der Datei in einer Draufsicht auf das Druckbett (vorne unten) und als Liste. Tippe die Objekte an, die
+wegfallen sollen, und drücke *Ausgewählte überspringen*: Sie werden für den Rest dieses Drucks nicht mehr gedruckt,
+die anderen laufen weiter. Übersprungene Objekte sind schraffiert, das gerade gedruckte ist hervorgehoben.
+
+- **Klipper:** braucht `[exclude_object]` in der `printer.cfg` und eine Datei mit beschrifteten Objekten (*Objekte
+  beschriften* in PrusaSlicer, OrcaSlicer und SuperSlicer, oder Moonrakers `enable_object_processing: True` unter
+  `[file_manager]`). AMPI ändert nichts an der Konfiguration des Druckers.
+- **Snapmaker U1: gesperrt.** Nach dem Überspringen kann seine Firmware den Kopf bei der nächsten Pause oder dem
+  nächsten Werkzeugwechsel an eine falsche Stelle fahren und den Druck ruinieren
+  ([u1-klipper #22](https://github.com/Snapmaker/u1-klipper/issues/22), Firmware 1.6.0 bis 2.1.0). AMPI zeigt die
+  Objekte, gibt das Überspringen aber erst frei, wenn eine Firmware mit dem Fix erscheint – ein AMPI-Update bringt
+  das dann mit.
+- Bambu Lab, RepRapFirmware und FlashForge folgen später.
+
+Jedes Überspringen wird gegen den gerade laufenden Druck geprüft (Auftrag und Datei), überspringt nie die letzten
+verbliebenen Objekte (dann lieber abbrechen) und braucht eine Bestätigung. Der Assistent und MCP-Clients können
+Objekte auflisten und das Überspringen vorschlagen; du bestätigst es in AMPI wie jede andere Aktion.
+
 ## Vorheizen und Materialien
 
 **Steuerung → Vorheizen** heizt einen Drucker für ein Filament auf. Ohne Auswahl nimmt AMPI das Filament des aktiven
@@ -429,7 +450,8 @@ oder alle.
 ### MCP-Server für KI-Clients
 
 AMPI bietet seine Drucker KI-Clients wie Claude Code oder Claude Desktop als MCP-Server unter `/mcp` an. Sie können
-Status, Dateien, Kamerabilder und Ereignisse lesen, Dateien prüfen und Aktionen vorschlagen. Eine vorgeschlagene
+Status, Dateien, Kamerabilder, Ereignisse und die Objekte eines laufenden Drucks lesen, Dateien prüfen und Aktionen
+vorschlagen (auch das Überspringen von Objekten). Eine vorgeschlagene
 Aktion wartet in AMPI, bis du sie dort bestätigst (innerhalb von 90 Sekunden), und vor jedem Druckstart läuft die
 G-Code-Prüfung. Ein Überwachungstoken sieht und nutzt nur die lesenden Werkzeuge.
 

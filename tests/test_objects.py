@@ -1,6 +1,7 @@
 """Object skipping: Klipper's exclude_object, the checks before a skip, the U1 lock, AI and MCP proposals."""
 
 import asyncio
+import json
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -9,7 +10,8 @@ from ampi import mcp
 from ampi.assistant import CRITICAL
 from ampi.hub import Hub
 from ampi.monitor import Event
-from ampi.printers import PrinterError, moonraker
+from ampi.printers import PrinterError, create_driver, moonraker
+from ampi.printers.demo import DEMO_PRINTERS
 from ampi.printers.moonraker import MoonrakerPrinter, bed_area, firmware_tuple, map_objects, skip_lock
 from ampi.web import create_app
 
@@ -197,4 +199,20 @@ def test_skip_over_the_web_needs_full_access(tmp_path):
             assert read.status == 403 and driver.sent == []
             full = await client.post("/api/printers/v/action", json=body, headers={"Authorization": "Bearer full-token"})
             assert full.status == 200 and driver.sent == ["EXCLUDE_OBJECT NAME=CLIP_ID_1_COPY_0"]
+    asyncio.run(scenario())
+
+
+def test_demo_printers_show_both_cases(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        for cfg in json.loads(json.dumps(DEMO_PRINTERS)):
+            if cfg["model"] in ("u1", "voron"):
+                driver = create_driver(cfg, hub._on_state)
+                driver.refresh()
+                hub.drivers[cfg["id"]], hub.states[cfg["id"]] = driver, driver.state
+        u1, voron = hub.states["demo-u1"], hub.states["demo-voron"]
+        assert u1.objects and not u1.skip_supported and voron.skip_supported and len(voron.objects) == 12
+        await hub.perform("demo-voron", "skip_objects", {"objects": ["CLIP 4"], "job": "", "file": voron.filename})
+        hub.drivers["demo-voron"].refresh()
+        assert [o.name for o in hub.states["demo-voron"].objects if o.skipped] == ["CLIP 4"]
     asyncio.run(scenario())

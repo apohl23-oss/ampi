@@ -27,6 +27,14 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 ⁴ Creator 5 Pro, firmware 2.0.0: the printer refused the file list (`/gcodeList`), so AMPI cannot list, check or
 start files on it yet. `ampi diagnose` now records the reason; a new report from this printer will tell.
 
+## Skipping objects
+
+| Printer family | Status |
+|---|---|
+| Klipper with `[exclude_object]` | 🟡 implemented (objects, outlines, skipping); not yet confirmed during a real print |
+| Snapmaker U1 | ➖ locked: [u1-klipper #22](https://github.com/Snapmaker/u1-klipper/issues/22) – after a skip, the next pause or tool change can move the head to a wrong position (firmware 1.6.0 to 2.1.0). Objects are shown, skipping is unlocked once a fixed firmware is out. |
+| Bambu Lab, RepRapFirmware, FlashForge | ❔ planned |
+
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
 and replayed by the test suite, so a change in AMPI cannot silently break it.
 

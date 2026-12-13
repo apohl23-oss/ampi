@@ -18,7 +18,7 @@ from ..i18n import tr
 from ..model import ACTIVE, SPEED_MODES
 from .bambu import map_report
 from .base import PrinterDriver, PrinterError, check_speed, check_target
-from .moonraker import build_state
+from .moonraker import build_state, skip_lock
 
 SPEED = 6.0   # the demo runs six times faster than real time, so progress visibly moves
 
@@ -27,7 +27,30 @@ DEMO_PRINTERS = [
     {"id": "demo-x1c", "name": "Bambu X1C", "type": "demo", "model": "x1", "scenario": "printing"},
     {"id": "demo-a1mini", "name": "A1 mini", "type": "demo", "model": "a1mini", "scenario": "alert"},
     {"id": "demo-a1mini-2", "name": "A1 mini 2", "type": "demo", "model": "a1mini", "scenario": "idle"},
+    {"id": "demo-voron", "name": "Voron 2.4", "type": "demo", "model": "voron", "scenario": "printing"},
 ]
+KLIPPER_MODELS = ("u1", "voron")     # simulated through Moonraker's status objects, the others through Bambu's report
+
+
+def _rect(cx: float, cy: float, w: float, d: float) -> list[list[float]]:
+    return [[cx - w / 2, cy - d / 2], [cx + w / 2, cy - d / 2], [cx + w / 2, cy + d / 2], [cx - w / 2, cy + d / 2]]
+
+
+def _round(cx: float, cy: float, r: float, n: int = 10) -> list[list[float]]:
+    return [[round(cx + r * math.cos(2 * math.pi * i / n), 2), round(cy + r * math.sin(2 * math.pi * i / n), 2)]
+            for i in range(n)]
+
+
+# Labelled objects as Klipper's exclude_object reports them (names upper case, as the slicer wrote them)
+DEMO_OBJECTS = {
+    "u1": [("GEARBOX_HOUSING.STL_ID_0_COPY_0", 95, 150, _rect(95, 150, 90, 70)),
+           ("LID.STL_ID_1_COPY_0", 190, 165, _rect(190, 165, 70, 50)),
+           *[(f"GEAR.STL_ID_2_COPY_{i}", 70 + 45 * i, 70, _round(70 + 45 * i, 70, 18)) for i in range(3)],
+           ("SHAFT.STL_ID_3_COPY_0", 205, 80, _rect(205, 80, 12, 60))],
+    "voron": [*[(f"BRACKET.STL_ID_0_COPY_{i}", 85 + 60 * (i % 4), 110 + 55 * (i // 4),
+                 _rect(85 + 60 * (i % 4), 110 + 55 * (i // 4), 40, 30)) for i in range(8)],
+              *[(f"CLIP.STL_ID_1_COPY_{i}", 85 + 60 * i, 250, _round(85 + 60 * i, 250, 12, 8)) for i in range(4)]],
+}
 
 DEMO_FILES = {
     # name: (printer model, filament index, nozzle temp, speed mm/s, part fan, layers)
@@ -104,20 +127,24 @@ class DemoPrinter(PrinterDriver):
         self.model = cfg.get("model") or "u1"
         self.scenario = cfg.get("scenario") or "idle"
         self.started = time.time()
-        self.progress0 = {"u1": 0.62, "x1": 0.18, "a1mini": 0.41}.get(self.model, 0.0)
-        self.total_s = {"u1": 3 * 3600 + 14 * 60, "x1": 2 * 3600 + 5 * 60, "a1mini": 3600 + 50 * 60}.get(self.model, 3600)
+        self.progress0 = {"u1": 0.62, "x1": 0.18, "a1mini": 0.41, "voron": 0.35}.get(self.model, 0.0)
+        self.total_s = {"u1": 3 * 3600 + 14 * 60, "x1": 2 * 3600 + 5 * 60, "a1mini": 3600 + 50 * 60,
+                        "voron": 2 * 3600 + 30 * 60}.get(self.model, 3600)
         self.paused = self.scenario == "alert"
         self.active = self.scenario in ("printing", "alert")
         self.filename = {"u1": "gearbox_housing_PETG.gcode", "x1": "Benchy_multicolor.3mf",
-                         "a1mini": "cable_clips_PLA.3mf"}.get(self.model, "")
+                         "a1mini": "cable_clips_PLA.3mf", "voron": "bracket_set_ABS.gcode"}.get(self.model, "")
         self.targets: dict[str, float] = {}
         self.fans: dict[str, float] = {}
         volume, _open = model_info(self.model)
+        if self.model == "voron":
+            volume = (350, 350, 340)
         self.volume = list(volume or [256, 256, 256])
         self.state.model, self.state.build_volume, self.state.nozzle_diameter = self.model, list(volume or []), 0.4
         self.pos = [5.1, 5.1, 199.9] if self.model == "u1" else [128.0, 128.0, 12.0]
         self.homed = "xyz"
-        self.tool = "extruder1"
+        self.tool = "extruder1" if self.model == "u1" else "extruder"
+        self.skipped: set[str] = set()
         self.level = 2
         self.light = self.model != "a1mini"
 
@@ -137,7 +164,7 @@ class DemoPrinter(PrinterDriver):
         return self.targets.get(key, default if self.active else 0.0)
 
     def refresh(self) -> None:
-        if self.model == "u1":
+        if self.model in KLIPPER_MODELS:
             self._moonraker()
         else:
             self._bambu()
@@ -146,12 +173,27 @@ class DemoPrinter(PrinterDriver):
         self.state.can_control = True
         self.state.can_list_files = True
         self.state.model, self.state.nozzle_diameter = self.model, 0.4
+        # Object skipping as on the real printers: the demo U1 is locked like a U1 with firmware 2.0.0
+        lock = skip_lock(self.model, "2.0.0.205_20260914173503") if self.model in KLIPPER_MODELS else ""
+        self.state.skip_supported = self.model in KLIPPER_MODELS and not lock
+        self.state.skip_note = lock
+        self.state.bed = [0.0, 0.0, float(self.volume[0]), float(self.volume[1])]
+
+    def _objects(self) -> dict:
+        objects = DEMO_OBJECTS.get(self.model, [])
+        left = [name for name, *_ in objects if name not in self.skipped]
+        # Head moves from object to object every few seconds, like a real layer does
+        current = left[int(time.time() / 6) % len(left)] if left and not self.paused else None
+        return {"objects": [{"name": name, "center": [cx, cy], "polygon": poly} for name, cx, cy, poly in objects],
+                "excluded_objects": sorted(self.skipped), "current_object": current, "in_excluded_region": False}
 
     def _moonraker(self) -> None:
         progress = self._progress()
         state = "paused" if self.active and self.paused else "printing" if self.active else "standby"
-        heads = {f"extruder{'' if i == 0 else i}": self._target(f"extruder{'' if i == 0 else i}", 245 if i == 1 else 0)
-                 for i in range(4)}
+        u1 = self.model == "u1"
+        heads = {f"extruder{'' if i == 0 else i}": self._target(f"extruder{'' if i == 0 else i}",
+                                                                 (245 if i == 1 else 0) if u1 else 250)
+                 for i in range(4 if u1 else 1)}
         status = {
             "webhooks": {"state": "ready"},
             "print_stats": {"state": state, "filename": self.filename if self.active else "",
@@ -178,7 +220,14 @@ class DemoPrinter(PrinterDriver):
             "defect_detection": {"main_enable": True, "noodle": {"enable": True}, "clean_bed": {"enable": True},
                                  "residue": {"enable": True}, "nozzle": {"enable": False}},
             "exception_manager": {"exceptions": []},
+            "exclude_object": self._objects() if self.active else {"objects": [], "excluded_objects": []},
         }
+        if not u1:            # a plain Klipper printer: one head, no Snapmaker objects
+            for key in ("print_task_config", "defect_detection", "exception_manager", "fan_generic e1_fan",
+                        "fan_generic e2_fan", "fan_generic e3_fan", "fan_generic cavity_fan",
+                        "temperature_sensor cavity", "led cavity_led"):
+                status.pop(key)
+            status["temperature_sensor chamber"] = {"temperature": self._temp(48 if self.active else 0, 25, 2)}
         for i, (name, target) in enumerate(heads.items()):
             status[name] = {"temperature": self._temp(target, phase=i), "target": target}
         self.raw = ("moonraker", status)          # for the compatibility report
@@ -237,8 +286,13 @@ class DemoPrinter(PrinterDriver):
 
     async def cancel(self) -> None:
         self.active, self.paused = False, False
+        self.skipped.clear()
         self.refresh()
         self.publish()
+
+    async def skip_objects(self, ids: list[str]) -> None:
+        self.skipped.update(ids)
+        self._changed()
 
     async def set_temperature(self, heater_id: str, target: float) -> None:
         heater, target = check_target(self.state, heater_id, target)
@@ -296,3 +350,4 @@ class DemoPrinter(PrinterDriver):
             raise PrinterError(tr("The printer is already printing."))
         self.filename, self.active, self.paused = filename, True, False
         self.progress0, self.started, self.scenario = 0.0, time.time(), "printing"
+        self.skipped.clear()

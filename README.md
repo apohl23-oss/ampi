@@ -282,6 +282,26 @@ is reused, so a large file is only analysed once.
 
 ![G-code check with two warnings](docs/images/gcode-check.jpg)
 
+## Skipping objects
+
+Has one part of a plate come loose while the others print fine? During a print, the **Control** tab shows the
+objects of the file on a top view of the bed (front at the bottom) and as a list. Tap the objects to leave out and
+press *Skip selected*: they are not printed for the rest of this print, the others go on. Skipped objects are
+hatched; the one being printed is highlighted.
+
+- **Klipper:** needs `[exclude_object]` in `printer.cfg` and a file with labelled objects (*Label objects* in
+  PrusaSlicer, OrcaSlicer and SuperSlicer; or Moonraker's `enable_object_processing: True` under `[file_manager]`).
+  AMPI changes nothing in the printer's configuration.
+- **Snapmaker U1: locked.** After a skip, its firmware can move the head to a wrong position at the next pause or
+  tool change and ruin the print ([u1-klipper #22](https://github.com/Snapmaker/u1-klipper/issues/22), firmware
+  1.6.0 to 2.1.0). AMPI shows the objects but unlocks skipping only once a firmware with the fix is out – an AMPI
+  update then brings that.
+- Bambu Lab, RepRapFirmware and FlashForge follow later.
+
+Every skip is checked against the print running now (job and file), never skips the last objects left (cancel
+instead), and needs a confirmation. The assistant and MCP clients can list objects and propose a skip, which you
+confirm in AMPI like any other action.
+
 ## Preheating and materials
 
 **Control → Preheat** heats a printer for a filament. Without a choice AMPI takes the filament of the active head
@@ -414,7 +434,8 @@ Under **Settings → Webhooks** AMPI sends events to other services: important e
 ### MCP server for AI clients
 
 AMPI offers its printers to AI clients such as Claude Code or Claude Desktop as an MCP server at `/mcp`. They can
-read status, files, camera images and events, check files, and propose actions. A proposed action waits in AMPI
+read status, files, camera images, events and the objects of a running print, check files, and propose actions
+(including skipping objects). A proposed action waits in AMPI
 until you confirm it there (within 90 seconds), and the G-code check runs before every print start. A monitoring
 token only sees and uses the reading tools.
 
