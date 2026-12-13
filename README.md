@@ -239,15 +239,16 @@ instead (port 8898, camera on port 8080), so no firmware mod is needed:
 AMPI shows status, the four heads, bed, chamber (Pro), the filament of the material station, fans and the camera.
 It can pause, resume, cancel, set temperatures, switch the light and start files stored on the printer – the printer
 only lists its most recently used files over the network (10 on a Creator 5 Pro), older ones are started on the
-printer itself. A print started from AMPI uses filament 1 on head 1, filament 2 on head 2 and so on; for a different assignment start it on
-the printer or in the slicer. Over this interface the printer cannot be moved, homed or made to extrude, its fans
+printer itself. **To print a new file, check it under G-code check for this printer and press *Send and print***:
+AMPI sends it to the printer and starts it with the head you chose for each filament of a .3mf (a plain G-code
+file prints filament 1 with head 1, filament 2 with head 2 and so on). Over this interface the printer cannot be moved, homed or made to extrude, its fans
 cannot be set, and files on the printer cannot be downloaded for the G-code check – check them under **G-code
-check** before you send them. In LAN-only mode the printer is not connected to the FlashForge cloud. With a firmware
+check**. In LAN-only mode the printer is not connected to the FlashForge cloud. With a firmware
 mod that switches Moonraker on (e.g. Z-Mod), add the printer as Klipper/Moonraker instead.
 
 The interface was implemented after the community documentation of firmware 1.9.2–1.9.8
-([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)) and has not been tested on a
-real printer yet. If you own one, please send a [printer report](docs/compatibility.md#report-your-printer).
+([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)). A Creator 5 Pro with firmware
+2.0.0 confirms status, temperatures and the file list; sending and printing are not confirmed on a real printer yet. If you own one, please send a [printer report](docs/compatibility.md#report-your-printer).
 
 ### RepRapFirmware (Duet)
 
@@ -279,7 +280,7 @@ does not see the geometry (overhangs, part shape).
 **Before every print start AMPI checks the file itself** – whether you press "Print" or the assistant starts it. If
 the check finds errors, the print does not start. Only you can then choose *Print anyway* in the control tab, and the
 event list records it; the assistant never can. Printers whose files AMPI cannot download (FlashForge) need that
-choice every time – check the file under **G-code check** first. A check of the same file for the same printer state
+choice for files already on the printer – send new files from **G-code check** instead, where the check is done. A check of the same file for the same printer state
 is reused, so a large file is only analysed once.
 
 ![G-code check with two warnings](docs/images/gcode-check.jpg)

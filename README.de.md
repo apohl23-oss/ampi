@@ -245,16 +245,18 @@ LAN-Schnittstelle des Druckers (Port 8898, Kamera auf Port 8080), eine Firmware-
 AMPI zeigt Status, die vier Köpfe, Bett, Kammer (Pro), das Filament der Materialstation, Lüfter und Kamera. Es kann
 pausieren, fortsetzen, abbrechen, Temperaturen setzen, das Licht schalten und Dateien starten, die auf dem Drucker
 liegen – der Drucker nennt über das Netz nur seine zuletzt verwendeten Dateien (10 beim Creator 5 Pro), ältere
-startest du am Drucker selbst. Ein Druck aus AMPI nimmt Filament 1 für Kopf 1, Filament 2 für Kopf 2 und so weiter; für eine andere
-Zuordnung den Druck am Drucker oder im Slicer starten. Über diese Schnittstelle lässt sich der Drucker nicht
+startest du am Drucker selbst. **Eine neue Datei prüfst du unter G-Code prüfen für diesen Drucker und drückst
+*Senden und drucken***: AMPI schickt sie an den Drucker und startet sie mit dem Kopf, den du für jedes Filament einer
+.3mf gewählt hast (eine reine G-Code-Datei druckt Filament 1 mit Kopf 1, Filament 2 mit Kopf 2 und so weiter). Über
+diese Schnittstelle lässt sich der Drucker nicht
 verfahren, nicht referenzieren und nicht extrudieren, die Lüfter lassen sich nicht einstellen, und Dateien auf dem
-Drucker lassen sich für die G-Code-Prüfung nicht herunterladen – prüfe sie unter **G-Code prüfen**, bevor du sie
-schickst. Im Nur-LAN-Modus ist der Drucker nicht mit der FlashForge-Cloud verbunden. Mit einer Firmware-Mod, die
+Drucker lassen sich für die G-Code-Prüfung nicht herunterladen – prüfe sie unter **G-Code prüfen**. Im Nur-LAN-Modus ist der Drucker nicht mit der FlashForge-Cloud verbunden. Mit einer Firmware-Mod, die
 Moonraker einschaltet (z. B. Z-Mod), den Drucker stattdessen als Klipper/Moonraker eintragen.
 
 Die Schnittstelle ist nach der Community-Dokumentation der Firmware 1.9.2–1.9.8 umgesetzt
-([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)) und noch nicht an einem echten
-Drucker getestet. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
+([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)). Ein Creator 5 Pro mit
+Firmware 2.0.0 bestätigt Status, Temperaturen und Dateiliste; Senden und Drucken sind an einem echten Drucker noch
+nicht bestätigt. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
 
 ### RepRapFirmware (Duet)
 
@@ -288,7 +290,8 @@ KI-Anbieter. Die Geometrie (Überhänge, Teilform) sieht die Prüfung nicht.
 **Vor jedem Druckstart prüft AMPI die Datei selbst** – egal, ob du „Drucken“ drückst oder der Assistent startet.
 Findet die Prüfung Fehler, startet der Druck nicht. Nur du kannst dann in der Steuerung *Trotzdem drucken* wählen,
 und die Ereignisliste hält das fest; der Assistent kann es nie. Bei Druckern, deren Dateien AMPI nicht herunterladen
-kann (FlashForge), ist diese Entscheidung jedes Mal nötig – prüfe die Datei vorher unter **G-Code prüfen**. Dieselbe
+kann (FlashForge), ist diese Entscheidung für Dateien nötig, die schon auf dem Drucker liegen – neue Dateien schickst du
+besser aus **G-Code prüfen**, wo die Prüfung gleich mit erledigt ist. Dieselbe
 Datei für denselben Druckerzustand wird nur einmal ausgewertet, auch eine große.
 
 ![G-Code-Prüfung mit zwei Warnungen](docs/images/gcode-check.jpg)

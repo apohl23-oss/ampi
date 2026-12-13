@@ -26,7 +26,9 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 ³ "Settings" means AMPI reads which detections are switched on; "alerts" means a real alert was announced.
 ⁴ Creator 5 Pro, firmware 2.0.0: the file list (`/gcodeList`) shows only the 10 most recently used files. The
 Creator 5 has no other way to list files over the network (no TCP interface, unlike older FlashForge models), so
-older files are started on the printer.
+older files are started on the printer. New files are sent from the G-code check (`/uploadGcode`, then `/printGcode`
+with the chosen head per filament of a .3mf) – implemented after the community documentation, not yet confirmed on a
+real printer.
 
 ## Skipping objects
 
