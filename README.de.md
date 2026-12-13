@@ -41,7 +41,7 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 - **KI-Chat und Sprachsteuerung** – jeder OpenAI-kompatible Server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …)
   oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker.
 - **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware);
-  geprüfte Dateien senden und mit den gewählten Köpfen bzw. AMS-Plätzen drucken (FlashForge, Bambu Lab).
+  geprüfte Dateien senden und mit den gewählten Köpfen bzw. AMS-Plätzen drucken (Snapmaker U1, FlashForge, Bambu Lab).
 - **Warteschlange** – je Drucker eine Warteschlange für Serien desselben Teils oder Aufträge aus einem Webshop: nach
   jedem Druck bestätigst du, dass die Platte frei ist, dann startet der nächste; Webhooks melden jeden Druck mit seiner
   Bestellreferenz.
@@ -212,6 +212,16 @@ SET_PRINT_PREFERENCES FILAMENT_ENTANGLE_DETECT=1
 
 `NOODLE_SENSITIVITY=low|high` (high meldet schon bei 2 von 10 Bildern, low bei 5 von 10). Die Düsenprüfung lässt sich
 über keine Schnittstelle einschalten.
+
+**Einen Druck an den U1 senden:** eine `.gcode`-Datei (der U1 druckt G-Code, kein 3MF) unter **G-Code prüfen** für den
+U1 prüfen und *Senden und drucken* drücken. AMPI schlägt für jedes Filament einen Kopf vor – den Kopf aus dem Slicer,
+wenn er dieses Material in passender Farbe hält, sonst den Kopf mit diesem Material und der nächsten Farbe –, den du
+ändern kannst. Die Datei geht per Moonraker auf den Drucker und startet so wie in Snapmakers eigener App:
+`server.files.start_local_print` (WebSocket) mit der Zuordnungstabelle (`MAP_TABLE`, Filament → Kopf, aus
+`Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`) und der Bettvermessung (`BED_LEVEL`). So druckt der U1
+auch eine für andere Köpfe geslicte Datei mit den gewählten Köpfen, und die G-Code-Prüfung prüft genau diese Köpfe. Ein
+Start aus der Dateiliste des Druckers behält dessen eigene Reihenfolge (Filament 1 → Kopf 1 …). Gegen einen Simulator
+nach Snapmakers Quellen getestet, am echten U1 noch nicht.
 
 ### Bambu Lab
 

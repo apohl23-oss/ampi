@@ -40,7 +40,7 @@ paused with an alert, idle) and sample files for the G-code check.
 - **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
   Claude. Several providers form a fallback chain. The AI sees the live state of all printers.
 - **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware); send checked
-  files and print them with the chosen heads or AMS slots (FlashForge, Bambu Lab).
+  files and print them with the chosen heads or AMS slots (Snapmaker U1, FlashForge, Bambu Lab).
 - **Print queue** – one queue per printer for series of the same part or jobs from a web shop: after each print you
   confirm the plate is clear, and the next copy starts; webhooks report each copy with its order reference.
 - **Storage on the printer** – see what fills the card of a Bambu Lab printer and delete it; AMPI deletes its own
@@ -205,6 +205,15 @@ SET_PRINT_PREFERENCES FILAMENT_ENTANGLE_DETECT=1
 
 `NOODLE_SENSITIVITY=low|high` (high reports at 2 of 10 frames, low at 5 of 10). The nozzle check cannot be switched
 on through any interface.
+
+**Sending a print to the U1:** check a `.gcode` file (the U1 prints G-code, not 3MF) under **G-code check** for the
+U1 and press *Send and print*. AMPI proposes a head for each filament – the slicer's head if it holds that material in
+a fitting colour, else the head with that material whose colour comes nearest – which you can change. It uploads the
+file over Moonraker and starts it the way Snapmaker's own app does: `server.files.start_local_print` (WebSocket) with
+the map table (`MAP_TABLE`, filament → head, from `Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`) and
+bed levelling (`BED_LEVEL`), so the U1 also prints a file sliced for other heads with the heads you chose. The G-code
+check then looks at the chosen heads. A plain start from the printer's file list keeps the printer's own order
+(filament 1 → head 1 …). Tested against a simulator built after Snapmaker's sources; not yet on a real U1.
 
 ### Bambu Lab
 
