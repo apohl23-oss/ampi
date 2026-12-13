@@ -574,6 +574,11 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
     range_low = _floats(cfg.get("nozzle_temperature_range_low", ""))
     range_high = _floats(cfg.get("nozzle_temperature_range_high", ""))
     densities = _floats(cfg.get("filament_density", "") or s.header.get("filament_density", ""))
+    # Which extruder prints each slicer filament (Flash Studio and the Orca family, 1-based). The T numbers in the
+    # G-code stay the filament numbers – a Creator 5 file prints filament 5 as T4 although the printer has four
+    # heads – so the head comes from here. All or nothing: a skipped entry would shift every later filament.
+    head_map = [p.strip() for p in re.split(r"[,;]", cfg.get("filament_map", "")) if p.strip()]
+    head_map = [int(p) - 1 for p in head_map] if all(p.isdigit() and int(p) >= 1 for p in head_map) else []
     used_g_header = _floats(s.header.get("filament used [g]", "") or s.header.get("total filament weight [g]", ""))
     flavor = cfg.get("gcode_flavor", "").lower()
     printer_model = cfg.get("printer_model", "") or cfg.get("printer_settings_id", "")
@@ -600,6 +605,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
             "flow_max": round(t["flow_max"], 1), "flow_limit": t["flow_limit"],
             "flow_over_share": round(t["over"] / t["time"], 3) if t["time"] else 0.0,
             "nozzle": _pick(nozzle_d, i),
+            "head": head_map[i] if i < len(head_map) else None,     # 0-based, from the slicer's filament_map
         })
 
     # --- Completeness ---------------------------------------------------
@@ -612,6 +618,14 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
 
     # --- Target printer -------------------------------------------------
     target = target or {}
+
+    def head_of(tool: dict) -> int:
+        """The print head (0-based) of a tool: on a FlashForge the slicer's filament_map (its firmware reads the T
+        number as the filament number), elsewhere head n for tool n."""
+        if target.get("kind") == "flashforge" and tool.get("head") is not None:
+            return tool["head"]
+        return tool["index"]
+
     t_model = target.get("model") or ""
     t_name = target.get("name") or tr("the printer")
     t_volume = target.get("volume") or model_info(t_model)[0]
@@ -647,6 +661,16 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
             add("fehler", "too_many_tools",
                 tr("The file uses {count} filaments, but {printer} only has {nozzles} print heads.",
                    count=len(used), printer=t_name, nozzles=nozzles))
+        elif target.get("kind") == "flashforge":
+            sharing: dict[int, list[str]] = {}
+            for tool in tools:
+                sharing.setdefault(head_of(tool), []).append(tool["label"])
+            for head, labels in sorted(sharing.items()):
+                if len(labels) > 1:
+                    add("warnung", "shared_head",
+                        tr("The slicer prints {filaments} with head {head}, which holds only one filament. Choose "
+                           "different heads when sending, or slice again.", filaments=", ".join(labels),
+                           head=head + 1))
         slots = target.get("slots")
         if target.get("kind") == "bambu" and slots is not None and len(used) > max(1, slots):
             if slots <= 1:
@@ -799,7 +823,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
     if loaded and tools:
         if target.get("kind") in HEAD_KINDS and target.get("nozzles", 0) > 1:
             for tool in tools:
-                slot = next((f for f in loaded if str(f.get("slot")) == str(tool["index"])), None)
+                slot = next((f for f in loaded if str(f.get("slot")) == str(head_of(tool))), None)
                 if slot is None:
                     continue
                 have = material_key(slot.get("material", ""))
@@ -824,8 +848,8 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         for tool in tools:
             if not _lab(tool.get("color", "")):
                 continue
-            if multi:                                    # head n prints tool n
-                candidates = [f for f in coloured if str(f.get("slot")) == str(tool["index"])]
+            if multi:                                    # each tool has its own head
+                candidates = [f for f in coloured if str(f.get("slot")) == str(head_of(tool))]
             else:                                        # one nozzle: the filament of this material that is in it,
                 same = [f for f in coloured                # else any loaded one the printer could map to it
                         if not tool["material"] or material_key(f.get("material", "")) == tool["material"]]
@@ -836,11 +860,19 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                 continue
             if len(candidates) == 1:
                 slot = candidates[0]
+                wanted, have = farbname(tool["color"]), farbname(slot["color"])
+                if wanted and wanted == have:      # e.g. olive and bright green: in words both are just "green"
+                    add("hinweis", "other_color", tr("{tool}: the file expects a different {color} ({wanted_hex}) "
+                                                     "than the filament at {slot} ({have_hex}). The part will come "
+                                                     "out in the loaded colour.", tool=tool["label"], color=wanted,
+                                                     wanted_hex=tool["color"], slot=slot.get("label"),
+                                                     have_hex=slot["color"]))
+                    continue
                 add("hinweis", "other_color", tr("{tool}: the file expects {wanted} ({wanted_hex}), the filament at "
                                                  "{slot} is {have} ({have_hex}). The part will come out in the "
                                                  "loaded colour.", tool=tool["label"],
-                                                 wanted=farbname(tool["color"]), wanted_hex=tool["color"],
-                                                 slot=slot.get("label"), have=farbname(slot["color"]),
+                                                 wanted=wanted, wanted_hex=tool["color"],
+                                                 slot=slot.get("label"), have=have,
                                                  have_hex=slot["color"]))
             else:
                 add("hinweis", "no_close_color", tr("{tool}: none of the loaded {type} filaments is close to "
@@ -853,7 +885,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
             if not tool.get("used_g"):
                 continue
             if multi:
-                slot = next((f for f in with_spool if str(f.get("slot")) == str(tool["index"])), None)
+                slot = next((f for f in with_spool if str(f.get("slot")) == str(head_of(tool))), None)
             elif len(tools) == 1:
                 slot = next((f for f in with_spool if f.get("loaded")), None) or \
                     (with_spool[0] if len(with_spool) == 1 else None)

@@ -6,14 +6,19 @@ there is no session. Klipper runs inside, but the stock firmware keeps Moonraker
 The protocol facts follow the community documentation of firmware 1.9.2 to 1.9.8
 (github.com/Parallel-7/flashforge-api-docs). Confirmed on hardware so far: /detail of a Creator 5 Pro with firmware
 2.0.0 at rest (tests/fixtures/printers/flashforge-creator5pro.json) and its file list, which names only the 10 most
-recently used files (the Creator 5 has no other way to list them), and that temperatures can be set. Sending a file
-(/uploadGcode) and printing it with a head per filament (/printGcode with materialMappings) are still unconfirmed.
-Reports from owners (``ampi diagnose`` or the page's report button) turn into test fixtures.
+recently used files (the Creator 5 has no other way to list them), and that temperatures can be set. Still
+unconfirmed on a real printer: sending a file (/uploadGcode) and printing it with a head per filament (/printGcode with
+materialMappings), speed, part fan and Z offset (printerCtl_cmd), switching off after a print (delayClose_cmd),
+material and colour of a head (msConfig_cmd, read back from /detail because the firmware confirms anything) and the
+preview images (/gcodeThumb, /getThum). Reports from owners (``ampi diagnose`` or the page's report button) turn into
+test fixtures.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import re
@@ -21,10 +26,10 @@ from functools import reduce
 
 import aiohttp
 
-from ..gcode_check import model_info
-from ..i18n import tr
-from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
-from .base import NotSupported, PrinterDriver, PrinterError, check_target, fetch_snapshot
+from ..gcode_check import color_distance, model_info
+from ..i18n import N_, tr, tr_marked
+from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
+from .base import PrinterDriver, PrinterError, check_speed, check_target, fetch_snapshot
 from .base import first_jpeg  # noqa: F401  (re-exported for callers of the FlashForge module)
 
 log = logging.getLogger(__name__)
@@ -40,6 +45,53 @@ STATUS = {"ready": "standby", "completed": "complete", "cancel": "cancelled", "e
           "printing": "printing", "pause": "paused", "pausing": "printing", "canceling": "printing"}
 NO_SENSOR = -100.0   # the Creator 5 without "Pro" reports -108 °C for its missing chamber sensor
 UPLOAD_TIMEOUT_S = 600   # a large file over the printer's Wi-Fi
+MAX_THUMB = 4_000_000
+THUMB_CACHE = 30
+
+# What msConfig_cmd stores for a slot (Parallel-7 wiki "Creator-5-Filament-Palette"): a material from this list, written
+# exactly, and a colour of the printer's 24-colour palette. Any other colour silently becomes white. A real Creator 5
+# Pro reported its slots as #21CC3D, #F82D29, #1B1B1B and #FFFFFF – palette values exactly.
+SLOT_MATERIALS = ("PLA", "PETG", "PLA-CF", "PETG-CF", "ABS", "ASA", "SILK", "PET-CF", "PAHT-CF", "S-PAHT", "S-Multi",
+                  "PA-CF", "HIPS", "PVA", "TPU-90A", "TPU-95A", "TPU-64D", "PC", "PA", "PC-ABS", "PPS-CF")
+SLOT_COLORS = (
+    (N_("White"), "#FFFFFF"), (N_("Yellow"), "#FFF245"), (N_("Light green"), "#DEF578"), (N_("Green"), "#21CC3D"),
+    (N_("Dark green"), "#167A4B"), (N_("Teal"), "#156682"), (N_("Cyan"), "#24E4A0"), (N_("Light blue"), "#7BD9F0"),
+    (N_("Blue"), "#4CAAF8"), (N_("Dark blue"), "#2E54DD"), (N_("Purple"), "#48358C"), (N_("Violet"), "#A341F7"),
+    (N_("Magenta"), "#F435F6"), (N_("Pink"), "#D5B4DE"), (N_("Coral"), "#FA6173"), (N_("Red"), "#F82D29"),
+    (N_("Brown"), "#805003"), (N_("Orange"), "#F9903B"), (N_("Cream"), "#FCEBD7"), (N_("Tan"), "#D5C5A1"),
+    (N_("Dark brown"), "#B17C38"), (N_("Gray"), "#8C8C89"), (N_("Light gray"), "#BEBEBE"), (N_("Black"), "#1B1B1B"),
+)
+SLOT_COLOR_NAMES = {code: name for name, code in SLOT_COLORS}
+SLOT_READBACK_S = (0.5, 1.0, 2.0)   # the slot is read back after msConfig_cmd: the firmware confirms anything
+
+
+def slot_material(material: str) -> str:
+    """The printer's material for a spool's material ("PLA+" → "PLA"); "" when nothing fits for sure (plain TPU)."""
+    text = re.sub(r"[\s_]+", "-", (material or "").strip().upper())
+    known = {m.upper(): m for m in SLOT_MATERIALS}
+    if text in known:
+        return known[text]
+    if "SILK" in text:
+        return "SILK"
+    for base in ("PETG", "PLA", "ABS", "ASA"):       # PLA+, PLA-MATTE, PETG-HF … (fibre blends matched above)
+        if text.startswith(base) and "CF" not in text:
+            return base
+    return ""
+
+
+def slot_color(color: str) -> str:
+    """The palette colour that looks nearest to #RRGGBB; "" for no colour."""
+    ranked = [(color_distance(color, code), code) for _name, code in SLOT_COLORS]
+    ranked = [(d, code) for d, code in ranked if d is not None]
+    return min(ranked)[1] if ranked else ""
+
+
+def image_type(data: bytes) -> str:
+    """MIME type of a preview image from its first bytes (the printer's own headers are not to be trusted)."""
+    for magic, mime in ((b"\x89PNG", "image/png"), (b"\xff\xd8", "image/jpeg"), (b"BM", "image/bmp")):
+        if data.startswith(magic):
+            return mime
+    return ""
 
 
 def _num(value, default=None):
@@ -117,11 +169,12 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
     state.heaters = heaters
 
     fans = []
-    for key, fan_id, label in (("coolingFanSpeed", "part", tr("Part fan")),
-                               ("chamberFanSpeed", "chamber", tr("Chamber fan"))):
+    # printerCtl_cmd sets the part fan; the chamber fans are run by the printer itself (no command drives them)
+    for key, fan_id, label, settable in (("coolingFanSpeed", "part", tr("Part fan"), True),
+                                         ("chamberFanSpeed", "chamber", tr("Chamber fan"), False)):
         speed = _fan_speed(detail.get(key))
         if speed is not None:
-            fans.append(Fan(fan_id, label, speed, settable=False))
+            fans.append(Fan(fan_id, label, speed, settable=settable))
     state.fans = fans
 
     station = detail.get("matlStationInfo") if isinstance(detail.get("matlStationInfo"), dict) else {}
@@ -149,14 +202,28 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
     adjust = _num(detail.get("printSpeedAdjust"))
     state.speed_factor = adjust / 100 if adjust else None
     state.speed_level = speed_level_for(state.speed_factor)
+    state.can_speed = True
+    z_offset = _num(detail.get("zAxisCompensation"))
+    state.z_offset = round(z_offset, 3) if z_offset is not None and abs(z_offset) < 50 else None
     light = str(detail.get("lightStatus") or "")
     state.light = light == "open" if light in ("open", "close") else None
+    door = str(detail.get("doorStatus") or "")      # the Creator 5 without "Pro" has no door sensors
+    state.door_open = door == "open" if model == "creator5pro" and door in ("open", "close") else None
+    auto_off, minutes = str(detail.get("autoShutdown") or ""), _num(detail.get("autoShutdownTime"), 0.0) or 0.0
+    state.auto_off = {"on": auto_off == "open", "minutes": int(minutes)} if auto_off in ("open", "close") else None
+    # Counters without units in the documentation. Two reports of a Creator 5 Pro settle them: across a print of 865 s
+    # the time went from 4784 to 4798 (minutes) and the filament from 602.28 to 603.04 (metres)
+    filament, minutes_total = _num(detail.get("cumulativeFilament")), _num(detail.get("cumulativePrintTime"))
+    state.totals = {"filament_m": round(filament, 1), "print_h": round(minutes_total / 60, 1)} \
+        if filament is not None and minutes_total is not None and filament >= 0 and minutes_total >= 0 else None
     state.model = model
     volume, _open = model_info(model)
     state.build_volume = list(volume) if volume else None
     state.nozzle_diameter = _diameter(detail.get("nozzleModel"))
     state.can_list_files = True
     state.can_upload = True
+    state.can_thumbnail = True
+    state.can_set_slots = True
 
 
 def api_error(code, message: str = "") -> str:
@@ -182,6 +249,7 @@ class FlashForgePrinter(PrinterDriver):
         self.base = f"http://{cfg.get('host', '')}:{API_PORT}"
         self._detail: dict = {}
         self._session: aiohttp.ClientSession | None = None
+        self._thumbs: dict[str, tuple[bytes, str]] = {}
 
     # --- HTTP -----------------------------------------------------------
     async def _ensure_session(self) -> aiohttp.ClientSession:
@@ -278,14 +346,97 @@ class FlashForgePrinter(PrinterDriver):
         else:
             await self._temperatures(nozzles, chamber=value or OFF)
 
+    async def _printer_ctl(self, *, speed: int = KEEP, cooling_fan: int = KEEP, z_offset: float = float(KEEP)) -> None:
+        # Every field goes out every time: the firmware reads a missing or 0 field as a new value (-200 = unchanged)
+        await self._control("printerCtl_cmd", zAxisCompensation=z_offset, speed=speed, chamberFan=KEEP,
+                            coolingFan=cooling_fan)
+
     async def set_fan(self, fan_id: str, speed: float) -> None:
-        raise NotSupported(tr("The fans of this printer cannot be set from AMPI."))
+        _fan, speed = check_speed(self.state, fan_id, speed)     # only the part fan is settable
+        await self._printer_ctl(cooling_fan=round(speed * 255))
+
+    async def set_speed(self, level: int) -> None:
+        await self._printer_ctl(speed=SPEED_MODES[level][1])
+
+    async def set_z_offset(self, offset: float) -> None:
+        # The value replaces the last one; 0 itself is sent as -100, which the firmware reads as "back to 0.0"
+        await self._printer_ctl(z_offset=round(offset, 3) if offset else float(OFF))
+
+    async def set_auto_off(self, on: bool, minutes: int) -> None:
+        await self._control("delayClose_cmd", automaticShutdown="open" if on else "close",
+                            shutdownAfterTime=int(minutes) if on else 0)
 
     async def heaters_off(self) -> None:
         await self._temperatures([0] * TOOLS, platform=OFF, chamber=OFF if self.model == "creator5pro" else KEEP)
 
     async def set_light(self, on: bool) -> None:
         await self._control("lightControl_cmd", status="open" if on else "close")
+
+    # --- Filament of a head (msConfig_cmd) --------------------------------
+    def slot_options(self) -> dict:
+        return {"materials": list(SLOT_MATERIALS),
+                "colors": [{"name": tr_marked(name), "hex": code} for name, code in SLOT_COLORS]}
+
+    def slot_suggestion(self, material: str, color: str) -> tuple[str, str]:
+        return slot_material(material), slot_color(color)
+
+    def check_slot(self, slot: str, material: str, color: str) -> tuple[str, str, str, str]:
+        filament = next((f for f in self.state.filaments if f.slot == str(slot)), None)
+        if filament is None:
+            raise PrinterError(tr("{name} has no slot “{slot}”.", name=self.state.name, slot=slot))
+        if material not in SLOT_MATERIALS:
+            raise PrinterError(tr("The printer only knows these materials: {materials}",
+                                  materials=", ".join(SLOT_MATERIALS)))
+        color = str(color or "").upper()
+        if color not in SLOT_COLOR_NAMES:
+            raise PrinterError(tr("Choose one of the printer's {n} colours; it would store any other as white.",
+                                  n=len(SLOT_COLORS)))
+        return filament.label, material, color, tr_marked(SLOT_COLOR_NAMES[color])
+
+    async def set_slot(self, slot: str, material: str, color: str) -> None:
+        label, material, color, _name = self.check_slot(slot, material, color)
+        if self.state.status in ACTIVE or self.state.status == "busy":
+            raise PrinterError(tr("The printer is busy."))
+        await self._control("msConfig_cmd", slot=int(slot) + 1, mt=material, rgb=color)
+        # The firmware also confirms commands it ignores, so only the slot it reports afterwards counts
+        for pause in SLOT_READBACK_S:
+            await asyncio.sleep(pause)
+            detail = (await self.call("/detail")).get("detail")
+            self._detail = detail if isinstance(detail, dict) else {}
+            self.refresh()
+            now = next((f for f in self.state.filaments if f.slot == str(slot)), None)
+            if now is not None and now.material == material and now.color == color:
+                return
+        raise PrinterError(tr("The printer accepted the command, but {slot} still shows {material} {color}. "
+                              "This firmware may not support it.", slot=label,
+                              material=getattr(now, "material", "") or "?", color=getattr(now, "color", "") or ""))
+
+    # --- Preview images -----------------------------------------------------
+    async def thumbnail(self, filename: str = "") -> tuple[bytes, str] | None:
+        """Preview from /gcodeThumb (a file of the list) or /getThum (the running print), kept per file name."""
+        if not filename and (self.state.status not in ACTIVE or not self.state.filename):
+            return None
+        key = filename or "\0" + self.state.filename
+        if key in self._thumbs:
+            return self._thumbs[key]
+        if filename:
+            data = await self.post("/gcodeThumb", fileName=filename)
+            text = str(data.get("imageData") or "") if data.get("code") in (0, "0") else ""
+            try:
+                raw = base64.b64decode(text.split(",", 1)[1] if text.startswith("data:") else text)
+            except (binascii.Error, ValueError):
+                raw = b""
+        else:
+            session = await self._ensure_session()
+            async with session.get(self.base + "/getThum") as resp:
+                raw = await resp.content.read(MAX_THUMB + 1) if resp.status == 200 else b""
+        mime = image_type(raw)
+        if not mime or len(raw) > MAX_THUMB:
+            return None
+        while len(self._thumbs) >= THUMB_CACHE:
+            self._thumbs.pop(next(iter(self._thumbs)))
+        self._thumbs[key] = (raw, mime)
+        return raw, mime
 
     async def list_files(self) -> list[dict]:
         names = (await self.call("/gcodeList")).get("gcodeList") or []
@@ -309,6 +460,7 @@ class FlashForgePrinter(PrinterDriver):
             answer = await self._answer(resp)
         if answer.get("code") not in (0, "0"):
             raise PrinterError(api_error(answer.get("code"), str(answer.get("message") or "")))
+        self._thumbs.pop(filename, None)          # a file of the same name was replaced
 
     async def start_print(self, filename: str, mappings: list[dict] | None = None, leveling: bool = False) -> None:
         """Starts a file from the printer's list. mappings: one element per filament of the file (toolId = filament

@@ -220,6 +220,11 @@ class SpoolStore:
     def in_slot(self, printer_id: str, slot: str) -> dict | None:
         return self._slots.get((printer_id, str(slot)))
 
+    def in_slot(self, printer_id: str, slot: str) -> dict | None:
+        """The spool assigned to a printer slot with all its fields, or None."""
+        spool = self._slots.get((printer_id, str(slot)))
+        return dict(spool) if spool else None
+
     def summary(self, printer_id: str, slot: str) -> dict | None:
         """What the overview shows under a filament: name, remaining grams and share of the nominal size."""
         spool = self._slots.get((printer_id, str(slot)))

@@ -35,7 +35,7 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "ampi_session"
 PUBLIC_PATHS = {"/", "/api/login", "/api/auth", "/manifest.webmanifest", "/favicon.svg"}
 ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
-           "jog", "home", "extrude", "set_speed", "set_light", "preheat",
+           "jog", "home", "extrude", "set_speed", "set_light", "preheat", "set_z_offset", "set_auto_off", "set_slot",
            "skip_objects")   # the AI gets none of the device-panel actions
 
 HUB = web.AppKey("hub", Hub)
@@ -312,6 +312,27 @@ async def printer_files(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HUB].list_files(request.match_info["pid"]))
 
 
+async def printer_thumbnail(request: web.Request) -> web.Response:
+    """Preview image of a file on the printer (?file=…), or of the running print without a file name."""
+    driver = request.app[HUB].driver(request.match_info["pid"])
+    name = request.query.get("file", "")
+    if len(name) > 255 or not driver.state.can_thumbnail:
+        return web.json_response({"error": tr("No preview available")}, status=404)
+    try:
+        result = await driver.thumbnail(name)
+    except Exception as exc:
+        log.debug("Preview failed: %s", exc)
+        result = None
+    if not result:
+        return web.json_response({"error": tr("No preview available")}, status=404)
+    body, content_type = result
+    return web.Response(body=body, content_type=content_type, headers={"Cache-Control": "private, max-age=300"})
+
+
+async def printer_slots(request: web.Request) -> web.Response:
+    return web.json_response(request.app[HUB].slot_choices(request.match_info["pid"]))
+
+
 async def printer_report(request: web.Request) -> web.Response:
     """Anonymised compatibility report of one printer as a download (see ampi/diagnose.py)."""
     from . import diagnose
@@ -562,6 +583,8 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/catalog", catalog_search)
     r.add_post("/api/catalog/update", catalog_update)
     r.add_get("/api/printers/{pid}/files", printer_files)
+    r.add_get("/api/printers/{pid}/thumbnail", printer_thumbnail)
+    r.add_get("/api/printers/{pid}/slots", printer_slots)
     r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
     r.add_get("/api/printers/{pid}/report", printer_report)
     r.add_post("/api/chat", chat)

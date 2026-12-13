@@ -130,7 +130,14 @@ class PrinterState:
     homed: str = ""                    # homed axes, e.g. "xyz"
     speed_factor: float | None = None  # 1.0 = 100 %
     speed_level: int | None = None     # key of SPEED_MODES
+    can_speed: bool = False            # the speed can be set although the printer cannot be moved (motion False)
+    z_offset: float | None = None      # Z offset in mm (+ = more distance to the bed); None = AMPI cannot set it
     light: bool | None = None          # chamber or work light
+    door_open: bool | None = None      # door or lid open; None = no door sensor
+    auto_off: dict | None = None       # the printer switches itself off after a print: {"on": bool, "minutes": int}
+    totals: dict | None = None         # the printer's own counters: {"filament_m": float, "print_h": float}
+    can_thumbnail: bool = False        # preview images of its files and of the running print
+    can_set_slots: bool = False        # material and colour of a slot can be written to the printer
     preheat: dict | None = None        # running preheat (set by the hub, not the driver): material, phase, until
     job: str = ""                      # id of the running print job (set by the hub)
     # Object skipping: the labelled objects of the running print, whether they can be skipped and, if not, why

@@ -25,12 +25,12 @@ from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
 from .printers import NotSupported, PrinterDriver, PrinterError, create_driver
-from .printers.base import check_extrude, check_jog, check_level
+from .printers.base import check_auto_off, check_extrude, check_jog, check_level, check_z_offset
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
 # An object id goes into a G-code line (Klipper: EXCLUDE_OBJECT NAME=…): nothing in it may end the name or add a command
 UNSAFE_OBJECT_ID = re.compile(r"[\s;#\"'\\]")
-QUIET_ACTIONS = ("jog", "extrude", "set_light")
+QUIET_ACTIONS = ("jog", "extrude", "set_light", "set_z_offset")
 from .records import JobLog, Maintenance
 from .speech import sprechtext
 from .spoolman_db import Catalog
@@ -81,8 +81,10 @@ def upload_name(name: str) -> str:
 def material_mappings(state: PrinterState, tools: list[dict], chosen: dict | None) -> list[dict]:
     """Filament → slot mapping for a print on a material station, one element per filament the file uses.
 
-    chosen: {filament index (0-based): slot number (1-based)}. A filament left out prints from slot index + 1, as the
-    printer does without a mapping. toolId is the slicer's filament number − 1, slotId the station slot."""
+    chosen: {filament index (0-based): slot number (1-based)}. A filament left out prints from the head the slicer
+    assigned it (filament_map, e.g. Flash Studio puts filament 5 on head 1 of a Creator 5), else from slot index + 1,
+    as the printer does without a mapping. toolId is the slicer's filament number − 1 – the T number in the file, even
+    beyond the number of heads – and slotId the station slot."""
     chosen = {str(k): v for k, v in (chosen or {}).items()}
     used = {str(int(t["index"])) for t in tools}
     extra = sorted(set(chosen) - used, key=lambda k: int(k) if k.isdigit() else 99)
@@ -93,8 +95,9 @@ def material_mappings(state: PrinterState, tools: list[dict], chosen: dict | Non
     out = []
     for tool in tools:
         index = int(tool["index"])
+        own = tool.get("head")
         try:
-            slot = int(chosen.get(str(index), index + 1))
+            slot = int(chosen.get(str(index), (own if isinstance(own, int) and own >= 0 else index) + 1))
         except (TypeError, ValueError):
             raise PrinterError(tr("Choose a head for filament {n}.", n=index + 1)) from None
         filament = slots.get(slot)
@@ -478,6 +481,22 @@ class Hub:
             return tr("{name}: speed mode {mode} ({percent} %)", name=name, mode=tr_marked(label), percent=percent)
         if action == "set_light":
             return tr("{name}: light on", name=name) if params.get("on") else tr("{name}: light off", name=name)
+        if action == "set_z_offset":
+            offset = check_z_offset(state, params.get("offset"))
+            return tr("{name}: Z offset {offset} mm", name=name, offset=f"{offset:+.2f}")
+        if action == "set_auto_off":
+            on, minutes = check_auto_off(params.get("on"), params.get("minutes"))
+            if not on:
+                return tr("{name}: stay on after the print", name=name)
+            return tr("{name}: switch off {minutes} min after the print", name=name, minutes=minutes)
+        if action == "set_slot":
+            if not state.online or state.status in (*ACTIVE, "busy", "offline"):
+                raise PrinterError(tr("{name}: the filament of a slot can only be set while the printer is idle.",
+                                      name=name))
+            label, material, _color, color_name = self.driver(printer_id).check_slot(
+                str(params.get("slot", "")), str(params.get("material", "")), str(params.get("color", "")))
+            return tr("{name}: {slot} holds {material}, {color}", name=name, slot=label, material=material,
+                      color=color_name)
         if action == "start_print":
             return tr("{name}: print file “{file}”", name=name, file=params.get("file", ""))
         if action == "pause":
@@ -568,6 +587,12 @@ class Hub:
             await driver.set_speed(check_level(params["level"]))
         elif action == "set_light":
             await driver.set_light(bool(params.get("on")))
+        elif action == "set_z_offset":
+            await driver.set_z_offset(check_z_offset(driver.state, params["offset"]))
+        elif action == "set_auto_off":
+            await driver.set_auto_off(*check_auto_off(params.get("on"), params.get("minutes")))
+        elif action == "set_slot":
+            await driver.set_slot(str(params["slot"]), str(params["material"]), str(params["color"]))
         elif action == "skip_objects":
             await driver.skip_objects([o.id for o in self.skip_targets(driver.state, params)])
         if action in QUIET_ACTIONS:      # jogging and the light would flood the event list
@@ -661,6 +686,21 @@ class Hub:
 
     async def list_files(self, printer_id: str) -> list[dict]:
         return await self.driver(printer_id).list_files()
+
+    def slot_choices(self, printer_id: str) -> dict:
+        """Materials and colours the printer accepts for a slot, with a proposal per slot: the spool assigned there in
+        the filament library, else what the printer reports now – as the printer can store it."""
+        driver = self.driver(printer_id)
+        options = driver.slot_options()
+        if not options or not driver.state.can_set_slots:
+            raise NotSupported(tr("AMPI cannot write the filament of a slot to this printer."))
+        slots = []
+        for f in driver.state.filaments:
+            spool = self.spools.in_slot(printer_id, f.slot) or {}
+            material, color = driver.slot_suggestion(spool.get("material") or f.material, spool.get("color") or f.color)
+            slots.append({"slot": f.slot, "label": f.label, "material": material, "color": color,
+                          "spool": spool.get("name") or "", "now": {"material": f.material, "color": f.color}})
+        return {**options, "slots": slots}
 
     # --- G-code check --------------------------------------------------
     def gcode_target(self, printer_id: str) -> dict:

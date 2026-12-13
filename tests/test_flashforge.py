@@ -5,8 +5,11 @@ not a recorded report: once an owner sends ``ampi diagnose``, a real fixture joi
 """
 
 import asyncio
+import base64
 import json
+import re
 
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
@@ -15,10 +18,12 @@ from ampi.diagnose import capture_flashforge, dumps, replay, report_from_flashfo
 from ampi.gcode_check import analyze, model_info, model_key
 from ampi.model import PrinterState
 from ampi.printers import create_driver
-from ampi.printers.base import NotSupported, PrinterError
+from ampi.printers.base import PrinterError
 from ampi.printers.flashforge import FlashForgePrinter, first_jpeg, map_detail, model_from_pid
 
 SERIAL, CODE = "SNTEST0001", "0a1b2c3d"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+BMP = b"BM" + b"\x00" * 60
 
 
 def c5_detail(**overrides):
@@ -31,6 +36,8 @@ def c5_detail(**overrides):
         "nozzleTemps": [25.0, 24.5, 26.0, 25.5], "nozzleTargetTemps": [0, 0, 0, 0], "rightTemp": 0, "leftTemp": 0,
         "platTemp": 23.0, "platTargetTemp": 0, "chamberTemp": 24.0, "chamberTargetTemp": 0,
         "coolingFanSpeed": 0, "chamberFanSpeed": 100, "printSpeedAdjust": 100, "lightStatus": "open",
+        "zAxisCompensation": 0.0, "doorStatus": "close", "autoShutdown": "close", "autoShutdownTime": 0,
+        "cumulativeFilament": 602.281982421875, "cumulativePrintTime": 4784,
         "errorCode": "", "nozzleModel": "0.4mm", "cameraStreamUrl": "http://192.168.1.50:8080/?action=stream",
         "printFileThumbUrl": "", "flashRegisterCode": "ABCDEFGH", "polarRegisterCode": "IJKLMNOP",
         "matlStationInfo": {
@@ -62,9 +69,23 @@ def test_idle_creator5_pro():
     assert [(f.slot, f.label, f.material, f.color, f.present) for f in s.filaments] == [
         ("0", "Kopf 1", "PLA", "#4CAAF8", True), ("1", "Kopf 2", "PETG", "#FFFFFF", True),
         ("2", "Kopf 3", "", "", False), ("3", "Kopf 4", "PLA", "#000000", True)]
-    assert [(f.id, f.speed, f.settable) for f in s.fans] == [("part", 0.0, False), ("chamber", 1.0, False)]
+    # the part fan can be set; the chamber fans run as the printer decides (no command drives them)
+    assert [(f.id, f.speed, f.settable) for f in s.fans] == [("part", 0.0, True), ("chamber", 1.0, False)]
     assert s.light is True and s.motion is False and s.nozzle_diameter == 0.4 and s.speed_level == 2
     assert s.progress is None and s.alerts == []
+    assert s.can_speed and s.can_thumbnail and s.can_set_slots and s.z_offset == 0.0
+    assert s.door_open is False and s.auto_off == {"on": False, "minutes": 0}
+    assert s.totals == {"filament_m": 602.3, "print_h": 79.7}         # metres and minutes, see map_detail
+
+
+def test_door_offset_and_switch_off():
+    s = mapped(c5_detail(doorStatus="open", zAxisCompensation=-0.05, autoShutdown="open", autoShutdownTime=30))
+    assert s.door_open is True and s.z_offset == -0.05 and s.auto_off == {"on": True, "minutes": 30}
+    base = mapped(c5_detail(pid="28", doorStatus="open", chamberTemp=-108))
+    assert base.door_open is None                                     # no door sensors: the value means nothing
+    bare = mapped({k: v for k, v in c5_detail().items()
+                   if k not in ("zAxisCompensation", "autoShutdown", "cumulativeFilament", "doorStatus")})
+    assert bare.z_offset is None and bare.auto_off is None and bare.totals is None and bare.door_open is None
 
 
 def test_creator5_without_chamber_sensor():
@@ -141,10 +162,37 @@ class FakeCreator5:
         self.files_reply: dict | None = None      # a different answer to /gcodeList (e.g. a refusal)
         self.requests: list[tuple[str, dict]] = []
         self.uploads: list[dict] = []
+        self.ignored: set[str] = set()            # commands this firmware confirms but does nothing with
+        self.thumbs = {"cube.gcode": base64.b64encode(PNG).decode()}
         self.app = web.Application(client_max_size=64 * 1024 * 1024)
-        for path in ("/detail", "/control", "/gcodeList", "/printGcode"):
+        for path in ("/detail", "/control", "/gcodeList", "/printGcode", "/gcodeThumb"):
             self.app.router.add_post(path, self.handle)
         self.app.router.add_post("/uploadGcode", self.upload)
+        self.app.router.add_get("/getThum", self.print_thumb)
+
+    async def print_thumb(self, request: web.Request) -> web.Response:
+        """BMP of the running print; no credentials needed, a JSON refusal while idle."""
+        self.requests.append((request.path, {}))
+        if self.detail["status"] != "printing":
+            return self.reply({"code": 1, "message": "no print"})
+        return web.Response(body=BMP, headers={"Content-Type": "image/bmp"})
+
+    def apply(self, payload: dict) -> None:
+        """What the firmware does with a command; an ignored one is confirmed all the same."""
+        cmd, args = payload.get("cmd"), payload.get("args") or {}
+        if cmd in self.ignored:
+            return
+        if cmd == "msConfig_cmd":
+            slot = self.detail["matlStationInfo"]["slotInfos"][args["slot"] - 1]
+            slot.update(materialName=args["mt"], materialColor=args["rgb"].lower(), hasFilament=True)
+        elif cmd == "printerCtl_cmd":
+            for field, key in (("coolingFan", "coolingFanSpeed"), ("speed", "printSpeedAdjust")):
+                if args[field] != -200:
+                    self.detail[key] = args[field]
+            if args["zAxisCompensation"] != -200:
+                self.detail["zAxisCompensation"] = 0.0 if args["zAxisCompensation"] == -100 else args["zAxisCompensation"]
+        elif cmd == "delayClose_cmd":
+            self.detail.update(autoShutdown=args["automaticShutdown"], autoShutdownTime=args["shutdownAfterTime"])
 
     async def upload(self, request: web.Request) -> web.Response:
         """multipart field gcodeFile, credentials and options as headers (booleans as "true"/"false")."""
@@ -179,6 +227,12 @@ class FakeCreator5:
             return self.reply(self.files_reply or {"code": 0, "message": "Success", "gcodeList": self.files})
         if request.path == "/printGcode" and body.get("fileName") not in self.files:
             return self.reply({"code": 3, "message": "File does not exist."})
+        if request.path == "/gcodeThumb":
+            image = self.thumbs.get(body.get("fileName"))
+            return self.reply({"code": 0, "message": "Success", "imageData": image} if image
+                              else {"code": 3, "message": "File does not exist."})
+        if request.path == "/control":
+            self.apply(body.get("payload") or {})
         return self.reply({"code": 0, "message": "Success"})
 
     def control(self) -> list[dict]:
@@ -271,20 +325,177 @@ def test_refusals_are_explained():
     assert lan_off == "Der Nur-LAN-Modus ist aus. Am Drucker einschalten: Einstellungen → Netzwerk → Nur LAN."
 
 
-def test_no_print_start_while_busy_and_no_fans():
+def test_no_print_start_while_busy_and_only_the_part_fan():
     fake = FakeCreator5()
     fake.detail = c5_detail(status="printing", printFileName="anchor.3mf", printDuration=60)
 
     async def scenario(p):
         errors = []
-        for call in (lambda: p.start_print("cube.gcode"), lambda: p.set_fan("part", 0.5)):
+        for call in (lambda: p.start_print("cube.gcode"), lambda: p.set_fan("chamber", 0.5)):
             try:
                 await call()
             except PrinterError as exc:
-                errors.append(type(exc))
+                errors.append(str(exc))
+        await p.set_fan("part", 0.5)                              # during a print, as on the touchscreen
         return errors
-    assert with_printer(fake, scenario) == [PrinterError, NotSupported]
+    assert with_printer(fake, scenario) == ["Der Drucker druckt bereits.",
+                                            "Unbekannter oder nicht einstellbarer Lüfter: chamber"]
     assert not [path for path, _ in fake.requests if path == "/printGcode"]
+    assert fake.control() == [{"cmd": "printerCtl_cmd", "args": {"zAxisCompensation": -200.0, "speed": -200,
+                                                                 "chamberFan": -200, "coolingFan": 128}}]
+
+
+def test_speed_offset_and_switch_off_send_every_field():
+    fake = FakeCreator5()
+
+    async def scenario(p):
+        await p.set_speed(3)
+        await p.set_z_offset(0.05)
+        await p.set_z_offset(0)
+        await p.set_auto_off(True, 30)
+        await p.set_auto_off(False, 30)
+    with_printer(fake, scenario)
+    keep = {"zAxisCompensation": -200.0, "speed": -200, "chamberFan": -200, "coolingFan": -200}
+    assert fake.control() == [
+        {"cmd": "printerCtl_cmd", "args": {**keep, "speed": 124}},
+        {"cmd": "printerCtl_cmd", "args": {**keep, "zAxisCompensation": 0.05}},
+        {"cmd": "printerCtl_cmd", "args": {**keep, "zAxisCompensation": -100.0}},   # 0 itself means "unchanged"
+        {"cmd": "delayClose_cmd", "args": {"automaticShutdown": "open", "shutdownAfterTime": 30}},
+        {"cmd": "delayClose_cmd", "args": {"automaticShutdown": "close", "shutdownAfterTime": 0}},
+    ]
+
+
+def test_checks_of_offset_and_switch_off():
+    from ampi.printers.base import check_auto_off, check_z_offset
+    s = mapped(c5_detail(zAxisCompensation=0.1))
+    assert check_z_offset(s, 0.25) == 0.25 and check_z_offset(s, "-0.1") == -0.1
+    for bad, text in ((float("nan"), "keine Zahl"), ("inf", "keine Zahl"), (1.2, "zwischen −1 und +1 mm"),
+                      (0.35, "höchstens um 0.2 mm"), (None, "keine Zahl")):
+        with pytest.raises(PrinterError, match=re.escape(text)):
+            check_z_offset(s, bad)
+    s.online = False
+    with pytest.raises(PrinterError, match="meldet gerade keinen Z-Offset"):
+        check_z_offset(s, 0.1)
+    assert check_auto_off(True, 30) == (True, 30) and check_auto_off("false", "x") == (False, 0)
+    for minutes in (0, 241, 2.5, "nan"):
+        with pytest.raises(PrinterError):
+            check_auto_off(True, minutes)
+
+
+# --- Filament of a head (msConfig_cmd) -------------------------------------
+def test_spools_become_what_the_printer_can_store():
+    from ampi.printers.flashforge import SLOT_COLORS, SLOT_MATERIALS, slot_color, slot_material
+    assert len(SLOT_MATERIALS) == 21 and len(SLOT_COLORS) == 24
+    assert [slot_material(m) for m in ("pla", "PLA+", "PLA Matte", "PETG HF", "Silk PLA", "pla cf", "TPU 95A",
+                                       "tpu", "PEEK", "")] == \
+        ["PLA", "PLA", "PLA", "PETG", "SILK", "PLA-CF", "TPU-95A", "", "", ""]
+    assert slot_color("#4CAAF8") == "#4CAAF8" and slot_color("#ff0000") == "#F82D29"
+    assert slot_color("#000000") == "#1B1B1B" and slot_color("#FFFFFE") == "#FFFFFF" and slot_color("") == ""
+
+
+def test_set_slot_writes_and_reads_back(monkeypatch):
+    monkeypatch.setattr("ampi.printers.flashforge.SLOT_READBACK_S", (0, 0))
+    fake = FakeCreator5()
+
+    async def scenario(p):
+        await p.set_slot("2", "PETG", "#f82d29")
+        slot = [f for f in p.state.filaments if f.slot == "2"][0]
+        errors = []
+        for args in (("2", "PEEK", "#F82D29"), ("2", "PLA", "#FF0000"), ("9", "PLA", "#F82D29")):
+            with pytest.raises(PrinterError) as info:
+                await p.set_slot(*args)
+            errors.append(str(info.value))
+        fake.ignored.add("msConfig_cmd")              # a firmware that confirms the command and ignores it
+        with pytest.raises(PrinterError) as ignored:
+            await p.set_slot("0", "ABS", "#1B1B1B")
+        return (slot.material, slot.color, slot.present), errors, str(ignored.value)
+    slot, errors, ignored = with_printer(fake, scenario)
+    assert slot == ("PETG", "#F82D29", True)
+    assert [c for c in fake.control()][0] == {"cmd": "msConfig_cmd", "args": {"slot": 3, "mt": "PETG", "rgb": "#F82D29"}}
+    assert errors[0].startswith("Der Drucker kennt nur diese Materialien: PLA, PETG")
+    assert errors[1] == "Bitte eine der 24 Farben des Druckers wählen; jede andere speichert er als Weiß."
+    assert errors[2] == "C5 hat keinen Platz „9“."
+    assert len(fake.control()) == 2                    # the refused values never reached the printer
+    assert ignored == ("Der Drucker hat den Befehl angenommen, zeigt an Kopf 1 aber weiter PLA #4CAAF8. "
+                       "Diese Firmware unterstützt ihn vermutlich nicht.")
+
+
+def test_slot_choices_propose_the_assigned_spool(tmp_path, monkeypatch):
+    monkeypatch.setattr("ampi.printers.flashforge.SLOT_READBACK_S", (0,))
+    fake = FakeCreator5()
+
+    async def scenario(hub, printer):
+        spool = hub.spools.create({"name": "Rot", "vendor": "X", "material": "PETG HF", "color": "#E01010"})
+        hub.spools.assign(spool["id"], "c5", "1")
+        choices = hub.slot_choices("c5")
+        text = hub.describe("c5", "set_slot", {"slot": "1", "material": "PETG", "color": "#F82D29"})
+        message = await hub.perform("c5", "set_slot", {"slot": "1", "material": "PETG", "color": "#F82D29"})
+        fake.detail.update(status="printing", printFileName="a.3mf", printDuration=5)
+        printer._detail = (await printer.call("/detail"))["detail"]
+        printer.refresh()
+        with pytest.raises(PrinterError, match="solange der Drucker nichts tut"):
+            hub.describe("c5", "set_slot", {"slot": "1", "material": "PETG", "color": "#F82D29"})
+        return choices, text, message
+    choices, text, message = with_hub(fake, tmp_path, scenario)
+    assert len(choices["materials"]) == 21 and choices["colors"][8] == {"name": "Blau", "hex": "#4CAAF8"}
+    assert choices["slots"][1] == {"slot": "1", "label": "Kopf 2", "material": "PETG", "color": "#F82D29",
+                                   "spool": "Rot", "now": {"material": "PETG", "color": "#FFFFFF"}}
+    assert choices["slots"][0]["material"] == "PLA" and choices["slots"][0]["spool"] == ""   # from the printer
+    assert text == "C5: an Kopf 2 ist PETG, Rot eingelegt" and message.startswith("Erledigt")
+
+
+# --- Preview images ------------------------------------------------------
+def test_previews_of_files_and_of_the_running_print():
+    fake = FakeCreator5()
+
+    async def scenario(p):
+        listed = await p.thumbnail("cube.gcode")
+        again = await p.thumbnail("cube.gcode")           # kept, not asked again
+        missing = await p.thumbnail("anchor knauf 3.3mf")
+        idle = await p.thumbnail()                        # no print running
+        fake.detail.update(status="printing", printFileName="anchor.3mf", printDuration=60)
+        p._detail = (await p.call("/detail"))["detail"]
+        p.refresh()
+        running = await p.thumbnail()
+        fake.thumbs["cube.gcode"] = "not base64!"
+        p._thumbs.clear()
+        broken = await p.thumbnail("cube.gcode")
+        return listed, again, missing, idle, running, broken
+    listed, again, missing, idle, running, broken = with_printer(fake, scenario)
+    assert listed == again == (PNG, "image/png") and missing is None and idle is None and broken is None
+    assert running == (BMP, "image/bmp")
+    asked = [path for path, _ in fake.requests if path in ("/gcodeThumb", "/getThum")]
+    assert asked == ["/gcodeThumb", "/gcodeThumb", "/getThum", "/gcodeThumb"]
+
+
+def test_new_device_actions_over_the_web(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient
+
+    from ampi.web import create_app
+    monkeypatch.setattr("ampi.printers.flashforge.SLOT_READBACK_S", (0,))
+    fake = FakeCreator5()
+
+    async def scenario(hub, printer):
+        async with TestClient(TestServer(create_app(hub))) as client:
+            hub.drivers["c5"], hub.states["c5"] = printer, printer.state     # the app start reloads the config
+            act = lambda action, **params: client.post("/api/printers/c5/action",   # noqa: E731
+                                                       json={"action": action, "params": params})
+            ok = await act("set_z_offset", offset=0.1)
+            too_far = await act("set_z_offset", offset=0.5)
+            off = await act("set_auto_off", on=True, minutes=20)
+            slot = await act("set_slot", slot="3", material="ABS", color="#1B1B1B")
+            thumb = await client.get("/api/printers/c5/thumbnail?file=cube.gcode")
+            none = await client.get("/api/printers/c5/thumbnail?file=nothing.3mf")
+            slots = await client.get("/api/printers/c5/slots")
+            return (ok.status, too_far.status, (await too_far.json())["error"], off.status, slot.status,
+                    thumb.status, thumb.headers["Content-Type"], await thumb.read(), none.status,
+                    [s["label"] for s in (await slots.json())["slots"]])
+    result = with_hub(fake, tmp_path, scenario)
+    assert result[:2] == (200, 400) and "höchstens um 0.2 mm" in result[2]
+    assert result[3:8] == (200, 200, 200, "image/png", PNG) and result[8] == 404
+    assert result[9] == ["Kopf 1", "Kopf 2", "Kopf 3", "Kopf 4"]
+    assert fake.detail["zAxisCompensation"] == 0.1 and fake.detail["autoShutdownTime"] == 20
+    assert fake.detail["matlStationInfo"]["slotInfos"][3]["materialName"] == "ABS"
 
 
 # --- Compatibility report ------------------------------------------------
@@ -520,3 +731,97 @@ def test_sending_over_the_web_needs_full_access(tmp_path):
                                     headers={"Authorization": "Bearer full-token"})
             assert bad.status == 400 and "Kopfzuordnung" in (await bad.json())["error"]
     with_hub(fake, tmp_path, scenario)
+
+
+# --- Flash Studio files: the slicer's own head assignment ------------------
+# Shaped like a real Flash Studio 1.7.24 file for a Creator 5 Pro: five filaments on four heads, filament 5 is T4 in the
+# G-code and filament_map puts it on head 1; idle heads cool to a standby temperature (ooze prevention).
+FS_GCODE = """; HEADER_BLOCK_START
+; generated by Flash Studio 1.7.24 on 2026-12-13 at 18:37:57
+; total layer number: 2
+; filament: 2,5
+; HEADER_BLOCK_END
+
+; EXECUTABLE_BLOCK_START
+M140 S55
+G90
+M83
+T1
+M109 S220 T1
+;LAYER_CHANGE
+;Z:0.2
+;HEIGHT:0.2
+G1 Z0.2 F600
+G1 X10 Y10 F6000
+G1 X60 Y10 E2.5 F3000
+M104 S120 T1
+M109 S220 T4
+T4
+G1 X60 Y60 E2.5 F3000
+;LAYER_CHANGE
+;Z:0.4
+G1 Z0.4
+M104 S120 T4
+M109 S220 T1
+T1
+G1 X10 Y60 E2.5 F3000
+PRINT_END
+; EXECUTABLE_BLOCK_END
+; CONFIG_BLOCK_START
+; printer_model = Flashforge Creator 5 Pro
+; filament_type = PLA;PLA;PLA;PLA;PLA
+; filament_colour = #447322;#9F3008;#D0B954;#EE5E39;#447322
+; filament_map = 1,2,3,4,1
+; nozzle_diameter = 0.4,0.4,0.4,0.4
+; printable_area = 0x0,256x0,256x256,0x256
+; gcode_flavor = klipper
+; CONFIG_BLOCK_END
+"""
+C5_TARGET = {"name": "C5", "kind": "flashforge", "model": "creator5pro", "volume": [256, 256, 256], "nozzles": 4}
+
+
+def c5_filaments():
+    from dataclasses import asdict
+    return [asdict(f) for f in mapped(c5_detail()).filaments]
+
+
+def test_flash_studio_puts_filament_5_on_head_1():
+    report = analyze(FS_GCODE.encode(), "plate.gcode", {**C5_TARGET, "filaments": c5_filaments()})
+    assert [(t["label"], t["index"], t["head"]) for t in report["tools"]] == [("Filament 2", 1, 1), ("Filament 5", 4, 0)]
+    found = {(f["code"], f["text"]) for f in report["findings"]}
+    codes = {code for code, _ in found}
+    assert "too_many_tools" not in codes and "cold_extrusion" not in codes and "shared_head" not in codes
+    # Filament 2 lands on head 2 (PETG), filament 5 on head 1 (blue PLA) – not on a "head 5" that does not exist
+    assert ("wrong_filament", "Filament 2 ist für PLA geslict, an Kopf 2 ist PETG eingelegt. Beim Start die Köpfe "
+                              "passend zuordnen oder neu slicen.") in found
+    assert any(code == "other_color" and text.startswith("Filament 5:") and "an Kopf 1 ist Blau" in text
+               for code, text in found), found
+    # As in a real report: bright palette green at head 1, olive green in the file – both just "green" in words
+    greens = c5_filaments()
+    greens[0]["color"] = "#21CC3D"
+    report = analyze(FS_GCODE.encode(), "plate.gcode", {**C5_TARGET, "filaments": greens})
+    assert [f["text"] for f in report["findings"] if f["code"] == "other_color" and "Filament 5" in f["text"]] == [
+        "Filament 5: Die Datei erwartet ein anderes Grün (#447322) als das Filament an Kopf 1 (#21CC3D). Das Teil "
+        "bekommt die eingelegte Farbe."]
+
+
+def test_two_filaments_on_one_head_are_reported():
+    shared = FS_GCODE.replace("filament_map = 1,2,3,4,1", "filament_map = 1,2,3,4,2")
+    report = analyze(shared.encode(), "plate.gcode", {**C5_TARGET, "filaments": c5_filaments()})
+    assert [f["text"] for f in report["findings"] if f["code"] == "shared_head"] == [
+        "Der Slicer druckt Filament 2, Filament 5 mit Kopf 2, der nur ein Filament fassen kann. Beim Senden "
+        "verschiedene Köpfe wählen oder neu slicen."]
+    broken = FS_GCODE.replace("filament_map = 1,2,3,4,1", "filament_map = 1,2,x,4,1")    # all or nothing
+    assert [t["head"] for t in analyze(broken.encode(), "plate.gcode", C5_TARGET)["tools"]] == [None, None]
+
+
+def test_sending_follows_the_slicers_heads(tmp_path):
+    fake = FakeCreator5()
+
+    async def scenario(hub, printer):
+        await hub.send_file("c5", "plate.3mf", c5_3mf(FS_GCODE))                        # no choice made
+        await hub.send_file("c5", "plate.3mf", c5_3mf(FS_GCODE), mapping={"4": 4})      # filament 5 → head 4
+    with_hub(fake, tmp_path, scenario)
+    first, second = [body["materialMappings"] for path, body in fake.requests if path == "/printGcode"]
+    assert [(m["toolId"], m["slotId"], m["toolMaterialColor"]) for m in first] == [(1, 2, "#9F3008"), (4, 1, "#447322")]
+    assert [(m["toolId"], m["slotId"]) for m in second] == [(1, 2), (4, 4)]

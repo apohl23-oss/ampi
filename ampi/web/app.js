@@ -390,6 +390,25 @@ setInterval(() => {
 // Status lamp: the signature of AMPI (Ampel = traffic light)
 const lamp = (status) => h("span", { class: `lamp ${status}`, "aria-hidden": "true" });
 
+// Preview of the running print (printers with can_thumbnail): fetched once per file, kept as a blob URL.
+// The card is rebuilt with every update, so the image must not be fetched again each time.
+const THUMBS = {};   // "printer|file" → blob URL; "" while loading or when the printer has none
+function printThumb(s) {
+  if (!s.can_thumbnail || !ACTIVE.includes(s.status) || !s.filename) return null;
+  const key = `${s.id}|${s.filename}`;
+  if (!(key in THUMBS)) {
+    THUMBS[key] = "";
+    api(`/api/printers/${encodeURIComponent(s.id)}/thumbnail`, { raw: true })
+      .then((res) => res.blob())
+      .then((blob) => {
+        THUMBS[key] = URL.createObjectURL(blob);
+        document.querySelectorAll(`img[data-thumb="${CSS.escape(key)}"]`).forEach((img) => { img.src = THUMBS[key]; img.hidden = false; });
+      })
+      .catch(() => setTimeout(() => { if (THUMBS[key] === "") delete THUMBS[key]; }, 30000));   // try again later
+  }
+  return h("img", { class: "job-thumb", "data-thumb": key, src: THUMBS[key] || null, hidden: !THUMBS[key], alt: t("Preview of the print") });
+}
+
 function buildCard(s) {
   const active = ACTIVE.includes(s.status);
   const showJob = s.filename && (active || s.status === "complete");
@@ -401,7 +420,8 @@ function buildCard(s) {
     s.error ? h("div", { class: "notice bad" }, s.error) : s.message ? h("div", { class: "notice" }, s.message) : null,
     (s.alerts || []).map((a) => h("div", { class: `notice ${a.level === "critical" ? "bad" : ""}`, title: a.code || "" }, a.text)),
     s.preheat ? h("div", { class: "notice info" }, preheatText(s.preheat)) : null,
-    showJob ? h("div", { class: "file" }, shortFile(s.filename)) : null,
+    s.door_open ? h("div", { class: active ? "notice bad" : "notice" }, t("Door or lid is open.")) : null,
+    showJob ? h("div", { class: "file" }, printThumb(s), h("span", {}, shortFile(s.filename))) : null,
     pct !== null ? h("div", { class: `progress ${s.status === "printing" ? "running" : ""}` }, h("span", { style: `width:${pct}%` })) : null,
     showJob ? h("div", { class: "facts" },
       pct !== null ? h("span", {}, h("b", {}, `${pct} %`)) : null,
@@ -516,6 +536,7 @@ function renderControl() {
     try {
       const files = await api(`/api/printers/${encodeURIComponent(id)}/files`);
       list.replaceChildren(...(files.length ? files.map((f) => h("div", { class: "file-row" },
+        s.can_thumbnail ? h("img", { class: "file-thumb", "data-file": f.name, hidden: true, alt: "" }) : null,
         h("span", {}, f.name, h("br"), h("small", { class: "muted" }, f.modified ? fmtDate(f.modified) : "")),
         h("div", { class: "row" },
           s.kind === "flashforge" ? null : h("button", { class: "ghost", "data-keep": "1", onclick: () => checkRemote(id, f.name) }, t("Check")),
@@ -524,6 +545,7 @@ function renderControl() {
       // The Creator 5's LAN interface only lists the most recent files (10 seen) and has no other file listing
       if (s.kind === "flashforge") list.append(h("p", { class: "muted" }, t("The printer only reports its most recently used files over the network; start older ones on the printer.")));
       if (s.can_control === false || S.access === "read") list.querySelectorAll("button:not([data-keep])").forEach((b) => (b.disabled = true));
+      fileThumbs(id, list);
     } catch (e) {
       list.replaceChildren(h("p", { class: "muted" }, e.message));
     }
@@ -575,6 +597,20 @@ function renderControl() {
     box.querySelectorAll("button:not([data-keep]), input").forEach((el) => (el.disabled = true));
   }
   updateControl(s);
+}
+
+// Previews in the file list, one after the other: the printer's small computer is busy printing meanwhile
+async function fileThumbs(id, box) {
+  for (const img of box.querySelectorAll("img[data-file]")) {
+    if (!img.isConnected) return;                  // the list was loaded again meanwhile
+    try {
+      const res = await api(`/api/printers/${encodeURIComponent(id)}/thumbnail?file=${encodeURIComponent(img.dataset.file)}`, { raw: true });
+      img.src = URL.createObjectURL(await res.blob());
+      img.hidden = false;
+    } catch {
+      // no preview for this file: the row stays as it is
+    }
+  }
 }
 
 function updateControl(s) {
@@ -1224,6 +1260,8 @@ const ICONS = {
   gauge: "M4 17a8 8 0 1 1 16 0M12 17l4-5M6.5 13l1 .6M12 9v1.2M17.5 13l-1 .6",
   bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
   home: "M4 11l8-7 8 7M6 10v10h12V10M10 20v-5h4v5",
+  zoff: "M3 20h18M12 4v12M8.5 7.5L12 4l3.5 3.5M8.5 12.5L12 16l3.5-3.5",
+  power: "M12 3v8M7 6.6a7.5 7.5 0 1 0 10 0",
 };
 const SVGNS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs = {}, ...kids) {
@@ -1328,11 +1366,14 @@ function positionText(s) {
 }
 
 function filamentStrip(s) {
+  // Printers that store material and colour per slot (Creator 5): a tile opens the dialog while the printer is idle
+  const pick = s.can_set_slots && !motionLock(s) && PANEL.act;
   return h("div", { class: "fil-strip", id: "dev-filaments" }, s.filaments.map((f) => {
     const [material, ...rest] = (f.material || "").split(" ");
     const empty = f.present === false || !f.material;
-    return h("div", { class: "fil-tile" + (empty ? " empty" : "") + (s.active_tool && f.label === s.active_tool ? " active" : ""),
-      title: [f.label, f.vendor, f.material].filter(Boolean).join(" · ") },
+    return h(pick ? "button" : "div", { class: "fil-tile" + (empty ? " empty" : "") + (s.active_tool && f.label === s.active_tool ? " active" : ""),
+      title: [f.label, f.vendor, f.material].filter(Boolean).join(" · "),
+      type: pick ? "button" : null, onclick: pick ? () => slotDialog(s, f) : null },
       h("small", {}, slotTag(f)),
       h("div", { class: "fil-body", style: f.color && !empty ? `--fil:${f.color};--fil-ink:${inkFor(f.color)}` : "" }, material || "?"),
       h("small", { class: "muted" }, f.remaining !== null && f.remaining !== undefined ? `${f.remaining} %` : rest.join(" ")));
@@ -1354,7 +1395,10 @@ function buildPanel(s, act) {
   const readouts = h("div", { class: "dev-list" },
     s.heaters.map((x) => (x.settable ? row(heaterIcon(x), x.label, tempText(x), () => keypad(x, act), !ctl, { "data-temp": x.id }) : sensor(x))),
     s.fans.length ? row(icon("fan"), t("Fans"), fanSummary(s), () => fanDialog(s, act), !ctl || !s.fans.some((f) => f.settable), { id: "dev-fans" }) : null,
-    s.motion ? row(icon("gauge"), t("Speed"), speedText(s), () => speedDialog(s, act), !ctl, { id: "dev-speed" }) : null,
+    s.motion || s.can_speed ? row(icon("gauge"), t("Speed"), speedText(s), () => speedDialog(s, act), !ctl, { id: "dev-speed" }) : null,
+    s.z_offset === null || s.z_offset === undefined ? null
+      : row(icon("zoff"), t("Z offset"), `${fmtZ(s.z_offset)} mm`, () => zDialog(s), !ctl || !s.online, { id: "dev-z" }),
+    s.auto_off ? row(icon("power"), t("Switch off after print"), autoOffText(s), () => autoOffDialog(s, act), !ctl, { id: "dev-auto-off" }) : null,
     s.light === null || s.light === undefined ? null : h("div", { class: "dev-row" }, icon("bulb"),
       h("span", {}, h("small", {}, t("Lighting")), h("b", { id: "dev-light-text" }, s.light ? t("on") : t("off"))),
       h("button", { class: "switch", type: "button", role: "switch", id: "dev-light", "aria-checked": String(!!s.light), "aria-label": t("Lighting"), disabled: !ctl,
@@ -1386,12 +1430,20 @@ function buildPanel(s, act) {
     h("small", { class: "muted", id: "ex-hint" }),
     nozzles.length > 1 ? h("small", { class: "muted" }, t("Only the active head can extrude.")) : null) : null;
 
+  PANEL.act = act;           // the filament strip is rebuilt on every update and opens its dialog with it
   return h("div", { class: "card device" },
-    h("div", { class: "card-head" }, h("h3", {}, t("Device")), lock ? h("span", { class: "chip off", title: lock }, t("Movement locked")) : null),
+    h("div", { class: "card-head" }, h("h3", {}, t("Device")), lock && s.motion ? h("span", { class: "chip off", title: lock }, t("Movement locked")) : null),
     h("div", { class: "device-grid" }, readouts, motion, extruder),
-    s.filaments.length ? h("div", {}, h("h4", { class: "dev-sub" }, t("Filament")), filamentStrip(s)) : null,
-    lock && s.can_control !== false ? h("p", { class: "muted dev-lock" }, lock) : null);
+    s.filaments.length ? h("div", {}, h("h4", { class: "dev-sub" }, t("Filament")), filamentStrip(s),
+      s.can_set_slots && !lock ? h("small", { class: "muted" }, t("Tap a head to enter its filament on the printer.")) : null) : null,
+    s.totals ? h("p", { class: "muted dev-totals", id: "dev-totals" }, totalsText(s)) : null,
+    lock && s.can_control !== false && s.motion ? h("p", { class: "muted dev-lock" }, lock) : null);
 }
+
+const fmtZ = (v) => (v === null || v === undefined ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(2)}`);
+const autoOffText = (s) => (s.auto_off && s.auto_off.on ? t("after {n} min", { n: s.auto_off.minutes }) : t("off"));
+const totalsText = (s) => t("Printer total: {m} m of filament, {h} h of printing", {
+  m: Math.round(s.totals.filament_m).toLocaleString(locale()), h: Math.round(s.totals.print_h).toLocaleString(locale()) });
 
 function updatePanel(s) {
   // Values change all the time; the layout only when the lock changes (and no dialog is open)
@@ -1407,6 +1459,10 @@ function updatePanel(s) {
   const set = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
   set("#dev-fans", fanSummary(s));
   set("#dev-speed", speedText(s));
+  set("#dev-z", `${fmtZ(s.z_offset)} mm`);
+  set("#z-now", `${fmtZ(s.z_offset)} mm`);
+  set("#dev-auto-off", autoOffText(s));
+  if (s.totals) set("#dev-totals", totalsText(s));
   set("#dev-light-text", s.light ? t("on") : t("off"));
   $("#dev-light")?.setAttribute("aria-checked", String(!!s.light));
   $("#dev-pos")?.replaceChildren(...positionText(s));
@@ -1482,6 +1538,76 @@ function speedDialog(s, act) {
       "aria-pressed": String(level === s.speed_level),
       onclick: async () => { $("#panel-dialog").close(); await act("set_speed", { level })(); } }, `${t(label)} (${pct} %)`)),
     h("p", { class: "muted" }, t("Standard is recommended. Sport and Ludicrous are faster but can cost print quality."))));
+}
+
+// Z offset in small steps. The dialog counts from its own target, so quick presses add up before the printer's
+// next report; the server refuses steps that move too far from what the printer reports.
+function zDialog(s) {
+  let target = s.z_offset;
+  const out = h("output", { class: "kp-display" });
+  const show = () => (out.textContent = `${fmtZ(target)} mm`);
+  const send = async (value) => {
+    const next = Math.round(value * 100) / 100;
+    try {
+      await api(`/api/printers/${encodeURIComponent(s.id)}/action`, { method: "POST", body: { action: "set_z_offset", params: { offset: next } } });
+      target = next;
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+    show();
+  };
+  show();
+  openPanelDialog(t("Z offset"), h("div", { class: "zoff" },
+    out,
+    h("p", { class: "muted" }, t("The printer reports"), " ", h("b", { id: "z-now" }, `${fmtZ(s.z_offset)} mm`)),
+    h("div", { class: "seg" }, [-0.05, -0.01, 0.01, 0.05].map((d) =>
+      h("button", { type: "button", onclick: () => send(target + d) }, `${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(2)}`))),
+    h("button", { type: "button", class: "ghost", onclick: () => send(0) }, t("Back to 0")),
+    h("p", { class: "muted" }, t("+ = more distance between nozzle and bed. Change it in small steps, best while the first layer prints."))));
+}
+
+function autoOffDialog(s, act) {
+  const now = s.auto_off || { on: false, minutes: 0 };
+  const choose = async (on, minutes) => { $("#panel-dialog").close(); await act("set_auto_off", { on, minutes })(); };
+  const mode = (selected, label, on, minutes) => h("button", { type: "button", class: "mode" + (selected ? " selected" : ""),
+    "aria-pressed": String(selected), onclick: () => choose(on, minutes) }, label);
+  openPanelDialog(t("Switch off after print"), h("div", { class: "modes" },
+    mode(!now.on, t("Stay on"), false, 0),
+    [10, 30, 60].map((m) => mode(now.on && now.minutes === m, t("Switch off {n} min after the print", { n: m }), true, m)),
+    h("p", { class: "muted" }, t("The printer switches itself off. AMPI then shows it as offline until it is switched on again."))));
+}
+
+// Material and colour of a head as the printer stores them: only its own materials and palette colours
+async function slotDialog(s, f) {
+  let choices;
+  try {
+    choices = await api(`/api/printers/${encodeURIComponent(s.id)}/slots`);
+  } catch (e) {
+    return toast(e.message, "warn");
+  }
+  const slot = choices.slots.find((x) => x.slot === f.slot) || { material: "", color: "", spool: "" };
+  let color = slot.color;
+  const material = h("select", { "aria-label": t("Material") }, h("option", { value: "" }, t("choose …")),
+    choices.materials.map((m) => h("option", { value: m, selected: m === slot.material }, m)));
+  const swatches = h("div", { class: "pal-swatches", role: "radiogroup", "aria-label": t("Colour") }, choices.colors.map((c) =>
+    h("button", { type: "button", class: "pal-swatch", role: "radio", "aria-checked": String(c.hex === color), title: c.name, "aria-label": c.name,
+      style: `--sw:${c.hex}`, onclick: (e) => {
+        color = c.hex;
+        swatches.querySelectorAll(".pal-swatch").forEach((b) => b.setAttribute("aria-checked", String(b === e.currentTarget)));
+      } })));
+  const save = async () => {
+    if (!material.value || !color) return toast(t("Choose a material and a colour."), "warn");
+    $("#panel-dialog").close();
+    toast(t("Entering it on the printer and reading it back …"));
+    await PANEL.act("set_slot", { slot: f.slot, material: material.value, color })();
+  };
+  openPanelDialog(t("Filament at {slot}", { slot: f.label }), h("div", { class: "slot-form" },
+    h("p", { class: "muted" }, slot.spool ? t("Proposed from the spool “{spool}” of the filament library.", { spool: slot.spool })
+      : t("Proposed from what the printer shows now.")),
+    h("label", {}, t("Material"), material),
+    h("div", {}, h("small", {}, t("Colour")), swatches),
+    h("p", { class: "muted" }, t("The printer only stores its own materials and these {n} colours. AMPI checks afterwards whether it took them.", { n: choices.colors.length })),
+    h("div", { class: "row kp-actions" }, h("button", { type: "button", class: "primary", onclick: save }, t("Enter on the printer")))));
 }
 
 /* ---------- G-code check ---------- */
@@ -1603,13 +1729,19 @@ function sendCard(r, file) {
   const slots = (s.filaments || []).filter((f) => /^\d+$/.test(f.slot));
   const base = (m) => String(m || "").toUpperCase().split(/[\s_-]/)[0];
   const choice = {};
+  // The head the slicer gave each filament (filament_map), else head n for filament n
+  const ownHead = (tool) => (Number.isInteger(tool.head) && tool.head >= 0 ? tool.head : tool.index);
+  const remapped = r.tools.filter((tool) => ownHead(tool) !== tool.index);
   const rows = !is3mf
-    ? [h("p", { class: "muted" }, t("Plain G-code: the printer prints filament 1 with head 1, filament 2 with head 2 and so on. To choose the heads, send a .3mf file."))]
+    ? [h("p", { class: "muted" }, remapped.length
+      ? t("Plain G-code: AMPI cannot send a head assignment. The slicer assigned: {list}. To choose the heads, send a .3mf file.",
+        { list: remapped.map((tool) => t("{filament} → head {n}", { filament: tool.label, n: ownHead(tool) + 1 })).join(", ") })
+      : t("Plain G-code: the printer prints filament 1 with head 1, filament 2 with head 2 and so on. To choose the heads, send a .3mf file."))]
     : r.tools.map((tool) => {
-      const fits = slots.some((f) => Number(f.slot) === tool.index);
+      const fits = slots.some((f) => Number(f.slot) === ownHead(tool));
       const sel = h("select", { "aria-label": t("Head for {filament}", { filament: tool.label }) },
         fits ? null : h("option", { value: "", selected: true }, t("choose a head")),
-        slots.map((f) => h("option", { value: String(Number(f.slot) + 1), disabled: f.present === false, selected: Number(f.slot) === tool.index },
+        slots.map((f) => h("option", { value: String(Number(f.slot) + 1), disabled: f.present === false, selected: Number(f.slot) === ownHead(tool) },
           `${f.label} · ${f.material || t("empty")}`)));
       const swatch = h("i", { class: "swatch" });
       const note = h("span", { class: "muted" });

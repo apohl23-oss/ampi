@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from abc import ABC, abstractmethod
 from typing import Callable
@@ -140,6 +141,34 @@ class PrinterDriver(ABC):
         """Leaves objects of the running print out (ids of state.objects, checked by the hub)."""
         raise NotSupported(tr("This printer cannot skip objects."))
 
+    async def set_z_offset(self, offset: float) -> None:
+        """Sets the Z offset in mm (checked by the hub with check_z_offset; drivers that report state.z_offset)."""
+        raise NotSupported(tr("AMPI cannot set the Z offset of this printer."))
+
+    async def set_auto_off(self, on: bool, minutes: int) -> None:
+        """The printer switches itself off this many minutes after a print (drivers that report state.auto_off)."""
+        raise NotSupported(tr("This printer cannot switch itself off after a print."))
+
+    def slot_options(self) -> dict | None:
+        """Materials and colours the printer accepts for a slot (drivers with state.can_set_slots), else None."""
+        return None
+
+    def slot_suggestion(self, material: str, color: str) -> tuple[str, str]:
+        """A spool's material and colour as the printer can store them ("" where nothing fits for sure)."""
+        return "", ""
+
+    def check_slot(self, slot: str, material: str, color: str) -> tuple[str, str, str, str]:
+        """(slot label, material, colour, colour name) the printer accepts, or PrinterError."""
+        raise NotSupported(tr("AMPI cannot write the filament of a slot to this printer."))
+
+    async def set_slot(self, slot: str, material: str, color: str) -> None:
+        """Writes material and colour of a slot to the printer (values from check_slot)."""
+        raise NotSupported(tr("AMPI cannot write the filament of a slot to this printer."))
+
+    async def thumbnail(self, filename: str = "") -> tuple[bytes, str] | None:
+        """Preview image of a file on the printer, or of the running print without a name (state.can_thumbnail)."""
+        return None
+
     async def download(self, filename: str) -> bytes:
         raise NotSupported(tr("Files cannot be downloaded from this printer. Please upload the file."))
 
@@ -239,6 +268,47 @@ def check_extrude(state: PrinterState, heater_id: str, length: float):
                               heater=heater.label, limit=MIN_EXTRUDE_TEMP,
                               temp="?" if heater.actual is None else f"{heater.actual:.0f} °C"))
     return heater, round(length, 1)
+
+
+MAX_Z_OFFSET = 1.0       # mm either way: plenty for a first layer, far from driving the nozzle into the bed
+MAX_Z_STEP = 0.2         # mm per change, measured from the offset the printer reports
+
+
+def _finite(value) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = math.nan
+    if not math.isfinite(number):            # json.loads accepts NaN and Infinity, which slip past every limit
+        raise PrinterError(tr("That is not a number: {value}", value=value))
+    return number
+
+
+def check_z_offset(state: PrinterState, offset) -> float:
+    """The new Z offset (mm), or PrinterError. Only small steps away from what the printer reports now."""
+    if state.z_offset is None or not state.online:
+        raise PrinterError(tr("{name} reports no Z offset right now.", name=state.name))
+    offset = round(_finite(offset), 3)
+    if abs(offset) > MAX_Z_OFFSET:
+        raise PrinterError(tr("The Z offset must stay between −{limit} and +{limit} mm.", limit=f"{MAX_Z_OFFSET:g}"))
+    if abs(offset - state.z_offset) > MAX_Z_STEP + 1e-9:
+        raise PrinterError(tr("Change the Z offset by at most {step} mm at a time (it is {now} mm now).",
+                              step=f"{MAX_Z_STEP:g}", now=f"{state.z_offset:+.2f}"))
+    return offset
+
+
+AUTO_OFF_MINUTES = (1, 240)
+
+
+def check_auto_off(on, minutes) -> tuple[bool, int]:
+    on = on is True or str(on).lower() in ("true", "1", "on")
+    if not on:
+        return False, 0
+    value = _finite(minutes)
+    if value != int(value) or not AUTO_OFF_MINUTES[0] <= value <= AUTO_OFF_MINUTES[1]:
+        raise PrinterError(tr("Switch off after {low} to {high} whole minutes.", low=AUTO_OFF_MINUTES[0],
+                              high=AUTO_OFF_MINUTES[1]))
+    return True, int(value)
 
 
 def check_level(level) -> int:
