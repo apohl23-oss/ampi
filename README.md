@@ -146,6 +146,9 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
   creates an access token on its first start and stores it in `config.json`; `ampi token` shows it. While AMPI is
   reachable on the network, the token cannot be removed. Without a token – only possible on `127.0.0.1` – everyone
   who can reach AMPI can control your printers.
+- **Only readable for you.** `config.json` holds the tokens, the printers' access codes and API keys, so on Linux and
+  macOS AMPI keeps it readable for its owner only (600), also after every save; a file left more open by an older
+  version is tightened at the next start.
 - **Monitoring token (optional).** Under **Settings → Server** a second token opens status, camera, history and
   statistics, but no control, no assistant and no settings – for a dashboard or Home Assistant, also as
   `Authorization: Bearer <token>`.

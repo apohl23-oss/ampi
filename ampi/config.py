@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import copy
+import logging
 from pathlib import Path
 from typing import Any
 
 from .i18n import N_, tr, tr_marked
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
-from .storage import read_json, slugify, write_json
+from .storage import read_json, restrict, slugify, write_json
+
+log = logging.getLogger(__name__)
 
 MASK = "********"
 SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "password", "secret", "obico_token"}
@@ -254,7 +257,9 @@ class Config:
         self.path = path
         self.data = self._normalize(read_json(path, {}))
         if not path.exists():
-            write_json(path, self.data)
+            write_json(path, self.data, private=True)
+        elif restrict(path):             # older AMPI versions saved it readable for everyone on the machine
+            log.info("%s was readable for other users; it is now readable for its owner only.", path)
 
     def _normalize(self, raw: dict) -> dict:
         raw = dict(raw) if isinstance(raw, dict) else {}
@@ -308,7 +313,7 @@ class Config:
             if key in DEFAULTS:
                 new[key] = value
         self.data = self._normalize(new)
-        write_json(self.path, self.data)
+        write_json(self.path, self.data, private=True)
         return self.data
 
     def printer(self, printer_id: str) -> dict | None:

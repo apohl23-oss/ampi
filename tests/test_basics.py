@@ -1,8 +1,45 @@
 """Sprechtexte, Konfiguration und Wartung."""
 
+import json
+import os
+import stat
+
+import pytest
+
 from ampi.config import MASK, Config, mask_secrets, restore_secrets
 from ampi.records import Maintenance
 from ampi.speech import dauer, sprechtext, zahl_wort
+from ampi.storage import write_json
+
+
+def test_private_json_is_written_atomically(tmp_path):
+    path = tmp_path / "config.json"
+    (tmp_path / "config.json.tmp").write_text("leftover from a crash", encoding="utf-8")
+    write_json(path, {"server": {"access_token": "geheim"}}, private=True)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"server": {"access_token": "geheim"}}
+    assert not (tmp_path / "config.json.tmp").exists()
+    if os.name != "nt":                                         # Windows has no POSIX rights
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_config_stays_readable_for_its_owner_only(tmp_path):
+    mode = lambda p: stat.S_IMODE(p.stat().st_mode)            # noqa: E731
+    path = tmp_path / "config.json"
+    path.write_text("{}", encoding="utf-8")
+    os.chmod(path, 0o644)                                       # as older AMPI versions left it
+    config = Config(path)
+    assert mode(path) == 0o600                                  # tightened at start
+    config.update({"server": {"access_token": "t1", "read_token": ""}})
+    assert mode(path) == 0o600                                  # saving used to reset it to 644 (rename of a new file)
+    leftover = tmp_path / "config.json.tmp"
+    leftover.write_text("{}", encoding="utf-8")
+    os.chmod(leftover, 0o644)
+    config.update({"server": {"access_token": "t2", "read_token": ""}})
+    assert mode(path) == 0o600                                  # also when an old .tmp with open rights is reused
+    fresh = tmp_path / "neu" / "config.json"
+    Config(fresh)
+    assert mode(fresh) == 0o600
 
 
 def test_zahl_wort():

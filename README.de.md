@@ -148,6 +148,9 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
   Zugangstoken an und speichert es in `config.json`; `ampi token` zeigt es. Solange AMPI im Netz erreichbar ist,
   lässt sich das Token nicht entfernen. Ohne Token – nur auf `127.0.0.1` möglich – kann jeder, der AMPI erreicht,
   deine Drucker steuern.
+- **Nur für dich lesbar.** `config.json` enthält die Tokens, die Zugangscodes der Drucker und API-Schlüssel. Unter
+  Linux und macOS hält AMPI sie deshalb nur für ihren Besitzer lesbar (600), auch nach jedem Speichern; eine von einer
+  älteren Version offener gelassene Datei wird beim nächsten Start eingeschränkt.
 - **Überwachungstoken (optional).** Unter **Einstellungen → Server** öffnet ein zweites Token Status, Kamera, Verlauf
   und Statistik, aber kein Steuern, keinen Assistenten und keine Einstellungen – für ein Dashboard oder Home
   Assistant, auch als `Authorization: Bearer <token>`.
