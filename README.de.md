@@ -59,8 +59,10 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 Am echten Gerät getestet: **Snapmaker U1, Bambu Lab X1C mit AMS und zwei A1 mini**. Andere Klipper-Drucker mit
 Moonraker und weitere Bambu-Lab-Modelle nutzen dieselben Schnittstellen und sollten funktionieren – die
 [Kompatibilitätsliste](docs/compatibility.md) zeigt, was bestätigt ist. Der FlashForge Creator 5 / 5 Pro ist nach
-der Community-Dokumentation seiner LAN-Schnittstelle umgesetzt und noch nicht an einem echten Drucker getestet.
-Dasselbe gilt für RepRapFirmware (Duet), umgesetzt nach deren Dokumentation und dem Quellcode von Duet Web Control.
+der Community-Dokumentation seiner LAN-Schnittstelle umgesetzt; ein erster Creator 5 Pro (Firmware 2.0.0) bestätigt
+die Statusanzeige, hat aber die Dateiliste verweigert, und das Drucken ist noch ungetestet. RepRapFirmware (Duet) ist
+nach deren Dokumentation und dem Quellcode von Duet Web Control umgesetzt und noch nicht an einem echten Drucker
+getestet.
 
 **Dein Drucker fehlt?** Lade einen anonymisierten Bericht herunter (Steuerung → *Kompatibilitätsbericht* oder
 `ampi diagnose`) und eröffne eine [Druckermeldung](https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml). Jeder Bericht wird ein automatischer Test – ein Drucker,

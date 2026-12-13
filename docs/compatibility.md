@@ -19,10 +19,13 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 | Bambu Lab X1C + AMS | 01.12.01.00 | ✅ incl. chamber | ✅ RTSPS (needs ffmpeg) | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab A1 mini + AMS lite | 01.09.00.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab A1 mini, external spool | 01.08.01.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
+| FlashForge Creator 5 Pro (4 heads) | 2.0.0 | ✅ at rest: 4 heads, bed, chamber, material station, light · ❔ while printing · files ⁴ | ✅ | 🟡 | ➖ light only | 🟡 error codes | 🟡 |
 
 ¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode.
 ² Jog, home, extrude/retract, light and speed modes – locked while a print runs.
 ³ "Settings" means AMPI reads which detections are switched on; "alerts" means a real alert was announced.
+⁴ Creator 5 Pro, firmware 2.0.0: the printer refused the file list (`/gcodeList`), so AMPI cannot list, check or
+start files on it yet. `ampi diagnose` now records the reason; a new report from this printer will tell.
 
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
 and replayed by the test suite, so a change in AMPI cannot silently break it.
@@ -38,7 +41,7 @@ and replayed by the test suite, so a change in AMPI cannot silently break it.
 | Sovol SV08, Elegoo Neptune 4 series, Qidi Q1 Pro / Plus4 | Klipper with Moonraker from the factory | ❔ |
 | Creality K1 / K1 Max / K2 | Klipper; Moonraker usually needs root or a helper script | ❔ |
 | RepRapFirmware 3.5–3.7: Duet 2 / Duet 3 standalone, Duet 3 with SBC (e.g. E3D ToolChanger, Railcore, Jubilee) | 🟡 implemented after the object model documentation; G-codes as Duet Web Control sends them | ❔ camera only via a configured URL; extrudes only with the active tool, never changes tools |
-| FlashForge Creator 5 / 5 Pro (4 heads) | 🟡 own LAN interface (port 8898, LAN-only mode), implemented after the community documentation of firmware 1.9.2–1.9.8 | ❔ no jog, homing or extruding over this interface; fans read-only; no download for the G-code check |
+| FlashForge Creator 5 (without Pro, 4 heads) | 🟡 same LAN interface (port 8898, LAN-only mode) as the confirmed 5 Pro, implemented after the community documentation of firmware 1.9.2–1.9.8 | ❔ no jog, homing or extruding over this interface; fans read-only; no download for the G-code check; file list see ⁴ |
 
 ## Report your printer
 

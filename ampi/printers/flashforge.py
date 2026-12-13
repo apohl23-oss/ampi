@@ -4,8 +4,9 @@ The printer answers only in LAN-only mode and expects its serial number and chec
 there is no session. Klipper runs inside, but the stock firmware keeps Moonraker switched off.
 
 The protocol facts follow the community documentation of firmware 1.9.2 to 1.9.8
-(github.com/Parallel-7/flashforge-api-docs). They are not yet confirmed on hardware by this project:
-reports from owners (``ampi diagnose``) turn into test fixtures.
+(github.com/Parallel-7/flashforge-api-docs). Confirmed on hardware so far: /detail of a Creator 5 Pro with firmware
+2.0.0 at rest (tests/fixtures/printers/flashforge-creator5pro.json). That printer refused /gcodeList; printing,
+control and the file list are still unconfirmed. Reports from owners (``ampi diagnose``) turn into test fixtures.
 """
 
 from __future__ import annotations

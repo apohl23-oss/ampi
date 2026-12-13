@@ -37,7 +37,7 @@ def test_report_still_maps_the_same(path):
 @pytest.mark.parametrize("path", FIXTURES, ids=[p.stem for p in FIXTURES])
 def test_report_is_complete_and_anonymous(path):
     report = load(path)
-    assert report["ampi_diagnose"] == diagnose.FORMAT and report["kind"] in ("moonraker", "bambu")
+    assert report["ampi_diagnose"] == diagnose.FORMAT and report["kind"] in ("moonraker", "bambu", "flashforge")
     state = diagnose.replay(report)
     assert state.online and state.status in STATUSES
     assert any(h.kind == "nozzle" for h in state.heaters) and any(h.kind == "bed" for h in state.heaters)
@@ -54,3 +54,10 @@ def test_known_details_of_the_maintainers_printers():
     assert len(x1c["filaments"]) == 4
     assert len(by_name["bambu-a1mini-ams-lite"]["filaments"]) == 4
     assert [f[0] for f in by_name["bambu-a1mini-external-spool"]["filaments"]] == ["ext"]
+    # First real FlashForge: a colleague's Creator 5 Pro on firmware 2.0.0 (the driver follows docs for 1.9.x)
+    c5 = by_name["flashforge-creator5pro"]
+    assert c5["model"] == "creator5pro" and c5["status"] == "standby" and c5["light"] is True
+    assert [h[0] for h in c5["heaters"]] == ["T0", "T1", "T2", "T3", "bed", "chamber"]
+    assert ["chamber", "chamber", True] in c5["heaters"]                  # the Pro heats its chamber
+    assert [(f[1], f[2]) for f in c5["filaments"]] == [("PETG", "#21CC3D"), ("PETG", "#F82D29"),
+                                                       ("PETG", "#1B1B1B"), ("PETG", "#FFFFFF")]

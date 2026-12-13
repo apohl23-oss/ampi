@@ -248,12 +248,16 @@ async def capture_bambu(cfg: dict, wait: float = 20.0) -> dict:
 
 
 # --- FlashForge -------------------------------------------------------
-def report_from_flashforge(cfg: dict, detail: dict, files: int | None = None) -> dict:
+def report_from_flashforge(cfg: dict, detail: dict, files: int | None = None, files_error: str = "") -> dict:
+    """files_error: why the file list could not be read (the first real Creator 5 Pro, firmware 2.0.0, refused it
+    without AMPI knowing why)."""
     from .printers.flashforge import model_from_pid
 
     model = model_from_pid(detail.get("pid")) or (cfg.get("model") or "creator5").lower()
     report = _header("flashforge", model, cfg.get("name", "FlashForge printer"))
     report.update({"software": {"firmware": detail.get("firmwareVersion")}, "files": files, "detail": detail})
+    if files is None and files_error:
+        report["files_error"] = files_error
     # The machine name is set by the owner and may contain a personal name
     own_name = str(detail.get("name") or "")
     secrets = secrets_of(cfg) + ([own_name] if own_name and own_name != detail.get("model") else [])
@@ -265,15 +269,16 @@ async def capture_flashforge(cfg: dict) -> dict:
     from .printers.flashforge import FlashForgePrinter
 
     printer = FlashForgePrinter(cfg, lambda _state: None)
+    files, files_error = None, ""
     try:
         detail = (await printer.call("/detail")).get("detail") or {}
         try:
             files = len((await printer.call("/gcodeList")).get("gcodeList") or [])
-        except Exception:
-            files = None
+        except Exception as exc:          # keep the reason: it tells whether the firmware changed the call
+            files_error = f"{type(exc).__name__}: {exc}"[:300]
     finally:
         await printer.close()
-    return report_from_flashforge(cfg, detail, files)
+    return report_from_flashforge(cfg, detail, files, files_error)
 
 
 # --- RepRapFirmware ---------------------------------------------------

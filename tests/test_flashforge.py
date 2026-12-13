@@ -11,7 +11,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from ampi.config import normalize_printer
-from ampi.diagnose import dumps, replay, report_from_flashforge, summarize
+from ampi.diagnose import capture_flashforge, dumps, replay, report_from_flashforge, summarize
 from ampi.gcode_check import analyze, model_info, model_key
 from ampi.model import PrinterState
 from ampi.printers import create_driver
@@ -138,6 +138,7 @@ class FakeCreator5:
         self.lan = lan
         self.detail = c5_detail()
         self.files = ["anchor knauf 3.3mf", "cube.gcode"]
+        self.files_reply: dict | None = None      # a different answer to /gcodeList (e.g. a refusal)
         self.requests: list[tuple[str, dict]] = []
         self.app = web.Application()
         for path in ("/detail", "/control", "/gcodeList", "/printGcode"):
@@ -159,7 +160,7 @@ class FakeCreator5:
         if request.path == "/detail":
             return self.reply({"code": 0, "message": "Success", "detail": self.detail})
         if request.path == "/gcodeList":
-            return self.reply({"code": 0, "message": "Success", "gcodeList": self.files})
+            return self.reply(self.files_reply or {"code": 0, "message": "Success", "gcodeList": self.files})
         if request.path == "/printGcode" and body.get("fileName") not in self.files:
             return self.reply({"code": 3, "message": "File does not exist."})
         return self.reply({"code": 0, "message": "Success"})
@@ -285,3 +286,24 @@ def test_report_is_anonymised_and_replays():
     assert report["kind"] == "flashforge" and report["model"] == "creator5pro" and report["files"] == 2
     assert report["expected"] == summarize(replay(report))
     assert report["expected"]["status"] == "printing" and len(report["expected"]["heaters"]) == 6
+    assert "files_error" not in report
+
+
+def test_report_keeps_why_the_file_list_failed(monkeypatch):
+    from ampi.printers import flashforge
+    fake = FakeCreator5()
+    fake.files_reply = {"code": 7, "message": "param error"}      # e.g. a firmware that changed the call
+
+    async def main():
+        server = TestServer(fake.app)
+        await server.start_server()
+        monkeypatch.setattr(flashforge, "API_PORT", server.port)
+        try:
+            return await capture_flashforge({"id": "c5", "name": "C5", "host": "127.0.0.1", "serial": SERIAL,
+                                             "access_code": CODE, "model": "creator5pro"})
+        finally:
+            await server.close()
+    report = asyncio.run(main())
+    assert report["files"] is None and "param error" in report["files_error"] and "7" in report["files_error"]
+    assert SERIAL not in dumps(report) and CODE not in dumps(report)
+    assert report["expected"]["status"] == "standby"                # the rest of the report is still there
