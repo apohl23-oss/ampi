@@ -308,7 +308,10 @@ die anderen laufen weiter. Übersprungene Objekte sind schraffiert, das gerade g
   ([u1-klipper #22](https://github.com/Snapmaker/u1-klipper/issues/22), Firmware 1.6.0 bis 2.1.0). AMPI zeigt die
   Objekte, gibt das Überspringen aber erst frei, wenn eine Firmware mit dem Fix erscheint – ein AMPI-Update bringt
   das dann mit.
-- Bambu Lab, RepRapFirmware und FlashForge folgen später.
+- **Bambu Lab:** braucht den Nur-LAN-Modus mit Entwicklermodus (wie jeder Steuerbefehl) und eine Datei, die mit
+  Objektbeschriftung geslict wurde. AMPI liest die Objekte aus der Druckdatei auf dem Drucker (FTPS, nur lesend);
+  Drucke, die über die Cloud oder Bambu Handy gestartet wurden, sind dort oft nicht erreichbar – das sagt AMPI dann.
+- RepRapFirmware und FlashForge folgen später.
 
 Jedes Überspringen wird gegen den gerade laufenden Druck geprüft (Auftrag und Datei), überspringt nie die letzten
 verbliebenen Objekte (dann lieber abbrechen) und braucht eine Bestätigung. Der Assistent und MCP-Clients können

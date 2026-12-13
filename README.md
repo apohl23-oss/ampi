@@ -298,7 +298,10 @@ hatched; the one being printed is highlighted.
   tool change and ruin the print ([u1-klipper #22](https://github.com/Snapmaker/u1-klipper/issues/22), firmware
   1.6.0 to 2.1.0). AMPI shows the objects but unlocks skipping only once a firmware with the fix is out – an AMPI
   update then brings that.
-- Bambu Lab, RepRapFirmware and FlashForge follow later.
+- **Bambu Lab:** needs LAN-only mode with developer mode (like every control command) and a file sliced with
+  object labels. AMPI reads the objects from the print's file on the printer (FTPS, read only); prints started from
+  the cloud or Bambu Handy are often not reachable there, and AMPI then says so.
+- RepRapFirmware and FlashForge follow later.
 
 Every skip is checked against the print running now (job and file), never skips the last objects left (cancel
 instead), and needs a confirmation. The assistant and MCP clients can list objects and propose a skip, which you
