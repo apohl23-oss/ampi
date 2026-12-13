@@ -611,10 +611,15 @@ class BambuPrinter(PrinterDriver):
             raise PrinterError(tr("Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the "
                                   "plate as a sliced file (.gcode.3mf)."))
         self._check_send()
+        started = time.monotonic()
+        log.info("%s: sending %s (%d bytes)", self.state.name, filename, len(data))
         try:
             await asyncio.to_thread(bambu_files.upload_file, self.cfg["host"], self.cfg["access_code"], filename, data)
         except (OSError, EOFError, ftplib.Error, ssl.SSLError) as exc:
+            log.warning("%s: sending %s failed after %.1f s: %r", self.state.name, filename,
+                        time.monotonic() - started, exc)
             raise PrinterError(tr("The file could not be sent to the printer: {error}", error=exc)) from exc
+        log.info("%s: %s sent in %.1f s", self.state.name, filename, time.monotonic() - started)
 
     async def start_print(self, filename: str, mappings: dict | None = None, leveling: bool = False,
                           plate: int | None = None) -> None:
@@ -629,6 +634,8 @@ class BambuPrinter(PrinterDriver):
         seq = str(next(self._seq))
         waiting = asyncio.get_running_loop().create_future()
         self._acks[seq] = ("project_file", waiting)
+        log.info("%s: starting %s (url %s, plate %s, use_ams %s, ams_mapping %s)", self.state.name, filename, url,
+                 int(plate or 1), bool(mappings.get("use_ams")), mappings.get("ams_mapping"))
         try:
             # The booleans and their 0/1 forms: newer models (P2S) read only the numbers and calibrate without them
             self._command("project_file", seq=seq, param=f"Metadata/plate_{int(plate or 1)}.gcode", url=url,
@@ -642,6 +649,8 @@ class BambuPrinter(PrinterDriver):
             except asyncio.TimeoutError:
                 # Not the file name: a reprint of the same file still shows it from the last print
                 started = str(self._store.get("gcode_state") or "").upper() in ("PREPARE", "SLICING", "RUNNING")
+                log.info("%s: no answer to project_file within %.0f s; gcode_state %s", self.state.name, START_ACK_S,
+                         self._store.get("gcode_state"))
                 if started or self.state.status in ACTIVE:
                     return
                 raise PrinterError(tr("The printer has not confirmed the start yet. Watch the printer: it may still "

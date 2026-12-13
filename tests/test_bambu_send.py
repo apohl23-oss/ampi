@@ -97,6 +97,35 @@ def tools(*pairs):
             for i, m, c in pairs]
 
 
+def test_upload_never_waits_for_a_tls_shutdown(monkeypatch):
+    """The printer does not answer the TLS shutdown after an upload: ftplib's storbinary waited for it until the
+    timeout (seen on an A1 mini, firmware 01.09.00.00), so the data channel is closed without it."""
+    from ampi.printers.bambu_files import _context, _ImplicitFTPS
+    ftp = _ImplicitFTPS(context=_context())
+    steps = []
+
+    class Channel:
+        def sendall(self, data):
+            steps.append(("data", len(data)))
+
+        def unwrap(self):
+            raise AssertionError("the printer never answers this")
+
+        def close(self):
+            steps.append("close")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+    monkeypatch.setattr(ftp, "voidcmd", lambda cmd: steps.append(cmd))
+    monkeypatch.setattr(ftp, "transfercmd", lambda cmd, rest=None: (steps.append(cmd), Channel())[1])
+    monkeypatch.setattr(ftp, "voidresp", lambda: (steps.append("226"), "226 Transfer complete")[1])
+    assert ftp.storbinary("STOR plate.gcode.3mf", io.BytesIO(b"x" * 20000)) == "226 Transfer complete"
+    assert steps == ["TYPE I", "STOR plate.gcode.3mf", ("data", 8192), ("data", 8192), ("data", 3616), "close", "226"]
+
+
 def test_tray_numbers():
     assert [tray_number(s) for s in ("1-1", "1-4", "2-1", "4-4", "129-1")] == [0, 3, 4, 15, 128]
     assert [tray_number(s) for s in ("ext", "0-1", "1-5", "", "x")] == [None] * 5

@@ -100,6 +100,17 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
             conn = self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session)
         return conn, size
 
+    def storbinary(self, cmd, fp, blocksize=8192, callback=None, rest=None):
+        """Like ftplib's, but without the TLS shutdown (unwrap) after the data: the printer never answers it, so an
+        upload hung until the timeout although the file had been sent (ha-bambulab skips it for the same reason)."""
+        self.voidcmd("TYPE I")
+        with self.transfercmd(cmd, rest) as conn:
+            while buf := fp.read(blocksize):
+                conn.sendall(buf)
+                if callback:
+                    callback(buf)
+        return self.voidresp()
+
 
 def _context() -> ssl.SSLContext:
     ctx = ssl.create_default_context()
