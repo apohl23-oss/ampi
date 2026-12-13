@@ -238,8 +238,8 @@ instead (port 8898, camera on port 8080), so no firmware mod is needed:
 
 AMPI shows status, the four heads, bed, chamber (Pro), the filament of the material station, fans, the door (Pro),
 the printer's own totals of filament and print time, preview images of its files and of the running print, and the
-camera. It can pause, resume, cancel, set temperatures, the speed, the part fan and the Z offset (in small steps, also
-while the first layer prints), switch the light, switch the printer off after a print and start files stored on the
+camera. It can pause, resume, cancel, set temperatures, the speed and the Z offset (in small steps, also while the
+first layer prints), switch the light, switch the printer off after a print and start files stored on the
 printer – the printer only lists its most recently used files over the network (10 on a Creator 5 Pro), older ones are
 started on the printer itself. **To print a new file, check it under G-code check for this printer and press *Send
 and print***: AMPI sends it to the printer and starts it with the head you chose for each filament of a .3mf (a plain
@@ -249,15 +249,17 @@ G-code file prints filament 1 with head 1, filament 2 with head 2 and so on).
 The printer only stores its own 21 materials and 24 colours, so AMPI proposes the nearest ones for the spool you
 assigned in the filament library, and reads back afterwards whether the printer took them.
 
-Over this interface the printer cannot be moved, homed or made to extrude, heads only change through the print file
-(T0–T3), the chamber fans run as the printer decides, and files on the printer cannot be downloaded for the G-code
-check – check them under **G-code check**. In LAN-only mode the printer is not connected to the FlashForge cloud. With
+The printer confirms every command it receives, even one it does not carry out – so AMPI reads each change back and
+tells you when the printer did not take it. Over this interface the printer cannot be moved, homed or made to
+extrude, heads only change through the print file (T0–T3), the fans run as the printer and the print file decide (a
+Creator 5 Pro confirmed a part fan command and left the fan off, so AMPI only shows them), and files on the printer
+cannot be downloaded for the G-code check – check them under **G-code check**. In LAN-only mode the printer is not connected to the FlashForge cloud. With
 a firmware mod that switches Moonraker on (e.g. Z-Mod), add the printer as Klipper/Moonraker instead.
 
 The interface was implemented after the community documentation of firmware 1.9.2–1.9.8
 ([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)). A Creator 5 Pro with firmware
-2.0.0 confirms status, temperatures and the file list; sending and printing, speed, part fan, Z offset, switching off,
-the filament of a head and the preview images are not confirmed on a real printer yet. If you own one, please send a
+2.0.0 confirms status, temperatures and the file list; sending and printing, speed, Z offset, switching off, the
+filament of a head and the preview images are not confirmed on a real printer yet. If you own one, please send a
 [printer report](docs/compatibility.md#report-your-printer).
 
 ### RepRapFirmware (Duet)

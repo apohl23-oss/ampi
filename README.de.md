@@ -244,8 +244,8 @@ LAN-Schnittstelle des Druckers (Port 8898, Kamera auf Port 8080), eine Firmware-
 
 AMPI zeigt Status, die vier Köpfe, Bett, Kammer (Pro), das Filament der Materialstation, Lüfter, die Tür (Pro), die
 Gesamtzähler des Druckers für Filament und Druckzeit, Vorschaubilder seiner Dateien und des laufenden Drucks sowie die
-Kamera. Es kann pausieren, fortsetzen, abbrechen, Temperaturen, Geschwindigkeit, Bauteillüfter und Z-Offset setzen (in
-kleinen Schritten, auch während die erste Schicht druckt), das Licht schalten, den Drucker nach dem Druck ausschalten
+Kamera. Es kann pausieren, fortsetzen, abbrechen, Temperaturen, Geschwindigkeit und Z-Offset setzen (in kleinen
+Schritten, auch während die erste Schicht druckt), das Licht schalten, den Drucker nach dem Druck ausschalten
 und Dateien starten, die auf dem Drucker liegen – der Drucker nennt über das Netz nur seine zuletzt verwendeten Dateien
 (10 beim Creator 5 Pro), ältere startest du am Drucker selbst. **Eine neue Datei prüfst du unter G-Code prüfen für
 diesen Drucker und drückst *Senden und drucken***: AMPI schickt sie an den Drucker und startet sie mit dem Kopf, den du
@@ -257,17 +257,19 @@ einzutragen. Der Drucker speichert nur seine eigenen 21 Materialien und 24 Farbe
 zur Spule vor, die du in der Filament-Bibliothek zugewiesen hast, und liest danach zurück, ob der Drucker sie übernommen
 hat.
 
-Über diese Schnittstelle lässt sich der Drucker nicht verfahren, nicht referenzieren und nicht extrudieren, die Köpfe
-wechseln nur über die Druckdatei (T0–T3), die Kammerlüfter regelt der Drucker selbst, und Dateien auf dem Drucker lassen
-sich für die G-Code-Prüfung nicht herunterladen – prüfe sie unter **G-Code prüfen**. Im Nur-LAN-Modus ist der Drucker
+Der Drucker bestätigt jeden Befehl, auch einen, den er nicht ausführt – AMPI liest deshalb jede Änderung zurück und
+sagt dir, wenn der Drucker sie nicht übernommen hat. Über diese Schnittstelle lässt sich der Drucker nicht verfahren,
+nicht referenzieren und nicht extrudieren, die Köpfe wechseln nur über die Druckdatei (T0–T3), die Lüfter regeln der
+Drucker und die Druckdatei (ein Creator 5 Pro hat einen Befehl für den Bauteillüfter bestätigt und den Lüfter aus
+gelassen, AMPI zeigt sie deshalb nur an), und Dateien auf dem Drucker lassen sich für die G-Code-Prüfung nicht
+herunterladen – prüfe sie unter **G-Code prüfen**. Im Nur-LAN-Modus ist der Drucker
 nicht mit der FlashForge-Cloud verbunden. Mit einer Firmware-Mod, die Moonraker einschaltet (z. B. Z-Mod), den Drucker
 stattdessen als Klipper/Moonraker eintragen.
 
 Die Schnittstelle ist nach der Community-Dokumentation der Firmware 1.9.2–1.9.8 umgesetzt
 ([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)). Ein Creator 5 Pro mit
-Firmware 2.0.0 bestätigt Status, Temperaturen und Dateiliste; Senden und Drucken, Geschwindigkeit, Bauteillüfter,
-Z-Offset, Ausschalten, das Filament eines Kopfs und die Vorschaubilder sind an einem echten Drucker noch nicht
-bestätigt. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
+Firmware 2.0.0 bestätigt Status, Temperaturen und Dateiliste; Senden und Drucken, Geschwindigkeit, Z-Offset,
+Ausschalten, das Filament eines Kopfs und die Vorschaubilder sind an einem echten Drucker noch nicht bestätigt. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
 
 ### RepRapFirmware (Duet)
 
