@@ -6,8 +6,9 @@ Ein Raspberry Pi 3B oder neuer reicht, um AMPI rund um die Uhr zu betreiben. Der
 liefert die Weboberfläche aus; geöffnet wird AMPI am Handy, Tablet oder PC. Sprache und KI laufen nicht auf dem Pi,
 sondern im Browser oder auf dem Server bzw. KI-Anbieter, den du einstellst.
 
-> Auf einem echten Raspberry Pi ist AMPI noch nicht bestätigt. Die Werte unten stammen aus Messungen auf einem PC und
-> einem Linux-Server. Wenn du AMPI auf einem Pi betreibst, erzähl gern in den
+> AMPI 0.3.0 läuft bei einem Tester auf einem Raspberry Pi 3B (Raspberry Pi OS Lite 64-Bit, installiert wie unten mit
+> pipx, ohne Docker). Die Werte unten stammen aber noch aus Messungen auf einem PC und einem Linux-Server. Wenn du
+> AMPI auf einem Pi betreibst, erzähl gern in den
 > [Discussions](https://github.com/apohl23-oss/ampi/discussions), wie es läuft.
 
 ## Was du brauchst

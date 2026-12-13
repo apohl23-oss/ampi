@@ -6,8 +6,9 @@ A Raspberry Pi 3B or newer is enough to run AMPI around the clock. The Pi only c
 the web UI; you open AMPI on your phone, tablet or PC. Speech and AI do not run on the Pi: they run in the browser
 or on the server or AI provider you choose.
 
-> AMPI has not been confirmed on a real Raspberry Pi yet. The figures below come from measurements on a PC and a
-> Linux server. If you run AMPI on a Pi, please tell us how it goes in the
+> AMPI 0.3.0 runs on a tester's Raspberry Pi 3B (Raspberry Pi OS Lite 64-bit, installed with pipx as below, without
+> Docker). The figures below still come from measurements on a PC and a Linux server. If you run AMPI on a Pi,
+> please tell us how it goes in the
 > [Discussions](https://github.com/apohl23-oss/ampi/discussions).
 
 ## What you need
