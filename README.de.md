@@ -381,6 +381,12 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
 10 kg oder ein beliebiger Wert), das Gewicht der leeren Spule und den Rest. Ordne eine Spule einem Platz im Drucker zu
 (U1-Kopf, AMS-Schacht, externe Spule), dann zeigt die Übersicht unter diesem Filament den Rest in Gramm und als Balken.
 
+- **Mehrere Farben.** Eine Spule hat eine Farbe, einen **Verlauf**, der entlang des Filaments wechselt (Regenbogen),
+  oder **mehrere Farben nebeneinander** (Dual- oder Tri-Color-Silk), mit bis zu acht Farben; *Regenbogen* trägt sechs
+  ein. Katalog und Etikett-Foto bringen sie mit. Drucker kennen meist nur eine Farbe je Platz – eine Regenbogen-Spule
+  stand am A1 mini als Braun da –, deshalb zeigt AMPI dort die Farben der zugeordneten Spule, und G-Code-Prüfung und
+  Belegungsvorschlag berücksichtigen jede ihrer Farben. Bambu-Plätze mit einem mehrfarbigen Filament melden ihre
+  Farben selbst (`cols`, `ctype`), ebenso Dateien aus Bambu Studio (`filament_multi_colour`).
 - **Katalog.** *Katalog laden oder aktualisieren* holt [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) (MIT, rund
   10.000 Filamente von rund 90 Herstellern) in den Datenordner. Die Suche nach z. B. „polymaker petg blue“ und ein
   Klick auf einen Treffer füllen das Formular, meist samt Leergewicht der Spule. Eigene Spulen brauchen keinen

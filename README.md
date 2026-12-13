@@ -366,6 +366,12 @@ The tab **Filament** lists your spools: manufacturer, material, colour, diameter
 10 kg, or any value), the weight of the empty spool and the filament left. Assign a spool to a printer slot (a U1
 head, an AMS tray, the external spool), and the overview shows the rest under that filament in grams and as a bar.
 
+- **Several colours.** A spool can have one colour, a **gradient** that changes along the filament (rainbow) or
+  **several colours side by side** (dual or tri colour silk), with up to eight colours; *Rainbow* fills in six. The
+  catalogue and the label photo bring them along. Printers usually know only one colour per slot – a rainbow spool
+  showed up as brown on an A1 mini – so AMPI shows the colours of the assigned spool there, and the G-code check and
+  the slot proposal count every colour of it. Bambu trays with a multicolour filament report their colours
+  themselves (`cols`, `ctype`), as do Bambu Studio files (`filament_multi_colour`).
 - **Catalogue.** *Download or update the catalogue* loads [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) (MIT,
   about 10,000 filaments from about 90 manufacturers) into the data folder. Searching for e.g. "polymaker petg blue"
   and picking an entry fills the form, usually including the empty spool weight. Own spools need no catalogue entry.
