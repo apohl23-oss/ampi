@@ -76,6 +76,10 @@ def test_webhook_formats_and_presets():
     assert payload["event"] == "print_finished" and payload["printer"] == "U1" and payload["state"]["progress"] == 1.0
     expected = hmac.new(b"geheim", body, hashlib.sha256).hexdigest()
     assert headers["X-AMPI-Signature"] == f"sha256={expected}"
+    assert "job" not in payload and "queue" not in payload              # only when there is something to say
+    queued = {"entry": 3, "file": "clip.3mf", "reference": "Order 17", "copy": 2, "copies": 5, "status": "waiting"}
+    payload = json.loads(build(hook, {**RECORD, "job": "4f2a9c", "queue": queued})[0])
+    assert payload["job"] == "4f2a9c" and payload["queue"] == queued   # a shop system matches it by reference
     body, headers = build({**hook, "format": "ntfy"}, {**RECORD, "severity": "critical"})
     assert body.decode() == RECORD["text"] and headers["Priority"] == "urgent" and headers["Title"] == "AMPI – U1"
     assert json.loads(build({**hook, "format": "discord"}, RECORD)[0]) == {"content": RECORD["text"]}

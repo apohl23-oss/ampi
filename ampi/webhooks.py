@@ -28,9 +28,11 @@ log = logging.getLogger(__name__)
 FORMATS = ("json", "ntfy", "discord", "slack")
 PRESETS = {
     "important": {"print_started", "print_finished", "print_cancelled", "print_error", "printer_alert",
-                  "vision_alert", "printer_offline", "temp_limit", "preheat_ready"},
+                  "vision_alert", "printer_offline", "temp_limit", "preheat_ready", "queue_next", "queue_done",
+                  "queue_failed"},
     "jobs": {"print_started", "print_finished", "print_paused", "print_resumed", "print_cancelled", "print_error",
-             "preheat_ready", "preheat_end"},
+             "preheat_ready", "preheat_end", "queue_added", "queue_started", "queue_next", "queue_done",
+             "queue_failed"},
     "all": None,
 }
 NTFY_PRIORITY = {"critical": "urgent", "warn": "high", "info": "default"}
@@ -60,6 +62,10 @@ def build(hook: dict, record: dict, state: dict | None = None) -> tuple[bytes, d
         "printer_id": record.get("printer_id"), "printer": record.get("printer_name"), "text": text,
         "time": datetime.fromtimestamp(ts, timezone.utc).isoformat(), "ts": ts,
     }
+    if record.get("job"):                   # the print it belongs to: start, end and alerts share it
+        payload["job"] = record["job"]
+    if record.get("queue"):                 # print queue: entry, file, reference (e.g. an order), copy of copies
+        payload["queue"] = record["queue"]
     if state:
         payload["state"] = {k: state.get(k) for k in ("status", "filename", "progress", "remaining_s", "elapsed_s")}
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")

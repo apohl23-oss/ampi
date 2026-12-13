@@ -351,6 +351,19 @@ button.fil-tile:hover .fil-body, button.fil-tile:focus-visible .fil-body { outli
 .file-thumb { width: 44px; height: 44px; }
 .file-row > span { flex: 1; }
 
+/* Print queue */
+.queue-line { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.queue-list { display: flex; flex-direction: column; }
+.queue-row { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.queue-row .q-main { flex: 1; min-width: 0; word-break: break-word; }
+.queue-row .q-actions { flex: none; }
+.queue-row.q-printing .q-main b { color: var(--select, var(--accent)); }
+.queue-done summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
+.queue-add { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.queue-add .q-count { display: inline-flex; align-items: center; gap: 6px; }
+.queue-add .q-copies { width: 70px; }
+.queue-add .q-reference { flex: 1; min-width: 160px; }
+
 /* Z offset and filament of a head (dialogs) */
 .zoff { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .zoff .kp-display { align-self: stretch; }

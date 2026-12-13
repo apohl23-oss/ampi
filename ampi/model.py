@@ -138,6 +138,8 @@ class PrinterState:
     totals: dict | None = None         # the printer's own counters: {"filament_m": float, "print_h": float}
     can_thumbnail: bool = False        # preview images of its files and of the running print
     can_set_slots: bool = False        # material and colour of a slot can be written to the printer
+    plate_clear: bool = False          # print queue: somebody confirmed the plate is clear (set by the hub)
+    queued: int = 0                    # print queue: entries waiting or printing (set by the hub)
     preheat: dict | None = None        # running preheat (set by the hub, not the driver): material, phase, until
     job: str = ""                      # id of the running print job (set by the hub)
     # Object skipping: the labelled objects of the running print, whether they can be skipped and, if not, why

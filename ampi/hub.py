@@ -25,6 +25,7 @@ from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
 from .printers import NotSupported, PrinterDriver, PrinterError, create_driver
+from .printqueue import PrintQueue, check_copies
 from .printers.base import check_auto_off, check_extrude, check_jog, check_level, check_z_offset
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
@@ -51,6 +52,8 @@ CAUGHT_UP = {"complete": ("print_finished", "info", N_("{name}: Print finished w
 IMAGE_EVENTS = ("printer_alert", "print_error", "vision_alert")   # a camera image is stored for these events
 MAX_IMAGES = 300
 PENDING_TTL = 90.0    # seconds an action proposed by the AI stays confirmable
+QUEUE_READY = ("standby", "complete", "cancelled")   # a queued copy starts only from these
+QUEUE_START_GRACE_S = 180.0   # a copy sent this long ago without a print showing up stops the queue
 
 
 class CheckBlocked(PrinterError):
@@ -125,6 +128,9 @@ class Hub:
         self.events: deque[dict] = deque(self.db.recent_events(200), maxlen=200)
         self.jobs = JobLog(self.db)
         self.spools = SpoolStore(self.db)
+        self.queue = PrintQueue(self.db, data_dir / "queue")
+        self.plates: dict[str, bool] = {}               # print queue: plate confirmed clear since the last print
+        self._dispatching: set[str] = set()
         self.catalog = Catalog(data_dir)              # SpoolmanDB, downloaded on request
         self._print_slots: dict[str, set[str]] = {}     # slots loaded while a print ran (single nozzle)
         self._ending: set[str] = set()                   # printers whose job end event is on its way
@@ -187,6 +193,7 @@ class Hub:
                     if now > pending.expires:
                         self.pending.pop(pid, None)
                         await self._send_pending()
+                await self._queue_tick(now)
                 if now - last_maintenance > 60:
                     last_maintenance = now
                     for state in list(self.states.values()):
@@ -218,6 +225,8 @@ class Hub:
         if state is not None:
             # The job the browser sends back with a skip, so it never hits the next print
             state.job = (self.jobs.current(printer_id) or {}).get("uid", "")
+            state.plate_clear = self.plates.get(printer_id, False)
+            state.queued = self.queue.open_count(printer_id)
             asyncio.get_running_loop().create_task(self.broadcast({"type": "state", "printer": state.to_dict()}))
 
     def _evaluate(self, state: PrinterState) -> None:
@@ -263,6 +272,16 @@ class Hub:
         if not event.job:                        # which print it belongs to (the one that just ended, if any)
             current = job or self.jobs.current(event.printer_id)
             event.job = current["uid"] if current else ""
+        if event.kind == "print_started":
+            self.plates[event.printer_id] = False          # any print uses the plate, queued or not
+            entry = self.queue.printing(event.printer_id)
+            if entry is not None and not entry["job"] and event.job:
+                entry = self.queue.note_job(entry["id"], event.job)
+                event.queue = self._queue_info(entry, entry["done"] + 1)
+        elif event.kind in END_EVENTS and not event.queue:    # the end of a queued copy names its entry too
+            entry = self.queue.printing(event.printer_id)
+            if entry is not None and (not entry["job"] or not event.job or entry["job"] == event.job):
+                event.queue = self._queue_info(entry, entry["done"] + 1)
         if event.kind in IMAGE_EVENTS and not event.image and not event.catch_up:    # no picture of the past
             event.image = await self._capture(event.printer_id)
         if event.action in PRINTER_ACTIONS:
@@ -280,6 +299,8 @@ class Hub:
         await self.broadcast({"type": "event", "event": record})
         if self.should_announce(event):
             await self.say(event.text, severity=event.severity)
+        if event.kind in END_EVENTS:
+            await self._queue_after(event)
 
     async def _use_filament(self, job: dict, share: float, slots: set[str] = frozenset()) -> None:
         """After a print: takes what the G-code analysis says it used off the spools of this job – those that were
@@ -617,6 +638,168 @@ class Hub:
             description = tr("{name}: send “{file}”", name=state.name, file=name)
         await self._action_event(printer_id, state.name, description, source, forced and start)
         return tr("Done: {action}.", action=description)
+
+    # --- Print queue ----------------------------------------------------
+    @staticmethod
+    def _queue_info(entry: dict, copy_no: int) -> dict:
+        """What an event says about its queue entry, for webhooks (a shop system can match it by reference)."""
+        return {"entry": entry["id"], "file": entry["file"], "reference": entry["reference"], "copy": copy_no,
+                "copies": entry["copies"], "status": entry["status"]}
+
+    @staticmethod
+    def _ref(entry: dict) -> str:
+        return f" ({entry['reference']})" if entry.get("reference") else ""
+
+    def queue_overview(self) -> dict:
+        return {"entries": self.queue.entries(), "plates": {pid: self.plates.get(pid, False) for pid in self.states}}
+
+    def _queue_changed(self, printer_id: str) -> None:
+        state = self.states.get(printer_id)
+        if state is not None:
+            self._on_state(state)                      # count and plate on the printer's card
+        asyncio.get_running_loop().create_task(self.broadcast({"type": "queue", **self.queue_overview()}))
+
+    async def enqueue(self, printer_id: str, filename: str, data: bytes, *, copies: int = 1,
+                      mapping: dict | None = None, leveling: bool = False, reference: str = "",
+                      source: str = "user") -> dict:
+        """Adds a file to a printer's queue, to print `copies` times. Checked now against the printer as it is: an
+        error refuses it, as nobody stands by to decide "print anyway" when its turn comes; the check runs again
+        before every copy, and a slot assignment that does not fit is refused here already."""
+        driver = self.driver(printer_id)
+        state = driver.state
+        if not state.can_upload:
+            raise NotSupported(tr("{name}: AMPI cannot send files to this printer yet.", name=state.name))
+        name = upload_name(filename)
+        if not data:
+            raise ValueError(tr("No file received."))
+        copies = check_copies(copies)
+        report = await self.analyze_printer_file(printer_id, name, data)
+        if report.get("verdict") == "fehler":
+            errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
+            raise CheckBlocked(tr("{name}: not queued – the G-code check found errors: {errors}",
+                                  name=state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
+        if name.lower().endswith(".3mf"):
+            driver.filament_mapping(report.get("tools") or [], mapping)
+        elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
+            raise PrinterError(tr("Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 "
+                                  "with head 1, filament 2 with head 2 and so on."))
+        entry = self.queue.add(printer_id, name, data, copies=copies, mapping=mapping, leveling=leveling,
+                               reference=reference)
+        text = tr("{name}: “{file}” queued, {copies} ×{ref}", name=state.name, file=name, copies=copies,
+                  ref=self._ref(entry))
+        await self.handle_event(Event(printer_id, state.name, "queue_added", "info", text,
+                                      queue=self._queue_info(entry, 0)))
+        self._queue_changed(printer_id)
+        asyncio.get_running_loop().create_task(self._dispatch(printer_id))
+        return entry
+
+    async def confirm_plate_clear(self, printer_id: str, source: str = "user") -> str:
+        """Somebody cleared the plate: the next queued copy may start."""
+        state = self.driver(printer_id).state
+        if not state.online or state.status not in QUEUE_READY:
+            raise PrinterError(tr("{name}: the plate can only be confirmed while the printer is ready.", name=state.name))
+        self.plates[printer_id] = True
+        description = tr("{name}: build plate is clear", name=state.name)
+        await self._action_event(printer_id, state.name, description, source, False)
+        self._queue_changed(printer_id)
+        await self._dispatch(printer_id)
+        return tr("Done: {action}.", action=description)
+
+    def queue_remove(self, entry_id: int) -> dict:
+        entry = self.queue.remove(entry_id)
+        self._queue_changed(entry["printer_id"])
+        return entry
+
+    def queue_move(self, entry_id: int, step: int) -> dict:
+        entry = self.queue.move(entry_id, step)
+        self._queue_changed(entry["printer_id"])
+        return entry
+
+    async def queue_retry(self, entry_id: int) -> dict:
+        entry = self.queue.retry(entry_id)
+        self._queue_changed(entry["printer_id"])
+        await self._dispatch(entry["printer_id"])
+        return entry
+
+    async def _dispatch(self, printer_id: str) -> None:
+        """Starts the next copy of a printer's queue once its plate is confirmed clear and it is ready."""
+        driver = self.drivers.get(printer_id)
+        if driver is None or printer_id in self._dispatching:
+            return
+        state = driver.state
+        if not (self.plates.get(printer_id) and state.online and state.can_upload and state.status in QUEUE_READY):
+            return
+        if self.jobs.current(printer_id) or printer_id in self._ending:
+            return                                     # the last print is still being booked
+        entry = self.queue.head(printer_id)
+        if entry is None or entry["status"] != "waiting":
+            return                                     # empty, printing, or held by an entry that stopped
+        self._dispatching.add(printer_id)
+        self.plates[printer_id] = False                # this plate is used now, whatever happens next
+        copy_no = entry["done"] + 1
+        try:
+            entry = self.queue.start_run(entry["id"])
+            try:
+                await self.send_file(printer_id, entry["file"], self.queue.data(entry), start=True,
+                                     mapping=entry["mapping"], leveling=entry["leveling"], source=tr("print queue"))
+            except Exception as exc:
+                self.plates[printer_id] = True         # nothing was printed: the plate is still clear
+                entry = self.queue.fail(entry["id"], str(exc))
+                text = tr("{name}: queue stopped – “{file}” (copy {copy} of {copies}) did not start: {error}",
+                          name=state.name, file=entry["file"], copy=copy_no, copies=entry["copies"], error=exc)
+                await self.handle_event(Event(printer_id, state.name, "queue_failed", "warn", text,
+                                              queue=self._queue_info(entry, copy_no)))
+                return
+            text = tr("{name}: queue started “{file}”, copy {copy} of {copies}{ref}", name=state.name,
+                      file=entry["file"], copy=copy_no, copies=entry["copies"], ref=self._ref(entry))
+            await self.handle_event(Event(printer_id, state.name, "queue_started", "info", text,
+                                          queue=self._queue_info(entry, copy_no)))
+        finally:
+            self._dispatching.discard(printer_id)
+            self._queue_changed(printer_id)
+
+    async def _queue_after(self, event: Event) -> None:
+        """A print ended: count the copy of its queue entry, or stop the queue if it did not finish."""
+        entry = self.queue.printing(event.printer_id)
+        if entry is None or (entry["job"] and event.job and entry["job"] != event.job):
+            return                                     # not a queued print
+        copy_no, name = entry["done"] + 1, event.printer_name
+        info = {"file": entry["file"], "copy": copy_no, "copies": entry["copies"]}
+        if event.kind == "print_finished":
+            entry = self.queue.finish_run(entry["id"])
+            if entry["status"] == "done":
+                kind, severity = "queue_done", "info"
+                text = tr("{name}: series “{file}” done – {copies} of {copies}{ref}", name=name, ref=self._ref(entry),
+                          **{k: info[k] for k in ("file", "copies")})
+            else:
+                kind, severity = "queue_next", "info"
+                text = tr("{name}: copy {copy} of {copies} of “{file}” done. Clear the plate and press “Plate clear” "
+                          "for the next one.", name=name, **info)
+        else:
+            entry = self.queue.fail(entry["id"], event.text)
+            kind, severity = "queue_failed", "warn"
+            text = tr("{name}: queue stopped – copy {copy} of {copies} of “{file}” did not finish. Check the printer, "
+                      "then try the entry again or remove it.", name=name, **info)
+        await self.handle_event(Event(event.printer_id, name, kind, severity, text, job=event.job,
+                                      queue=self._queue_info(entry, copy_no)))
+        self._queue_changed(event.printer_id)
+
+    async def _queue_tick(self, now: float) -> None:
+        """Every few seconds: start what may start, and stop a queue whose copy never showed up as a print."""
+        for printer_id, state in list(self.states.items()):
+            entry = self.queue.printing(printer_id)
+            if (entry is not None and printer_id not in self._dispatching and state.online
+                    and state.status in QUEUE_READY and not self.jobs.current(printer_id)
+                    and printer_id not in self._ending and now - entry["updated"] > QUEUE_START_GRACE_S):
+                copy_no = entry["done"] + 1
+                entry = self.queue.fail(entry["id"], tr("No print showed up, or AMPI could not tell how it ended."))
+                text = tr("{name}: queue stopped – copy {copy} of {copies} of “{file}” is not running, and AMPI could "
+                          "not tell how it ended. Check the printer, then try the entry again or remove it.",
+                          name=state.name, copy=copy_no, copies=entry["copies"], file=entry["file"])
+                await self.handle_event(Event(printer_id, state.name, "queue_failed", "warn", text,
+                                              queue=self._queue_info(entry, copy_no)))
+                self._queue_changed(printer_id)
+            await self._dispatch(printer_id)
 
     def propose(self, printer_id: str, action: str, params: dict, source: str = "ai", turn: str = "") -> PendingAction:
         description = self.describe(printer_id, action, params)

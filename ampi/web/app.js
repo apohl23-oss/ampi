@@ -78,6 +78,7 @@ const REPORT_URL = "https://github.com/apohl23-oss/ampi/issues/new?template=prin
 
 const S = {
   states: {}, events: [], chat: [], pending: [], client: {}, config: null, tab: "overview",
+  queue: { entries: [], plates: {} },
   sound: (localStorage.getItem("ampi-sound") ?? localStorage.getItem("dw-sound")) === "1",
   controlId: localStorage.getItem("ampi-control") || "",
 };
@@ -228,6 +229,11 @@ function handle(m) {
       S.update = m.update;
       renderAll();
       renderUpdate();
+      loadQueue();
+      break;
+    case "queue":
+      S.queue = { entries: m.entries, plates: m.plates };
+      renderQueue();
       break;
     case "update":
       S.update = m.update;
@@ -421,6 +427,7 @@ function buildCard(s) {
     (s.alerts || []).map((a) => h("div", { class: `notice ${a.level === "critical" ? "bad" : ""}`, title: a.code || "" }, a.text)),
     s.preheat ? h("div", { class: "notice info" }, preheatText(s.preheat)) : null,
     s.door_open ? h("div", { class: active ? "notice bad" : "notice" }, t("Door or lid is open.")) : null,
+    queueLine(s),
     showJob ? h("div", { class: "file" }, printThumb(s), h("span", {}, shortFile(s.filename))) : null,
     pct !== null ? h("div", { class: `progress ${s.status === "printing" ? "running" : ""}` }, h("span", { style: `width:${pct}%` })) : null,
     showJob ? h("div", { class: "facts" },
@@ -587,6 +594,7 @@ function renderControl() {
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
       : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     job,
+    s.can_upload || (S.queue.entries || []).some((e) => e.printer_id === s.id) ? buildQueue(s) : null,
     buildObjects(),
     buildPreheat(s, act),
     buildPanel(s, act),
@@ -597,6 +605,96 @@ function renderControl() {
     box.querySelectorAll("button:not([data-keep]), input").forEach((el) => (el.disabled = true));
   }
   updateControl(s);
+}
+
+/* ---------- Print queue ----------
+   One queue per printer (series of the same part, jobs handed in over the API). After every print the printer waits
+   until somebody confirms the plate is clear; that confirmation starts the next copy. An entry that stops holds the
+   queue until it is tried again or removed. */
+const QUEUE_READY = ["standby", "complete", "cancelled"];
+const queueStatus = (status) => ({ waiting: t("waiting"), printing: t("printing"), failed: t("stopped"), done: t("done") }[status] || status);
+
+async function loadQueue() {
+  try {
+    S.queue = await api("/api/queue");
+  } catch {
+    // monitoring only or offline: the queue stays empty on this page
+  }
+  renderQueue();
+}
+
+function plateClear(s) {
+  return async () => {
+    if (!(await confirmBox(t("{name}: is the build plate clear? The next print of the queue may start right away.", { name: s.name }), t("Plate clear")))) return;
+    try {
+      const r = await api(`/api/printers/${encodeURIComponent(s.id)}/plate-clear`, { method: "POST" });
+      toast(r.message);
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+}
+
+// Line on the overview card: how many are queued, and the plate button when it is the plate's turn
+function queueLine(s) {
+  if (!s.queued) return null;
+  const ctl = s.can_control !== false && S.access !== "read";
+  const ask = !s.plate_clear && s.online && QUEUE_READY.includes(s.status);
+  return h("div", { class: "queue-line" }, h("span", {}, t("Queue: {n} open", { n: s.queued })),
+    ask ? h("button", { type: "button", class: "plain", disabled: !ctl, onclick: plateClear(s) }, t("Plate clear"))
+      : s.plate_clear ? h("span", { class: "chip on" }, t("Plate clear")) : null);
+}
+
+function buildQueue(s) {
+  return h("div", { class: "card queue", id: "ctl-queue", "data-printer": s.id });
+}
+
+function renderQueue() {
+  const box = $("#ctl-queue");
+  const s = box && S.states[box.dataset.printer];
+  if (!s) return;
+  const entries = (S.queue.entries || []).filter((e) => e.printer_id === s.id);
+  const open = entries.filter((e) => e.status in { waiting: 1, printing: 1, failed: 1 });
+  const done = entries.filter((e) => e.status === "done").slice(0, 10);
+  const ctl = s.can_control !== false && S.access !== "read";
+  const ready = s.online && QUEUE_READY.includes(s.status);
+  const call = (path, method = "POST") => async () => {
+    try {
+      await api(path, { method });
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const row = (e) => {
+    const waiting = e.status === "waiting" || e.status === "failed";
+    return h("div", { class: `queue-row q-${e.status}` },
+      h("div", { class: "q-main" },
+        h("b", {}, e.file), e.reference ? h("span", { class: "muted" }, ` · ${e.reference}`) : null,
+        h("div", { class: "muted" }, t("{done} of {copies} printed", { done: e.done, copies: e.copies }), " · ",
+          h("span", { class: `chip q-${e.status}` }, queueStatus(e.status))),
+        e.status === "failed" && e.note ? h("div", { class: "notice bad" }, e.note) : null),
+      h("div", { class: "row q-actions" },
+        ctl && waiting ? h("button", { type: "button", class: "ghost", title: t("Move up"), "aria-label": t("Move up"), onclick: call(`/api/queue/${e.id}/move?step=-1`) }, "↑") : null,
+        ctl && waiting ? h("button", { type: "button", class: "ghost", title: t("Move down"), "aria-label": t("Move down"), onclick: call(`/api/queue/${e.id}/move?step=1`) }, "↓") : null,
+        ctl && e.status === "failed" ? h("button", { type: "button", class: "plain", onclick: call(`/api/queue/${e.id}/retry`) }, t("Try again")) : null,
+        ctl && e.status !== "printing" ? h("button", { type: "button", class: "ghost", title: t("Remove"), "aria-label": t("Remove"),
+          onclick: async () => {
+            if (await confirmBox(t("Remove “{file}” from the queue?", { file: e.file }), t("Remove"))) call(`/api/queue/${e.id}`, "DELETE")();
+          } }, "✕") : null));
+  };
+  // replaceChildren() would insert null as the text "null", so filter first
+  box.replaceChildren(...[
+    h("div", { class: "card-head" }, h("h3", {}, t("Print queue")),
+      h("span", { class: `chip ${s.plate_clear ? "on" : "off"}` }, s.plate_clear ? t("Plate clear") : t("Plate not confirmed clear"))),
+    open.length ? h("div", { class: "queue-list" }, open.map(row))
+      : h("p", { class: "muted" }, t("Nothing queued. Add a file under G-code check with “Add to queue”.")),
+    h("div", { class: "row" },
+      h("button", { type: "button", class: "primary", disabled: !ctl || !ready || s.plate_clear, onclick: plateClear(s) }, t("Plate clear")),
+      h("small", { class: "muted" }, s.plate_clear ? t("The next queued print starts as soon as the printer is ready.")
+        : t("After every print: clear the plate, then press “Plate clear” – that starts the next copy."))),
+    done.length ? h("details", { class: "queue-done" }, h("summary", {}, t("Finished ({n})", { n: done.length })),
+      h("div", { class: "queue-list" }, done.map(row))) : null,
+  ].filter(Boolean));
 }
 
 // Previews in the file list, one after the other: the printer's small computer is busy printing meanwhile
@@ -631,6 +729,7 @@ function updateControl(s) {
   updateObjects(s);
   updatePreheat(s);
   updatePanel(s);
+  renderQueue();
 }
 
 /* ---------- Object skipping ----------
@@ -1808,6 +1907,25 @@ function sendCard(r, file) {
     if (await confirmBox(startBox.checked ? t("Send {file} to {printer} and start the print?", vars) : t("Send {file} to {printer}?", vars),
       btn.textContent)) send(false);
   });
+  // Print queue: the same file, head or slot choice and bed measuring, printed as often as wanted, one plate at a time.
+  // Allowed while the printer prints: the entry just waits for its turn.
+  const copies = h("input", { type: "number", min: 1, max: 999, value: 1, class: "q-copies", "aria-label": t("Copies") });
+  const reference = h("input", { type: "text", maxlength: 100, class: "q-reference", "aria-label": t("Reference"),
+    placeholder: t("Reference, e.g. an order number (optional)") });
+  const queueBtn = h("button", { type: "button", class: "plain", disabled: !(s.online && (is3mf || heads)) }, t("Add to queue"));
+  queueBtn.addEventListener("click", async () => {
+    const q = new URLSearchParams({ name: file.name, copies: copies.value || "1", leveling: levelBox.checked ? "1" : "0",
+      reference: reference.value, mapping: JSON.stringify(is3mf ? choice : {}) });
+    queueBtn.disabled = true;
+    try {
+      const res = await api(`/api/printers/${encodeURIComponent(r.printer_id)}/queue?${q}`, { method: "POST", body: file });
+      toast(res.message);
+    } catch (e) {
+      toast(e.message, "warn");
+    } finally {
+      queueBtn.disabled = false;
+    }
+  });
   return h("div", { class: "card send-card" },
     h("h3", {}, t("Send to {printer}", { printer: s.name })),
     is3mf && r.tools.length ? h("p", { class: "muted" }, heads ? t("Choose the head that prints each filament of the file.")
@@ -1816,7 +1934,10 @@ function sendCard(r, file) {
     h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
     h("label", { class: "check" }, levelBox, h("span", {}, t("Measure the bed before printing"))),
     ready ? null : h("div", { class: "notice" }, t("{printer} is not ready: it is printing, busy or offline.", { printer: s.name })),
-    h("div", { class: "row" }, btn));
+    h("div", { class: "row" }, btn),
+    h("div", { class: "queue-add" }, h("h4", { class: "dev-sub" }, t("Print queue")),
+      h("div", { class: "row" }, h("label", { class: "q-count" }, h("span", {}, t("Copies")), copies), reference, queueBtn),
+      h("small", { class: "muted" }, t("Queued copies print one after the other: after each print, clear the plate and press “Plate clear”."))));
 }
 
 /* ---------- Assistant ---------- */
@@ -2266,6 +2387,8 @@ const EVENT_LABELS = {
   milestone: "Progress milestones", temp_warning: "Temperature deviation",
   temp_limit: "Temperature limit exceeded", heating_idle: "Heating without a print", maintenance_due: "Maintenance due",
   preheat_ready: "Preheated – ready to print", preheat_end: "Preheating ended",
+  queue_added: "Queue: file added", queue_started: "Queue: copy started", queue_next: "Queue: clear the plate for the next copy",
+  queue_done: "Queue: series done", queue_failed: "Queue stopped",
 };
 const actionOptions = () => [["none", t("announce only")], ["pause", t("pause the print")], ["heaters_off", t("heaters off")], ["pause_heaters_off", t("pause and heaters off")]];
 

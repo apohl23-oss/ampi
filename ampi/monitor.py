@@ -25,6 +25,7 @@ class Event:
     image: str = ""            # camera image at the time of the event (file name under bilder/)
     job: str = ""              # id of the print job it belongs to, if one runs (or just ended)
     catch_up: bool = False     # noticed late (the print ended while AMPI was not running): not announced
+    queue: dict = field(default_factory=dict)   # print queue: entry, file, reference, copy and copies
 
     def to_dict(self) -> dict:
         return asdict(self)

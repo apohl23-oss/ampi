@@ -75,6 +75,11 @@ DEFAULTS: dict[str, Any] = {
             "maintenance_due": True,
             "preheat_ready": True,
             "preheat_end": True,
+            "queue_added": False,
+            "queue_started": False,
+            "queue_next": True,          # a copy is done: somebody has to clear the plate
+            "queue_done": True,
+            "queue_failed": True,
         },
     },
     "rules": {
