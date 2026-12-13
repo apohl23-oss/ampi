@@ -5,8 +5,9 @@ there is no session. Klipper runs inside, but the stock firmware keeps Moonraker
 
 The protocol facts follow the community documentation of firmware 1.9.2 to 1.9.8
 (github.com/Parallel-7/flashforge-api-docs). Confirmed on hardware so far: /detail of a Creator 5 Pro with firmware
-2.0.0 at rest (tests/fixtures/printers/flashforge-creator5pro.json). That printer refused /gcodeList; printing,
-control and the file list are still unconfirmed. Reports from owners (``ampi diagnose``) turn into test fixtures.
+2.0.0 at rest (tests/fixtures/printers/flashforge-creator5pro.json) and its file list, which names only the 10 most
+recently used files (the Creator 5 has no other way to list them). Printing and control are still unconfirmed.
+Reports from owners (``ampi diagnose`` or the page's report button) turn into test fixtures.
 """
 
 from __future__ import annotations

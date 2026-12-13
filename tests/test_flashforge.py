@@ -289,6 +289,24 @@ def test_report_is_anonymised_and_replays():
     assert "files_error" not in report
 
 
+def test_report_from_the_page_asks_for_the_file_list_too():
+    """The report button uses the running driver; before 0.3.1 it left the file list out ("files": null), which
+    looked like a refusal on the first real Creator 5 Pro although the list worked."""
+    from ampi.diagnose import report_for
+    cfg = {"id": "c5", "name": "C5", "type": "flashforge", "host": "127.0.0.1", "serial": SERIAL,
+           "access_code": CODE, "model": "creator5pro"}
+
+    async def report(printer):
+        return await report_for(cfg, printer)
+    fine = with_printer(FakeCreator5(), report)
+    assert fine["files"] == 2 and "files_error" not in fine
+    refused = FakeCreator5()
+    refused.files_reply = {"code": 7, "message": "param error"}
+    failed = with_printer(refused, report)
+    assert failed["files"] is None and "param error" in failed["files_error"]
+    assert failed["expected"]["status"] == "standby"
+
+
 def test_report_keeps_why_the_file_list_failed(monkeypatch):
     from ampi.printers import flashforge
     fake = FakeCreator5()

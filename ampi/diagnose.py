@@ -249,8 +249,9 @@ async def capture_bambu(cfg: dict, wait: float = 20.0) -> dict:
 
 # --- FlashForge -------------------------------------------------------
 def report_from_flashforge(cfg: dict, detail: dict, files: int | None = None, files_error: str = "") -> dict:
-    """files_error: why the file list could not be read (the first real Creator 5 Pro, firmware 2.0.0, refused it
-    without AMPI knowing why)."""
+    """files: how many files /gcodeList names (the Creator 5 lists only its most recently used ones, 10 seen);
+    files_error: why the list could not be read. Reports downloaded from the page before 0.3.1 did not ask for the
+    list at all, so their "files": null says nothing about the printer."""
     from .printers.flashforge import model_from_pid
 
     model = model_from_pid(detail.get("pid")) or (cfg.get("model") or "creator5").lower()
@@ -269,16 +270,21 @@ async def capture_flashforge(cfg: dict) -> dict:
     from .printers.flashforge import FlashForgePrinter
 
     printer = FlashForgePrinter(cfg, lambda _state: None)
-    files, files_error = None, ""
     try:
         detail = (await printer.call("/detail")).get("detail") or {}
-        try:
-            files = len((await printer.call("/gcodeList")).get("gcodeList") or [])
-        except Exception as exc:          # keep the reason: it tells whether the firmware changed the call
-            files_error = f"{type(exc).__name__}: {exc}"[:300]
+        files, files_error = await flashforge_files(printer)
     finally:
         await printer.close()
     return report_from_flashforge(cfg, detail, files, files_error)
+
+
+async def flashforge_files(printer) -> tuple[int | None, str]:
+    """How many files /gcodeList names, or why it could not be read: the reason tells whether a firmware changed
+    the call."""
+    try:
+        return len((await printer.call("/gcodeList")).get("gcodeList") or []), ""
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}"[:300]
 
 
 # --- RepRapFirmware ---------------------------------------------------
@@ -324,7 +330,9 @@ async def report_for(cfg: dict, driver=None) -> dict:
         return await capture_reprap(cfg)
     if kind == "flashforge":
         if driver is not None and getattr(driver, "_detail", None):
-            return report_from_flashforge(cfg, json.loads(json.dumps(driver._detail)))
+            # The running driver's status, plus the file list over its connection (the driver does not keep it)
+            files, files_error = await flashforge_files(driver)
+            return report_from_flashforge(cfg, json.loads(json.dumps(driver._detail)), files, files_error)
         return await capture_flashforge(cfg)
     if kind == "demo" and driver is not None:
         raw_kind, raw = driver.raw
