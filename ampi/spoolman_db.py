@@ -240,7 +240,8 @@ class Catalog:
         except OSError:
             return None
         try:
-            return time.time() - mtime
+            # Never negative: on Windows a file written just now can carry a time a fraction ahead of time.time()
+            return max(0.0, time.time() - mtime)
         except OSError:
             return None
 
