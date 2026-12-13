@@ -521,6 +521,8 @@ function renderControl() {
           s.kind === "flashforge" ? null : h("button", { class: "ghost", "data-keep": "1", onclick: () => checkRemote(id, f.name) }, t("Check")),
           h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print")))))
         : [h("p", { class: "muted" }, t("No files found."))]));
+      // The Creator 5's LAN interface only lists the most recent files (10 seen) and has no other file listing
+      if (s.kind === "flashforge") list.append(h("p", { class: "muted" }, t("The printer only reports its most recently used files over the network; start older ones on the printer.")));
       if (s.can_control === false || S.access === "read") list.querySelectorAll("button:not([data-keep])").forEach((b) => (b.disabled = true));
     } catch (e) {
       list.replaceChildren(h("p", { class: "muted" }, e.message));

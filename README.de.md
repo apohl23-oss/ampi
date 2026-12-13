@@ -243,7 +243,8 @@ LAN-Schnittstelle des Druckers (Port 8898, Kamera auf Port 8080), eine Firmware-
 
 AMPI zeigt Status, die vier Köpfe, Bett, Kammer (Pro), das Filament der Materialstation, Lüfter und Kamera. Es kann
 pausieren, fortsetzen, abbrechen, Temperaturen setzen, das Licht schalten und Dateien starten, die auf dem Drucker
-liegen. Ein Druck aus AMPI nimmt Filament 1 für Kopf 1, Filament 2 für Kopf 2 und so weiter; für eine andere
+liegen – der Drucker nennt über das Netz nur seine zuletzt verwendeten Dateien (10 beim Creator 5 Pro), ältere
+startest du am Drucker selbst. Ein Druck aus AMPI nimmt Filament 1 für Kopf 1, Filament 2 für Kopf 2 und so weiter; für eine andere
 Zuordnung den Druck am Drucker oder im Slicer starten. Über diese Schnittstelle lässt sich der Drucker nicht
 verfahren, nicht referenzieren und nicht extrudieren, die Lüfter lassen sich nicht einstellen, und Dateien auf dem
 Drucker lassen sich für die G-Code-Prüfung nicht herunterladen – prüfe sie unter **G-Code prüfen**, bevor du sie

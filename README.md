@@ -236,8 +236,9 @@ instead (port 8898, camera on port 8080), so no firmware mod is needed:
    Network), the check code and the model.
 
 AMPI shows status, the four heads, bed, chamber (Pro), the filament of the material station, fans and the camera.
-It can pause, resume, cancel, set temperatures, switch the light and start files stored on the printer. A print
-started from AMPI uses filament 1 on head 1, filament 2 on head 2 and so on; for a different assignment start it on
+It can pause, resume, cancel, set temperatures, switch the light and start files stored on the printer – the printer
+only lists its most recently used files over the network (10 on a Creator 5 Pro), older ones are started on the
+printer itself. A print started from AMPI uses filament 1 on head 1, filament 2 on head 2 and so on; for a different assignment start it on
 the printer or in the slicer. Over this interface the printer cannot be moved, homed or made to extrude, its fans
 cannot be set, and files on the printer cannot be downloaded for the G-code check – check them under **G-code
 check** before you send them. In LAN-only mode the printer is not connected to the FlashForge cloud. With a firmware

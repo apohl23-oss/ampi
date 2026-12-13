@@ -514,6 +514,7 @@
   "Front": "Vorne",
   "{name}: skip {objects}? They will not be printed for the rest of this print. This cannot be undone.": "{name}: {objects} überspringen? Sie werden für den Rest dieses Drucks nicht mehr gedruckt. Das lässt sich nicht rückgängig machen.",
   "Skip": "Überspringen",
+  "The printer only reports its most recently used files over the network; start older ones on the printer.": "Der Drucker nennt über das Netz nur seine zuletzt verwendeten Dateien; ältere startest du am Drucker.",
   "Test connection": "Verbindung testen",
   "Testing the connection … (up to 20 s)": "Verbindung wird getestet … (bis zu 20 s)",
   "Update available: 1 new change since your version.":"Update verfügbar: 1 neue Änderung seit deiner Version.",
