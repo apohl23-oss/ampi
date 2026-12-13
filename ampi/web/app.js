@@ -1453,8 +1453,14 @@ function updatePanel(s) {
     if (x) el.textContent = tempText(x);
   }
   for (const f of s.fans) {
+    // Number and slider follow what the printer reports, so a value it did not take does not stay on screen;
+    // only a slider that is being dragged right now is left alone
+    const range = document.querySelector(`[data-fan-range="${CSS.escape(f.id)}"]`);
+    if (range?.dataset.dragging) continue;
+    const pct = Math.round((f.speed || 0) * 100);
     const el = document.querySelector(`[data-fan="${CSS.escape(f.id)}"]`);
-    if (el && document.activeElement?.dataset?.fanRange !== f.id) el.textContent = `${Math.round((f.speed || 0) * 100)} %`;
+    if (el) el.textContent = `${pct} %`;
+    if (range) range.value = pct;
   }
   const set = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
   set("#dev-fans", fanSummary(s));
@@ -1526,7 +1532,9 @@ function fanDialog(s, act) {
     const out = h("b", { "data-fan": f.id }, `${pct} %`);
     const setTo = (v) => { range.value = v; out.textContent = `${v} %`; act("set_fan", { fan: f.id, speed: v / 100 }, "", true)(); };
     const range = h("input", { type: "range", min: 0, max: 100, step: 10, value: pct, "aria-label": f.label, "data-fan-range": f.id,
-      oninput: () => (out.textContent = `${range.value} %`), onchange: () => setTo(Number(range.value)) });
+      oninput: () => { range.dataset.dragging = "1"; out.textContent = `${range.value} %`; },
+      onchange: () => { delete range.dataset.dragging; setTo(Number(range.value)); },
+      onblur: () => delete range.dataset.dragging });       // let go on the old value: no change event
     return h("div", { class: "fan-item" }, icon("fan"), h("span", {}, f.label), out, range,
       h("div", { class: "seg" }, [0, 50, 100].map((v) => h("button", { type: "button", onclick: () => setTo(v) }, v ? `${v} %` : t("Off")))));
   })));
