@@ -149,7 +149,7 @@
   "fans": [
    [
     "part",
-    true
+    false
    ],
    [
     "chamber",

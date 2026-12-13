@@ -18,7 +18,7 @@ from ampi.diagnose import capture_flashforge, dumps, replay, report_from_flashfo
 from ampi.gcode_check import analyze, model_info, model_key
 from ampi.model import PrinterState
 from ampi.printers import create_driver
-from ampi.printers.base import PrinterError
+from ampi.printers.base import NotSupported, PrinterError
 from ampi.printers.flashforge import FlashForgePrinter, first_jpeg, map_detail, model_from_pid
 
 SERIAL, CODE = "SNTEST0001", "0a1b2c3d"
@@ -69,8 +69,8 @@ def test_idle_creator5_pro():
     assert [(f.slot, f.label, f.material, f.color, f.present) for f in s.filaments] == [
         ("0", "Kopf 1", "PLA", "#4CAAF8", True), ("1", "Kopf 2", "PETG", "#FFFFFF", True),
         ("2", "Kopf 3", "", "", False), ("3", "Kopf 4", "PLA", "#000000", True)]
-    # the part fan can be set; the chamber fans run as the printer decides (no command drives them)
-    assert [(f.id, f.speed, f.settable) for f in s.fans] == [("part", 0.0, True), ("chamber", 1.0, False)]
+    # the printer runs its fans itself: shown, not settable
+    assert [(f.id, f.speed, f.settable) for f in s.fans] == [("part", 0.0, False), ("chamber", 1.0, False)]
     assert s.light is True and s.motion is False and s.nozzle_diameter == 0.4 and s.speed_level == 2
     assert s.progress is None and s.alerts == []
     assert s.can_speed and s.can_thumbnail and s.can_set_slots and s.z_offset == 0.0
@@ -325,27 +325,50 @@ def test_refusals_are_explained():
     assert lan_off == "Der Nur-LAN-Modus ist aus. Am Drucker einschalten: Einstellungen → Netzwerk → Nur LAN."
 
 
-def test_no_print_start_while_busy_and_only_the_part_fan():
+def test_no_print_start_while_busy_and_fans_only_shown():
+    # A real Creator 5 Pro (firmware 2.0.0) confirmed printerCtl_cmd's coolingFan at 50 % and left the fan off
     fake = FakeCreator5()
     fake.detail = c5_detail(status="printing", printFileName="anchor.3mf", printDuration=60)
 
     async def scenario(p):
         errors = []
-        for call in (lambda: p.start_print("cube.gcode"), lambda: p.set_fan("chamber", 0.5)):
+        for call in (lambda: p.start_print("cube.gcode"), lambda: p.set_fan("part", 0.5)):
             try:
                 await call()
             except PrinterError as exc:
-                errors.append(str(exc))
-        await p.set_fan("part", 0.5)                              # during a print, as on the touchscreen
+                errors.append((type(exc), str(exc)))
         return errors
-    assert with_printer(fake, scenario) == ["Der Drucker druckt bereits.",
-                                            "Unbekannter oder nicht einstellbarer Lüfter: chamber"]
-    assert not [path for path, _ in fake.requests if path == "/printGcode"]
-    assert fake.control() == [{"cmd": "printerCtl_cmd", "args": {"zAxisCompensation": -200.0, "speed": -200,
-                                                                 "chamberFan": -200, "coolingFan": 128}}]
+    assert with_printer(fake, scenario) == [
+        (PrinterError, "Der Drucker druckt bereits."),
+        (NotSupported, "Der Creator 5 regelt seine Lüfter selbst: Er bestätigt einen Lüfterbefehl über das Netz, "
+                       "führt ihn aber nicht aus.")]
+    assert not [path for path, _ in fake.requests if path in ("/printGcode", "/control")]
+    assert [(f.id, f.settable) for f in mapped(fake.detail).fans] == [("part", False), ("chamber", False)]
 
 
-def test_speed_offset_and_switch_off_send_every_field():
+def test_changes_the_printer_only_confirms_are_reported(monkeypatch):
+    monkeypatch.setattr("ampi.printers.flashforge.READBACK_S", (0, 0))
+    fake = FakeCreator5()
+    fake.ignored |= {"printerCtl_cmd", "delayClose_cmd"}      # confirmed with code 0, carried out never
+
+    async def scenario(p):
+        errors = []
+        for call in (lambda: p.set_speed(3), lambda: p.set_z_offset(0.05), lambda: p.set_auto_off(True, 30)):
+            with pytest.raises(PrinterError) as info:
+                await call()
+            errors.append(str(info.value))
+        return errors
+    assert with_printer(fake, scenario) == [
+        "Der Drucker hat den Befehl angenommen, meldet aber weiter eine Geschwindigkeit von 100 %. Diese Firmware "
+        "unterstützt ihn vermutlich nicht.",
+        "Der Drucker hat den Befehl angenommen, meldet aber weiter einen Z-Offset von +0.00 mm. Diese Firmware "
+        "unterstützt ihn vermutlich nicht.",
+        "Der Drucker hat den Befehl angenommen, seine Abschalt-Einstellung hat sich aber nicht geändert. Diese "
+        "Firmware unterstützt ihn vermutlich nicht."]
+
+
+def test_speed_offset_and_switch_off_send_every_field(monkeypatch):
+    monkeypatch.setattr("ampi.printers.flashforge.READBACK_S", (0,))
     fake = FakeCreator5()
 
     async def scenario(p):
@@ -394,7 +417,7 @@ def test_spools_become_what_the_printer_can_store():
 
 
 def test_set_slot_writes_and_reads_back(monkeypatch):
-    monkeypatch.setattr("ampi.printers.flashforge.SLOT_READBACK_S", (0, 0))
+    monkeypatch.setattr("ampi.printers.flashforge.READBACK_S", (0, 0))
     fake = FakeCreator5()
 
     async def scenario(p):
@@ -421,7 +444,7 @@ def test_set_slot_writes_and_reads_back(monkeypatch):
 
 
 def test_slot_choices_propose_the_assigned_spool(tmp_path, monkeypatch):
-    monkeypatch.setattr("ampi.printers.flashforge.SLOT_READBACK_S", (0,))
+    monkeypatch.setattr("ampi.printers.flashforge.READBACK_S", (0,))
     fake = FakeCreator5()
 
     async def scenario(hub, printer):
@@ -472,7 +495,7 @@ def test_new_device_actions_over_the_web(tmp_path, monkeypatch):
     from aiohttp.test_utils import TestClient
 
     from ampi.web import create_app
-    monkeypatch.setattr("ampi.printers.flashforge.SLOT_READBACK_S", (0,))
+    monkeypatch.setattr("ampi.printers.flashforge.READBACK_S", (0,))
     fake = FakeCreator5()
 
     async def scenario(hub, printer):

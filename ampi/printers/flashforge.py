@@ -6,12 +6,13 @@ there is no session. Klipper runs inside, but the stock firmware keeps Moonraker
 The protocol facts follow the community documentation of firmware 1.9.2 to 1.9.8
 (github.com/Parallel-7/flashforge-api-docs). Confirmed on hardware so far: /detail of a Creator 5 Pro with firmware
 2.0.0 at rest (tests/fixtures/printers/flashforge-creator5pro.json) and its file list, which names only the 10 most
-recently used files (the Creator 5 has no other way to list them), and that temperatures can be set. Still
+recently used files (the Creator 5 has no other way to list them), and that temperatures can be set. Found on that
+printer: it confirms printerCtl_cmd's coolingFan but leaves the part fan off, so AMPI shows the fans only. Still
 unconfirmed on a real printer: sending a file (/uploadGcode) and printing it with a head per filament (/printGcode with
-materialMappings), speed, part fan and Z offset (printerCtl_cmd), switching off after a print (delayClose_cmd),
-material and colour of a head (msConfig_cmd, read back from /detail because the firmware confirms anything) and the
-preview images (/gcodeThumb, /getThum). Reports from owners (``ampi diagnose`` or the page's report button) turn into
-test fixtures.
+materialMappings), speed and Z offset (printerCtl_cmd), switching off after a print (delayClose_cmd), material and
+colour of a head (msConfig_cmd) and the preview images (/gcodeThumb, /getThum). The firmware confirms any command, so
+every change is read back from /detail and reported when it did not happen. Reports from owners (``ampi diagnose`` or
+the page's report button) turn into test fixtures.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import aiohttp
 from ..gcode_check import color_distance, model_info
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
-from .base import PrinterDriver, PrinterError, check_speed, check_target, fetch_snapshot
+from .base import NotSupported, PrinterDriver, PrinterError, check_target, fetch_snapshot
 from .base import first_jpeg  # noqa: F401  (re-exported for callers of the FlashForge module)
 
 log = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ SLOT_COLORS = (
     (N_("Dark brown"), "#B17C38"), (N_("Gray"), "#8C8C89"), (N_("Light gray"), "#BEBEBE"), (N_("Black"), "#1B1B1B"),
 )
 SLOT_COLOR_NAMES = {code: name for name, code in SLOT_COLORS}
-SLOT_READBACK_S = (0.5, 1.0, 2.0)   # the slot is read back after msConfig_cmd: the firmware confirms anything
+READBACK_S = (0.5, 1.0, 2.0)   # changes are read back from /detail: the firmware confirms any command
 
 
 def slot_material(material: str) -> str:
@@ -169,12 +170,12 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
     state.heaters = heaters
 
     fans = []
-    # printerCtl_cmd sets the part fan; the chamber fans are run by the printer itself (no command drives them)
-    for key, fan_id, label, settable in (("coolingFanSpeed", "part", tr("Part fan"), True),
-                                         ("chamberFanSpeed", "chamber", tr("Chamber fan"), False)):
+    # Shown only: the printer runs its fans itself (see FlashForgePrinter.set_fan)
+    for key, fan_id, label in (("coolingFanSpeed", "part", tr("Part fan")),
+                               ("chamberFanSpeed", "chamber", tr("Chamber fan"))):
         speed = _fan_speed(detail.get(key))
         if speed is not None:
-            fans.append(Fan(fan_id, label, speed, settable=settable))
+            fans.append(Fan(fan_id, label, speed, settable=False))
     state.fans = fans
 
     station = detail.get("matlStationInfo") if isinstance(detail.get("matlStationInfo"), dict) else {}
@@ -346,25 +347,57 @@ class FlashForgePrinter(PrinterDriver):
         else:
             await self._temperatures(nozzles, chamber=value or OFF)
 
-    async def _printer_ctl(self, *, speed: int = KEEP, cooling_fan: int = KEEP, z_offset: float = float(KEEP)) -> None:
+    async def _refresh_detail(self) -> None:
+        detail = (await self.call("/detail")).get("detail")
+        self._detail = detail if isinstance(detail, dict) else {}
+        self.refresh()
+
+    async def _read_back(self, applied, refused) -> None:
+        """The firmware confirms every command, even one it does not carry out, so only what /detail shows afterwards
+        counts. applied() tells whether the state shows the change; refused() is the message if it never does."""
+        for pause in READBACK_S:
+            await asyncio.sleep(pause)
+            await self._refresh_detail()
+            if applied():
+                return
+        raise PrinterError(refused())
+
+    async def _printer_ctl(self, *, speed: int = KEEP, z_offset: float = float(KEEP)) -> None:
         # Every field goes out every time: the firmware reads a missing or 0 field as a new value (-200 = unchanged)
-        await self._control("printerCtl_cmd", zAxisCompensation=z_offset, speed=speed, chamberFan=KEEP,
-                            coolingFan=cooling_fan)
+        await self._control("printerCtl_cmd", zAxisCompensation=z_offset, speed=speed, chamberFan=KEEP, coolingFan=KEEP)
 
     async def set_fan(self, fan_id: str, speed: float) -> None:
-        _fan, speed = check_speed(self.state, fan_id, speed)     # only the part fan is settable
-        await self._printer_ctl(cooling_fan=round(speed * 255))
+        # A Creator 5 Pro (firmware 2.0.0) confirms printerCtl_cmd's coolingFan but leaves the fan off, and a print file
+        # sets it itself all along (Flash Studio: M106 S255 on every layer) – so AMPI only shows the fans.
+        raise NotSupported(tr("The Creator 5 runs its fans itself: it confirms a fan command over the network but "
+                              "does not carry it out."))
 
     async def set_speed(self, level: int) -> None:
-        await self._printer_ctl(speed=SPEED_MODES[level][1])
+        percent = SPEED_MODES[level][1]
+        before = self.state.speed_factor
+        await self._printer_ctl(speed=percent)
+        now = lambda: self.state.speed_factor                                    # noqa: E731
+        await self._read_back(  # a printer that caps the speed still counts: it changed
+            lambda: now() is not None and (round(now() * 100) == percent or now() != before),
+            lambda: tr("The printer accepted the command, but still reports a speed of {value}. This firmware may "
+                       "not support it.", value=f"{round(now() * 100)} %" if now() else "–"))
 
     async def set_z_offset(self, offset: float) -> None:
         # The value replaces the last one; 0 itself is sent as -100, which the firmware reads as "back to 0.0"
         await self._printer_ctl(z_offset=round(offset, 3) if offset else float(OFF))
+        await self._read_back(
+            lambda: self.state.z_offset is not None and abs(self.state.z_offset - offset) < 0.005,
+            lambda: tr("The printer accepted the command, but still reports a Z offset of {value} mm. This firmware "
+                       "may not support it.", value="?" if self.state.z_offset is None else f"{self.state.z_offset:+.2f}"))
 
     async def set_auto_off(self, on: bool, minutes: int) -> None:
         await self._control("delayClose_cmd", automaticShutdown="open" if on else "close",
                             shutdownAfterTime=int(minutes) if on else 0)
+        await self._read_back(
+            lambda: bool(self.state.auto_off) and self.state.auto_off["on"] == on
+            and (not on or self.state.auto_off["minutes"] == minutes),
+            lambda: tr("The printer accepted the command, but its switch-off setting did not change. This firmware may "
+                       "not support it."))
 
     async def heaters_off(self) -> None:
         await self._temperatures([0] * TOOLS, platform=OFF, chamber=OFF if self.model == "creator5pro" else KEEP)
@@ -398,18 +431,12 @@ class FlashForgePrinter(PrinterDriver):
         if self.state.status in ACTIVE or self.state.status == "busy":
             raise PrinterError(tr("The printer is busy."))
         await self._control("msConfig_cmd", slot=int(slot) + 1, mt=material, rgb=color)
-        # The firmware also confirms commands it ignores, so only the slot it reports afterwards counts
-        for pause in SLOT_READBACK_S:
-            await asyncio.sleep(pause)
-            detail = (await self.call("/detail")).get("detail")
-            self._detail = detail if isinstance(detail, dict) else {}
-            self.refresh()
-            now = next((f for f in self.state.filaments if f.slot == str(slot)), None)
-            if now is not None and now.material == material and now.color == color:
-                return
-        raise PrinterError(tr("The printer accepted the command, but {slot} still shows {material} {color}. "
-                              "This firmware may not support it.", slot=label,
-                              material=getattr(now, "material", "") or "?", color=getattr(now, "color", "") or ""))
+        now = lambda: next((f for f in self.state.filaments if f.slot == str(slot)), None)    # noqa: E731
+        await self._read_back(
+            lambda: now() is not None and now().material == material and now().color == color,
+            lambda: tr("The printer accepted the command, but {slot} still shows {material} {color}. This firmware may "
+                       "not support it.", slot=label, material=getattr(now(), "material", "") or "?",
+                       color=getattr(now(), "color", "") or ""))
 
     # --- Preview images -----------------------------------------------------
     async def thumbnail(self, filename: str = "") -> tuple[bytes, str] | None:

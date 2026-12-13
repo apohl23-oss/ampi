@@ -459,5 +459,9 @@
   "{name}: the filament of a slot can only be set while the printer is idle.": "{name}: Das Filament eines Platzes lässt sich nur eintragen, solange der Drucker nichts tut.",
   "{name}: {slot} holds {material}, {color}": "{name}: an {slot} ist {material}, {color} eingelegt",
   "The slicer prints {filaments} with head {head}, which holds only one filament. Choose different heads when sending, or slice again.": "Der Slicer druckt {filaments} mit Kopf {head}, der nur ein Filament fassen kann. Beim Senden verschiedene Köpfe wählen oder neu slicen.",
-  "{tool}: the file expects a different {color} ({wanted_hex}) than the filament at {slot} ({have_hex}). The part will come out in the loaded colour.": "{tool}: Die Datei erwartet ein anderes {color} ({wanted_hex}) als das Filament an {slot} ({have_hex}). Das Teil bekommt die eingelegte Farbe."
+  "{tool}: the file expects a different {color} ({wanted_hex}) than the filament at {slot} ({have_hex}). The part will come out in the loaded colour.": "{tool}: Die Datei erwartet ein anderes {color} ({wanted_hex}) als das Filament an {slot} ({have_hex}). Das Teil bekommt die eingelegte Farbe.",
+  "The Creator 5 runs its fans itself: it confirms a fan command over the network but does not carry it out.": "Der Creator 5 regelt seine Lüfter selbst: Er bestätigt einen Lüfterbefehl über das Netz, führt ihn aber nicht aus.",
+  "The printer accepted the command, but still reports a speed of {value}. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, meldet aber weiter eine Geschwindigkeit von {value}. Diese Firmware unterstützt ihn vermutlich nicht.",
+  "The printer accepted the command, but still reports a Z offset of {value} mm. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, meldet aber weiter einen Z-Offset von {value} mm. Diese Firmware unterstützt ihn vermutlich nicht.",
+  "The printer accepted the command, but its switch-off setting did not change. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, seine Abschalt-Einstellung hat sich aber nicht geändert. Diese Firmware unterstützt ihn vermutlich nicht."
 }
