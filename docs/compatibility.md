@@ -34,7 +34,8 @@ older files are started on the printer.
 |---|---|
 | Klipper with `[exclude_object]` | 🟡 implemented (objects, outlines, skipping); not yet confirmed during a real print |
 | Snapmaker U1 | ➖ locked: [u1-klipper #22](https://github.com/Snapmaker/u1-klipper/issues/22) – after a skip, the next pause or tool change can move the head to a wrong position (firmware 1.6.0 to 2.1.0). Objects are shown, skipping is unlocked once a fixed firmware is out. |
-| Bambu Lab (LAN-only mode with developer mode) | 🟡 implemented: objects and outlines from the print's file on the printer (FTPS), `skip_objects` with the file's object ids, skipped objects from `s_obj`. Reading the file and `s_obj` confirmed on an X1C and two A1 mini; a skip during a real print is not yet confirmed. |
+| Bambu Lab A1 mini (LAN-only mode with developer mode) | ✅ confirmed during a real print (firmware 01.09.00.00, 13 Dec 2026): AMPI read the three objects and their outlines from the print's file on the printer (FTPS), the printer answered `skip_objects` with success, reported the object in `s_obj` and left it out while the others went on. |
+| Other Bambu Lab printers | 🟡 same code; reading the print file and `s_obj` confirmed on an X1C, a skip there not yet tried |
 | RepRapFirmware, FlashForge | ❔ planned |
 
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
