@@ -49,6 +49,17 @@ a { color: var(--accent-2); }
 .tabs button.active { color: var(--text); }
 .tabs button.active::after { transform: scaleX(1); }
 
+/* Wider than a phone: every tab stays visible. Laptop widths (1536 px is full HD at 125 %) get tighter tabs, and a
+   narrower window wraps them onto a second row instead of cutting labels off behind a hidden scroll edge. */
+@media (min-width: 641px) {
+  /* Less than 560 px beside the logo and the buttons: the tabs take a row of their own */
+  .tabs { flex: 1 1 560px; flex-wrap: wrap; overflow-x: visible; }
+}
+@media (min-width: 641px) and (max-width: 1700px) {
+  .tabs button { padding: 9px 9px; }
+  .tabs button::after { left: 9px; right: 9px; }
+}
+
 .top-actions { display: flex; align-items: center; gap: 8px; }
 .pill {
   border: 1px solid var(--line); background: var(--btn-bg); border-radius: 999px; padding: 6px 12px; cursor: pointer;
