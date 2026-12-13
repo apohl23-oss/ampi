@@ -43,6 +43,8 @@ paused with an alert, idle) and sample files for the G-code check.
   files and print them with the chosen heads or AMS slots (FlashForge, Bambu Lab).
 - **Print queue** – one queue per printer for series of the same part or jobs from a web shop: after each print you
   confirm the plate is clear, and the next copy starts; webhooks report each copy with its order reference.
+- **Storage on the printer** – see what fills the card of a Bambu Lab printer and delete it; AMPI deletes its own
+  uploads after their print and, if you like, old files in the cache.
 - **Preheating with material profiles** – one confirmation heats head and bed for the loaded filament, with a heat
   soak of the bed for ABS and similar materials on enclosed printers. Profiles with temperature ranges are editable,
   own materials can be added.
@@ -467,12 +469,31 @@ curl -X POST -H "Authorization: Bearer <full access token>" --data-binary @clip.
 ```
 
 The bed is measured before every copy unless you add `leveling=0`; `mapping` (JSON, filament → head or AMS slot, as for
-*Send and print*) is optional – without it AMPI uses its proposal. `GET /api/queue` lists the entries and which plates are clear; `POST /api/printers/<id>/plate-clear`
-confirms a plate; `DELETE /api/queue/<entry>`, `POST /api/queue/<entry>/move?step=-1` (or `1`) and
+*Send and print*) is optional – without it AMPI uses its proposal. `GET /api/queue` lists the entries and which
+plates are clear; `POST /api/printers/<id>/plate-clear` confirms a plate; `DELETE /api/queue/<entry>`, `POST /api/queue/<entry>/move?step=-1` (or `1`) and
 `POST /api/queue/<entry>/retry` manage entries. The webhooks (selection *print jobs*) report `queue_added`,
 `queue_started`, `queue_next` (clear the plate), `queue_done` and `queue_failed`; these and the printer's own start and
 end of a queued copy carry a `queue` object (entry, file, reference, copy, copies, status) – enough for a shop system to
 print the shipping label when its order is done.
+
+### Storage on the printer
+
+A full card can stop a print. Bambu Studio leaves every print it sends in the printer's `cache` folder, and files sent
+from AMPI would pile up the same way. For Bambu Lab printers in LAN mode, **Device → Storage** lists the main folder,
+the cache and the timelapse videos with size and date, and deletes what you tick (after a confirmation). AMPI never
+touches the printer's own folders (logs, camera, models), and never a file the running print may use.
+
+Tidying up by itself, per printer:
+
+- **Files AMPI sent** are deleted once their print has finished (on by default). After a cancelled print the file stays,
+  so it can be started again from the printer; the print queue keeps its own copy for the next copy.
+- **Files in the cache** older than a chosen number of days (off by default). AMPI looks every 6 hours, never during a
+  print, and keeps files without a date (printer clock not set).
+
+The printer does not report its free space over the LAN connection, so AMPI shows what the folders hold. The
+FlashForge Creator 5 reports its free space, which the device panel shows; files cannot be deleted over its LAN
+interface. Over the REST API: `GET /api/printers/<id>/storage`, `POST /api/printers/<id>/storage/delete` with
+`{"paths": [...]}` and `PUT /api/printers/<id>/storage/settings` with `{"own_uploads": true, "cache_days": 30}`.
 
 ### Webhooks
 

@@ -45,6 +45,8 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 - **Warteschlange** – je Drucker eine Warteschlange für Serien desselben Teils oder Aufträge aus einem Webshop: nach
   jedem Druck bestätigst du, dass die Platte frei ist, dann startet der nächste; Webhooks melden jeden Druck mit seiner
   Bestellreferenz.
+- **Speicher auf dem Drucker** – sehen, was die Karte eines Bambu-Lab-Druckers füllt, und es löschen; AMPI löscht seine
+  eigenen Uploads nach ihrem Druck und auf Wunsch alte Dateien im Cache.
 - **Vorheizen mit Materialprofilen** – eine Bestätigung heizt Kopf und Bett für das geladene Filament, bei ABS und
   ähnlichen Materialien auf geschlossenen Druckern mit Aufheizphase des Betts. Profile mit Temperaturbereichen sind
   änderbar, eigene Materialien lassen sich anlegen.
@@ -494,6 +496,27 @@ bestätigt eine Platte; `DELETE /api/queue/<Auftrag>`, `POST /api/queue/<Auftrag
 `queue_started`, `queue_next` (Platte abräumen), `queue_done` und `queue_failed`; diese und der vom Drucker gemeldete
 Start und das Ende eines eingereihten Drucks tragen ein `queue`-Objekt (Auftrag, Datei, Referenz, Druck, Anzahl,
 Status) – genug, damit ein Shop-System das Versandetikett druckt, wenn seine Bestellung fertig ist.
+
+### Speicher auf dem Drucker
+
+Eine volle Karte kann einen Druck abbrechen lassen. Bambu Studio lässt jeden gesendeten Druck im Ordner `cache` des
+Druckers liegen, und von AMPI gesendete Dateien würden sich genauso sammeln. Für Bambu-Lab-Drucker im LAN-Modus listet
+**Geräteansicht → Speicher** den Hauptordner, den Cache und die Zeitraffer-Videos mit Größe und Datum und löscht, was du
+ankreuzt (nach einer Bestätigung). Die eigenen Ordner des Druckers (Protokolle, Kamera, Modelle) fasst AMPI nie an, und
+nie eine Datei, die der laufende Druck brauchen könnte.
+
+Selbst aufräumen, je Drucker:
+
+- **Von AMPI gesendete Dateien** werden gelöscht, sobald ihr Druck fertig ist (Standard: an). Nach einem abgebrochenen
+  Druck bleibt die Datei, damit er am Drucker erneut startbar ist; die Warteschlange hat für den nächsten Druck ihre
+  eigene Kopie.
+- **Dateien im Cache**, die älter als eine gewählte Anzahl Tage sind (Standard: aus). AMPI schaut alle 6 Stunden nach,
+  nie während eines Drucks, und behält Dateien ohne Datum (Uhr des Druckers nicht gestellt).
+
+Den freien Platz meldet der Drucker über die LAN-Verbindung nicht, deshalb zeigt AMPI, was in den Ordnern liegt. Der
+FlashForge Creator 5 meldet seinen freien Platz, die Geräteansicht zeigt ihn; löschen lässt sich über seine
+LAN-Schnittstelle nichts. Per REST-API: `GET /api/printers/<id>/storage`, `POST /api/printers/<id>/storage/delete` mit
+`{"paths": [...]}` und `PUT /api/printers/<id>/storage/settings` mit `{"own_uploads": true, "cache_days": 30}`.
 
 ### Webhooks
 
