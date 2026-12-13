@@ -296,6 +296,11 @@ head, an AMS tray, the external spool), and the overview shows the rest under th
   up in the catalogue. A clear match is taken over with its empty spool weight; otherwise the candidates are listed
   with their spool type, since the same filament often comes on a cardboard and a plastic spool. The browser shrinks
   the photo to 1600 px. AMPI does not store it, but it does go to the AI provider – to the cloud, with a cloud model.
+- **Taking stock.** *Save and next spool* opens the next empty form right away, so a shelf can be recorded spool by
+  spool. Above the list AMPI sums up the spools and the filament left, per material and in total, and counts the
+  spools that are almost empty (under 15 %); tapping a chip filters the list. Search, filters (material, printer or
+  storage) and sorting (by printer, rest, name, material) help with a large stock. On a phone the spool form opens as
+  a full-screen sheet with the buttons always at the bottom.
 - **Started spools.** Enter an estimate, or use *Weigh the rest*: put the spool alone on a kitchen scale (1 g steps
   are enough, desiccant and packaging removed) and enter the total weight – AMPI subtracts the empty spool. Its
   weight comes from the manufacturer, the catalogue or an empty spool of the same kind; the editor shows typical

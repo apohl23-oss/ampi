@@ -303,6 +303,11 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
   mit ihrem Spulentyp zur Wahl, denn dasselbe Filament gibt es oft auf Papp- und auf Kunststoffspule. Der Browser
   verkleinert das Foto auf 1600 px. AMPI speichert es nicht, es geht aber an den KI-Anbieter – bei einem Cloud-Modell
   also in die Cloud.
+- **Bestandsaufnahme.** *Speichern und nächste Spule* öffnet sofort das nächste leere Formular, so lässt sich ein
+  Regal Spule für Spule erfassen. Über der Liste fasst AMPI Spulen und Restmenge zusammen, je Material und insgesamt,
+  und zählt die fast leeren Spulen (unter 15 %); ein Tipp auf einen Chip filtert die Liste. Suche, Filter (Material,
+  Drucker oder Lager) und Sortierung (nach Drucker, Rest, Name, Material) helfen bei großem Bestand. Am Handy öffnet
+  sich das Spulenformular als Vollbild mit den Knöpfen immer unten.
 - **Angebrochene Spulen.** Eine Schätzung eintragen oder *Rest wiegen*: die Spule allein auf eine Küchenwaage legen
   (1-g-Schritte reichen, Trockenmittel und Verpackung entfernt) und das Gesamtgewicht eingeben – AMPI zieht die leere
   Spule ab. Deren Gewicht kommt vom Hersteller, aus dem Katalog oder von einer leeren Spule derselben Art; der Editor

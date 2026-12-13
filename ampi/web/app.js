@@ -622,25 +622,119 @@ const slotName = (sp) => {
   const f = s && s.filaments.find((x) => String(x.slot) === String(sp.slot));
   return s ? `${s.name} · ${f ? f.label : sp.slot}` : "";
 };
+const LOW_SHARE = 0.15;             // below this share of its size a spool counts as almost empty
+const spoolShare = (sp) => Math.max(0, Math.min(1, sp.net_weight ? (sp.remaining || 0) / sp.net_weight : 0));
+const materialOf = (sp) => (sp.material || "").trim().toUpperCase() || "?";
+const materialLabel = (m) => (m === "?" ? t("unknown") : m);
 function spoolBar(remaining, net) {
   const share = Math.max(0, Math.min(1, net ? remaining / net : 0));
-  return h("span", { class: `spool-bar${share < 0.15 ? " low" : ""}`, role: "img", "aria-label": t("{left} of {size} left", { left: fmtGrams(remaining), size: fmtGrams(net) }) },
+  return h("span", { class: `spool-bar${share < LOW_SHARE ? " low" : ""}`, role: "img", "aria-label": t("{left} of {size} left", { left: fmtGrams(remaining), size: fmtGrams(net) }) },
     h("span", { style: `width:${Math.round(share * 100)}%` }));
 }
 
+// Search, filter and sort of the library; kept while the tab is drawn again after a change
+const SPOOL_VIEW = { q: "", material: "", place: "", low: false, sort: "printer" };
+const SPOOL_SORTS = {
+  printer: null,          // as the server sends them: by printer and slot, then the most recently changed
+  "left-asc": (a, b) => (a.remaining || 0) - (b.remaining || 0),
+  "left-desc": (a, b) => (b.remaining || 0) - (a.remaining || 0),
+  name: (a, b) => a.name.localeCompare(b.name, locale()),
+  material: (a, b) => materialOf(a).localeCompare(materialOf(b)) || a.name.localeCompare(b.name, locale()),
+};
+function spoolMatches(sp) {
+  const v = SPOOL_VIEW;
+  const text = [sp.name, sp.vendor, sp.material, sp.color_name, sp.notes, slotName(sp)].join(" ").toLowerCase();
+  if (!v.q.toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word))) return false;
+  if (v.material && materialOf(sp) !== v.material) return false;
+  if (v.place === "-" ? sp.printer_id : v.place && sp.printer_id !== v.place) return false;
+  return !v.low || spoolShare(sp) < LOW_SHARE;
+}
+
 async function renderFilament() {
-  const box = $("#filament");
-  let data;
   try {
-    data = await api("/api/spools");
+    const data = await api("/api/spools");
+    S.spools = data.spools;
+    S.spoolSizes = data.sizes;
+    S.typicalTare = data.typical_tare || {};
   } catch (e) {
-    box.replaceChildren(h("p", { class: "muted" }, e.message));
+    $("#filament").replaceChildren(h("p", { class: "muted" }, e.message));
     return;
   }
-  S.spoolSizes = data.sizes;
-  S.typicalTare = data.typical_tare || {};
+  drawFilament();
+}
+
+// Draws the tab from the last loaded list; the search field only redraws the cards, so it keeps the focus
+function drawFilament() {
+  const box = $("#filament");
+  const spools = S.spools || [];
   const ctl = S.access !== "read";
-  const cards = data.spools.map((sp) => h("article", { class: "card spool-card" },
+  const toolbar = h("div", { class: "toolbar" },
+    h("button", { class: "primary", type: "button", disabled: !ctl, onclick: () => editSpool(null) }, t("Add spool")));
+  if (!spools.length) {
+    box.replaceChildren(toolbar, h("p", { class: "muted" }, t("No spools yet. Add your spools here: AMPI then shows the rest under each filament and warns when a print needs more than is left.")));
+    return;
+  }
+  const list = h("div");
+  const drawList = () => {
+    const shown = spools.filter(spoolMatches);
+    if (SPOOL_SORTS[SPOOL_VIEW.sort]) shown.sort(SPOOL_SORTS[SPOOL_VIEW.sort]);
+    list.replaceChildren(shown.length ? h("div", { class: "cards" }, shown.map((sp) => spoolCard(sp, ctl)))
+      : h("p", { class: "muted" }, t("No spool matches the filter."), " ",
+        h("button", { class: "ghost", type: "button", onclick: () => {
+          Object.assign(SPOOL_VIEW, { q: "", material: "", place: "", low: false });
+          drawFilament();
+        } }, t("Reset filter"))));
+  };
+  box.replaceChildren(toolbar, spoolSummary(spools), spoolFilters(spools, drawList), list);
+  drawList();
+}
+
+// Inventory at a glance: spools and rest per material; a chip filters the list by it
+function spoolSummary(spools) {
+  const groups = new Map();
+  for (const sp of spools) {
+    const g = groups.get(materialOf(sp)) || { count: 0, grams: 0 };
+    g.count += 1;
+    g.grams += sp.remaining || 0;
+    groups.set(materialOf(sp), g);
+  }
+  const total = spools.reduce((sum, sp) => sum + (sp.remaining || 0), 0);
+  const low = spools.filter((sp) => spoolShare(sp) < LOW_SHARE).length;
+  const count = spools.length === 1 ? t("1 spool") : t("{count} spools", { count: spools.length });
+  const chip = (pressed, text, onclick, extra = "") => h("button", { type: "button", class: `pill${extra}`, "aria-pressed": String(pressed), onclick }, text);
+  return h("div", { class: "spool-summary" },
+    h("span", { class: "total" }, `${count} · ${t("{grams} left in total", { grams: fmtGrams(total) })}`),
+    [...groups].sort((a, b) => b[1].grams - a[1].grams).map(([m, g]) =>
+      chip(SPOOL_VIEW.material === m, `${materialLabel(m)} · ${g.count}× · ${fmtGrams(g.grams)}`, () => {
+        SPOOL_VIEW.material = SPOOL_VIEW.material === m ? "" : m;
+        drawFilament();
+      })),
+    low ? chip(SPOOL_VIEW.low, t("{count} almost empty", { count: low }), () => {
+      SPOOL_VIEW.low = !SPOOL_VIEW.low;
+      drawFilament();
+    }, " warn") : null);
+}
+
+function spoolFilters(spools, drawList) {
+  const v = SPOOL_VIEW;
+  const search = h("input", { type: "search", value: v.q, placeholder: t("Search spools"), "aria-label": t("Search spools") });
+  search.addEventListener("input", () => { v.q = search.value; drawList(); });
+  const select = (key, label, options) => {
+    const el = h("select", { "aria-label": label }, options.map(([value, text]) => h("option", { value, selected: value === v[key] }, text)));
+    el.addEventListener("change", () => { v[key] = el.value; drawFilament(); });
+    return el;
+  };
+  const materials = [...new Set(spools.map(materialOf))].sort();
+  const printers = [...new Set(spools.map((sp) => sp.printer_id).filter(Boolean))];
+  return h("div", { class: "spool-filters" }, search,
+    select("material", t("Material"), [["", t("All materials")], ...materials.map((m) => [m, materialLabel(m)])]),
+    select("place", t("Place"), [["", t("All places")], ["-", t("not in a printer")], ...printers.map((id) => [id, (S.states[id] || {}).name || id])]),
+    select("sort", t("Sorting"), [["printer", t("By printer")], ["left-asc", t("Least left first")], ["left-desc", t("Most left first")],
+      ["name", t("By name")], ["material", t("By material")]]));
+}
+
+function spoolCard(sp, ctl) {
+  return h("article", { class: "card spool-card" },
     h("div", { class: "card-head" },
       h("h3", {}, h("i", { class: "swatch", style: `background:${sp.color || "transparent"}` }), sp.name),
       h("span", { class: "muted" }, slotName(sp) || t("not in a printer"))),
@@ -657,12 +751,7 @@ async function renderFilament() {
       h("button", { class: "ghost", type: "button", disabled: !ctl, onclick: async () => {
         if (!(await confirmBox(t("Archive “{name}”? It disappears from the list and from its printer.", { name: sp.name }), t("Archive")))) return;
         await spoolCall(`/api/spools/${sp.id}`, "DELETE");
-      } }, t("Archive")))));
-  box.replaceChildren(
-    h("div", { class: "toolbar" },
-      h("button", { class: "primary", type: "button", disabled: !ctl, onclick: () => editSpool(null) }, t("Add spool"))),
-    cards.length ? h("div", { class: "cards" }, cards)
-      : h("p", { class: "muted" }, t("No spools yet. Add your spools here: AMPI then shows the rest under each filament and warns when a print needs more than is left.")));
+      } }, t("Archive"))));
 }
 
 async function spoolCall(path, method, body) {
@@ -676,17 +765,24 @@ async function spoolCall(path, method, body) {
   }
 }
 
-// One dialog element for editing and weighing, built fresh each time
-function spoolDialog(title, content, onSave, saveLabel) {
+// One dialog element for editing and weighing, built fresh each time. With onNext a second button saves and
+// goes straight on with the next spool (taking stock of a whole shelf).
+function spoolDialog(title, content, onSave, saveLabel, onNext) {
   const dialog = h("dialog", { class: "panel-dialog spool-dialog" });
   const save = h("button", { class: "primary", type: "button" }, saveLabel || t("Save"));
-  save.addEventListener("click", async () => {
-    save.disabled = true;
-    if (await onSave()) dialog.close();
-    save.disabled = false;
-  });
+  const next = onNext ? h("button", { class: "plain", type: "button" }, t("Save and next spool")) : null;
+  const run = async (after) => {
+    for (const b of [save, next]) if (b) b.disabled = true;
+    const ok = await onSave();
+    for (const b of [save, next]) if (b) b.disabled = false;
+    if (!ok) return;
+    dialog.close();
+    if (after) after();
+  };
+  save.addEventListener("click", () => run(null));
+  if (next) next.addEventListener("click", () => run(onNext));
   dialog.append(h("h3", {}, title), content,
-    h("menu", {}, h("button", { class: "ghost", type: "button", onclick: () => dialog.close() }, t("Cancel")), save));
+    h("menu", {}, h("button", { class: "ghost", type: "button", onclick: () => dialog.close() }, t("Cancel")), next, save));
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
@@ -738,7 +834,8 @@ async function shrinkPhoto(file, edge = 1600) {
   }
 }
 
-function editSpool(sp) {
+// round: spools already saved in this sitting with "Save and next spool" (taking stock of a shelf)
+function editSpool(sp, round = 0) {
   const v = sp || { name: "", vendor: "", material: "", color: "#808080", color_name: "", diameter: 1.75, density: null, net_weight: 1000, spool_weight: null, remaining: null, printer_id: "", slot: "", notes: "", source: "" };
   const input = (value, attrs = {}) => h("input", { value: value ?? "", ...attrs });
   const f = {
@@ -778,12 +875,14 @@ function editSpool(sp) {
     ev.currentTarget.setAttribute("aria-pressed", "true");
     takeOver(e);
   } }, h("i", { class: "swatch", style: `background:${e.color_hex || "transparent"}` }),
-    `${e.manufacturer} · ${e.material} · ${e.name}`, h("small", { class: "muted" }, ` ⌀ ${e.diameter} mm · ${fmtGrams(e.weight || 0)}${e.spool_weight !== null && e.spool_weight !== undefined ? ` / ${t("empty")} ${e.spool_weight} g` : ""}${spoolType(e.spool_type)}`));
+    h("span", { class: "hit-name" }, `${e.manufacturer} · ${e.material} · ${e.name}`),
+    h("small", { class: "hit-meta muted" }, `⌀ ${e.diameter} mm · ${fmtGrams(e.weight || 0)}${e.spool_weight !== null && e.spool_weight !== undefined ? ` / ${t("empty")} ${e.spool_weight} g` : ""}${spoolType(e.spool_type)}`));
   const search = async () => {
     try {
       const r = await api(`/api/catalog?q=${encodeURIComponent(query.value)}`);
       catalogInfo.textContent = r.loaded ? `${t("{count} filaments in the catalogue.", { count: r.count })} ${r.attribution}` : t("The catalogue is not downloaded yet.");
-      hits.replaceChildren(...r.results.map((e) => hitButton(e, false)));
+      // Hits only for a search: the empty field would list 40 arbitrary filaments
+      hits.replaceChildren(...(query.value.trim() ? r.results.map((e) => hitButton(e, false)) : []));
     } catch (e) {
       catalogInfo.textContent = e.message;
     }
@@ -868,6 +967,7 @@ function editSpool(sp) {
   f.net_weight.addEventListener("input", showTare);
   showTare();
   const form = h("div", {},
+    round ? h("p", { class: "notice info" }, t("Saved in this round: {count}. Next spool: photo of the label.", { count: round })) : null,
     sp ? null : h("fieldset", { class: "catalog" }, h("legend", {}, t("From a label photo or the catalogue (SpoolmanDB)")),
       h("div", { class: "row" }, photoButton, photo, h("small", { class: "hint" }, t("The photo goes to your AI provider and is not stored."))),
       h("div", { class: "row" }, query, download), catalogInfo, hits),
@@ -886,7 +986,9 @@ function editSpool(sp) {
       spool_weight: f.spool_weight.value, remaining: f.remaining.value === "" ? (sp ? sp.remaining : "") : f.remaining.value,
       printer_id, slot: slotId, notes: f.notes.value, source };
     return !!(await spoolCall(sp ? `/api/spools/${sp.id}` : "/api/spools", sp ? "PUT" : "POST", body));
-  });
+  }, null, sp ? null : () => editSpool(null, round + 1));
+  // Browsers only open the camera from a tap, so the next round focuses the photo button instead of opening it
+  if (round) setTimeout(() => photoButton.focus(), 50);
 }
 
 /* ---------- Device panel ----------
