@@ -45,20 +45,32 @@ JOG_FEED = {"x": 3000, "y": 3000, "z": 900}
 HMS_MODULES = {0x03: N_("Motion control"), 0x05: N_("Mainboard"), 0x07: N_("AMS"), 0x08: N_("Print head"),
                0x0C: N_("Camera AI detection"), 0x12: N_("AMS lite")}
 HMS_SEVERITY = {1: N_("fatal"), 2: N_("serious"), 3: N_("notice"), 4: N_("info")}
+# HMS codes the printer sends for routine progress, not for a problem (ha-bambulab keeps the same list as
+# HMS_STATUS_CODES): shown as what the printer is doing right now, never as an alert or an event. The X1C, for
+# example, pauses after the first layer, lowers the nozzle to 140 °C and scans the layer.
+HMS_STATUS = {"0C00_0300_0003_000B": N_("Inspecting the first layer – please wait a moment")}
 XCAM_FLAGS = (("spaghetti_detector", N_("Spaghetti")), ("first_layer_inspector", N_("First layer")),
               ("buildplate_marker_detector", N_("Detect build plate")), ("print_halt", N_("Halt on error")))
 CLOUD_NOTE = N_("Monitoring only: in cloud mode the printer does not accept control commands from AMPI. "
                 "Control it with Bambu Handy/Studio or enable developer mode.")
 
 
-def hms_alert(item: dict) -> Alert | None:
+def hms_code(item: dict) -> str | None:
+    """The HMS code as Bambu writes it, e.g. 0C00_0300_0003_000B; None for an empty or broken entry."""
     try:
         attr, code = int(item.get("attr", 0)), int(item.get("code", 0))
     except (TypeError, ValueError, AttributeError):
         return None
     if not attr and not code:
         return None
-    full = f"{attr >> 16:04X}_{attr & 0xFFFF:04X}_{code >> 16:04X}_{code & 0xFFFF:04X}"
+    return f"{attr >> 16:04X}_{attr & 0xFFFF:04X}_{code >> 16:04X}_{code & 0xFFFF:04X}"
+
+
+def hms_alert(item: dict) -> Alert | None:
+    full = hms_code(item)
+    if full is None or full in HMS_STATUS:          # routine progress is no alert
+        return None
+    attr, code = int(item.get("attr", 0)), int(item.get("code", 0))
     module_id = (attr >> 24) & 0xFF
     module = tr_marked(HMS_MODULES[module_id]) if module_id in HMS_MODULES else tr("Printer")
     severity = code >> 16
@@ -239,14 +251,16 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
                                   loaded=head is not None, head=head or ""))
     state.filaments = filaments
 
-    alerts = [a for a in (hms_alert(item) for item in store.get("hms") or [] if isinstance(item, dict)) if a]
+    hms = [item for item in store.get("hms") or [] if isinstance(item, dict)]
+    alerts = [a for a in map(hms_alert, hms) if a]
+    steps = [HMS_STATUS[c] for c in map(hms_code, hms) if c in HMS_STATUS]
     code = f"{error_code >> 16:04X}_{error_code & 0xFFFF:04X}"
     if error_code:
         alerts.insert(0, Alert(key=f"err-{code}", level="critical", text=tr("Print error {code}", code=code),
                                code=code))
     state.alerts = alerts
     state.error = tr("Error code {code}", code=code) if error_code else ""
-    state.message = ""
+    state.message = tr_marked(steps[0]) if steps else ""
     xcam = store.get("xcam") if isinstance(store.get("xcam"), dict) else {}
     state.detection = {tr_marked(label): bool(xcam[key]) for key, label in XCAM_FLAGS if key in xcam}
     state.motion = True

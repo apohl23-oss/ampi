@@ -153,3 +153,21 @@ def test_bambu_hms_xcam_and_print_error():
     assert state.alerts[1].level == "warn" and state.alerts[0].level == "critical"
     assert state.detection == {"Spaghetti": True, "Erste Schicht": False, "Bei Fehler anhalten": True}
     assert state.build_volume == [256, 256, 256] and state.nozzle_diameter == 0.4 and state.model == "x1"
+
+
+def test_bambu_first_layer_inspection_is_a_status_not_an_alert():
+    from ampi.config import DEFAULTS
+    from ampi.model import PrinterState
+    from ampi.monitor import Monitor
+    scan = {"attr": 0x0C000300, "code": 0x0003000B}                  # HMS 0C00_0300_0003_000B, seen on a real X1C
+    store = {"gcode_state": "RUNNING", "nozzle_diameter": "0.6", "hms": []}
+    state = PrinterState("x1c", "X1C", "bambu", online=True)
+    monitor = Monitor()
+    map_report(state, store, "x1", now=1000)
+    monitor.evaluate(state, DEFAULTS["rules"], now=1000)            # the monitor knows the printer
+    map_report(state, {**store, "hms": [scan]}, "x1", now=1010)     # after layer 1 the X1C scans it
+    events = monitor.evaluate(state, DEFAULTS["rules"], now=1010)
+    assert state.alerts == [] and state.message == "Prüft die erste Schicht – bitte einen Moment warten"
+    assert not any(e.kind == "printer_alert" for e in events)
+    map_report(state, store, "x1", now=1100)                        # scan done: the line goes away
+    assert state.message == ""
