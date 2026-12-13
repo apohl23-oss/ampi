@@ -314,7 +314,10 @@ head, an AMS tray, the external spool), and the overview shows the rest under th
 - **After a print** AMPI takes what the G-code analysis says the print used off the assigned spools (a cancelled
   print by its progress) and notes it in the event list. This works where AMPI can download the file (Klipper,
   RepRapFirmware); on printers with several heads, tool *n* is head *n*. For Bambu and FlashForge, weigh or correct
-  the rest by hand.
+  the rest by hand. Each print is recorded from its start with the spools loaded then: a spool swapped during the
+  print does not get its consumption, and no print is charged twice. A print that runs while AMPI restarts keeps its
+  record; one that ended while AMPI was stopped is noted at the next start (not read out), and if the printer no
+  longer shows how it ended (e.g. it was restarted), the history says "unknown" and nothing is taken off.
 - **G-code check.** If an assigned spool has less left than the print needs, the check warns; otherwise it says how
   much remains afterwards.
 

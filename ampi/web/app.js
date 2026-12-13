@@ -1668,7 +1668,7 @@ function encodeWav(samples, rate) {
 
 /* ---------- Maintenance & statistics ---------- */
 // Job results are stored as fixed codes in jobs.jsonl (see records.RESULTS); show them in the UI language
-const JOB_RESULTS = { fertig: "Finished", abgebrochen: "Cancelled", Fehler: "Failed" };
+const JOB_RESULTS = { fertig: "Finished", abgebrochen: "Cancelled", Fehler: "Failed", unbekannt: "Unknown" };
 const tile = (label, value) => h("div", { class: "tile" }, h("small", {}, label), h("strong", {}, String(value)));
 function itemText(it) {
   const p = [];

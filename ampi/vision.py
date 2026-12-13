@@ -94,9 +94,15 @@ class Vision:
             self._last[pid] = now
             asyncio.get_running_loop().create_task(self.check(pid))
 
+    def _job_uid(self, pid: str) -> str:
+        job = self.hub.jobs.current(pid)
+        return job["uid"] if job else ""
+
     async def check(self, pid: str, alert: bool = True) -> dict:
-        """One check of the current camera image; with alert, an alarm becomes an event."""
+        """One check of the current camera image; with alert, an alarm becomes an event. The result belongs to the
+        job that ran when the image was taken: if another one runs when the answer comes, it is dropped."""
         self._busy.add(pid)
+        uid = self._job_uid(pid)
         try:
             driver, state = self.hub.drivers.get(pid), self.hub.states.get(pid)
             if driver is None or state is None:
@@ -112,9 +118,13 @@ class Vision:
             else:
                 result = await self._ai(data, mime)
             result["time"] = time.time()
+            if self._job_uid(pid) != uid:          # the print changed while the model was looking: too late
+                result["stale"] = True
+                self.status[pid] = result
+                return result
             self.status[pid] = result
-            if alert and self._judge(pid, result, result["time"]):
-                await self._alarm(pid, state, data, mime, result)
+            if alert and self._judge(pid, result, result["time"], uid):
+                await self._alarm(pid, state, data, mime, result, uid)
             return result
         except Exception as exc:      # a failed check must never disturb the print or AMPI
             self.status[pid] = {"time": time.time(), "error": str(exc) or type(exc).__name__}
@@ -123,8 +133,10 @@ class Vision:
         finally:
             self._busy.discard(pid)
 
-    def _judge(self, pid: str, result: dict, now: float) -> bool:
-        job = self._jobs.setdefault(pid, {"since": now, "hits": 0, "ewm": 0.0, "alerted": False})
+    def _judge(self, pid: str, result: dict, now: float, uid: str = "") -> bool:
+        job = self._jobs.get(pid)
+        if job is None or job.get("uid", "") != uid:    # a new print: hits and warm-up start from scratch
+            job = self._jobs[pid] = {"uid": uid, "since": now, "hits": 0, "ewm": 0.0, "alerted": False}
         warm = now - job["since"] >= WARM_UP_S
         sensitivity = float(self.cfg.get("sensitivity") or 1.0)
         if "score" in result:                          # Obico: smoothed sum of the box confidences
@@ -143,13 +155,13 @@ class Vision:
             return True
         return False
 
-    async def _alarm(self, pid: str, state, data: bytes, mime: str, result: dict) -> None:
+    async def _alarm(self, pid: str, state, data: bytes, mime: str, result: dict, uid: str = "") -> None:
         reason = result.get("reason") or tr("score {score:.2f}", score=result.get("score", 0))
         event = Event(pid, state.name, "vision_alert", "critical",
                       tr("{name}: the image recognition sees a possible print failure – {reason}",
                          name=state.name, reason=reason),
                       action="pause" if self.cfg.get("action") == "pause" else "none",
-                      image=self.hub.store_image(pid, data, mime))
+                      image=self.hub.store_image(pid, data, mime), job=uid)
         await self.hub.handle_event(event, copy.deepcopy(state))
 
     async def _ai(self, data: bytes, mime: str) -> dict:

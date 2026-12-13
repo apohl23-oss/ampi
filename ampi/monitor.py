@@ -23,6 +23,8 @@ class Event:
     action: str = "none"
     ts: float = field(default_factory=time.time)
     image: str = ""            # camera image at the time of the event (file name under bilder/)
+    job: str = ""              # id of the print job it belongs to, if one runs (or just ended)
+    catch_up: bool = False     # noticed late (the print ended while AMPI was not running): not announced
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -19,9 +19,9 @@ from .assistant import Assistant
 from .config import Config
 from .db import Database
 from .gcode_check import HEAD_KINDS, analyze, summary_for_ai
-from .i18n import tr, tr_marked
+from .i18n import N_, tr, tr_marked
 from .model import ACTIVE, SPEED_MODES, PrinterState
-from .monitor import PRINTER_ACTIONS, Event, Monitor
+from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
 from .printers import NotSupported, PrinterDriver, PrinterError, create_driver
 from .printers.base import check_extrude, check_jog, check_level
@@ -38,6 +38,12 @@ from .webhooks import Webhooks
 
 log = logging.getLogger(__name__)
 JOB_EVENTS = ("print_started", "print_finished", "print_cancelled", "print_error")
+END_EVENTS = JOB_EVENTS[1:]
+# A job still open although the printer shows one of these: it ended while AMPI was not looking
+CAUGHT_UP = {"complete": ("print_finished", "info", N_("{name}: Print finished while AMPI was not connected – {title}.")),
+             "cancelled": ("print_cancelled", "warn",
+                           N_("{name}: The print was cancelled while AMPI was not connected – {title}.")),
+             "error": ("print_error", "critical", N_("{name}: Error during a print while AMPI was not connected."))}
 IMAGE_EVENTS = ("printer_alert", "print_error", "vision_alert")   # a camera image is stored for these events
 MAX_IMAGES = 300
 PENDING_TTL = 90.0    # seconds an action proposed by the AI stays confirmable
@@ -101,6 +107,7 @@ class Hub:
         self.spools = SpoolStore(self.db)
         self.catalog = Catalog(data_dir)              # SpoolmanDB, downloaded on request
         self._print_slots: dict[str, set[str]] = {}     # slots loaded while a print ran (single nozzle)
+        self._ending: set[str] = set()                   # printers whose job end event is on its way
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
         self.preheater = Preheater(self)
@@ -175,6 +182,8 @@ class Hub:
             loaded = {f.slot for f in state.filaments if f.loaded}
             if loaded:
                 self._print_slots.setdefault(state.id, set()).update(loaded)
+        if state.status in ACTIVE:              # a spool put in during the print counts for its slot
+            self.jobs.note_spools(state.id, self.spools.assigned(state.id))
         self._evaluate(state)
         if state.id not in self._dirty:
             self._dirty.add(state.id)
@@ -188,14 +197,48 @@ class Hub:
 
     def _evaluate(self, state: PrinterState) -> None:
         events = self.monitor.evaluate(state, self.config.get("rules"))
+        if any(e.kind in END_EVENTS for e in events):
+            self._ending.add(state.id)          # handled in a task: until then the job counts as ending
+        elif not any(e.kind in JOB_EVENTS for e in events):
+            events += self._catch_up(state)
         if events:
             snapshot = copy.deepcopy(state)
             for event in events:
                 asyncio.get_running_loop().create_task(self.handle_event(event, snapshot))
 
+    def _catch_up(self, state: PrinterState) -> list[Event]:
+        """A job is still open although the printer is no longer printing and no end was seen (AMPI was restarted,
+        or the printer restarted while it was out of reach): end it with what the printer shows now."""
+        job = self.jobs.current(state.id)
+        if (job is None or not state.online or state.id in self._ending
+                or state.status in (*ACTIVE, "busy", "offline")):
+            return []
+        if state.status in CAUGHT_UP:
+            kind, severity, text = CAUGHT_UP[state.status]
+            self._ending.add(state.id)
+            return [Event(state.id, state.name, kind, severity,
+                          tr_marked(text, name=state.name, title=short_name(job["file"])), catch_up=True)]
+        self.jobs.finish_unknown(state.id, time.time())     # ready again, outcome unknown: nothing is charged
+        self._print_slots.pop(state.id, None)
+        log.info("%s: the print %s ended while AMPI was not looking; result unknown.", state.name, job["file"])
+        return []
+
     # --- Events -------------------------------------------------------
     async def handle_event(self, event: Event, state: PrinterState | None = None) -> None:
-        if event.kind in IMAGE_EVENTS and not event.image:
+        # The job bookkeeping comes first, before anything waits (camera, automatic reaction): a print that starts
+        # meanwhile must not be taken for the one that just ended
+        job, slots = None, set()
+        try:
+            if state is not None and event.kind in JOB_EVENTS:
+                job = self.jobs.on_event(event, state, self.spools.assigned(event.printer_id))
+                slots = self._print_slots.pop(event.printer_id, set())     # loaded during the print that ended
+        finally:
+            if event.kind in END_EVENTS:
+                self._ending.discard(event.printer_id)
+        if not event.job:                        # which print it belongs to (the one that just ended, if any)
+            current = job or self.jobs.current(event.printer_id)
+            event.job = current["uid"] if current else ""
+        if event.kind in IMAGE_EVENTS and not event.image and not event.catch_up:    # no picture of the past
             event.image = await self._capture(event.printer_id)
         if event.action in PRINTER_ACTIONS:
             event.text += " " + await self._auto_action(event)
@@ -203,27 +246,24 @@ class Hub:
         self.events.append(record)
         self.db.add_event(record)
         self.webhooks.dispatch(record)
-        if state is not None and event.kind in JOB_EVENTS:
-            job = self.jobs.on_event(event, state)
-            if job and job.get("duration_s"):
+        if job is not None:
+            if job.get("duration_s"):
                 self.maintenance.add_hours(event.printer_id, job["duration_s"] / 3600)
-            if event.kind == "print_started":
-                self._print_slots.pop(event.printer_id, None)
-            elif event.kind in ("print_finished", "print_cancelled"):
+            if event.kind in ("print_finished", "print_cancelled"):
                 share = 1.0 if event.kind == "print_finished" else (state.progress or 0.0)
-                asyncio.get_running_loop().create_task(self._use_filament(event.printer_id, state.filename, share))
+                asyncio.get_running_loop().create_task(self._use_filament(job, share, slots))
         await self.broadcast({"type": "event", "event": record})
         if self.should_announce(event):
             await self.say(event.text, severity=event.severity)
 
-    async def _use_filament(self, printer_id: str, filename: str, share: float) -> None:
-        """After a print: takes what the G-code analysis says it used off the assigned spools."""
+    async def _use_filament(self, job: dict, share: float, slots: set[str] = frozenset()) -> None:
+        """After a print: takes what the G-code analysis says it used off the spools of this job – those that were
+        loaded when it ran, not those in the slots now – and only once per job. slots: the slots seen loaded during
+        the print (picks the spool of a single-nozzle printer)."""
+        printer_id, filename = job["printer_id"], job["file"]
         state = self.states.get(printer_id)
-        slots = self._print_slots.pop(printer_id, set())
-        if not filename or share <= 0 or state is None:
-            return
-        assigned = [f.slot for f in state.filaments if self.spools.in_slot(printer_id, f.slot)]
-        if not assigned:
+        spools = {str(slot): sid for slot, sid in (job.get("spools") or {}).items()}
+        if not filename or share <= 0 or state is None or not spools:
             return
         try:
             report = await self.analyze_printer_file(printer_id, filename)
@@ -231,23 +271,23 @@ class Hub:
             log.info("%s: filament use of %s unknown: %s", state.name, filename, exc)
             return
         tools = [t for t in report.get("tools") or [] if t.get("used_g")]
-        used: dict[str, float] = {}
+        used: dict[int, float] = {}
         if state.kind in HEAD_KINDS and len(state.heaters_of("nozzle")) > 1:
-            used = {str(t["index"]): t["used_g"] * share for t in tools}       # head n prints tool n
+            for t in tools:                       # head n prints tool n
+                if str(t["index"]) in spools:
+                    sid = spools[str(t["index"])]
+                    used[sid] = used.get(sid, 0.0) + t["used_g"] * share
         elif len(tools) == 1:
-            candidates = slots & set(assigned) if slots else set(assigned)
+            candidates = slots & set(spools) if slots else set(spools)
             if len(candidates) == 1:
-                used = {candidates.pop(): tools[0]["used_g"] * share}
-        texts = []
-        for slot, grams in used.items():
-            spool = self.spools.consume(printer_id, slot, grams)
-            if spool:
-                texts.append(tr("{spool}: {grams:.0f} g used, about {left:.0f} g left", spool=spool["name"],
-                                grams=grams, left=spool["remaining"]))
-        if texts:
+                used = {spools[candidates.pop()]: tools[0]["used_g"] * share}
+        changed = self.spools.charge_job(job["uid"], used)
+        if changed:
+            texts = [tr("{spool}: {grams:.0f} g used, about {left:.0f} g left", spool=spool["name"],
+                        grams=used[spool["id"]], left=spool["remaining"]) for spool in changed]
             self.spools_changed()
             await self.handle_event(Event(printer_id, state.name, "spool_used", "info",
-                                          f"{state.name}: " + "; ".join(texts)))
+                                          f"{state.name}: " + "; ".join(texts), job=job["uid"]))
 
     def spools_changed(self) -> None:
         """The filament library changed: show it in every printer's state."""
@@ -286,8 +326,12 @@ class Hub:
         if driver is None:
             return ""
         done = []
+        current = self.jobs.current(event.printer_id)
         try:
-            if "pause" in event.action and driver.state.status == "printing":
+            if "pause" in event.action and event.job and current and current["uid"] != event.job:
+                # e.g. an image check that took long: its print is over and another one runs now
+                done.append(tr("No pause: a different print is running now."))
+            elif "pause" in event.action and driver.state.status == "printing":
                 await driver.pause()
                 done.append(tr("I paused the print."))
             if "heaters_off" in event.action:
@@ -300,6 +344,8 @@ class Hub:
 
     def should_announce(self, event: Event) -> bool:
         announce = self.config.get("announce")
+        if event.catch_up:                     # old news (it ended while AMPI was not running): only in the list
+            return False
         if not announce.get("enabled") or not announce.get("events", {}).get(event.kind, False):
             return False
         quiet = announce.get("quiet_hours") or {}

@@ -191,6 +191,32 @@ class SpoolStore:
         left = max(0.0, (spool["remaining"] or 0.0) - grams)
         return self.update(spool["id"], {"remaining": round(left, 1)})
 
+    def charge_job(self, uid: str, used: dict[int, float]) -> list[dict]:
+        """Takes a job's filament off its spools (spool id → grams), once per job: the job is marked as charged in
+        the same transaction, and the rest is reduced in SQL, so a parallel edit or weighing is not overwritten.
+        Returns the spools that changed; nothing if this job was charged before."""
+        if not used:
+            return []
+        with self._conn() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                if con.execute("UPDATE jobs SET charged = 1 WHERE uid = ? AND charged = 0", (uid,)).rowcount != 1:
+                    con.execute("ROLLBACK")
+                    return []
+                for spool_id, grams in used.items():
+                    con.execute("UPDATE spools SET remaining = MAX(0, ROUND(COALESCE(remaining, net_weight) - ?, 1)), "
+                                "updated = ? WHERE id = ?", (float(grams), time.time(), int(spool_id)))
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+        self._refresh()
+        return [self.get(spool_id) for spool_id in used]
+
+    def assigned(self, printer_id: str) -> dict[str, int]:
+        """slot → spool id of the spools in this printer."""
+        return {slot: spool["id"] for (pid, slot), spool in self._slots.items() if pid == printer_id}
+
     def in_slot(self, printer_id: str, slot: str) -> dict | None:
         return self._slots.get((printer_id, str(slot)))
 

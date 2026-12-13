@@ -300,6 +300,7 @@
   "Language code such as de or en.": "Sprachcode wie de oder en.",
   "Finished": "Fertig",
   "Cancelled": "Abgebrochen",
+  "Unknown": "Unbekannt",
   "Failed": "Fehlgeschlagen",
   "Demo (simulated)": "Demo (simuliert)",
   "This printer cannot be controlled.": "Dieser Drucker lässt sich nicht steuern.",

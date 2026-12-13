@@ -26,6 +26,9 @@ CREATE INDEX IF NOT EXISTS jobs_printer ON jobs (printer_id, ended);
 """
 JOB_FIELDS = ("printer_id", "printer", "file", "started", "ended", "duration_s", "result", "filament_mm")
 JOB_INSERT = f"INSERT INTO jobs ({', '.join(JOB_FIELDS)}) VALUES ({', '.join('?' * len(JOB_FIELDS))})"
+# Added later: a job is written when it starts (result NULL while it runs) and carries its own id, the spools that
+# were loaded and whether its filament has been taken off them. Older databases get the columns on start.
+JOB_COLUMNS = {"uid": "TEXT", "spools": "TEXT", "charged": "INTEGER NOT NULL DEFAULT 0"}
 EVENT_INSERT = "INSERT INTO events (ts, printer_id, kind, severity, data) VALUES (?, ?, ?, ?, ?)"
 KEEP_EVENTS = 100_000        # oldest events beyond this are deleted; jobs are kept
 
@@ -39,6 +42,11 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        have = {row[1] for row in self.conn.execute("PRAGMA table_info(jobs)")}
+        for name, kind in JOB_COLUMNS.items():
+            if name not in have:
+                self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS jobs_uid ON jobs (uid)")
 
     def close(self) -> None:
         with self._lock:
@@ -85,28 +93,58 @@ class Database:
         with self._lock:
             self.conn.execute(JOB_INSERT, tuple(record.get(k) for k in JOB_FIELDS))
 
-    def recent_jobs(self, limit: int = 50) -> list[dict]:
-        """The newest jobs, newest first."""
+    def start_job(self, job: dict) -> None:
+        """A job as it starts: no end and no result yet."""
         with self._lock:
-            rows = self.conn.execute(f"SELECT {', '.join(JOB_FIELDS)} FROM jobs ORDER BY id DESC LIMIT ?",
-                                     (limit,)).fetchall()
-        return [dict(zip(JOB_FIELDS, row)) for row in rows]
+            self.conn.execute("INSERT INTO jobs (uid, printer_id, printer, file, started, spools) VALUES (?, ?, ?, ?, ?, ?)",
+                              (job["uid"], job["printer_id"], job["printer"], job["file"], job["started"],
+                               json.dumps(job.get("spools") or {})))
+
+    def finish_job(self, uid: str, record: dict) -> bool:
+        """Writes the end of a running job; False if it was already finished (nothing is written twice)."""
+        with self._lock:
+            cur = self.conn.execute("UPDATE jobs SET started = COALESCE(started, ?), ended = ?, duration_s = ?, "
+                                    "result = ?, filament_mm = ? WHERE uid = ? AND result IS NULL",
+                                    (record.get("started"), record.get("ended"), record.get("duration_s"),
+                                     record.get("result"), record.get("filament_mm"), uid))
+            return cur.rowcount == 1
+
+    def update_job_spools(self, uid: str, spools: dict) -> None:
+        with self._lock:
+            self.conn.execute("UPDATE jobs SET spools = ? WHERE uid = ?", (json.dumps(spools), uid))
+
+    def running_jobs(self) -> list[dict]:
+        """Jobs that have started but not ended, oldest first (e.g. prints that ran when AMPI stopped)."""
+        with self._lock:
+            rows = self.conn.execute("SELECT uid, printer_id, printer, file, started, spools FROM jobs "
+                                     "WHERE result IS NULL AND uid IS NOT NULL ORDER BY id").fetchall()
+        return [{"uid": uid, "printer_id": pid, "printer": printer, "file": file, "started": started,
+                 "spools": json.loads(spools or "{}")} for uid, pid, printer, file, started, spools in rows]
+
+    def recent_jobs(self, limit: int = 50) -> list[dict]:
+        """The newest finished jobs, newest first."""
+        with self._lock:
+            rows = self.conn.execute(f"SELECT {', '.join(JOB_FIELDS)}, uid FROM jobs WHERE result IS NOT NULL "
+                                     "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(zip((*JOB_FIELDS, "uid"), row)) for row in rows]
 
     def job_stats(self) -> dict[str, dict]:
-        """Totals per printer; result codes as stored ("fertig", "abgebrochen", "Fehler")."""
+        """Totals per printer over finished jobs; result codes as stored ("fertig", "abgebrochen", "Fehler",
+        "unbekannt"). The success rate only counts jobs with a known result."""
         with self._lock:
             rows = self.conn.execute("""
                 SELECT printer_id,
                        (SELECT printer FROM jobs j2 WHERE j2.printer_id = j.printer_id ORDER BY id DESC LIMIT 1),
                        COUNT(*), SUM(result = 'fertig'), SUM(result = 'abgebrochen'), SUM(result = 'Fehler'),
                        COALESCE(SUM(duration_s), 0), COALESCE(SUM(filament_mm), 0)
-                FROM jobs j GROUP BY printer_id""").fetchall()
+                FROM jobs j WHERE result IS NOT NULL GROUP BY printer_id""").fetchall()
         out = {}
         for printer_id, printer, jobs, done, cancelled, failed, seconds, filament in rows:
+            known = (done or 0) + (cancelled or 0) + (failed or 0)
             out[printer_id or "?"] = {
                 "printer": printer or "", "jobs": jobs, "fertig": done or 0, "abgebrochen": cancelled or 0,
                 "Fehler": failed or 0, "hours": round(seconds / 3600, 1), "filament_m": round(filament / 1000, 1),
-                "success_rate": round(100 * (done or 0) / jobs) if jobs else None}
+                "success_rate": round(100 * (done or 0) / known) if known else None}
         return out
 
     # --- Import of the earlier JSONL files ----------------------------------

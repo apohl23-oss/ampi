@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import time
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,22 +18,45 @@ if TYPE_CHECKING:
 
 # Stored result codes of a job (also the keys of the statistics); kept for compatibility with existing data.
 RESULTS = {"print_finished": "fertig", "print_cancelled": "abgebrochen", "print_error": "Fehler"}
+UNKNOWN = "unbekannt"      # the print ended while AMPI could not see how (printer restarted, file cleared)
 
 
 class JobLog:
+    """Print jobs, each with its own id from its start on.
+
+    A job is stored when it starts, with the spools that were loaded then, so its filament is taken off those spools
+    even if someone swaps a spool during the print, and so a print that runs while AMPI restarts is not lost."""
+
     def __init__(self, db: "Database"):
         self.db = db
         self._running: dict[str, dict] = {}
+        for job in db.running_jobs():                 # prints that were running when AMPI stopped
+            older = self._running.get(job["printer_id"])
+            if older is not None:                     # more than one per printer can only be a leftover
+                self._finish(older, {"ended": job["started"], "result": UNKNOWN})
+            self._running[job["printer_id"]] = job
 
-    def on_event(self, event: Event, state: PrinterState) -> dict | None:
+    def current(self, printer_id: str) -> dict | None:
+        """The job running on this printer, if AMPI knows one."""
+        return self._running.get(printer_id)
+
+    def on_event(self, event: Event, state: PrinterState, spools: dict | None = None) -> dict | None:
+        """Starts or ends a job; spools = slot → spool id loaded now. Returns the job (with its result when ended)."""
         if event.kind == "print_started":
-            self._running[state.id] = {"printer_id": state.id, "printer": state.name,
-                                       "file": state.filename, "started": event.ts}
-            return None
+            if state.id in self._running:             # its end went unseen: close it before the new one
+                self.finish_unknown(state.id, event.ts)
+            job = {"uid": uuid.uuid4().hex[:12], "printer_id": state.id, "printer": state.name,
+                   "file": state.filename, "started": event.ts, "spools": dict(spools or {})}
+            self.db.start_job(job)
+            self._running[state.id] = job
+            return job
         if event.kind not in RESULTS:
             return None
-        job = self._running.pop(state.id, None) or {"printer_id": state.id, "printer": state.name,
-                                                     "file": state.filename, "started": None}
+        job = self._running.pop(state.id, None)
+        if job is None:                               # started before AMPI saw it: only the end is known
+            job = {"uid": uuid.uuid4().hex[:12], "printer_id": state.id, "printer": state.name,
+                   "file": state.filename, "started": None, "spools": dict(spools or {})}
+            self.db.start_job(job)
         duration = state.elapsed_s
         if not duration and job.get("started"):
             duration = event.ts - job["started"]
@@ -41,8 +65,30 @@ class JobLog:
                   "filament_mm": round(state.filament_used_mm, 1) if state.filament_used_mm else None}
         if record["started"] is None and duration:
             record["started"] = event.ts - duration
-        self.db.add_job(record)
+        return record if self._finish(job, record) else None
+
+    def finish_unknown(self, printer_id: str, ts: float) -> dict | None:
+        """Ends the running job without knowing how it ended; nothing is taken off the spools."""
+        job = self._running.pop(printer_id, None)
+        if job is None:
+            return None
+        record = {**job, "ended": ts, "result": UNKNOWN}
+        self._finish(job, record)
         return record
+
+    def note_spools(self, printer_id: str, spools: dict) -> None:
+        """A spool put into a slot during the print counts for that slot, unless the job already has one there:
+        the spool that was loaded first keeps the consumption even if it is swapped later."""
+        job = self._running.get(printer_id)
+        if job is None:
+            return
+        missing = {slot: sid for slot, sid in spools.items() if slot not in job["spools"]}
+        if missing:
+            job["spools"].update(missing)
+            self.db.update_job_spools(job["uid"], job["spools"])
+
+    def _finish(self, job: dict, record: dict) -> bool:
+        return self.db.finish_job(job["uid"], record)
 
     def recent(self, limit: int = 50) -> list[dict]:
         return self.db.recent_jobs(limit)
