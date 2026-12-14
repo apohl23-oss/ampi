@@ -633,5 +633,9 @@
   "No building block for the printer type “{type}”.": "Für den Druckertyp „{type}“ gibt es keinen Baustein.",
   "The building block “{name}” does not provide a printer driver.": "Der Baustein „{name}“ stellt keinen Druckertreiber bereit.",
   "Unknown building block: {id}.": "Unbekannter Baustein: {id}.",
-  "Invalid plugin setting": "Ungültige Baustein-Einstellung"
+  "Invalid plugin setting": "Ungültige Baustein-Einstellung",
+  "OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)": "OpenAI-kompatibel (llama.cpp, Ollama, OpenAI, Gemini …)",
+  "Claude (Anthropic API)": "Claude (Anthropic API)",
+  "No building block for the AI kind “{kind}”.": "Für die KI-Art „{kind}“ gibt es keinen Baustein.",
+  "The building block “{name}” does not provide an AI provider.": "Der Baustein „{name}“ stellt keinen KI-Anbieter bereit."
 }

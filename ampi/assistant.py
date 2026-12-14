@@ -406,7 +406,8 @@ class Assistant:
         for provider_id in ids:   # order = fallback chain, e.g. local first, cloud as a backup
             name = next(p["name"] for p in self.settings["providers"] if p["id"] == provider_id)
             try:
-                reply = await self.provider(provider_id).chat(system, self.history[-12:], text, tools, self.run_tool)
+                provider = self.provider(provider_id)
+                reply = await provider.chat(system, self.history[-12:], text, tools, self.run_tool)
             except ProviderError as exc:
                 log.warning("AI provider %s failed: %s", name, exc)
                 errors.append(f"{name}: {exc}")
@@ -429,7 +430,11 @@ class Assistant:
         errors = []
         for provider_id in ids:
             cfg = next(p for p in self.settings["providers"] if p["id"] == provider_id)
-            provider = create_provider(dict(cfg), settings)
+            try:
+                provider = create_provider(dict(cfg), settings)
+            except ProviderError as exc:      # no usable building block for this provider: next one
+                errors.append(f"{cfg['name']}: {exc}")
+                continue
             for images in ([image], None) if image else (None,):
                 try:
                     reply = await provider.chat(prompt, [], text, None, self.run_tool, images=images)
@@ -478,9 +483,9 @@ class Assistant:
             raise AIError(str(exc)) from exc
 
     async def test(self, provider_id: str) -> dict:
-        provider = self.provider(provider_id)
         started = time.monotonic()
         try:
+            provider = self.provider(provider_id)
             model = await provider.resolve_model()
             reply = await provider.chat("Reply with the single word OK.", [], "Test", None, self.run_tool)
         except ProviderError as exc:

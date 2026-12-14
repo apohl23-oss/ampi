@@ -10,7 +10,7 @@ from typing import Any
 
 from .i18n import N_, tr, tr_marked
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
-from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN
+from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN, RESERVED_FIELD_KEYS
 from .printer_files import normalize_settings as normalize_storage
 from .printers import BUILT_IN as BUILT_IN_DRIVERS
 from .storage import read_json, restrict, slugify, write_json
@@ -310,7 +310,7 @@ def migrate_ai(raw_ai: dict) -> dict:
 
 
 def normalize_provider(p: dict, existing: set[str]) -> dict:
-    kind = p.get("kind") if p.get("kind") in PROVIDER_KINDS else "openai"
+    kind = plugin_key(p.get("kind"), PROVIDER_KINDS, "openai")
     name = (p.get("name") or ("Claude" if kind == "anthropic" else tr("AI server"))).strip()
     effort = p.get("effort") if p.get("effort") in EFFORTS else ""
     if kind == "anthropic" and effort == "none":
@@ -319,10 +319,13 @@ def normalize_provider(p: dict, existing: set[str]) -> dict:
     base, n = ident, 2
     while ident in existing:
         ident, n = f"{base}-{n}", n + 1
-    return {"id": ident, "name": name, "kind": kind, "enabled": bool(p.get("enabled", True)),
-            "base_url": (p.get("base_url") or "").strip(), "api_key": p.get("api_key", ""),
-            "model": (p.get("model") or "").strip(), "send_temperature": bool(p.get("send_temperature", True)),
-            "effort": effort or ("low" if kind == "anthropic" and "effort" not in p else effort)}
+    out = {"id": ident, "name": name, "kind": kind, "enabled": bool(p.get("enabled", True)),
+           "base_url": (p.get("base_url") or "").strip(), "api_key": p.get("api_key", ""),
+           "model": (p.get("model") or "").strip(), "send_temperature": bool(p.get("send_temperature", True)),
+           "effort": effort or ("low" if kind == "anthropic" and "effort" not in p else effort)}
+    if kind not in PROVIDER_KINDS:       # a provider from a building block keeps its own settings
+        keep_plugin_fields(p, out, RESERVED_FIELD_KEYS["ai"])
+    return out
 
 
 def mask_secrets(data: Any) -> Any:

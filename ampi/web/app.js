@@ -3041,7 +3041,8 @@ async function renderSettings(reload = true) {
     h("p", { class: "hint" }, t("New building blocks start switched off. Once switched on, they run inside AMPI with its rights – only switch on building blocks you trust."))) : null;
 
   const providers = c.ai.providers || [];
-  const kinds = [["openai", t("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)")], ["anthropic", t("Claude (Anthropic API)")]];
+  const builtInKinds = [["openai", t("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)")],
+    ["anthropic", t("Claude (Anthropic API)")]];
   const efforts = [["", t("model default")], ["low", t("low (fastest)")], ["medium", t("medium")], ["high", t("high")]];
   const thinking = [["", t("model default")], ["none", t("none (fastest)")], ["low", t("low")], ["medium", t("medium")], ["high", t("high")]];
   const changeProviders = (fn) => () => {
@@ -3068,19 +3069,20 @@ async function renderSettings(reload = true) {
     providers.map((p, i) => h("div", { class: "printer-box" },
       h("div", { class: "fields" },
         field(t("Name"), `ai.providers.${i}.name`),
-        field(t("Kind"), `ai.providers.${i}.kind`, "select", { options: kinds, onchange: rerender }),
+        field(t("Kind"), `ai.providers.${i}.kind`, "select", { options: kindOptions("ai", builtInKinds, p.kind || "openai"), onchange: rerender }),
         field(t("Active"), `ai.providers.${i}.enabled`, "bool"),
+        ...((p.kind || "openai") === "openai" || p.kind === "anthropic" ? [] : pluginFieldsFor("ai", p.kind, `ai.providers.${i}`)),
         ...(p.kind === "anthropic" ? [
           field(t("API key (Claude Console)"), `ai.providers.${i}.api_key`, "secret", { hint: t("Billed by usage. A Claude Pro/Max subscription does not cover third-party apps.") }),
           field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: "claude-opus-5-5" }),
           field(t("Effort"), `ai.providers.${i}.effort`, "select", { options: efforts, hint: t("“low” answers fastest – good for voice control.") }),
-        ] : [
+        ] : (p.kind || "openai") === "openai" ? [
           field(t("Base URL"), `ai.providers.${i}.base_url`, "text", { placeholder: "http://localhost:11434/v1", hint: t("llama.cpp (…:8080/v1), Ollama (…:11434/v1), LM Studio (…:1234/v1), OpenAI (https://api.openai.com/v1), Gemini (https://generativelanguage.googleapis.com/v1beta/openai)") }),
           field(t("API key (if needed)"), `ai.providers.${i}.api_key`, "secret"),
           field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: t("empty = currently loaded model") }),
           field(t("Send temperature"), `ai.providers.${i}.send_temperature`, "bool"),
           field(t("Thinking"), `ai.providers.${i}.effort`, "select", { options: thinking, hint: t("Models such as qwen3.5 or gemma4 think before every answer. “none” answers faster; image checks always run without thinking.") }),
-        ])),
+        ] : [])),
       h("datalist", { id: `models-${i}` }),
       h("div", { class: "row", style: "margin-top:8px" },
         h("button", { class: "plain", type: "button", onclick: () => loadModels(i) }, t("Load models")),
@@ -3091,7 +3093,10 @@ async function renderSettings(reload = true) {
         h("span", { class: "muted", id: `ai-result-${i}` })))),
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: t("AI server"), kind: "openai", base_url: "", enabled: true, send_temperature: true })) }, t("Add OpenAI-compatible provider")),
-      h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: "Claude", kind: "anthropic", model: "claude-opus-5-5", effort: "low", enabled: true })) }, t("Add Claude"))));
+      h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: "Claude", kind: "anthropic", model: "claude-opus-5-5", effort: "low", enabled: true })) }, t("Add Claude")),
+      ...usablePlugins("ai").map((p) => h("button", { class: "plain", type: "button",
+        onclick: changeProviders((list) => list.push({ name: p.name, kind: p.key, enabled: true, ...pluginDefaults(p) })) },
+        t("Add {name}", { name: p.name })))));
 
   const tp = c.tts.provider;
   const tts = h("fieldset", {}, h("legend", {}, t("Speech output")),
