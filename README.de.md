@@ -26,20 +26,27 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 ## Funktionen
 
 - **Übersicht** – Status, Fortschritt, Restzeit, Schicht, Temperaturen (mehrere Köpfe und Kammer), Filament mit Farbe,
-  AMS-Plätze, Kamerabild. Jede Druckerkarte trägt eine Statuslampe: grün druckt, bernstein pausiert, rot Fehler.
+  AMS-Plätze, Kamerabild. Jede Druckerkarte trägt eine Statuslampe: grün druckt, bernstein pausiert, rot Fehler. Ein
+  Tipp auf die Karte öffnet den Drucker in der Steuerung, ein Tipp auf das Kamerabild zeigt es groß und live.
+- **Not-Aus** – ein roter Knopf auf jeder Seite stoppt alle Drucker auf einmal: jeder Druck abgebrochen, jede Heizung
+  aus, Vorheizen beendet, Warteschlangen angehalten. Klipper- und RepRapFirmware-Drucker lassen sich auch hart
+  stoppen (M112).
 - **Ansagen** – Druckstart, -ende, Pause, Abbruch, Fehler, Meilensteine, Temperaturprobleme, Wartung, Drucker nicht
   erreichbar. Ruhezeit mit Ausnahme für kritische Meldungen. Gesprochen vom Browser, einem OpenAI-kompatiblen
   TTS-Server oder einem beliebigen Befehl per SSH.
 - **Fehlererkennung** – Meldungen der eingebauten Erkennung der Drucker (Snapmaker U1: Spaghetti, Fremdkörper auf
   dem Bett, Reste, verheddertes Filament; Bambu: HMS-Meldungen und Kamera-KI) werden angesagt und mit Kamerabild
   gespeichert.
-- **Unabhängige Bilderkennung** – prüft auf Wunsch während des Drucks das Kamerabild jedes Druckers, mit einem
-  KI-Modell mit Bildeingabe oder einer selbst betriebenen Obico-ML-API.
+- **Unabhängige Bilderkennung und KI-Wächter** – prüft auf Wunsch während des Drucks das Kamerabild jedes Druckers,
+  mit einem KI-Modell mit Bildeingabe oder einer selbst betriebenen Obico-ML-API, und zeigt die letzte Prüfung auf der
+  Karte. Der Wächter verfolgt außerdem den Verlauf jedes Drucks (Stillstand, Spule geht aus) und schreibt am Ende
+  einen Bericht mit Vorschlägen für den nächsten Druck.
 - **G-Code-Prüfung** – vor dem Druck liest AMPI `.gcode` und geslicte `.3mf` und meldet falsches Druckerprofil, Druck
   außerhalb des Bauraums, Temperaturen außerhalb des Materialbereichs, kalte Extrusion, zu hohen Volumenstrom,
   fehlendes Filament, fehlende Deck-/Bodenschichten, abgeschnittene Dateien und mehr. Auf Wunsch mit KI-Gutachten.
 - **KI-Chat und Sprachsteuerung** – jeder OpenAI-kompatible Server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …)
-  oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker.
+  oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker, schaut sich
+  auf die Frage, wie ein Druck aussieht, das Kamerabild an und ist auf jeder Seite einen Tipp entfernt.
 - **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware);
   geprüfte Dateien senden und drucken (Klipper, RepRapFirmware), mit gewählten Köpfen bzw. AMS-Plätzen
   (Snapmaker U1, FlashForge, Bambu Lab).
@@ -226,8 +233,9 @@ wenn er dieses Material in passender Farbe hält, sonst den Kopf mit diesem Mate
 `server.files.start_local_print` (WebSocket) mit der Zuordnungstabelle (`MAP_TABLE`, Filament → Kopf, aus
 `Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`) und der Bettvermessung (`BED_LEVEL`). So druckt der U1
 auch eine für andere Köpfe geslicte Datei mit den gewählten Köpfen, und die G-Code-Prüfung prüft genau diese Köpfe. Ein
-Start aus der Dateiliste des Druckers behält dessen eigene Reihenfolge (Filament 1 → Kopf 1 …). Gegen einen Simulator
-nach Snapmakers Quellen getestet, am echten U1 noch nicht.
+Start aus der Dateiliste des Druckers behält dessen eigene Reihenfolge (Filament 1 → Kopf 1 …). Am echten U1 bestätigt
+(Firmware 2.0.0.205, 14.12.2026): ein Vierfarbdruck mit PLA und PETG kam mit jedem Teil in der richtigen Farbe und im
+richtigen Material heraus, und AMPI zeigte bei jedem Wechsel den aktiven Kopf an.
 
 ### Bambu Lab
 
@@ -369,6 +377,24 @@ Jedes Überspringen wird gegen den gerade laufenden Druck geprüft (Auftrag und 
 verbliebenen Objekte (dann lieber abbrechen) und braucht eine Bestätigung. Der Assistent und MCP-Clients können
 Objekte auflisten und das Überspringen vorschlagen; du bestätigst es in AMPI wie jede andere Aktion.
 
+## Not-Aus
+
+Der rote Knopf **Not-Aus** in der Kopfzeile ist auf jeder Seite da. Er öffnet eine Bestätigung, die für jeden Drucker
+zeigt, was passiert, und dann:
+
+- **Alle stoppen** bricht jeden laufenden oder pausierten Druck ab und schaltet jede Heizung aller Drucker aus. Jedes
+  Vorheizen endet, die Warteschlangen warten, bis jemand die Platte als frei bestätigt, von der KI vorgeschlagene
+  Aktionen verfallen, und eine Datei, die gerade noch an einen Drucker geht, wird nicht gestartet. Das wirkt bei
+  Bambu Lab, Klipper, RepRapFirmware und FlashForge gleich; die Drucker sind danach sofort wieder bereit.
+- **Sofort hart stoppen (M112)** – erscheint, wenn ein Klipper- oder RepRapFirmware-Drucker eingerichtet ist – stoppt
+  diese Drucker mit M112: Motoren und Heizungen sofort aus, ohne Parkfahrt. Danach die Firmware neu starten
+  (*Firmware neu starten* in der Steuerung; RepRapFirmware: M999). Bambu Lab und FlashForge haben keinen solchen
+  Befehl über das Netzwerk und werden stattdessen abgebrochen.
+
+Alle Drucker werden gleichzeitig gestoppt; die Antwort zeigt nach höchstens 20 Sekunden das Ergebnis je Drucker, und
+ein Drucker, der länger braucht (RepRapFirmware pausiert vor dem Abbruch), macht weiter. Mit dem Beobachtungs-Token
+lässt er sich nicht auslösen. Der Knopf wirkt über das Netzwerk und ersetzt keinen Not-Aus-Schalter am Drucker.
+
 ## Vorheizen und Materialien
 
 **Steuerung → Vorheizen** heizt einen Drucker für ein Filament auf. Ohne Auswahl nimmt AMPI das Filament des aktiven
@@ -452,6 +478,21 @@ Unter **Einstellungen → KI** beliebig viele Anbieter anlegen; ihre Reihenfolge
 Bleibt das Modellfeld bei einem OpenAI-kompatiblen Anbieter leer, nutzt AMPI das gerade geladene Modell (kein
 Modellwechsel). Ein Claude-Pro/Max-Abo darf nicht über fremde Apps genutzt werden – dafür gibt es den API-Schlüssel.
 
+**Ein Modell für Bilder.** Der Blick in die Kamera, die Bildprüfung und der Bericht des KI-Wächters und das
+Etikett-Foto brauchen ein Modell mit Bildeingabe. Kleine reichen (Namen wie in Ollama; die Instruct-Varianten
+antworten ohne lange Denkphase):
+
+| Modell | Empfohlene Hardware | Zeit je Bild (grob) |
+|---|---|---|
+| `qwen3-vl:4b-instruct` (3,3 GB) | Mini-PC oder Notebook mit 8 GB RAM, ohne Grafikkarte | einige zehn Sekunden – reicht für eine Prüfung alle 2 Minuten |
+| `qwen3-vl:8b-instruct` (6,1 GB) | Grafikkarte mit 8 GB oder Mac mit Apple-Chip und 16 GB | wenige Sekunden |
+| `gemma3:4b` (3,3 GB) | wie `qwen3-vl:4b` | einige zehn Sekunden |
+
+Ein Raspberry Pi ist für Bildmodelle zu langsam: das Modell auf einem anderen Rechner im Netz betreiben oder ein
+Cloud-Modell nutzen. Der Chatknopf auf jeder Seite, die Bildprüfung per KI und der KI-Wächter erscheinen und laufen
+nur, wenn der Assistent eingeschaltet ist (*KI an* und mindestens ein aktiver Anbieter) – ohne KI arbeitet AMPI wie
+bisher.
+
 **Bestätigungen.** Aktionen, die die KI vorschlägt (Pause, Temperaturen, Druckstart …), laufen erst nach deiner
 Bestätigung, per Knopf oder mit einem „Ja“. Ein „Ja“ bestätigt nur, was die letzte Antwort vorgeschlagen hat, und nur
 innerhalb von 90 Sekunden. Hat diese Antwort mehrere Aktionen vorgeschlagen, darunter einen Druckstart oder ein
@@ -477,7 +518,8 @@ Texte nicht mehr stocken.
 ## Bilderkennung
 
 Unter **Einstellungen → Bilderkennung** prüft AMPI während des Drucks das Kamerabild jedes Druckers mit Kamera –
-unabhängig von der Erkennung des Druckers, also auch bei Duet, FlashForge und den meisten Klipper-Druckern.
+unabhängig von der Erkennung des Druckers, also auch bei Duet, FlashForge und den meisten Klipper-Druckern. Das
+KI-Verfahren läuft nur bei eingeschaltetem Assistenten; ein Modell für kleine Hardware steht unter [KI](#ki).
 
 | Verfahren | Wie es arbeitet | Hinweise |
 |---|---|---|
@@ -490,7 +532,27 @@ unter der AGPL; AMPI spricht mit ihm nur über HTTP.
 
 Die ersten fünf Minuten eines Drucks werden ignoriert, das KI-Verfahren braucht zwei Treffer in Folge, und jeder
 Druck löst höchstens einen Alarm aus. Ein Alarm wird angesagt, mit dem Bild gespeichert, an Webhooks geschickt und –
-wenn du es so einstellst – pausiert den Druck. *Jetzt prüfen* testet die Einrichtung mit dem aktuellen Bild.
+wenn du es so einstellst – pausiert den Druck. *Jetzt prüfen* testet die Einrichtung mit dem aktuellen Bild. Die
+Karte eines druckenden Druckers zeigt die letzte Prüfung („KI-Wächter: sieht gut aus · vor 2 min“).
+
+### KI-Wächter
+
+Über die Bilder hinaus verfolgt AMPI den Verlauf jedes Drucks (**Einstellungen → Bilderkennung → KI-Wächter**), solange
+der Assistent eingeschaltet ist (siehe [KI](#ki)):
+
+- **Stillstand:** ein Druck, dessen Fortschritt und Schicht 30 Minuten lang stehen (und mindestens das Dreifache
+  seiner bisher längsten Schicht), wird einmal gemeldet. Eine Pause zählt nicht.
+- **Spule geht aus:** ein Platz, der mit weniger als 25 g auf seiner zugeordneten Spule aus der Filamentbibliothek
+  druckt (beim Bambu-AMS: 3 % oder weniger), wird je Druck einmal gemeldet.
+- Temperaturen, die ihr Soll verlassen, meldet die Regel *Temperaturabweichung* (Einstellungen → Regeln).
+- **Bericht nach dem Druck:** endet ein Druck von 10 Minuten oder mehr, fasst AMPI seinen Verlauf zusammen – Dauer
+  gegen die Schätzung, Schichtzeiten, Temperaturen gegen ihr Soll, die Filamente, die Ereignisse und Bildprüfungen
+  während des Drucks – und bittet deine KI um eine Einschätzung mit höchstens fünf konkreten Vorschlägen für den
+  nächsten Druck, zusammen mit dem Kamerabild vom Druckende, wenn das Modell Bilder annimmt. Der Bericht ist in den
+  Ereignissen und unter **Wartung & Statistik → Letzte Drucke** verlinkt.
+
+Auch der Assistent kann hinsehen: Frag „Wie sieht der Druck auf dem U1 aus?“, dann holt er das aktuelle Kamerabild,
+schaut es mit einem Modell mit Bildeingabe an und zeigt das Bild mit seiner Antwort.
 
 ## Anbindung an andere Programme
 

@@ -26,19 +26,25 @@ paused with an alert, idle) and sample files for the G-code check.
 ## Features
 
 - **Overview** – status, progress, time left, layer, temperatures (multiple heads and chamber), filament with colors,
-  AMS slots, camera image. Every printer card carries a status lamp: green printing, amber paused, red error.
+  AMS slots, camera image. Every printer card carries a status lamp: green printing, amber paused, red error. Tap a
+  card to open that printer in Control, tap its camera image for a large live view.
+- **Emergency stop** – a red button on every tab stops all printers at once: every print cancelled, every heater off,
+  preheating ended, print queues held. Klipper and RepRapFirmware printers can also be stopped hard (M112).
 - **Announcements** – print started/finished/paused/cancelled, errors, milestones, temperature problems, maintenance,
   printer unreachable. Quiet hours with an exception for critical alerts. Spoken by the browser, an OpenAI-compatible
   TTS server or any command over SSH.
 - **Failure detection** – alerts of the printers' own detection (Snapmaker U1: spaghetti, objects on the bed,
   residue, tangled filament; Bambu: HMS messages and camera AI) are announced and stored with a camera image.
-- **Independent image recognition** – optionally checks the camera image of every printer while it prints, with a
-  vision-capable AI model or a self-hosted Obico ML API.
+- **Independent image recognition and AI watcher** – optionally checks the camera image of every printer while it
+  prints, with a vision-capable AI model or a self-hosted Obico ML API, and shows the last check on the card. The
+  watcher also follows the course of every print (no progress, spool running out) and writes a report with
+  suggestions for the next print when it ends.
 - **G-code check** – before printing, AMPI reads `.gcode` and sliced `.3mf` files and reports a wrong printer
   profile, prints outside the build volume, temperatures outside the material range, cold extrusion, too much
   volumetric flow, missing filament, missing top/bottom layers, truncated files and more. Optional AI review.
 - **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
-  Claude. Several providers form a fallback chain. The AI sees the live state of all printers.
+  Claude. Several providers form a fallback chain. The AI sees the live state of all printers, can look at a camera
+  image when you ask how a print looks, and is one tap away on every tab.
 - **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware); send checked
   files and print them (Klipper, RepRapFirmware), with the chosen heads or AMS slots (Snapmaker U1,
   FlashForge, Bambu Lab).
@@ -219,7 +225,8 @@ file over Moonraker and starts it the way Snapmaker's own app does: `server.file
 the map table (`MAP_TABLE`, filament → head, from `Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`) and
 bed levelling (`BED_LEVEL`), so the U1 also prints a file sliced for other heads with the heads you chose. The G-code
 check then looks at the chosen heads. A plain start from the printer's file list keeps the printer's own order
-(filament 1 → head 1 …). Tested against a simulator built after Snapmaker's sources; not yet on a real U1.
+(filament 1 → head 1 …). Confirmed on a real U1 (firmware 2.0.0.205, 14 Dec 2026): a four-colour print with PLA and
+PETG came out with every part in the right colour and material, and AMPI showed the active head at each change.
 
 ### Bambu Lab
 
@@ -354,6 +361,24 @@ Every skip is checked against the print running now (job and file), never skips 
 instead), and needs a confirmation. The assistant and MCP clients can list objects and propose a skip, which you
 confirm in AMPI like any other action.
 
+## Emergency stop
+
+The red **Emergency stop** button in the header is there on every tab. It opens one confirmation that lists what will
+happen to each printer, then:
+
+- **Stop all** cancels every running or paused print and switches off every heater of every printer. Every preheat
+  ends, the print queues wait until somebody confirms the plate is clear, actions the AI proposed are dropped, and a
+  file that is still on its way to a printer is not started. Works the same on Bambu Lab, Klipper, RepRapFirmware and
+  FlashForge; the printers are ready again right away.
+- **Stop hard at once (M112)** – offered when a Klipper or RepRapFirmware printer is set up – stops those printers
+  with M112: motors and heaters off at once, without parking. Restart the firmware afterwards (*Restart firmware*
+  under Control; RepRapFirmware: M999). Bambu Lab and FlashForge have no such command over the network and are
+  cancelled instead.
+
+All printers are stopped at the same time; the answer lists each printer's result after at most 20 seconds, and a
+printer that needs longer (RepRapFirmware pauses before it cancels) carries on. A monitoring token cannot trigger
+it. The button works over the network: it replaces no emergency switch on the printer.
+
 ## Preheating and materials
 
 **Control → Preheat** heats a printer for a filament. Without a choice AMPI takes the filament of the active head
@@ -433,6 +458,19 @@ Under **Settings → AI** add as many providers as you like; their order is the 
 With an empty model field, an OpenAI-compatible provider uses the model that is currently loaded (no model switch).
 A Claude Pro/Max subscription must not be used through third-party apps – use an API key.
 
+**A model for images.** The camera look, the AI watcher's image checks and report and the label photo need a model
+with image input. Small ones are enough (Ollama names; the instruct variants answer without a long thinking phase):
+
+| Model | Recommended hardware | Time per image (rough) |
+|---|---|---|
+| `qwen3-vl:4b-instruct` (3.3 GB) | mini PC or notebook with 8 GB RAM, no graphics card | some ten seconds – enough for a check every 2 minutes |
+| `qwen3-vl:8b-instruct` (6.1 GB) | graphics card with 8 GB, or a Mac with Apple silicon and 16 GB | a few seconds |
+| `gemma3:4b` (3.3 GB) | like `qwen3-vl:4b` | some ten seconds |
+
+A Raspberry Pi is too slow for image models: run the model on another computer in your network, or use a cloud
+model. The chat button on every tab, the AI image checks and the AI watcher only appear and run while the assistant
+is switched on (*AI on* and at least one active provider) – without an AI, AMPI works as before.
+
 **Confirmations.** Actions the AI proposes (pause, temperatures, print start …) only run after you confirm them,
 with the button or by answering "yes". A "yes" only confirms what the last answer proposed, and only within 90
 seconds. If that answer proposed several actions including a print start or a cancel, confirm each one with its
@@ -457,7 +495,8 @@ device, and network voices last. Announcements are spoken sentence by sentence, 
 ## Image recognition
 
 Under **Settings → Image recognition** AMPI checks the camera image of every printer with a camera while it prints –
-independent of the printer's own detection, so it also covers Duet, FlashForge and most Klipper printers.
+independent of the printer's own detection, so it also covers Duet, FlashForge and most Klipper printers. The AI
+engine runs only while the assistant is switched on; a model for small hardware is recommended under [AI](#ai).
 
 | Engine | How it works | Notes |
 |---|---|---|
@@ -470,7 +509,27 @@ AMPI only talks to it over HTTP.
 
 The first five minutes of a print are ignored, the AI engine needs two hits in a row, and each print raises at most
 one alarm. An alarm is announced, stored with the image, sent to webhooks and – if you choose so – pauses the print.
-*Check now* tests the setup with the current image.
+*Check now* tests the setup with the current image. The card of a printing printer shows the last check
+("AI watcher: looks fine · 2 min ago").
+
+### AI watcher
+
+Beyond the images, AMPI follows the course of every print (**Settings → Image recognition → AI watcher**) while the
+assistant is switched on (see [AI](#ai)):
+
+- **No progress:** a print whose progress and layer stand still for 30 minutes (and at least three times its longest
+  layer so far) is reported once. A pause does not count.
+- **Spool running out:** a slot that prints with less than 25 g left on its assigned spool of the filament library
+  (or, on a Bambu Lab AMS, 3 % or less) is reported once per print.
+- Temperatures that leave their target are reported by the rule *Temperature deviation* (Settings → Rules).
+- **Report after the print:** when a print of 10 minutes or more ends, AMPI sums up its course – duration against the
+  estimate, layer times, temperatures against their targets, the filaments, the events and image checks during the
+  print – and asks your AI for an assessment with at most five concrete suggestions for the next print, together
+  with the camera image from the end of the print if the model takes images. The report is linked in the events and
+  under **Maintenance & stats → Recent prints**.
+
+The assistant can look as well: ask "How does the print on the U1 look?" and it fetches the current camera image,
+looks at it with a vision-capable model and shows the image with its answer.
 
 ## Connections to other programs
 
