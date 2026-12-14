@@ -1,9 +1,9 @@
 # Building blocks: writing a plugin
 
-AMPI can grow in parts. A **building block** (German: *Baustein*) is a piece of AMPI that comes from outside the
-app: a printer driver today, later AI providers, notification channels, voice and image checks. This page is for
-people who write one. It describes stage 1 of the plugin API, which covers printer drivers and runs the plugin's
-code inside AMPI.
+AMPI can grow in parts. A **building block** (German: *Baustein*) is a piece of AMPI that can also come from
+outside the app: a printer driver, an AI provider, a notification format, speech output or recognition, or an image
+check. This page is for people who write one. It describes plugin API 1.0, which runs the plugin's code inside
+AMPI.
 
 If you only want to install a building block, read [Bausteine](bausteine.md) (German) or the "Building blocks"
 section of the README.
@@ -12,9 +12,10 @@ section of the README.
 
 AMPI looks for building blocks in three places:
 
-1. **Built in** – the drivers AMPI ships (Klipper/Moonraker, Bambu Lab, FlashForge, RepRapFirmware, Demo). They are
-   registered by AMPI itself and are always enabled unless the user switches one off. Their ids start with
-   `printer.`.
+1. **Built in** – what AMPI ships: the printer drivers (Klipper/Moonraker, Bambu Lab, FlashForge, RepRapFirmware,
+   Demo), the AI providers, the notification formats, the voice providers and the image checks. They are registered
+   by AMPI itself and are always enabled unless the user switches one off. Their ids start with their kind, e.g.
+   `printer.bambu` or `notify.ntfy`.
 2. **The plugin folder** – `<data folder>/plugins/<folder>/plugin.json`, next to the folder's own Python package.
    The settings page shows the exact path. This source also works in the frozen Windows, macOS and Linux builds,
    which cannot install Python packages. This is what the example in `contrib/plugins/example-printer` uses.
@@ -58,8 +59,8 @@ The manifest is the only thing AMPI reads before the user switches a building bl
 | Field | Required | Rule |
 |---|---|---|
 | `id` | yes | Unique across all sources: `^[a-z0-9][a-z0-9._-]{1,63}$`, e.g. `example.virtual-printer`. |
-| `kind` | yes | What the building block is. Stage 1 knows `printer`. |
-| `key` | yes | The printer `type` AMPI stores, e.g. `example-virtual`: `^[a-z][a-z0-9_-]{1,31}$`. Unique per kind. |
+| `kind` | yes | What the building block is: `printer`, `ai`, `notify`, `tts`, `stt` or `vision`. |
+| `key` | yes | The value AMPI stores in the setting that chooses it (see the table below), e.g. the printer `type` `example-virtual`: `^[a-z][a-z0-9_-]{1,31}$`. Unique per kind; for `tts`, `stt` and `vision` not a setting of that section (see below). |
 | `name` | yes | Shown in Settings, at most 60 characters. |
 | `version` | yes | The plugin's own version, a non-empty string, e.g. `0.1.0`. |
 | `api` | yes | The plugin API range it was written for (see below). |
@@ -68,7 +69,7 @@ The manifest is the only thing AMPI reads before the user switches a building bl
 | `author` | no | A string. |
 | `homepage` | no | A string. |
 | `permissions` | no | A list of at most 10 short names matching `^[a-z][a-z0-9_-]{0,31}$` (e.g. `network`). |
-| `fields` | no | Only for kind `printer`: at most 20 extra settings for the printer form (see below). |
+| `fields` | no | At most 20 extra settings for the form of the building block (see below). |
 
 An invalid manifest stays listed when AMPI can read its id, with the reason, and is never loaded. A manifest whose
 `key` is already used by an earlier building block of the same kind (built-ins come first, then folders, then
@@ -77,26 +78,56 @@ packages) is listed with that reason and never loaded either.
 In stage 1 `permissions` is a declaration shown to the user, not a sandbox: a switched-on building block can do
 more than it lists. Say honestly what your plugin needs, so the person switching it on can judge it.
 
-### `fields`: extra settings for a printer
+### Which setting chooses a building block
 
-Each entry describes one input in the printer form of that type. Allowed keys:
+| Kind | The setting that names it | Where the values of its `fields` are stored | Built-in keys |
+|---|---|---|---|
+| `printer` | `printers[].type` | next to the printer's own settings | `moonraker`, `bambu`, `flashforge`, `reprap`, `demo` |
+| `ai` | `ai.providers[].kind` | next to the provider's own settings | `openai`, `anthropic` |
+| `notify` | `webhooks[].format` | next to the webhook's own settings | `json`, `ntfy`, `discord`, `slack` |
+| `tts` | `tts.provider` | in the section `tts.<key>` | `browser`, `openai`, `ssh` |
+| `stt` | `stt.provider` | in the section `stt.<key>` | `browser`, `openai`, `ssh` |
+| `vision` | `vision.backend` | in the section `vision.<key>` | `ai`, `obico` |
+
+A setting that names a building block which is missing or switched off is never changed: AMPI keeps the value and
+says where the user looks why it cannot work (the printer card, the AI's error, the webhook's status, the voice
+error, the image check's card).
+
+For `tts`, `stt` and `vision` the key also names the section's dict of your values, next to the section's own
+settings. So it may not be one of them: `provider`, `spell_numbers`, `browser_voice` for `tts`; `provider`,
+`language` for `stt`; `enabled`, `backend`, `interval_s`, `obico_url`, `obico_token`, `frame_url`, `sensitivity`,
+`action` for `vision`. A manifest with such a key is listed with the reason and never loaded.
+
+### `fields`: extra settings
+
+Each entry describes one input in the form of the building block: the printer form of that type, the AI provider,
+the webhook, or the voice or image check section. Allowed keys:
 
 | Field key | Required | Rule |
 |---|---|---|
-| `key` | yes | `^[a-z_][a-z0-9_]{0,39}$`, unique, and not one of the generic printer keys `id`, `name`, `type`, `enabled`, `host`, `camera_url`. |
+| `key` | yes | `^[a-z_][a-z0-9_]{0,39}$`, unique, and not one of the keys AMPI manages for that kind (see below). |
 | `label` | yes | The label in the form. |
 | `type` | no | One of `text`, `num`, `secret`, `bool`, `select`; default `text`. |
 | `hint` | no | A short help text under the input. |
 | `options` | for `select` | A list of `[value, label]` pairs with two non-empty strings; required for `select`, not allowed otherwise. |
 | `default` | no | A string, number, boolean or `null`. |
 
-A field of type `secret` must use the key `access_code`, `api_key` or `password`, so AMPI masks its value the same
-way it masks its own secrets. AMPI stores the values the user enters next to the printer's generic settings, and a
-driver reads them from `cfg` in its constructor.
+Keys AMPI manages itself and a field may not use:
+
+| Kind | Reserved keys |
+|---|---|
+| `printer` | `id`, `name`, `type`, `enabled`, `host`, `camera_url` |
+| `ai` | `id`, `name`, `kind`, `enabled` |
+| `notify` | `id`, `name`, `url`, `enabled`, `format`, `events`, `secret` (the signature secret) |
+| `tts`, `stt`, `vision` | none (the values live in a section of their own) |
+
+A field of type `secret` must use the key `access_code`, `api_key`, `password` or `secret`, so AMPI masks its value
+the same way it masks its own secrets. AMPI keeps only plain values (text up to 500 characters, numbers, booleans)
+and at most 30 of them; the building block reads them as the section for its kind below describes.
 
 ## The plugin API and version ranges
 
-AMPI's plugin API has a version: `API_VERSION = (1, 0)`, shown as `1.0`. Stage 1 is API 1.0.
+AMPI's plugin API has a version: `API_VERSION = (1, 0)`, shown as `1.0`. The interfaces on this page are API 1.0.
 
 `api` is a comma-separated range. Every clause must hold; a clause is an operator (`>=`, `>`, `<=`, `<`, `==`)
 followed by `MAJOR` or `MAJOR.MINOR`, where `2` means `(2, 0)`:
@@ -210,6 +241,105 @@ class MyPrinter(PrinterDriver):
 `contrib/plugins/example-printer` is a complete, commented version of this skeleton, with a simulated nozzle and
 bed. Copy it as the starting point for your own driver.
 
+## The AI provider contract
+
+An `ai` building block supplies the model behind one entry of `ai.providers`. The entry object is a class; AMPI
+creates it as `cls(cfg, settings)`, where `cfg` is the provider entry and `settings` the whole `ai` section (so a
+provider may also read shared values such as `timeout_s` or `max_tokens`). It must have three coroutines:
+
+```python
+async def chat(self, system, history, user_text, tools, run_tool, images=None) -> str
+async def list_models(self) -> list[dict]       # [{"id": ..., "name": ...}], optionally "running"
+async def resolve_model(self) -> str            # the model a chat would use, not empty
+```
+
+- `history` holds `{"role": "user" | "assistant", "content": str}` entries, `tools` is a list of
+  `{"name", "description", "parameters"}` or `None`, `await run_tool(name, args)` returns a dict whose `"error"` key
+  marks a failed call, and `images` is a list of `(bytes, media_type)` pairs. The provider runs the tool loop itself
+  and returns the final text.
+- Raise `ampi.llm.ProviderError(message, status=None)` when the provider cannot answer: the fallback chain then asks
+  the next active provider, and the final error names every provider with its reason. Any other exception from
+  `chat` ends the chain for that question and reaches the user as it is.
+- An exception from the constructor counts as a `ProviderError`, so a bad setting does not take the other providers
+  down.
+
+AMPI keeps `id`, `name`, `kind` and `enabled` of the entry; every other value belongs to the building block and is
+kept as it is (plain values only, see `fields`). `model`, `base_url` or `effort` are ordinary fields of yours: the
+rules AMPI applies to them for its own providers do not apply to a building block. The settings page offers the
+block in the provider's kind select and with an **Add <name>** button of its own.
+
+## The notification format contract
+
+A `notify` building block builds the request one webhook sends. The entry object is a callable:
+
+```python
+def build(hook: dict, record: dict, state: dict | None = None) -> tuple[bytes, dict]
+```
+
+- `hook` is the webhook entry, with your fields and the webhook's `secret`.
+- `record` is the event: `printer_id`, `printer_name`, `kind`, `severity`, `text`, `action`, `ts`, `image`, and
+  `job` and `queue` when the event belongs to a print or a queue entry.
+- `state` is a short snapshot of the printer (`status`, `filename`, `progress`, `remaining_s`, `elapsed_s`) or
+  `None`.
+- Return the body as UTF-8 `bytes` and a header dict with at least `Content-Type`. AMPI makes the POST to the
+  webhook's `url`.
+
+A format that cannot be used is not sent. The webhook's status and the answer of **Send test** say why: no
+building block for the format, switched off, its loading or runtime error, or – when the object is not callable or
+returns something else than `(bytes, dict)` – that it does not provide a notification format.
+
+## The speech output and recognition contract
+
+`tts` and `stt` are two kinds: a key may exist in both. The entry object is a class that AMPI creates without
+arguments:
+
+```python
+async def synthesize(self, cfg: dict, text: str) -> tuple[bytes, str] | None    # kind tts
+async def hear(self, cfg: dict, wav: bytes, language: str) -> str               # kind stt
+```
+
+- `cfg` is your section, `tts.<key>` or `stt.<key>`.
+- `synthesize` gets the text after AMPI's number spelling and returns the audio and its media type (`audio/wav`,
+  `audio/ogg`, `audio/flac`, `audio/mpeg`), or `None` to let the browser speak.
+- `hear` gets a WAV recording (16 kHz, mono, 16 bit) that AMPI has already checked, and the configured language or
+  AMPI's own. It returns the recognised text.
+- Raise `ampi.voice.VoiceError` with a message for the user. Any other exception becomes a `VoiceError` with its
+  text. `ssh_argv`, `run_ssh`, `audio_type` and the HTTP helpers `_auth` and `_base` stay importable from
+  `ampi.voice`; `ampi/voice_providers.py` shows how the built-ins use them.
+
+The **Speech output** and **Speech recognition** settings and the endpoints `/api/tts` and `/api/stt` answer with
+the error. Announcements still fall
+back to the browser's voice, so none is lost.
+
+## The image check contract
+
+A `vision` building block looks at the camera image of a running print. The entry object is a class; AMPI creates
+it as `cls(vision)` for every check, where `vision.cfg` is the `vision` section and `vision.hub` the rest of AMPI
+(assistant, printers, states):
+
+```python
+async def check(self, data: bytes, mime: str) -> dict
+def ready(self) -> bool          # optional, default True
+```
+
+`check` returns one of two result shapes; extra keys are allowed:
+
+```python
+{"visible": bool, "failure": bool, "confidence": float, "reason": str}   # judged like the AI check
+{"score": float, "boxes": int}                                          # judged like Obico
+```
+
+- The AI shape warns when `visible` and `failure` are true and `confidence × sensitivity` is at least 0.7, twice in
+  a row after the five-minute warm-up. The score shape is smoothed and alarms above 0.78, again only after falling
+  below 0.38.
+- An answer in neither shape is a failed check, not "no failure". So is an exception (its text is shown) and a check
+  that takes longer than 60 seconds.
+- `ready()` returning False pauses the checks without a message, as the AI check does while the assistant is off.
+  AMPI creates an object for every check and every `ready()` question: keep `__init__` and `ready` cheap.
+
+The printer card shows every failed check. When the chosen check cannot run at all – no building block, switched
+off, broken – the card of a printing printer says so, and **Check now** gives the same reason.
+
 ## No code runs before the user switches it on
 
 Discovery reads `plugin.json` only. AMPI does not import a plugin module, run its code or put its folder on
@@ -230,11 +360,13 @@ building blocks run in their own process and talk to AMPI over a narrow JSON-RPC
    **Settings → Building blocks**. If the `plugins` folder does not exist yet, create it.
 2. In AMPI, open **Settings → Building blocks** and press **Search again**. Your building block appears, switched
    off, with its version, source and description. `ampi serve --demo` is not needed for this.
-3. Switch it on, then add a printer of its type under **Settings → Printers**. The fields from `plugin.json`
-   appear in the printer form.
+3. Switch it on, then choose it where its kind is set up: a printer of its type under **Settings → Printers**, an
+   AI provider, a webhook format, a voice provider or the image check engine. The fields from `plugin.json` appear
+   in that form.
 4. To try a changed version, replace the folder, press **Search again** and restart AMPI: Python imports a module
    only once per process, so changed code is not picked up while AMPI is running. Switching a building block off
-   and on again re-checks the manifest and the switch, not the module.
+   and on again re-checks the manifest and the switch, not the module. A module that failed to load is tried again
+   after **Search again**.
 
 A small automated test is a good idea too: `tests/test_plugin_example.py` copies the example into a temporary
 data folder, discovers it, switches it on and runs a driver against it. The same pattern works for your plugin.

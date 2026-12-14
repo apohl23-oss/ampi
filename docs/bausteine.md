@@ -1,7 +1,8 @@
 # Bausteine
 
-Bausteine erweitern AMPI, ohne dass du eine neue AMPI-Version installierst. Im Moment sind das Druckertreiber:
-Ein Baustein bringt einen Druckertyp mit, den AMPI von sich aus nicht kennt. Später kommen weitere Arten dazu.
+Bausteine erweitern AMPI, ohne dass du eine neue AMPI-Version installierst. Ein Baustein bringt eines dieser Teile
+mit: einen Druckertyp, einen KI-Anbieter, ein Format für Benachrichtigungen (Webhooks), eine Sprachausgabe, eine
+Spracherkennung oder eine Bildprüfung. Was AMPI selbst mitbringt, steht ebenfalls als Baustein in der Liste.
 
 ## Wo die Bausteine liegen
 
@@ -20,8 +21,9 @@ Wo dein Datenordner liegt, hängt von der Installation ab. Den genauen Pfad zeig
 2. Öffne in AMPI **Einstellungen → Bausteine** und drücke **Erneut suchen**. Der Baustein erscheint in der Liste,
    zunächst ausgeschaltet.
 3. Schalte den Baustein ein.
-4. Lege unter **Einstellungen → Drucker** einen Drucker dieses Typs an. Die Felder, die der Baustein mitbringt,
-   stehen im Formular.
+4. Wähle den Baustein dort aus, wo seine Art eingerichtet wird: als Typ eines Druckers, als Art eines KI-Anbieters,
+   als Format eines Webhooks, als Sprachausgabe oder Spracherkennung oder als Verfahren der Bildprüfung. Die Felder,
+   die der Baustein mitbringt, stehen dann im Formular.
 
 ## Was Einschalten bedeutet
 
@@ -37,5 +39,15 @@ sein Manifest fehlerhaft, verschwindet der Drucker nicht aus den Einstellungen. 
 in der Liste und sagt, warum: etwa dass der Baustein ausgeschaltet ist oder dass es für diesen Typ keinen Baustein
 gibt. Schalte den Baustein ein oder installiere ihn; danach verbindet sich der Drucker wieder. Die Einstellungen
 des Druckers bleiben dabei erhalten.
+
+## Wenn ein anderer Baustein fehlt
+
+Auch bei den anderen Arten bleibt deine Einstellung stehen, wenn ihr Baustein fehlt oder ausgeschaltet ist. In der
+Auswahl steht er dann als **nicht verfügbar**, und AMPI sagt dort, wo du hinschaust, warum es nicht geht:
+
+- **KI-Anbieter:** in der Fehlermeldung der KI; AMPI versucht dann den nächsten Anbieter.
+- **Webhook:** im Status des Webhooks und beim Test; die Nachricht wird nicht gesendet.
+- **Sprachausgabe und Spracherkennung:** in der Fehlermeldung; Ansagen spricht dann der Browser.
+- **Bildprüfung:** auf der Karte des Druckers.
 
 Mehr für Plugin-Autoren steht in [docs/plugins.md](plugins.md) (englisch).
