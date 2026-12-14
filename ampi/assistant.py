@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from .hub import Hub
 
 log = logging.getLogger(__name__)
+PROBE_TIMEOUT_S = 10.0   # a provider that does not list its models within this counts as not reachable
 CRITICAL = ("start_print", "cancel", "skip_objects")   # never confirmed together with other actions by one "yes"
 T = TypeVar("T")
 
@@ -73,6 +75,12 @@ TOOLS = [
           {**_P, "objects": {"type": "array", "items": {"type": "string"},
                              "description": "Names or ids of the objects to skip, as listed under objects"}},
           ["printer", "objects"]),
+    _tool("look_at_camera", "Takes the current camera image of a printer and describes what is on it: the print, "
+          "the bed, the nozzle and problems such as spaghetti, a part that came loose or blobs. Use it whenever the "
+          "user asks how a print looks or wants to see it. The user sees the image in the chat too.",
+          {**_P, "question": {"type": "string", "description": "What to look for, e.g. 'Is the first layer even?'; "
+                                                               "empty = a general look"}},
+          ["printer"]),
     _tool("check_file", "Checks a print file on the printer before printing: matching printer profile, build "
           "volume, temperatures, material, volumetric flow. Returns the verdict and the findings.",
           {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
@@ -174,6 +182,10 @@ def summarize_state(state, maintenance: dict | None = None) -> dict:
         out["message"] = state.message
     if state.error:
         out["error"] = state.error
+    watch = getattr(state, "watch", None)
+    if watch and watch.get("time"):              # the AI watcher's last image check of this print
+        out["image_check"] = {"ok": tr("looks fine"), "warn": tr("possible failure"),
+                              "off": tr("image not usable")}.get(watch["level"], watch["level"]) +             (f" – {watch['text']}" if watch.get("text") else "") +             " " + tr("({minutes} min ago)", minutes=max(0, round((time.time() - watch["time"]) / 60)))
     if state.objects or (state.status in ACTIVE and state.skip_note):
         out.update(print_objects(state))
     if maintenance:
@@ -189,6 +201,8 @@ class Assistant:
         self.history: list[dict] = []
         self._providers: dict[str, tuple[dict, ChatProvider]] = {}
         self._turn = ""          # id of the current AI answer; its proposals carry it
+        self._images: list[str] = []   # camera images the model looked at in the current answer (shown with it)
+        self.reachable: bool | None = None   # last check of the active providers (None = not checked yet)
 
     @property
     def settings(self) -> dict:
@@ -206,6 +220,28 @@ class Assistant:
 
     def active_ids(self) -> list[str]:
         return [p["id"] for p in self.settings.get("providers", []) if p.get("enabled", True)]
+
+    @property
+    def ready(self) -> bool:
+        """The assistant is really switched on: AI on, an active provider, and one of them answered the last check
+        (a fresh installation has AI on with a placeholder provider that usually is not there). Everything that needs
+        it – chat button, AI image checks, AI watcher, report – only runs then: not everybody has an AI."""
+        return bool(self.settings.get("enabled")) and bool(self.active_ids()) and bool(self.reachable)
+
+    async def probe(self) -> bool:
+        """Asks the active providers for their model list (nothing is generated, nothing billed); reachable if one
+        answers. Returns whether that changed."""
+        ok = False
+        if self.settings.get("enabled"):
+            for provider_id in self.active_ids():
+                try:
+                    await asyncio.wait_for(self.provider(provider_id).list_models(), PROBE_TIMEOUT_S)
+                    ok = True
+                    break
+                except Exception as exc:
+                    log.info("AI provider %s does not answer: %s", provider_id, exc)
+        changed, self.reachable = ok != self.reachable, ok
+        return changed
 
     async def ask_image(self, prompt: str, question: str, image: Image, parse: Callable[[str], T],
                         max_tokens: int = 400) -> tuple[T, str]:
@@ -247,6 +283,7 @@ class Assistant:
             "- Before you start a print, check the file with check_file and mention errors or warnings.\n"
             "- If there is only one printer, that one is always meant.",
             now=now, printers=json.dumps(printers, ensure_ascii=False))
+        prompt += "\n" + tr("- To see how a print looks, use look_at_camera; never guess what a camera shows.")
         profiles = "; ".join(_profile(p) for p in self.hub.materials)
         if profiles:
             prompt += "\n" + tr("Material profiles of the user (preheat nozzle/bed in °C, ranges, heat soak): "
@@ -282,6 +319,10 @@ class Assistant:
             if name == "list_files":
                 files = await self.hub.list_files(state.id)
                 return {"files": [f["name"] for f in files[:40]]}
+            if name == "look_at_camera":
+                look = await self.hub.vision.look(state.id, str(args.get("question") or ""))
+                self._images.append(look["image"])
+                return {"seen": look["text"], "image_shown_to_user": True}
             if name == "check_file":
                 report = await self.hub.analyze_printer_file(state.id, args.get("file", ""))
                 verdicts = {"ok": tr("fine"), "warnung": tr("printable with warnings"),
@@ -353,6 +394,7 @@ class Assistant:
         if not ids:
             raise AIError(tr("No AI provider is active. Set one up under Settings → AI."))
         self._turn = uuid.uuid4().hex[:8]
+        self._images = []
         system = self.system_prompt()
         tools = TOOLS if self.settings.get("use_tools", True) else None
         errors = []
@@ -368,7 +410,30 @@ class Assistant:
                 reply = (tr("I have prepared the action. Please confirm it.") if self.hub.pending
                          else tr("I don't have an answer to that right now."))
             self._remember(text, reply)
-            return {"text": reply, "provider": name}
+            return {"text": reply, "provider": name, "images": list(dict.fromkeys(self._images))}
+        raise AIError(" | ".join(errors))
+
+    async def analyze(self, prompt: str, text: str, image: Image | None = None,
+                      max_tokens: int = 1500) -> tuple[str, str]:
+        """One assessment without history or tools (e.g. the report after a print): the answer and the provider's
+        name. With an image, a provider whose model refuses it is asked again without the image."""
+        ids = self.active_ids()
+        if not ids:
+            raise AIError(tr("No AI provider is active. Set one up under Settings → AI."))
+        settings = {**self.settings, "max_tokens": max(max_tokens, int(self.settings.get("max_tokens") or 0))}
+        errors = []
+        for provider_id in ids:
+            cfg = next(p for p in self.settings["providers"] if p["id"] == provider_id)
+            provider = create_provider(dict(cfg), settings)
+            for images in ([image], None) if image else (None,):
+                try:
+                    reply = await provider.chat(prompt, [], text, None, self.run_tool, images=images)
+                except ProviderError as exc:
+                    errors.append(f"{cfg['name']}: {exc}")
+                    continue
+                if reply and reply.strip():
+                    return reply.strip(), cfg["name"]
+                errors.append(tr("{provider}: empty answer", provider=cfg["name"]))
         raise AIError(" | ".join(errors))
 
     async def review(self, summary: dict) -> dict:

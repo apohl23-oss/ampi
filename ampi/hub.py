@@ -41,6 +41,7 @@ from .spools import SpoolStore
 from .updater import Updater
 from .voice import synthesize
 from .vision import Vision
+from .watch import ProcessWatch
 from .webhooks import Webhooks
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,8 @@ PENDING_TTL = 90.0    # seconds an action proposed by the AI stays confirmable
 QUEUE_READY = ("standby", "complete", "cancelled")   # a queued copy starts only from these
 QUEUE_START_GRACE_S = 180.0   # a copy sent this long ago without a print showing up stops the queue
 MAX_DELETE = 500              # files in one delete request
+EMERGENCY_WAIT_S = 20.0       # the emergency stop answers after this; slower printers (RRF pauses first) carry on
+AI_PROBE_S = 300.0            # how often AMPI checks that the AI providers answer (chat button, AI watcher)
 
 
 class CheckBlocked(PrinterError):
@@ -141,6 +144,7 @@ class Hub:
         self._ending: set[str] = set()                   # printers whose job end event is on its way
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
+        self.watch = ProcessWatch(self)
         self.preheater = Preheater(self)
         self.updater = Updater(self)
         self.maintenance = Maintenance(data_dir / "maintenance.json")
@@ -154,6 +158,7 @@ class Hub:
         self._tts_lock = asyncio.Lock()
         self._chat_lock = asyncio.Lock()
         self._checks: OrderedDict[str, dict] = OrderedDict()   # G-code check results by file and printer state
+        self._stop_epoch = 0          # counts emergency stops: a print being sent while one happens does not start
 
     # --- Lifecycle ----------------------------------------------------
     async def start(self) -> None:
@@ -183,14 +188,18 @@ class Hub:
         await self.broadcast({"type": "printers", "states": [s.to_dict() for s in self.states.values()]})
 
     async def _ticker(self) -> None:
-        last_maintenance = 0.0
+        last_maintenance = last_probe = 0.0
         while True:
             await asyncio.sleep(5)
             try:
+                if time.time() - last_probe > AI_PROBE_S:
+                    last_probe = time.time()
+                    asyncio.get_running_loop().create_task(self.probe_ai())
                 for state in list(self.states.values()):
                     self._evaluate(state)
                 now = time.time()
                 self.vision.tick(now)
+                self.watch.tick(now)
                 await self.preheater.tick(now)
                 if self.updater.due(now):
                     asyncio.get_running_loop().create_task(self.updater.check())
@@ -233,7 +242,26 @@ class Hub:
             state.job = (self.jobs.current(printer_id) or {}).get("uid", "")
             state.plate_clear = self.plates.get(printer_id, False)
             state.queued = self.queue.open_count(printer_id)
+            state.watch = self.vision.card(printer_id)
             asyncio.get_running_loop().create_task(self.broadcast({"type": "state", "printer": state.to_dict()}))
+
+    async def probe_ai(self) -> None:
+        """Checks that the AI answers; if that changed, the browsers show or hide what needs it."""
+        try:
+            changed = await self.assistant.probe()
+        except Exception:
+            log.exception("AI check failed")
+            return
+        if changed:
+            await self.broadcast({"type": "client", "client": self.client_config()})
+            for printer_id in list(self.states):
+                self.refresh_state(printer_id)        # the AI watcher's line on the cards
+
+    def refresh_state(self, printer_id: str) -> None:
+        """Sends a printer's state again because something the hub adds to it changed (e.g. an image check)."""
+        if printer_id in self.states and printer_id not in self._dirty:
+            self._dirty.add(printer_id)
+            asyncio.get_running_loop().call_later(0.4, self._flush_state, printer_id)
 
     def _evaluate(self, state: PrinterState) -> None:
         events = self.monitor.evaluate(state, self.config.get("rules"))
@@ -291,7 +319,7 @@ class Hub:
             if entry is not None and (not entry["job"] or not event.job or entry["job"] == event.job):
                 event.queue = self._queue_info(entry, entry["done"] + 1)
         if event.kind in IMAGE_EVENTS and not event.image and not event.catch_up:    # no picture of the past
-            event.image = await self._capture(event.printer_id)
+            event.image = await self.capture(event.printer_id)
         if event.action in PRINTER_ACTIONS:
             event.text += " " + await self._auto_action(event)
         record = event.to_dict()
@@ -311,6 +339,14 @@ class Hub:
             asyncio.get_running_loop().create_task(self._delete_own_upload(event.printer_id, event.job))
         if event.kind in END_EVENTS:
             await self._queue_after(event)
+            if not event.catch_up:              # the AI watcher's report on the print that just ended
+                asyncio.get_running_loop().create_task(self._report(event, job, state))
+
+    async def _report(self, event: Event, job: dict | None, state: PrinterState | None) -> None:
+        try:
+            await self.watch.report(event, job, state)
+        except Exception:
+            log.exception("Report on the print failed")
 
     async def _use_filament(self, job: dict, share: float, slots: set[str] = frozenset()) -> None:
         """After a print: takes what the G-code analysis says it used off the spools of this job – those that were
@@ -354,7 +390,7 @@ class Hub:
     def image_dir(self) -> Path:
         return self.data_dir / "bilder"
 
-    async def _capture(self, printer_id: str) -> str:
+    async def capture(self, printer_id: str) -> str:
         """Stores the current camera image so an event can be checked later."""
         driver = self.drivers.get(printer_id)
         if driver is None or not driver.state.camera:
@@ -501,6 +537,12 @@ class Hub:
             return tr("{name}: cancel print", name=name)
         if action == "heaters_off":
             return tr("{name}: switch off all heaters", name=name)
+        if action == "firmware_restart":
+            if not state.can_emergency_stop:
+                raise PrinterError(tr("AMPI cannot restart the firmware of this printer."))
+            if state.status in ACTIVE:
+                raise PrinterError(tr("{name}: not while a print runs.", name=name))
+            return tr("{name}: restart the firmware", name=name)
         if action == "preheat":
             return make_plan(state, self.materials, params).description
         if action == "skip_objects":
@@ -559,6 +601,8 @@ class Hub:
         elif action == "heaters_off":
             await driver.heaters_off()
             await self.preheater.stop(printer_id)
+        elif action == "firmware_restart":
+            await driver.firmware_restart()
         elif action == "preheat":
             await self.preheater.start(make_plan(driver.state, self.materials, params))
         elif action == "set_temperature":
@@ -609,6 +653,76 @@ class Hub:
         self.webhooks.dispatch(record.to_dict())
         await self.broadcast({"type": "event", "event": record.to_dict()})
 
+    # --- Emergency stop -----------------------------------------------
+    async def emergency_stop(self, hard: bool = False, source: str = "user") -> dict:
+        """Stops every printer: cancels what prints, switches off every heater and preheat, holds the print queues
+        (every plate counts as used until somebody confirms it clear) and drops what the AI proposed. A file on its way
+        to a printer is not started. hard: printers with an emergency stop (Klipper, RepRapFirmware) get M112 –
+        motors and heaters off at once, no parking, a firmware restart afterwards; the others are cancelled.
+
+        All printers at the same time, so a slow one holds up nobody; the answer comes after EMERGENCY_WAIT_S at the
+        latest, printers still busy stopping carry on. Not a replacement for the printer's own emergency switch."""
+        self._stop_epoch += 1
+        for printer_id in self.drivers:
+            self.plates[printer_id] = False
+        if self.pending:
+            self.pending.clear()
+            await self._send_pending()
+        loop = asyncio.get_running_loop()
+        tasks = {pid: loop.create_task(self._stop_printer(driver, hard)) for pid, driver in list(self.drivers.items())}
+        if tasks:
+            await asyncio.wait(tasks.values(), timeout=EMERGENCY_WAIT_S)
+        results = []
+        for pid, task in tasks.items():
+            name = self.drivers[pid].state.name if pid in self.drivers else pid
+            if task.done():
+                ok, text = task.result()
+            else:
+                ok, text = None, tr("{name}: still stopping – the printer finishes its current move first.",
+                                    name=name)
+            results.append({"printer_id": pid, "name": name, "ok": ok, "text": text})
+        lines = " ".join(r["text"] for r in results) or tr("No printer is set up.")
+        title = tr("Emergency stop (hard, M112)") if hard else tr("Emergency stop")
+        text = tr("{title} by {source}: {results}", title=title,
+                  source=tr("the user") if source == "user" else source, results=lines)
+        await self.handle_event(Event("", "AMPI", "emergency_stop", "critical", text))
+        return {"ok": all(r["ok"] for r in results), "hard": hard, "printers": results, "text": text}
+
+    async def _stop_printer(self, driver: PrinterDriver, hard: bool) -> tuple[bool, str]:
+        """One printer of the emergency stop: (stopped, what happened). Never raises."""
+        state = driver.state
+        name = state.name
+        try:
+            await self.preheater.stop(state.id)
+        except Exception as exc:
+            log.warning("%s: preheat not ended: %s", name, exc)
+        if not state.online or state.status == "offline":
+            return False, tr("{name}: not reachable – stop it on the printer.", name=name)
+        if not state.can_control:
+            return False, tr("{name}: AMPI may only watch this printer – stop it on the printer.", name=name)
+        if hard and state.can_emergency_stop:
+            try:
+                await driver.emergency_stop()
+                return True, tr("{name}: emergency stop (M112), motors and heaters off. Restart the firmware before "
+                                "the next print.", name=name)
+            except Exception as exc:           # then at least cancel and switch the heaters off
+                log.warning("%s: emergency stop failed: %s", name, exc)
+        done, ok = [], True
+        if state.status in ACTIVE:
+            try:
+                await driver.cancel()
+                done.append(tr("print cancelled"))
+            except Exception as exc:
+                ok = False
+                done.append(tr("cancelling failed ({error})", error=exc))
+        try:
+            await driver.heaters_off()
+            done.append(tr("heaters off"))
+        except Exception as exc:
+            ok = False
+            done.append(tr("switching off the heaters failed ({error})", error=exc))
+        return ok, tr("{name}: {done}.", name=name, done=", ".join(done))
+
     async def send_file(self, printer_id: str, filename: str, data: bytes, *, start: bool = True,
                         mapping: dict | None = None, leveling: bool = False, force: bool = False,
                         source: str = "user") -> str:
@@ -618,6 +732,7 @@ class Hub:
         anyway). The mapping goes with the start, never with the upload (see FlashForgePrinter.upload)."""
         driver = self.driver(printer_id)
         state = driver.state
+        epoch = self._stop_epoch
         if not state.can_upload:
             raise NotSupported(tr("{name}: AMPI cannot send files to this printer yet.", name=state.name))
         name = upload_name(filename)
@@ -645,6 +760,9 @@ class Hub:
         path = driver.upload_path(name)
         if path and state.can_manage_storage:
             self.uploads.add(printer_id, path)
+        if start and self._stop_epoch != epoch:
+            raise PrinterError(tr("{name}: emergency stop while the file was being sent – it was not started.",
+                                  name=state.name))
         if start:
             await driver.start_print(name, mappings=mappings, leveling=leveling, plate=report.get("plate"))
             description = tr("{name}: send “{file}” and start the print", name=state.name, file=name)
@@ -1045,9 +1163,13 @@ class Hub:
             try:
                 result = await self.assistant.ask(text)
                 reply, provider, ok = result["text"], result["provider"], True
+                images = result.get("images") or []
             except Exception as exc:
                 reply, provider, ok = tr("The AI is not reachable right now: {error}", error=exc), "", False
+                images = []
         answer = {"role": "assistant", "text": reply, "ts": time.time(), "ok": ok, "provider": provider}
+        if images:                                # camera images the assistant looked at, shown with its answer
+            answer["images"] = images
         self.chat_log.append(answer)
         await self.broadcast({"type": "chat", "message": answer})
         if ok and speak and reply and self.config.get("announce", "speak_chat_replies"):
@@ -1075,6 +1197,7 @@ class Hub:
                 "stt_provider": stt.get("provider"), "stt_language": stt.get("language") or i18n.get_language(),
                 "speak_chat_replies": self.config.get("announce", "speak_chat_replies"),
                 "ai_enabled": self.config.get("ai", "enabled"),
+                "ai_ready": self.assistant.ready,
                 "language": i18n.get_language(), "language_setting": self.config.get("general", "language")}
 
     def hello(self) -> dict:

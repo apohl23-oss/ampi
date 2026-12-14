@@ -113,6 +113,15 @@ class PrinterDriver(ABC):
     @abstractmethod
     async def heaters_off(self) -> None: ...
 
+    async def emergency_stop(self) -> None:
+        """Stops motors and heaters at once (M112), without parking; the firmware needs a restart afterwards.
+        Only drivers with state.can_emergency_stop; the others are cancelled instead."""
+        raise NotSupported(tr("This printer has no emergency stop AMPI can send."))
+
+    async def firmware_restart(self) -> None:
+        """Restarts the firmware after an emergency stop or an error (drivers with state.can_emergency_stop)."""
+        raise NotSupported(tr("AMPI cannot restart the firmware of this printer."))
+
     # Device panel. Locks (printing, cloud mode) and limits are checked in the hub before these run.
     async def jog(self, axis: str, distance: float) -> None:
         raise NotSupported(tr("This printer cannot be moved from AMPI."))

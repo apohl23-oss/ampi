@@ -78,6 +78,26 @@ a { color: var(--accent-2); }
 .mic.recording { background: var(--bad); border-color: var(--bad); color: #fff; animation: mic-pulse 1.2s infinite; }
 .mic.working { border-color: var(--warn); color: var(--warn); }
 @keyframes mic-pulse { 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--bad) 30%, transparent); } }
+/* Emergency stop: always in the header, red whatever the design */
+.estop {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid #b3141b; background: #d0161f; color: #fff; font-family: var(--font-display); font-weight: 800;
+  font-size: 13px; letter-spacing: .04em; text-transform: uppercase; box-shadow: 0 0 0 2px rgba(208, 22, 31, .25);
+}
+.estop:not(:disabled):hover { background: #e31b25; border-color: #fff; box-shadow: 0 0 14px rgba(227, 27, 37, .6); }
+.estop[hidden] { display: none; }
+@media (max-width: 420px) { .estop span { display: none; } .estop { padding: 8px; } }
+.estop-dialog { max-width: 560px; border-color: #d0161f; box-shadow: 0 0 30px rgba(208, 22, 31, .35); }
+.estop-dialog h2 { display: flex; align-items: center; gap: 10px; color: var(--bad); }
+.estop-ico { width: 34px; height: 34px; color: #d0161f; }
+.estop-plan, .estop-result ul { margin: 0 0 10px; padding-left: 18px; line-height: 1.6; }
+.estop-result li.ok { color: var(--ok); }
+.estop-result li.bad { color: var(--bad); font-weight: 700; }
+.estop-result li.busy { color: var(--warn); }
+.estop-menu { flex-wrap: wrap; }
+.estop-go { padding: 12px 22px; font-size: 16px; }
+button.danger.outline { background: none; color: var(--bad); }
+.muted.small { font-size: 12.5px; margin: 10px 0 0; }
 .conn { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 8px var(--bad); }
 .conn.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 
@@ -205,6 +225,16 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .light-bar .ico { width: 18px; height: 18px; }
 .camera-box { position: relative; }
 .camera-box .camera { display: block; }
+.camera-box[role="button"] { cursor: zoom-in; }
+/* A printer card opens the printer in Control when tapped */
+.card.openable { cursor: pointer; }
+.card.openable:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+/* Large camera view */
+.camera-dialog { width: min(96vw, 1280px); max-width: none; padding: 12px 16px 16px; }
+.camera-dialog .camera-box { margin: 10px 0; }
+.camera-dialog .camera { aspect-ratio: auto; max-height: calc(100dvh - 190px); min-height: 200px; }
+.camera-dialog .close { font-size: 22px; line-height: 1; padding: 4px 12px; }
+.camera-actions { justify-content: space-between; }
 /* Old image (camera asleep): says from when it is, so nobody takes it for the live view */
 .camera-note { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: var(--radius-sm);
   font-size: 13px; color: #fff; background: rgba(0, 0, 0, .72); border-left: 3px solid var(--warn); }
@@ -260,6 +290,16 @@ textarea { width: 100%; min-height: 80px; font-family: var(--font-mono); font-si
 .ico { width: 26px; height: 26px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .ico.big { width: 40px; height: 40px; }
 #tab-control > #control { display: flex; flex-direction: column; gap: 18px; }
+/* Control: the camera stays in view while the controls scroll (--top-h: height of the sticky header) */
+.control-layout.with-cam { display: grid; grid-template-columns: minmax(300px, 38%) minmax(0, 1fr); gap: 18px; align-items: start; }
+.control-main { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.control-cam { position: sticky; top: calc(var(--top-h, 0px) + 12px); z-index: 3; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 900px) {
+  .control-layout.with-cam { grid-template-columns: 1fr; gap: 12px; }
+  .control-cam { top: var(--top-h, 0px); padding: 6px 0; background: var(--bg); background-image: var(--bg-image, none);
+    background-attachment: fixed; }
+  .control-cam .camera { max-height: 30vh; }
+}
 .device { gap: 16px; }
 .device-grid { display: grid; grid-template-columns: minmax(240px, 1.25fr) minmax(300px, 1.15fr) minmax(150px, .6fr); gap: 22px; align-items: start; }
 .dev-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
@@ -445,6 +485,51 @@ button.fil-tile:hover .fil-body, button.fil-tile:focus-visible .fil-body { outli
 .chat-form { display: flex; gap: 8px; }
 .chat-form input { flex: 1; padding: 12px 14px; }
 .chat-tools { display: flex; justify-content: space-between; align-items: center; }
+/* Camera images the assistant looked at, inside its answer */
+.chat-image { display: block; margin-top: 8px; }
+.chat-image img { display: block; max-width: 100%; max-height: 260px; border-radius: var(--radius-sm); border: 1px solid var(--line); }
+/* AI watcher on the printer card */
+.watch-line { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.watch-line .ico { width: 17px; height: 17px; }
+.watch-line.ok { color: var(--ok); }
+.watch-line.warn { color: var(--bad); font-weight: 700; }
+.watch-line.off { color: var(--warn); }
+/* Report after a print */
+.report { display: flex; flex-direction: column; gap: 10px; }
+.report-image { width: 100%; max-height: 46vh; object-fit: contain; background: #000; border-radius: var(--radius-sm); border: 1px solid var(--line); }
+.report-text { white-space: pre-wrap; line-height: 1.5; }
+.report-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
+.report-facts dt { color: var(--muted); }
+.report-facts dd { margin: 0; }
+.report ul { margin: 0; padding-left: 18px; line-height: 1.5; font-size: 14px; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent-2); text-decoration: underline; cursor: pointer; font: inherit; }
+/* The assistant on every tab: round button and side panel (a sheet from below on a phone) */
+.chat-fab {
+  position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(18px, calc(env(safe-area-inset-bottom) + 8px));
+  z-index: 30; width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  border: 1px solid var(--primary-line, var(--accent)); background: var(--primary-bg, var(--accent)); color: var(--accent-ink);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .4);
+}
+.chat-fab:hover { box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 55%, transparent); }
+.chat-fab .dot { position: absolute; top: 5px; right: 5px; width: 13px; height: 13px; border-radius: 50%;
+  background: var(--bad); border: 2px solid var(--bg); }
+.chat-fab[hidden], .chat-fab .dot[hidden], .chat-drawer[hidden] { display: none; }
+.chat-drawer {
+  position: fixed; right: 18px; bottom: 18px; z-index: 31; display: flex; flex-direction: column; gap: 8px;
+  width: min(440px, calc(100vw - 36px)); height: min(680px, calc(100dvh - var(--top-h, 0px) - 36px));
+  padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: var(--radius);
+  background-color: var(--bg); background-image: var(--panel-image, none), linear-gradient(var(--panel), var(--panel));
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .5);
+}
+.drawer-head { display: flex; justify-content: space-between; align-items: center; }
+.drawer-head button { font-size: 22px; line-height: 1; padding: 2px 10px; }
+.chat-drawer .chat { flex: 1; min-height: 0; width: 100%; max-width: none; margin: 0; }
+.chat-drawer .chat-log { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.chat-drawer .bubble { max-width: 90%; }
+@media (max-width: 640px) {
+  .chat-drawer { right: 0; left: 0; bottom: 0; width: 100vw; height: 80dvh; border-radius: var(--radius) var(--radius) 0 0;
+    padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+}
 .pending-card {
   display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px;
   border: 1px solid var(--warn); border-radius: var(--radius); background: color-mix(in srgb, var(--warn) 9%, transparent);

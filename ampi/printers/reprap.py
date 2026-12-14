@@ -245,6 +245,7 @@ def map_model(state: PrinterState, model: dict, memo: dict | None = None) -> Non
     state.nozzle_diameter = None
     state.can_list_files = True
     state.can_upload = True                   # send and print as sliced: RRF tools are fixed in config.g
+    state.can_emergency_stop = True           # M112, reset with M999
 
 
 class RepRapPrinter(PrinterDriver):
@@ -433,6 +434,12 @@ class RepRapPrinter(PrinterDriver):
             else:
                 raise PrinterError(tr("The printer did not pause. Cancel the print on the printer."))
         await self.gcode("M0")
+
+    async def emergency_stop(self) -> None:
+        await self.gcode("M112")
+
+    async def firmware_restart(self) -> None:
+        await self.gcode("M999")
 
     async def set_temperature(self, heater_id: str, target: float) -> None:
         heater, target = check_target(self.state, heater_id, target)

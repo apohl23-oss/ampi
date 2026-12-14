@@ -36,7 +36,7 @@ COOKIE = "ampi_session"
 PUBLIC_PATHS = {"/", "/api/login", "/api/auth", "/manifest.webmanifest", "/favicon.svg"}
 ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
            "jog", "home", "extrude", "set_speed", "set_light", "preheat", "set_z_offset", "set_auto_off", "set_slot",
-           "skip_objects")   # the AI gets none of the device-panel actions
+           "skip_objects", "firmware_restart")   # the AI gets none of the device-panel actions
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
@@ -173,6 +173,7 @@ async def put_config(request: web.Request) -> web.Response:
     hub.assistant.reset()
     await hub.reload_printers()
     await hub.broadcast({"type": "client", "client": hub.client_config()})
+    asyncio.get_running_loop().create_task(hub.probe_ai())     # AI switched on or off: check it answers
     return web.json_response(hub.config.public())
 
 
@@ -205,6 +206,20 @@ async def printer_action(request: web.Request) -> web.Response:
         raise ValueError(tr("Unknown action: {action}", action=action))
     result = await hub.perform(request.match_info["pid"], action, data.get("params") or {})
     return web.json_response({"ok": True, "message": result})
+
+
+async def job_report(request: web.Request) -> web.Response:
+    """The AI watcher's report on a finished print."""
+    report = request.app[HUB].db.job_report(request.match_info["uid"])
+    if report is None:
+        return web.json_response({"error": tr("There is no report on this print.")}, status=404)
+    return web.json_response(report)
+
+
+async def emergency_stop(request: web.Request) -> web.Response:
+    """The emergency stop button: every printer at once (a monitoring token is refused like any POST)."""
+    data = await request.json() if request.can_read_body else {}
+    return web.json_response(await request.app[HUB].emergency_stop(hard=bool((data or {}).get("hard"))))
 
 
 async def preheat_plan(request: web.Request) -> web.Response:
@@ -637,6 +652,8 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/language", set_language)
     r.add_post("/api/printer-test", try_printer)
     r.add_post("/api/printers/{pid}/action", printer_action)
+    r.add_post("/api/emergency-stop", emergency_stop)
+    r.add_get("/api/jobs/{uid}/report", job_report)
     r.add_post("/api/printers/{pid}/send", printer_send)
     r.add_post("/api/printers/{pid}/queue", queue_add)
     r.add_post("/api/printers/{pid}/plate-clear", plate_clear)

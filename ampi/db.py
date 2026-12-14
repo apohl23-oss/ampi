@@ -28,7 +28,8 @@ JOB_FIELDS = ("printer_id", "printer", "file", "started", "ended", "duration_s",
 JOB_INSERT = f"INSERT INTO jobs ({', '.join(JOB_FIELDS)}) VALUES ({', '.join('?' * len(JOB_FIELDS))})"
 # Added later: a job is written when it starts (result NULL while it runs) and carries its own id, the spools that
 # were loaded and whether its filament has been taken off them. Older databases get the columns on start.
-JOB_COLUMNS = {"uid": "TEXT", "spools": "TEXT", "charged": "INTEGER NOT NULL DEFAULT 0"}
+JOB_COLUMNS = {"uid": "TEXT", "spools": "TEXT", "charged": "INTEGER NOT NULL DEFAULT 0",
+               "report": "TEXT"}       # report: the AI watcher's report after the print (JSON)
 EVENT_INSERT = "INSERT INTO events (ts, printer_id, kind, severity, data) VALUES (?, ?, ?, ?, ?)"
 KEEP_EVENTS = 100_000        # oldest events beyond this are deleted; jobs are kept
 
@@ -122,11 +123,24 @@ class Database:
                  "spools": json.loads(spools or "{}")} for uid, pid, printer, file, started, spools in rows]
 
     def recent_jobs(self, limit: int = 50) -> list[dict]:
-        """The newest finished jobs, newest first."""
+        """The newest finished jobs, newest first; has_report: the AI watcher wrote a report for it."""
         with self._lock:
-            rows = self.conn.execute(f"SELECT {', '.join(JOB_FIELDS)}, uid FROM jobs WHERE result IS NOT NULL "
-                                     "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-        return [dict(zip((*JOB_FIELDS, "uid"), row)) for row in rows]
+            rows = self.conn.execute(f"SELECT {', '.join(JOB_FIELDS)}, uid, report IS NOT NULL FROM jobs "
+                                     "WHERE result IS NOT NULL ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [{**dict(zip((*JOB_FIELDS, "uid"), row[:-1])), "has_report": bool(row[-1])} for row in rows]
+
+    def set_job_report(self, uid: str, report: dict) -> None:
+        with self._lock:
+            self.conn.execute("UPDATE jobs SET report = ? WHERE uid = ?", (json.dumps(report, ensure_ascii=False), uid))
+
+    def job_report(self, uid: str) -> dict | None:
+        with self._lock:
+            row = self.conn.execute("SELECT report, printer, file, result, started, ended FROM jobs WHERE uid = ?",
+                                    (uid,)).fetchone()
+        if row is None or not row[0]:
+            return None
+        return {**json.loads(row[0]), "printer": row[1], "file": row[2], "result": row[3], "started": row[4],
+                "ended": row[5]}
 
     def job_stats(self) -> dict[str, dict]:
         """Totals per printer over finished jobs; result codes as stored ("fertig", "abgebrochen", "Fehler",

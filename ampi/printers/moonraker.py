@@ -588,6 +588,7 @@ class MoonrakerPrinter(PrinterDriver):
         self.state.skip_supported = configured and not lock
         self.state.skip_note = lock or ("" if configured else tr_marked(NO_EXCLUDE))
         self.state.can_upload = True                  # Moonraker's file upload; a head assignment only on the U1
+        self.state.can_emergency_stop = True          # /printer/emergency_stop (M112), /printer/firmware_restart
         self.publish()
 
     async def _load_metadata(self, filename: str) -> None:
@@ -707,6 +708,12 @@ class MoonrakerPrinter(PrinterDriver):
 
     async def cancel(self) -> None:
         await self._request("POST", "/printer/print/cancel")
+
+    async def emergency_stop(self) -> None:
+        await self._request("POST", "/printer/emergency_stop")
+
+    async def firmware_restart(self) -> None:
+        await self._request("POST", "/printer/firmware_restart")
 
     async def set_temperature(self, heater_id: str, target: float) -> None:
         heater, target = check_target(self.state, heater_id, target)

@@ -47,6 +47,10 @@
       <button data-tab="settings"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l7.8 4.6v9.2L12 21.2l-7.8-4.6V7.4zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg><span data-i18n="Settings">Settings</span></button>
     </nav>
     <div class="top-actions">
+      <button id="estop" class="estop" type="button" data-i18n-title="Emergency stop: stop all printers" title="Emergency stop: stop all printers">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8.3 2.5h7.4l5.8 5.8v7.4l-5.8 5.8H8.3l-5.8-5.8V8.3z" fill="currentColor"/><path d="M12 7v6.5M12 16.6v.4" stroke="#d0161f" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <span data-i18n="Emergency stop">Emergency stop</span>
+      </button>
       <label class="theme-pick" data-i18n-title="Design" title="Design">
         <span class="sr-only" data-i18n="Design">Design</span>
         <select id="theme-select"></select>
@@ -108,6 +112,18 @@
     <section id="tab-settings" class="tab"><div id="settings"></div></section>
   </main>
 
+  <!-- The assistant on every tab: the button opens the same chat in a side panel (app.js moves it there) -->
+  <button id="chat-fab" class="chat-fab" type="button" hidden data-i18n-title="Ask AMPI" data-i18n-aria-label="Ask AMPI" title="Ask AMPI" aria-label="Ask AMPI">
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="dot" hidden></span>
+  </button>
+  <aside id="chat-drawer" class="chat-drawer" hidden data-i18n-aria-label="Assistant" aria-label="Assistant">
+    <div class="drawer-head">
+      <b data-i18n="Assistant">Assistant</b>
+      <button id="chat-drawer-close" class="ghost" type="button" data-i18n-aria-label="Close" aria-label="Close">×</button>
+    </div>
+  </aside>
+
   <div id="toast" class="toast" role="status"></div>
 
   <dialog id="confirm-dialog">
@@ -122,6 +138,12 @@
 
   <!-- Device panel: keypad, fans and speed modes (filled by app.js) -->
   <dialog id="panel-dialog" class="panel-dialog"></dialog>
+
+  <!-- Emergency stop: what happens to every printer, then the result (filled by app.js) -->
+  <dialog id="estop-dialog" class="estop-dialog"></dialog>
+
+  <!-- Large camera view (filled by app.js) -->
+  <dialog id="camera-dialog" class="camera-dialog"></dialog>
 
   <dialog id="login-dialog">
     <form id="login-form">

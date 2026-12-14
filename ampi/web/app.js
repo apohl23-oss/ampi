@@ -172,6 +172,7 @@ function applyAccess(level) {
   const settings = document.querySelector('button[data-tab="settings"]');
   if (settings) settings.hidden = S.access === "read";
   if (S.access === "read" && S.tab === "settings") switchTab("overview");
+  $("#estop").hidden = S.access === "read";          // a monitoring token may watch, not stop
 }
 
 function showLogin() {
@@ -229,6 +230,7 @@ function handle(m) {
       S.update = m.update;
       renderAll();
       renderUpdate();
+      renderFab();
       loadQueue();
       break;
     case "queue":
@@ -259,7 +261,11 @@ function handle(m) {
     case "chat":
       S.chat.push(m.message);
       renderChat();
-      if (m.message.role === "assistant" && S.tab !== "assistant") toast(m.message.text);
+      if (m.message.role === "assistant" && S.tab !== "assistant" && !S.drawer) {
+        toast(m.message.text);
+        S.unread = true;
+        renderFab();
+      }
       break;
     case "chat_reset":
       S.chat = [];
@@ -268,9 +274,11 @@ function handle(m) {
     case "pending":
       S.pending = m.pending;
       renderPending();
+      renderFab();
       break;
     case "client":
       S.client = m.client;
+      renderFab();
       if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
       break;
   }
@@ -334,16 +342,27 @@ function switchTab(tab) {
   if (S.tab === "care") renderCare();
   if (S.tab === "settings") renderSettings(true);
   if (S.tab === "assistant") {
+    if (S.drawer) closeDrawer();                   // the chat goes back into its tab
+    S.unread = false;
     renderChat();
     $("#chat-input").focus();
   }
-  if (S.tab === "overview") Object.keys(cams).forEach(refreshCam);
+  renderFab();
+  requestAnimationFrame(refreshVisibleCams);          // the images of the tab now on screen, without waiting
   history.replaceState(null, "", `#${S.tab}`);
 }
 $("#tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tab]");
   if (b) switchTab(b.dataset.tab);
 });
+// Height of the sticky header, so things that stick below it (the camera in Control) are not hidden under it.
+// A design with a side rail fixes the header to the left: then nothing sits above the page.
+const topBar = $("header.top");
+const setTopHeight = () => document.documentElement.style.setProperty("--top-h",
+  `${getComputedStyle(topBar).position === "fixed" ? 0 : topBar.offsetHeight}px`);
+if ("ResizeObserver" in window) new ResizeObserver(setTopHeight).observe(topBar);
+window.addEventListener("resize", setTopHeight);
+setTopHeight();
 
 function renderAll() {
   renderCards();
@@ -356,24 +375,34 @@ function renderAll() {
 }
 
 /* ---------- Overview ---------- */
+// Camera images by place and printer ("card:u1", "ctl:u1", "big:u1"): the same printer shows in the overview, beside
+// the controls and in the large view, each image kept across the rebuilds of its card
 const cams = {};
-function cameraFor(id) {
-  if (!cams[id]) {
+function cameraFor(pid, place = "card") {
+  const key = `${place}:${pid}`;
+  if (!cams[key]) {
     const img = h("img", { class: "camera", alt: t("Camera image") });
     const note = h("span", { class: "camera-note", hidden: true });
-    cams[id] = { box: h("div", { class: "camera-box" }, img, note), img, note };
-    refreshCam(id);
+    const open = place === "big" ? {} : {
+      role: "button", tabindex: "0", title: t("Show the camera large"),
+      onclick: (e) => { e.stopPropagation(); openCamera(pid); },
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openCamera(pid); } },
+    };
+    cams[key] = { pid, box: h("div", { class: "camera-box", ...open }, img, note), img, note };
+    refreshCam(key);
   }
-  return cams[id].box;
+  return cams[key].box;
 }
+// Every image of one printer, e.g. after switching its light
+const refreshPrinterCams = (pid) => Object.keys(cams).filter((k) => cams[k].pid === pid).forEach(refreshCam);
 // Time of an old camera image: the clock time if it is from today, else date and time
 const fmtTaken = (ts) => (new Date(ts * 1000).toDateString() === new Date().toDateString() ? fmtClock(ts * 1000) : fmtDate(ts));
-async function refreshCam(id) {
-  const cam = cams[id];
+async function refreshCam(key) {
+  const cam = cams[key];
   if (!cam || cam.img.dataset.loading) return;
   cam.img.dataset.loading = "1";
   try {
-    const res = await fetch(`/api/printers/${encodeURIComponent(id)}/snapshot`, { cache: "no-store", credentials: "same-origin" });
+    const res = await fetch(`/api/printers/${encodeURIComponent(cam.pid)}/snapshot`, { cache: "no-store", credentials: "same-origin" });
     if (res.ok) {
       // The server sends X-Image-Time only when the camera served an old image (e.g. it is asleep)
       const taken = Number(res.headers.get("X-Image-Time")) || 0;
@@ -388,10 +417,46 @@ async function refreshCam(id) {
     delete cam.img.dataset.loading;
   }
 }
-setInterval(() => {
-  if (document.hidden || S.tab !== "overview") return;
-  for (const id of Object.keys(cams)) if (S.states[id]?.camera && S.states[id]?.online) refreshCam(id);
-}, 5000);
+// Images on screen: the overview cards or the camera beside the controls (a hidden tab has no offsetParent).
+// The large view has its own, faster timer.
+function refreshVisibleCams() {
+  if (document.hidden) return;
+  for (const [key, cam] of Object.entries(cams)) {
+    const s = S.states[cam.pid];
+    if (!key.startsWith("big:") && cam.box.isConnected && cam.box.offsetParent !== null && s?.camera && s?.online) refreshCam(key);
+  }
+}
+setInterval(refreshVisibleCams, 5000);
+
+// Large camera view: tapping an image opens it, refreshed every two seconds while it is open
+let bigCamTimer = null;
+function openCamera(pid) {
+  const s = S.states[pid];
+  if (!s) return;
+  const d = $("#camera-dialog");
+  const key = `big:${pid}`;
+  d.replaceChildren(
+    h("div", { class: "card-head" }, h("h2", {}, lamp(s.status), h("span", {}, s.name)),
+      h("button", { class: "ghost close", type: "button", "aria-label": t("Close"), onclick: () => d.close() }, "×")),
+    cameraFor(pid, "big"),
+    h("div", { class: "row camera-actions" }, lightBar(s),
+      h("button", { class: "plain", type: "button", onclick: () => { d.close(); openControl(pid); } }, t("Open in Control"))));
+  refreshCam(key);
+  clearInterval(bigCamTimer);
+  bigCamTimer = setInterval(() => { if (!document.hidden) refreshCam(key); }, 2000);
+  d.onclose = () => clearInterval(bigCamTimer);
+  d.showModal();
+}
+$("#camera-dialog").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+// Tapping a printer card opens it in Control; buttons, switches and the camera image keep their own job
+function openControl(pid) {
+  S.controlId = pid;
+  localStorage.setItem("ampi-control", pid);
+  switchTab("control");
+  window.scrollTo({ top: 0 });
+}
+const OWN_TAP = "button, a, input, select, textarea, label, .camera-box, .light-bar";
 
 // Status lamp: the signature of AMPI (Ampel = traffic light)
 const lamp = (status) => h("span", { class: `lamp ${status}`, "aria-hidden": "true" });
@@ -419,7 +484,13 @@ function buildCard(s) {
   const active = ACTIVE.includes(s.status);
   const showJob = s.filename && (active || s.status === "complete");
   const pct = s.progress !== null && s.progress !== undefined ? Math.round(s.progress * 100) : null;
-  return h("article", { class: `card plate status-${s.status}`, "data-id": s.id },
+  const open = (e) => {
+    if (e.type === "keydown" && (e.key !== "Enter" || e.target !== e.currentTarget)) return;
+    if (e.type === "click" && e.target.closest(OWN_TAP)) return;
+    openControl(s.id);
+  };
+  return h("article", { class: `card plate openable status-${s.status}`, "data-id": s.id, tabindex: "0",
+    "aria-label": t("{name}: open in Control", { name: s.name }), onclick: open, onkeydown: open },
     h("div", { class: "card-head" },
       h("h2", {}, lamp(s.status), h("span", {}, s.name)),
       h("span", { class: `badge ${s.status}` }, s.status_label)),
@@ -437,6 +508,7 @@ function buildCard(s) {
       s.elapsed_s ? h("span", {}, t("printing for"), " ", h("b", {}, fmtDur(s.elapsed_s))) : null,
       s.layer !== null ? h("span", {}, t("layer"), " ", h("b", {}, `${s.layer}/${s.total_layers ?? "?"}`)) : null,
       s.active_tool ? h("span", {}, t("active:"), " ", h("b", {}, s.active_tool)) : null) : null,
+    watchLine(s),
     s.heaters.length ? h("div", { class: "temps" }, s.heaters.map((x) =>
       h("div", { class: "temp" + (x.target ? " hot" : "") }, h("small", {}, x.label), h("strong", {}, fmtTemp(x.actual)),
         x.target ? h("em", {}, ` / ${Math.round(x.target)}°`) : null))) : null,
@@ -452,6 +524,21 @@ function buildCard(s) {
   );
 }
 
+// AI watcher: what the last image check of the running print saw (Settings → Image recognition)
+const agoText = (ts) => {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
+  return m < 1 ? t("just now") : t("{minutes} min ago", { minutes: m });
+};
+function watchLine(s) {
+  const w = s.watch;
+  if (!w) return null;
+  const text = w.level === "wait" ? t("AI watcher: waiting for the first image check")
+    : w.level === "warn" ? t("AI watcher: possible failure – {reason}", { reason: w.text || "?" })
+      : w.level === "off" ? t("AI watcher: image not usable – {reason}", { reason: w.text || "?" })
+        : w.text ? t("AI watcher: looks fine – {reason}", { reason: w.text }) : t("AI watcher: looks fine");
+  return h("div", { class: `watch-line ${w.level}` }, icon("eye"), h("span", {}, text, w.time ? ` · ${agoText(w.time)}` : ""));
+}
+
 // Light switch right at the camera image: switch it and watch the picture change, without changing tabs
 function lightBar(s) {
   if (!s.online || s.light === null || s.light === undefined) return null;
@@ -462,7 +549,7 @@ function lightBar(s) {
     btn.setAttribute("aria-checked", String(on));            // answer at once, the printer's state follows
     try {
       await api(`/api/printers/${encodeURIComponent(s.id)}/action`, { method: "POST", body: { action: "set_light", params: { on } } });
-      if (cams[s.id]) [800, 2500].forEach((ms) => setTimeout(() => refreshCam(s.id), ms));
+      [800, 2500].forEach((ms) => setTimeout(() => refreshPrinterCams(s.id), ms));
     } catch (err) {
       btn.setAttribute("aria-checked", String(!on));
       toast(err.message, "warn");
@@ -491,6 +578,48 @@ function updatePrinter(s) {
   else renderCards();
   if (S.tab === "control" && currentControlId() === s.id) updateControl(s);
 }
+
+/* ---------- Emergency stop ----------
+   The red button in the header, on every tab. First step: every print cancelled, every heater off. Klipper and
+   RepRapFirmware printers can instead be stopped hard (M112). One confirmation, then the result per printer. */
+function openEmergency() {
+  const d = $("#estop-dialog");
+  const list = Object.values(S.states);
+  const hard = list.filter((s) => s.can_emergency_stop && s.online && s.can_control !== false);
+  const plan = (s) => (!s.online ? t("not reachable – stop it on the printer")
+    : s.can_control === false ? t("AMPI may only watch it – stop it on the printer")
+      : ACTIVE.includes(s.status) ? t("cancel the print, heaters off") : t("heaters off"));
+  const result = h("div", { class: "estop-result", hidden: true, "aria-live": "assertive" });
+  const back = h("button", { class: "ghost", type: "button", onclick: () => d.close() }, t("Back"));
+  const run = async (stopHard) => {
+    d.querySelectorAll("button[data-run]").forEach((b) => (b.disabled = true));
+    result.hidden = false;
+    result.replaceChildren(h("p", {}, t("Stopping all printers …")));
+    try {
+      const r = await api("/api/emergency-stop", { method: "POST", body: { hard: stopHard } });
+      result.replaceChildren(h("ul", {}, r.printers.map((p) =>
+        h("li", { class: p.ok ? "ok" : p.ok === false ? "bad" : "busy" }, p.text))));
+      toast(r.ok ? t("All printers are stopped.") : t("Emergency stop sent – check the printers marked red."), "critical");
+    } catch (e) {
+      result.replaceChildren(h("p", { class: "notice bad" }, e.message));
+      d.querySelectorAll("button[data-run]").forEach((b) => (b.disabled = false));
+    }
+    back.textContent = t("Close");
+  };
+  d.replaceChildren(
+    h("h2", {}, icon("stop", "ico estop-ico"), h("span", {}, t("Stop all printers?"))),
+    list.length ? h("ul", { class: "estop-plan" }, list.map((s) => h("li", {}, h("b", {}, s.name), " – ", plan(s))))
+      : h("p", { class: "muted" }, t("No printer set up yet.")),
+    h("p", { class: "muted" }, t("Every preheat ends too, and the print queues wait until you confirm the plate is clear. This button works over the network and replaces no emergency switch on the printer.")),
+    result,
+    h("menu", { class: "estop-menu" }, back,
+      hard.length ? h("button", { class: "danger outline", type: "button", "data-run": "1", onclick: () => run(true) }, t("Stop hard at once (M112)")) : null,
+      h("button", { class: "danger estop-go", type: "button", "data-run": "1", onclick: () => run(false) }, t("Stop all"))),
+    hard.length ? h("p", { class: "muted small" }, t("Hard stop: {printers} switch off motors and heaters at once, without parking, and need a firmware restart afterwards. The others are cancelled.",
+      { printers: hard.map((s) => s.name).join(", ") })) : null);
+  d.showModal();
+}
+$("#estop").addEventListener("click", openEmergency);
 
 /* ---------- Control ---------- */
 function currentControlId() {
@@ -534,7 +663,10 @@ function renderControl() {
       h("button", { class: "plain", id: "ctl-pause", onclick: act("pause") }, t("Pause")),
       h("button", { class: "plain", id: "ctl-resume", onclick: act("resume") }, t("Resume")),
       h("button", { class: "danger", id: "ctl-cancel", onclick: act("cancel", {}, t("{name}: cancel the print? This cannot be undone.", { name: s.name })) }, t("Cancel print")),
-      h("button", { class: "ghost", onclick: act("heaters_off", {}, t("{name}: turn off all heaters?", { name: s.name })) }, t("Heaters off"))));
+      h("button", { class: "ghost", onclick: act("heaters_off", {}, t("{name}: turn off all heaters?", { name: s.name })) }, t("Heaters off")),
+      s.can_emergency_stop ? h("button", { class: "plain", id: "ctl-restart", hidden: s.status !== "error",
+        onclick: act("firmware_restart", {}, t("{name}: restart the firmware? Do it only when the cause of the stop is cleared.", { name: s.name })) },
+        t("Restart firmware")) : null));
 
   const list = h("div", { class: "files", id: "files" },
     h("p", { class: "muted" }, s.can_list_files ? t("“Load” fetches the file list from the printer.") : t("Not available for Bambu printers yet.")));
@@ -589,8 +721,10 @@ function renderControl() {
       h("button", { class: "plain", type: "button", "data-keep": "1", onclick: downloadReport }, t("Download report")),
       h("a", { class: "button ghost", href: REPORT_URL, target: "_blank", rel: "noopener" }, t("Open a printer report")))) : null;
 
+  // The camera stays in view beside (on a phone: above) the controls, so the printer is never out of sight
+  const cam = s.camera && s.online ? h("aside", { class: "control-cam" }, cameraFor(id, "ctl"), lightBar(s)) : null;
   // replaceChildren() would insert null as the text "null", so filter first
-  box.replaceChildren(...[
+  box.replaceChildren(h("div", { class: "control-layout" + (cam ? " with-cam" : "") }, cam, h("div", { class: "control-main" }, ...[
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
       : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     job,
@@ -599,7 +733,7 @@ function renderControl() {
     buildPreheat(s, act),
     buildPanel(s, act),
     h("div", { class: "grid2" }, files, detect, report),
-  ].filter(Boolean));
+  ].filter(Boolean))));
   if (s.can_control === false || S.access === "read") {
     // Monitor only: lock all controls; loading and checking files stays possible
     box.querySelectorAll("button:not([data-keep]), input").forEach((el) => (el.disabled = true));
@@ -726,6 +860,10 @@ function updateControl(s) {
   $("#ctl-pause").disabled = !ctl || s.status !== "printing";
   $("#ctl-resume").disabled = !ctl || s.status !== "paused";
   $("#ctl-cancel").disabled = !ctl || !active;
+  const restart = $("#ctl-restart");
+  if (restart) restart.hidden = s.status !== "error";
+  const light = $("#control .control-cam .light-bar"), fresh = lightBar(s);   // the switch follows the printer
+  if (light && fresh) light.replaceWith(fresh);
   updateObjects(s);
   updatePreheat(s);
   updatePanel(s);
@@ -1361,6 +1499,8 @@ const ICONS = {
   fan: "M12 10.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2zM12 10.4C11 6 13.5 3.5 16 5c1.5 1-1 4-4 5.4M13.4 12.8c4 1.8 4.4 5.4 1.6 6.2-1.8.5-3-3.1-3-6.2M10.6 12.8C7 15.5 3.7 14 4.2 11.2c.3-1.8 4-1.8 6.4.4",
   gauge: "M4 17a8 8 0 1 1 16 0M12 17l4-5M6.5 13l1 .6M12 9v1.2M17.5 13l-1 .6",
   bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
+  stop: "M8.3 2.5h7.4l5.8 5.8v7.4l-5.8 5.8H8.3l-5.8-5.8V8.3zM12 7v6.5M12 16.6v.4",
+  eye: "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   home: "M4 11l8-7 8 7M6 10v10h12V10M10 20v-5h4v5",
   zoff: "M3 20h18M12 4v12M8.5 7.5L12 4l3.5 3.5M8.5 12.5L12 16l3.5-3.5",
   power: "M12 3v8M7 6.6a7.5 7.5 0 1 0 10 0",
@@ -2113,10 +2253,46 @@ function renderChat() {
       t("Ask about your printers or have AMPI do something, e.g. “How long until the print is done?” or “Pause the print”. AMPI only carries out actions after you confirm them.")));
     return;
   }
-  log.replaceChildren(...S.chat.map((m) => h("div", { class: `bubble ${m.role}` + (m.ok === false ? " failed" : "") }, m.text,
+  // Camera images the assistant looked at (look_at_camera) come with its answer; a tap opens the full image
+  const pics = (m) => (m.images || []).map((name) => {
+    const src = `/api/images/${encodeURIComponent(name)}`;
+    return h("a", { class: "chat-image", href: src, target: "_blank", rel: "noopener" }, h("img", { src, alt: t("Camera image"), loading: "lazy" }));
+  });
+  log.replaceChildren(...S.chat.map((m) => h("div", { class: `bubble ${m.role}` + (m.ok === false ? " failed" : "") }, m.text, pics(m),
     m.role === "assistant" && m.provider ? h("small", { class: "via" }, m.provider) : null)));
-  if (S.tab === "assistant") log.lastElementChild.scrollIntoView({ block: "end" });
+  if (S.tab === "assistant" || S.drawer) log.lastElementChild.scrollIntoView({ block: "end" });
 }
+
+/* The assistant on every tab: a round button opens the chat of the Assistant tab in a side panel (on a phone a
+   sheet from below). It is the same chat – moved, not copied – so messages, confirmations and input stay one. */
+const chatBox = $("#tab-assistant .chat");
+function renderFab() {
+  const on = !!S.client.ai_ready && S.tab !== "assistant";      // only with an AI that is really on
+  const fab = $("#chat-fab");
+  fab.hidden = !on || !!S.drawer;
+  fab.querySelector(".dot").hidden = !(S.unread || S.pending.length);
+  if (!on && S.drawer) closeDrawer();
+}
+function openDrawer() {
+  $("#chat-drawer").append(chatBox);
+  $("#chat-drawer").hidden = false;
+  S.drawer = true;
+  S.unread = false;
+  renderFab();
+  renderChat();
+  $("#chat-input").focus();
+}
+function closeDrawer() {
+  $("#tab-assistant").append(chatBox);
+  $("#chat-drawer").hidden = true;
+  S.drawer = false;
+  renderFab();
+}
+$("#chat-fab").addEventListener("click", openDrawer);
+$("#chat-drawer-close").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && S.drawer && !document.querySelector("dialog[open]")) closeDrawer();
+});
 
 function renderPending() {
   $("#pending").replaceChildren(...S.pending.map((p) => h("div", { class: "pending-card" },
@@ -2397,6 +2573,39 @@ function encodeWav(samples, rate) {
 /* ---------- Maintenance & statistics ---------- */
 // Job results are stored as fixed codes in jobs.jsonl (see records.RESULTS); show them in the UI language
 const JOB_RESULTS = { fertig: "Finished", abgebrochen: "Cancelled", Fehler: "Failed", unbekannt: "Unknown" };
+
+/* The AI watcher's report on a finished print: its assessment with suggestions, the image from the end and the
+   figures it is based on (duration, layers, temperatures, events). */
+async function openReport(uid) {
+  let r;
+  try {
+    r = await api(`/api/jobs/${encodeURIComponent(uid)}/report`);
+  } catch (e) {
+    toast(e.message, "warn");
+    return;
+  }
+  const sm = r.summary || {};
+  const layers = sm.layers || {};
+  const facts = [
+    [t("Result"), t(JOB_RESULTS[r.result] || r.result || "–")],
+    [t("Duration"), sm.duration_min !== null && sm.duration_min !== undefined ? fmtDur(sm.duration_min * 60) : "–"],
+    sm.slicer_estimate_min ? [t("Estimated"), fmtDur(sm.slicer_estimate_min * 60)] : null,
+    sm.paused_min ? [t("Paused"), fmtDur(sm.paused_min * 60)] : null,
+    layers.median_s ? [t("Layer time"), t("median {median} s, longest {longest} s", { median: layers.median_s, longest: layers.longest_s })] : null,
+    sm.image_checks && sm.image_checks.count ? [t("Image checks"), String(sm.image_checks.count)] : null,
+  ].filter(Boolean);
+  const temps = Object.entries(sm.temperatures || {}).map(([heater, x]) => h("li", {},
+    t("{heater}: target {target} °C, on average {mean} °C off, at most {largest} °C", { heater, target: x.target_c, mean: x.mean_deviation_c, largest: x.largest_deviation_c })));
+  const during = sm.events_during_print || [];
+  openPanelDialog(t("Report: {file}", { file: sm.file || shortFile(r.file) }), h("div", { class: "report" },
+    h("p", { class: "muted" }, [r.printer, r.ended ? fmtDate(r.ended) : ""].filter(Boolean).join(" · ")),
+    r.image ? h("img", { class: "report-image", src: `/api/images/${encodeURIComponent(r.image)}`, alt: t("Camera image at the end of the print") }) : null,
+    h("div", { class: "report-text" }, r.text || ""),
+    r.provider ? h("small", { class: "via" }, r.provider) : null,
+    h("dl", { class: "report-facts" }, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
+    temps.length ? [h("h4", { class: "dev-sub" }, t("Temperatures")), h("ul", {}, temps)] : null,
+    during.length ? [h("h4", { class: "dev-sub" }, t("During the print")), h("ul", {}, during.map((x) => h("li", {}, x)))] : null));
+}
 const tile = (label, value) => h("div", { class: "tile" }, h("small", {}, label), h("strong", {}, String(value)));
 function itemText(it) {
   const p = [];
@@ -2435,10 +2644,11 @@ async function renderCare() {
     const recent = stats.recent || [];
     parts.push(h("div", { class: "card" }, h("h2", {}, t("Recent prints")),
       recent.length ? h("table", {},
-        h("thead", {}, h("tr", {}, [t("Ended"), t("Printer"), t("File"), t("Duration"), t("Result")].map((x) => h("th", {}, x)))),
+        h("thead", {}, h("tr", {}, [t("Ended"), t("Printer"), t("File"), t("Duration"), t("Result"), t("Report")].map((x) => h("th", {}, x)))),
         h("tbody", {}, recent.map((j) => h("tr", {},
           h("td", {}, j.ended ? fmtDate(j.ended) : "–"), h("td", {}, j.printer), h("td", {}, shortFile(j.file)),
-          h("td", {}, fmtDur(j.duration_s)), h("td", {}, t(JOB_RESULTS[j.result] || j.result))))))
+          h("td", {}, fmtDur(j.duration_s)), h("td", {}, t(JOB_RESULTS[j.result] || j.result)),
+          h("td", {}, j.has_report ? h("button", { class: "link", type: "button", onclick: () => openReport(j.uid) }, t("Open")) : "–")))))
         : h("p", { class: "muted" }, t("No prints recorded yet. AMPI records every print from now on."))));
     if (!Object.keys(maint).length) parts.unshift(h("p", { class: "muted" }, t("No printer set up yet.")));
     box.replaceChildren(h("div", { class: "grid2" }, parts));
@@ -2478,7 +2688,8 @@ function renderEvents() {
   const items = [...S.events].reverse().slice(0, 150);
   $("#event-list").replaceChildren(...(items.length
     ? items.map((e) => h("li", { class: e.severity }, h("time", {}, fmtDate(e.ts)), h("span", {}, e.text,
-      e.image ? [" ", h("a", { href: `/api/images/${encodeURIComponent(e.image)}`, target: "_blank", rel: "noopener" }, t("View image"))] : null)))
+      e.kind === "print_report" && e.job ? [" ", h("button", { class: "link", type: "button", onclick: () => openReport(e.job) }, t("Open report"))]
+        : e.image ? [" ", h("a", { href: `/api/images/${encodeURIComponent(e.image)}`, target: "_blank", rel: "noopener" }, t("View image"))] : null)))
     : [h("li", {}, h("span", { class: "muted" }, "–"), h("span", { class: "muted" }, t("No events yet.")))]));
 }
 
@@ -2554,6 +2765,8 @@ const EVENT_LABELS = {
   preheat_ready: "Preheated – ready to print", preheat_end: "Preheating ended",
   queue_added: "Queue: file added", queue_started: "Queue: copy started", queue_next: "Queue: clear the plate for the next copy",
   queue_done: "Queue: series done", queue_failed: "Queue stopped",
+  process_alert: "AI watcher: print stuck or spool running out", print_report: "AI watcher: report after a print",
+  emergency_stop: "Emergency stop",
 };
 const actionOptions = () => [["none", t("announce only")], ["pause", t("pause the print")], ["heaters_off", t("heaters off")], ["pause_heaters_off", t("pause and heaters off")]];
 
@@ -2708,6 +2921,7 @@ async function renderSettings(reload = true) {
       field(t("Additional instructions"), "ai.extra_instructions", "textarea", { wide: true })),
     h("h4", {}, t("Providers")),
     h("p", { class: "hint" }, t("The first active provider answers. If it cannot be reached, the next one takes over – e.g. the local model first and Claude as a fallback while the local server is busy.")),
+    h("p", { class: "hint" }, t("Model with image input for the camera, the AI watcher and label photos, also on small hardware: qwen3-vl:4b-instruct (mini PC or notebook with 8 GB RAM, no graphics card; some ten seconds per image), better qwen3-vl:8b-instruct (graphics card with 8 GB or a Mac with 16 GB; a few seconds per image), or gemma3:4b. A Raspberry Pi is too slow for image models: run the model on another computer in your network, or use a cloud model.")),
     providers.map((p, i) => h("div", { class: "printer-box" },
       h("div", { class: "fields" },
         field(t("Name"), `ai.providers.${i}.name`),
@@ -2909,6 +3123,14 @@ async function renderSettings(reload = true) {
         field(t("Address under which the ML API reaches AMPI"), "vision.frame_url", "text", { placeholder: "http://192.168.1.50:8770", hint: t("The ML API fetches each image from AMPI itself, under a random address that is valid for one check.") }),
       ] : [])),
     cams.length ? h("div", { class: "row" }, visionPrinter, h("button", { class: "plain", type: "button", onclick: testVision }, t("Check now"))) : null,
+    h("h4", { class: "dev-sub" }, t("AI watcher")),
+    S.client.ai_ready ? null : h("p", { class: "notice" }, t("The AI watcher and the image check with an AI model only run while the assistant is on: Settings → AI, “AI on” and an active provider that answers.")),
+    h("div", { class: "fields" },
+      field(t("Watch the course of every print: no progress, spool running out"), "watch.process", "bool", { wide: true }),
+      field(t("Minutes without progress"), "watch.stall_min", "num", { hint: t("At least three times the longest layer so far.") }),
+      field(t("Warn below this many grams on the spool"), "watch.low_filament_g", "num", { hint: t("Spools assigned in the filament library; 0 = off.") }),
+      field(t("AI report with suggestions after every print"), "watch.report", "bool", { wide: true }),
+      field(t("Report only for prints longer than (minutes)"), "watch.report_min_min", "num")),
     h("p", { class: "hint" }, t("Works for every printer with a camera, independent of the printer's own detection. The first five minutes of a print are ignored, and the AI engine needs two hits in a row.")));
 
   // Material profiles: one row each; preheat value plus the recommended range for nozzle and bed

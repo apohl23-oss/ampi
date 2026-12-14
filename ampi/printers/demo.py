@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import struct
 import time
+import zlib
 from pathlib import Path
 
 from ..gcode_check import model_info
@@ -30,6 +32,29 @@ DEMO_PRINTERS = [
     {"id": "demo-voron", "name": "Voron 2.4", "type": "demo", "model": "voron", "scenario": "printing"},
 ]
 KLIPPER_MODELS = ("u1", "voron")     # simulated through Moonraker's status objects, the others through Bambu's report
+
+
+CAM_W, CAM_H = 480, 270
+
+
+def demo_png(rects: list[tuple[int, int, int, int, tuple[int, int, int]]]) -> bytes:
+    """An RGB PNG of CAM_W × CAM_H filled with the given rectangles (x, y, width, height, colour), in order."""
+    pixels = bytearray(CAM_W * CAM_H * 3)
+    for x, y, w, h, colour in rects:
+        x0, x1 = max(0, x), min(CAM_W, x + w)
+        if x1 <= x0:
+            continue
+        line = bytes(colour) * (x1 - x0)
+        for row in range(max(0, y), min(CAM_H, y + h)):
+            start = (row * CAM_W + x0) * 3
+            pixels[start:start + len(line)] = line
+    stride = CAM_W * 3
+    raw = b"".join(b"\x00" + bytes(pixels[r * stride:(r + 1) * stride]) for r in range(CAM_H))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", CAM_W, CAM_H, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
 def _rect(cx: float, cy: float, w: float, d: float) -> list[list[float]]:
@@ -155,6 +180,7 @@ class DemoPrinter(PrinterDriver):
                         "voron": 2 * 3600 + 30 * 60}.get(self.model, 3600)
         self.paused = self.scenario == "alert"
         self.active = self.scenario in ("printing", "alert")
+        self.halted = False                   # emergency stop: Klipper shuts down until a firmware restart
         self.filename = {"u1": "gearbox_housing_PETG.gcode", "x1": "Benchy_multicolor.3mf",
                          "a1mini": "cable_clips_PLA.3mf", "voron": "bracket_set_ABS.gcode"}.get(self.model, "")
         self.targets: dict[str, float] = {}
@@ -193,11 +219,12 @@ class DemoPrinter(PrinterDriver):
         else:
             self._bambu()
         self.state.kind = "demo"
-        self.state.camera = False
+        self.state.camera = True                  # a drawn picture (snapshot), so the camera views can be tried
         self.state.can_control = True
         self.state.can_list_files = True
         self.state.model, self.state.nozzle_diameter = self.model, 0.4
         self.state.can_manage_storage = self.card is not None
+        self.state.can_emergency_stop = self.model in KLIPPER_MODELS
         # Object skipping as on the real printers: the demo U1 is locked like a U1 with firmware 2.0.0
         lock = skip_lock(self.model, "2.0.0.205_20260914173503") if self.model in KLIPPER_MODELS else ""
         self.state.skip_supported = (self.model in KLIPPER_MODELS and not lock) or self.model in DEMO_BAMBU_OBJECTS
@@ -220,7 +247,8 @@ class DemoPrinter(PrinterDriver):
                                                                  (245 if i == 1 else 0) if u1 else 250)
                  for i in range(4 if u1 else 1)}
         status = {
-            "webhooks": {"state": "ready"},
+            "webhooks": {"state": "shutdown" if self.halted else "ready",
+                         "state_message": "Emergency stop" if self.halted else ""},
             "print_stats": {"state": state, "filename": self.filename if self.active else "",
                             "print_duration": progress * self.total_s, "filament_used": progress * 41000,
                             "message": "", "info": {"current_layer": int(progress * 240), "total_layer": 240}},
@@ -318,6 +346,34 @@ class DemoPrinter(PrinterDriver):
         self.skipped.clear()
         self.refresh()
         self.publish()
+
+    async def emergency_stop(self) -> None:
+        if self.model not in KLIPPER_MODELS:
+            await super().emergency_stop()
+        self.active, self.paused, self.halted = False, False, True
+        self.targets = {heater.id: 0.0 for heater in self.state.heaters}
+        self._changed()
+
+    async def firmware_restart(self) -> None:
+        if self.model not in KLIPPER_MODELS:
+            await super().firmware_restart()
+        self.halted = False
+        self._changed()
+
+    async def snapshot(self) -> tuple[bytes, str] | None:
+        """A drawn camera picture (PNG): the bed, the part growing with the progress, the print head moving to and fro
+        while it prints, dark with the light off."""
+        progress = self._progress() if self.active else 0.0
+        lit = self.light is not False
+        rects = [(0, 0, CAM_W, CAM_H, (43, 47, 54) if lit else (11, 12, 14)),       # chamber
+                 (60, 236, 360, 10, (90, 95, 104))]                                  # bed
+        height = round(110 * progress)
+        if height:
+            rects.append((180, 236 - height, 120, height, (61, 139, 253)))          # the part
+        head_x = 240 + round(70 * math.sin(time.time() / 2)) if self.active and not self.paused else 240
+        head_y = (226 - height) if self.active else 120
+        rects += [(head_x - 18, head_y - 36, 36, 30, (154, 160, 168)), (head_x - 5, head_y - 6, 10, 6, (212, 173, 82))]
+        return demo_png(rects), "image/png"
 
     async def skip_objects(self, ids: list[str]) -> None:
         self.skipped.update(ids)

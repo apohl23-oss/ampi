@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 import aiohttp
 
 from .i18n import get_language, tr
+from .model import ACTIVE
 from .monitor import Event
 
 if TYPE_CHECKING:
@@ -45,6 +46,14 @@ PROMPT = (
     '{language}"}}. visible = false if the image is too dark or does not show the print.'
 )
 LANGUAGES = {"de": "German", "en": "English"}
+# The assistant's look at a camera (tool look_at_camera); model-facing, therefore English
+LOOK_PROMPT = (
+    "You look at a camera image of a 3D printer for its owner. Describe briefly and concretely what you see: the "
+    "state of the print, the bed and the nozzle, and any problem such as spaghetti, a part that came loose, blobs, a "
+    "layer shift, warping or stringing. Say plainly when the image is too dark or blurred to tell. Answer the "
+    "question if there is one. At most four sentences in {language}, no Markdown."
+)
+HISTORY = 60                  # image checks kept per print for its report
 AI_THRESHOLD = 0.7            # confidence needed for a hit
 AI_HITS = 2                   # hits in a row for an alarm
 EWM_ALPHA = 2 / (12 + 1)      # smoothing as in Obico (span 12)
@@ -52,6 +61,13 @@ OBICO_HIGH = 0.78             # alarm above this smoothed score (Obico's upper t
 OBICO_LOW = 0.38              # the score has to fall below this again before the next alarm
 WARM_UP_S = 300               # no alarm in the first five minutes of a job (purge, first layer), as Obico
 FRAME_TTL = 60.0
+
+
+def _plain(text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("empty answer")
+    return text
 
 
 def parse_answer(text: str) -> dict:
@@ -73,10 +89,17 @@ class Vision:
         self._jobs: dict[str, dict] = {}                          # per running job: checks, hits, ewm, alerted
         self._last: dict[str, float] = {}
         self._busy: set[str] = set()
+        self.history: dict[str, list[dict]] = {}                  # per job: what the checks saw (for its report)
 
     @property
     def cfg(self) -> dict:
         return self.hub.config.get("vision") or {}
+
+    @property
+    def active(self) -> bool:
+        """Switched on, and the engine is there: the AI engine needs the assistant switched on, Obico does not."""
+        cfg = self.cfg
+        return bool(cfg.get("enabled")) and (cfg.get("backend") == "obico" or self.hub.assistant.ready)
 
     def tick(self, now: float | None = None) -> None:
         """Called every few seconds: starts the checks that are due."""
@@ -87,7 +110,7 @@ class Vision:
         for pid, state in list(self.hub.states.items()):
             if state.status not in ("printing", "paused"):
                 self._jobs.pop(pid, None)                # job over: start fresh with the next one
-            if not cfg.get("enabled") or state.status != "printing" or not state.camera or pid in self._busy:
+            if (not self.active or state.status != "printing" or not state.camera or pid in self._busy):
                 continue
             if now - self._last.get(pid, 0.0) < cfg.get("interval_s", 120):
                 continue
@@ -117,21 +140,74 @@ class Vision:
                 result = await self._obico(data, mime)
             else:
                 result = await self._ai(data, mime)
-            result["time"] = time.time()
+            result["time"], result["job"] = time.time(), uid
             if self._job_uid(pid) != uid:          # the print changed while the model was looking: too late
                 result["stale"] = True
                 self.status[pid] = result
                 return result
             self.status[pid] = result
+            if uid:
+                self.history.setdefault(uid, []).append(self.assess(result))
+                del self.history[uid][:-HISTORY]
             if alert and self._judge(pid, result, result["time"], uid):
                 await self._alarm(pid, state, data, mime, result, uid)
             return result
         except Exception as exc:      # a failed check must never disturb the print or AMPI
-            self.status[pid] = {"time": time.time(), "error": str(exc) or type(exc).__name__}
+            self.status[pid] = {"time": time.time(), "error": str(exc) or type(exc).__name__, "job": uid}
             log.info("Image recognition for %s failed: %s", pid, exc)
             return self.status[pid]
         finally:
             self._busy.discard(pid)
+            self.hub.refresh_state(pid)            # the card shows the new result
+
+    def assess(self, result: dict) -> dict:
+        """A check as the printer card and the report show it: level ok / warn / off, a short text and when."""
+        when = result.get("time")
+        if result.get("error"):
+            return {"level": "off", "text": result["error"], "time": when}
+        sensitivity = float(self.cfg.get("sensitivity") or 1.0)
+        if "score" in result:                          # Obico: sum of the box confidences
+            warn = result["score"] * sensitivity > OBICO_HIGH
+            return {"level": "warn" if warn else "ok", "text": tr("score {score:.2f}", score=result["score"]),
+                    "time": when}
+        if not result.get("visible", True):
+            return {"level": "off", "text": result.get("reason") or tr("The image shows nothing usable."),
+                    "time": when}
+        hit = result.get("failure") and result.get("confidence", 0) * sensitivity >= AI_THRESHOLD
+        return {"level": "warn" if hit else "ok", "text": result.get("reason") or "", "time": when}
+
+    def card(self, pid: str) -> dict | None:
+        """What the printer card shows about the image checks of the print running now (None: nothing)."""
+        state = self.hub.states.get(pid)
+        if not self.active or state is None or state.status not in ACTIVE or not state.camera:
+            return None
+        result = self.status.get(pid)
+        if not result or result.get("job") != self._job_uid(pid) or result.get("stale"):
+            return {"level": "wait", "text": "", "time": None}
+        return self.assess(result)
+
+    async def look(self, pid: str, question: str = "") -> dict:
+        """The assistant looks at a printer's camera: the current image, stored so the user sees it too, and what
+        a model with image input says about it."""
+        driver, state = self.hub.drivers.get(pid), self.hub.states.get(pid)
+        if driver is None or state is None:
+            raise ValueError(tr("Printer unknown or disabled."))
+        if not state.camera or not state.online:
+            raise ValueError(tr("{name}: no camera image.", name=state.name))
+        shot = await asyncio.wait_for(driver.snapshot(), 15)
+        if not shot or not shot[0]:
+            raise ValueError(tr("{name}: no camera image.", name=state.name))
+        data, mime = shot
+        image = self.hub.store_image(pid, data, mime)
+        progress = "" if state.progress is None else f", {round(state.progress * 100)} %"
+        context = (f"Printer {state.name}: {state.status}{progress}"
+                   + (f", file {state.filename}" if state.filename else "")
+                   + (", the camera image is older (the camera was asleep)" if getattr(driver, "stale_image_time", None)
+                      else ""))
+        prompt = LOOK_PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
+        text, provider = await self.hub.assistant.ask_image(prompt, f"{context}\nQuestion: {question or '-'}",
+                                                            (data, mime), _plain)
+        return {"text": text, "image": image, "provider": provider}
 
     def _judge(self, pid: str, result: dict, now: float, uid: str = "") -> bool:
         job = self._jobs.get(pid)

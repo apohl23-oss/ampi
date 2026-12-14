@@ -81,6 +81,9 @@ DEFAULTS: dict[str, Any] = {
             "queue_next": True,          # a copy is done: somebody has to clear the plate
             "queue_done": True,
             "queue_failed": True,
+            "process_alert": True,       # AI watcher: a print makes no progress, a spool runs out
+            "print_report": False,       # AI watcher: the report after a print is ready (it is long, so not read out)
+            "emergency_stop": True,
         },
     },
     "rules": {
@@ -107,6 +110,14 @@ DEFAULTS: dict[str, Any] = {
         "frame_url": "",          # how the Obico container reaches AMPI, e.g. http://192.168.1.50:8770
         "sensitivity": 1.0,
         "action": "none",         # none = announce only; pause = also pause the print
+    },
+    # AI watcher beyond the images (watch.py): the course of every print and a report with suggestions at its end
+    "watch": {
+        "process": True,          # report a print without progress and a spool that runs out
+        "stall_min": 30,          # minutes without progress (at least three times the longest layer so far)
+        "low_filament_g": 25,     # grams left on the assigned spool of a slot that prints
+        "report": True,           # AI report after every print (needs an active AI provider)
+        "report_min_min": 10,     # shorter prints get no report
     },
     # Update check (updater.py): asks GitHub every interval_h hours whether there is something newer
     "updates": {"check": True, "interval_h": 6},
@@ -207,6 +218,17 @@ def normalize_vision(v: dict) -> dict:
     return out
 
 
+def normalize_watch(v: dict) -> dict:
+    def number(key: str, default: int, low: int, high: int) -> int:
+        try:
+            return min(high, max(low, int(v.get(key) if v.get(key) is not None else default)))
+        except (TypeError, ValueError):
+            return default
+    return {"process": v.get("process", True) is not False, "report": v.get("report", True) is not False,
+            "stall_min": number("stall_min", 30, 5, 600), "low_filament_g": number("low_filament_g", 25, 0, 1000),
+            "report_min_min": number("report_min_min", 10, 0, 600)}
+
+
 PROVIDER_KINDS = ("openai", "anthropic")
 EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
 
@@ -302,6 +324,7 @@ class Config:
                 hooks.append(normalize_webhook(w, {h["id"] for h in hooks}))
         data["webhooks"] = hooks
         data["vision"] = normalize_vision(data.get("vision") or {})
+        data["watch"] = normalize_watch(data.get("watch") if isinstance(data.get("watch"), dict) else {})
         data["materials"] = normalize_materials(data.get("materials") or {})
         storage = data.get("storage") if isinstance(data.get("storage"), dict) else {}
         data["storage"] = {pid: normalize_storage(v) for pid, v in storage.items() if pid in seen}
