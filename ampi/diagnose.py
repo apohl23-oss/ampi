@@ -250,7 +250,7 @@ async def capture_bambu(cfg: dict, wait: float = 20.0) -> dict:
 # --- FlashForge -------------------------------------------------------
 def report_from_flashforge(cfg: dict, detail: dict, files: int | None = None, files_error: str = "") -> dict:
     """files: how many files /gcodeList names (the Creator 5 lists only its most recently used ones, 10 seen);
-    files_error: why the list could not be read. Reports downloaded from the page before 0.3.1 did not ask for the
+    files_error: why the list could not be read. Reports downloaded from the page before 0.4.0 did not ask for the
     list at all, so their "files": null says nothing about the printer."""
     from .printers.flashforge import model_from_pid
 
