@@ -27,7 +27,8 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 
-from .i18n import get_language, tr
+from . import __version__, plugins
+from .i18n import N_, get_language, tr, tr_marked
 from .imaging import for_ai
 from .model import ACTIVE
 from .monitor import Event
@@ -64,6 +65,45 @@ OBICO_LOW = 0.38              # the score has to fall below this again before th
 WARM_UP_S = 300               # no alarm in the first five minutes of a job (purge, first layer), as Obico
 FRAME_TTL = 60.0
 
+# The image checks that come with AMPI: plugin id, key (the "backend" in the settings), name and class.
+# The class names stay strings here, so importing this module imports no check code beyond this file.
+BUILT_IN = (
+    ("vision.ai", "ai", N_("AI model with image input (AI providers)"), "AiCheck"),
+    ("vision.obico", "obico", N_("Obico ML API (self-hosted)"), "ObicoCheck"),
+)
+BUILT_IN_API = ">=1.0,<2"
+
+
+def register_builtins() -> None:
+    """Registers AMPI's image checks as building blocks, without running a check."""
+    for plugin_id, key, name, class_name in BUILT_IN:
+        plugins.REGISTRY.register_builtin(plugins.Manifest(
+            id=plugin_id, kind="vision", key=key, name=name, version=__version__, api=BUILT_IN_API,
+            entry=f"ampi.vision:{class_name}", builtin=True))
+
+
+register_builtins()
+
+
+def _display_name(plugin: "plugins.Plugin | None") -> str:
+    """The name a person reads: a built-in's name is a marked source string, so it is translated here."""
+    if plugin is None:
+        return ""
+    return tr_marked(plugin.manifest.name) if plugin.source == "builtin" else plugin.manifest.name
+
+
+def _valid_result(result: object) -> bool:
+    """Whether a building block's answer has one of the two result shapes (extra keys are fine)."""
+    if not isinstance(result, dict):
+        return False
+    if "score" in result:
+        return (isinstance(result["score"], (int, float)) and not isinstance(result["score"], bool)
+                and isinstance(result.get("boxes"), int) and not isinstance(result.get("boxes"), bool))
+    return (isinstance(result.get("visible"), bool) and isinstance(result.get("failure"), bool)
+            and isinstance(result.get("confidence"), (int, float))
+            and not isinstance(result.get("confidence"), bool)
+            and isinstance(result.get("reason"), str))
+
 
 def _plain(text: str) -> str:
     text = (text or "").strip()
@@ -97,11 +137,29 @@ class Vision:
     def cfg(self) -> dict:
         return self.hub.config.get("vision") or {}
 
+    def _engine(self, backend: str) -> type:
+        """The class of the image check for a backend. Missing: PluginError with the translated reason; loaded but
+        not a class with check: ValueError with the reason – both are the error result in check()."""
+        missing = tr("No building block for the image check “{backend}”.", backend=backend)
+        entry = plugins.REGISTRY.resolve("vision", backend, missing=missing)
+        if not (isinstance(entry, type) and callable(getattr(entry, "check", None))):
+            raise ValueError(tr("The building block “{name}” does not provide an image check.",
+                                name=_display_name(plugins.REGISTRY.find("vision", backend))))
+        return entry
+
     @property
     def active(self) -> bool:
-        """Switched on, and the engine is there: the AI engine needs the assistant switched on, Obico does not."""
+        """Switched on, the backend resolves and its ready() is true (no ready(): ready). Never raises: tick asks
+        this every few seconds, and a missing, switched-off or broken building block just means no checks."""
         cfg = self.cfg
-        return bool(cfg.get("enabled")) and (cfg.get("backend") == "obico" or self.hub.assistant.ready)
+        if not cfg.get("enabled"):
+            return False
+        try:
+            instance = self._engine(str(cfg.get("backend") or "ai"))(self)
+            ready = getattr(instance, "ready", None)
+            return bool(ready()) if callable(ready) else True
+        except Exception:      # the reason reaches the user through check(); active just stays quiet
+            return False
 
     def tick(self, now: float | None = None) -> None:
         """Called every few seconds: starts the checks that are due."""
@@ -138,10 +196,11 @@ class Vision:
             if getattr(driver, "stale_image_time", None):     # an old image says nothing about the print
                 raise ValueError(tr("{name}: the camera image is not current.", name=state.name))
             data, mime = shot
-            if self.cfg.get("backend") == "obico":
-                result = await self._obico(data, mime)
-            else:
-                result = await self._ai(data, mime)
+            backend = str(self.cfg.get("backend") or "ai")
+            engine = self._engine(backend)
+            result = await asyncio.wait_for(engine(self).check(data, mime), 60)
+            if not _valid_result(result):
+                raise ValueError(tr("The image check gave no usable result."))
             result["time"], result["job"] = time.time(), uid
             if self._job_uid(pid) != uid:          # the print changed while the model was looking: too late
                 result["stale"] = True
@@ -181,9 +240,16 @@ class Vision:
     def card(self, pid: str) -> dict | None:
         """What the printer card shows about the image checks of the print running now (None: nothing)."""
         state = self.hub.states.get(pid)
-        if not self.active or state is None or state.status not in ACTIVE or not state.camera:
+        if state is None or state.status not in ACTIVE or not state.camera:
             return None
         result = self.status.get(pid)
+        if not self.active:
+            # Switched on but the backend cannot run: a failed check still names the reason on the card, so a
+            # switched-off or missing building block does not just make the card disappear.
+            if (self.cfg.get("enabled") and result and result.get("error") and not result.get("stale")
+                    and result.get("job") == self._job_uid(pid)):
+                return self.assess(result)
+            return None
         if not result or result.get("job") != self._job_uid(pid) or result.get("stale"):
             return {"level": "wait", "text": "", "time": None}
         return self.assess(result)
@@ -214,9 +280,15 @@ class Vision:
         return {"text": text, "image": image, "provider": provider}
 
     def _judge(self, pid: str, result: dict, now: float, uid: str = "") -> bool:
+        backend = str(self.cfg.get("backend") or "ai")
         job = self._jobs.get(pid)
-        if job is None or job.get("uid", "") != uid:    # a new print: hits and warm-up start from scratch
-            job = self._jobs[pid] = {"uid": uid, "since": now, "hits": 0, "ewm": 0.0, "alerted": False}
+        # A new print, or another engine than the one the last judgement used: hits and warm-up start from scratch,
+        # so a score-shaped and an AI-shaped result never mix in one job.
+        if job is None or job.get("uid", "") != uid or job.get("backend", backend) != backend:
+            job = self._jobs[pid] = {"uid": uid, "backend": backend, "since": now, "hits": 0, "ewm": 0.0,
+                                     "alerted": False}
+        else:
+            job["backend"] = backend       # an entry from older code now remembers which engine judged it
         warm = now - job["since"] >= WARM_UP_S
         sensitivity = float(self.cfg.get("sensitivity") or 1.0)
         if "score" in result:                          # Obico: smoothed sum of the box confidences
@@ -244,21 +316,46 @@ class Vision:
                       image=self.hub.store_image(pid, data, mime), job=uid)
         await self.hub.handle_event(event, copy.deepcopy(state))
 
-    async def _ai(self, data: bytes, mime: str) -> dict:
+    def frame(self, token: str) -> tuple[bytes, str] | None:
+        """The image behind a one-time address (only while its check runs)."""
+        entry = self.frames.get(token)
+        if entry is None or time.time() - entry[2] > FRAME_TTL:
+            return None
+        return entry[0], entry[1]
+
+
+class AiCheck:
+    """The AI image check: a vision-capable model of the configured AI providers looks at the image."""
+
+    def __init__(self, vision: Vision):
+        self.vision = vision
+
+    def ready(self) -> bool:
+        """Only runs while the assistant is on and has an active provider that answers."""
+        return self.vision.hub.assistant.ready
+
+    async def check(self, data: bytes, mime: str) -> dict:
         prompt = PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
         language = LANGUAGES.get(get_language(), "English")
         small = await asyncio.to_thread(for_ai, data, mime)          # an alarm stores the full image
-        answer, provider = await self.hub.assistant.ask_image(
+        answer, provider = await self.vision.hub.assistant.ask_image(
             prompt, f"Check this image. Write the reason in {language}.", small, parse_answer)
         return {**answer, "provider": provider}
 
-    async def _obico(self, data: bytes, mime: str) -> dict:
-        cfg = self.cfg
+
+class ObicoCheck:
+    """The Obico image check: a self-hosted Obico ML API fetches the frame from AMPI and returns boxes."""
+
+    def __init__(self, vision: Vision):
+        self.vision = vision
+
+    async def check(self, data: bytes, mime: str) -> dict:
+        cfg = self.vision.cfg
         if not cfg.get("obico_url") or not cfg.get("frame_url"):
             raise ValueError(tr("Enter the address of the Obico ML API and the address under which it reaches "
                                 "AMPI."))
         token = secrets.token_urlsafe(24)
-        self.frames[token] = (data, mime, time.time())
+        self.vision.frames[token] = (data, mime, time.time())
         headers = {"Authorization": f"Bearer {cfg['obico_token']}"} if cfg.get("obico_token") else {}
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
@@ -269,14 +366,7 @@ class Vision:
                         raise ValueError(tr("The Obico ML API answered {status}: {message}", status=resp.status,
                                             message=(body or {}).get("message", "")))
         finally:
-            self.frames.pop(token, None)
+            self.vision.frames.pop(token, None)
         detections = [d for d in (body or {}).get("detections") or [] if isinstance(d, list) and len(d) >= 2]
         score = sum(float(d[1]) for d in detections)
         return {"score": round(score, 3), "boxes": len(detections)}
-
-    def frame(self, token: str) -> tuple[bytes, str] | None:
-        """The image behind a one-time address (only while its check runs)."""
-        entry = self.frames.get(token)
-        if entry is None or time.time() - entry[2] > FRAME_TTL:
-            return None
-        return entry[0], entry[1]

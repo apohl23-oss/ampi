@@ -23,6 +23,7 @@ from ampi.vision import WARM_UP_S, parse_answer
 from ampi.web import create_app
 from ampi.webhooks import build, wants
 from tests.test_server import add_fake_printer
+from tests.test_plugin_vision import install_fake_vision
 
 JPEG = b"\xff\xd8camera\xff\xd9"
 
@@ -257,7 +258,7 @@ def test_parse_model_answer():
     assert answer == {"visible": True, "failure": True, "confidence": 0.92, "reason": "Filament hängt lose"}
 
 
-def test_ai_recognition_needs_two_hits_after_the_warm_up(tmp_path):
+def test_ai_recognition_needs_two_hits_after_the_warm_up(tmp_path, monkeypatch):
     async def scenario():
         hub = Hub(tmp_path)
         driver = camera_printer(hub)
@@ -267,7 +268,7 @@ def test_ai_recognition_needs_two_hits_after_the_warm_up(tmp_path):
         async def fake_ai(data, mime):
             assert data == JPEG
             return dict(next(answers))
-        hub.vision._ai = fake_ai
+        install_fake_vision(monkeypatch, fake_ai)
         start = time.time()
         hub.vision._jobs["u1"] = {"since": start - 10, "hits": 0, "ewm": 0.0, "alerted": False}
         await hub.vision.check("u1")                          # in the warm-up: no alarm

@@ -651,5 +651,10 @@
   "No building block for the speech output “{provider}”.": "Für die Sprachausgabe „{provider}“ gibt es keinen Baustein.",
   "No building block for the speech recognition “{provider}”.": "Für die Spracherkennung „{provider}“ gibt es keinen Baustein.",
   "The building block “{name}” does not provide speech output.": "Der Baustein „{name}“ stellt keine Sprachausgabe bereit.",
-  "The building block “{name}” does not provide speech recognition.": "Der Baustein „{name}“ stellt keine Spracherkennung bereit."
+  "The building block “{name}” does not provide speech recognition.": "Der Baustein „{name}“ stellt keine Spracherkennung bereit.",
+  "AI model with image input (AI providers)": "KI-Modell mit Bildeingabe (KI-Anbieter)",
+  "Obico ML API (self-hosted)": "Obico-ML-API (selbst betrieben)",
+  "No building block for the image check “{backend}”.": "Für die Bildprüfung „{backend}“ gibt es keinen Baustein.",
+  "The building block “{name}” does not provide an image check.": "Der Baustein „{name}“ stellt keine Bildprüfung bereit.",
+  "The image check gave no usable result.": "Die Bildprüfung lieferte kein brauchbares Ergebnis."
 }

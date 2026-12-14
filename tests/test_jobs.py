@@ -8,6 +8,7 @@ from ampi.db import Database
 from ampi.hub import Hub
 from ampi.monitor import Event
 from tests.test_integrations import camera_printer
+from tests.test_plugin_vision import install_fake_vision
 from tests.test_spools import tool_changer
 
 
@@ -203,7 +204,7 @@ def test_a_printer_restart_ends_the_job_as_unknown(tmp_path):
     asyncio.run(scenario())
 
 
-def test_a_late_image_check_does_not_count_for_the_next_print(tmp_path):
+def test_a_late_image_check_does_not_count_for_the_next_print(tmp_path, monkeypatch):
     async def scenario():
         hub = Hub(tmp_path)
         driver = camera_printer(hub)
@@ -216,7 +217,7 @@ def test_a_late_image_check_does_not_count_for_the_next_print(tmp_path):
             await hub.handle_event(ended(state, "print_cancelled"), state)
             await hub.handle_event(started(state), state)
             return {"visible": True, "failure": True, "confidence": 0.95, "reason": "Spaghetti"}
-        hub.vision._ai = slow_ai
+        install_fake_vision(monkeypatch, slow_ai)
         hub.vision._jobs["u1"] = {"uid": first, "since": 0.0, "hits": 1, "ewm": 0.0, "alerted": False}
         result = await hub.vision.check("u1")                # would be the second hit in a row
         assert result["stale"] and driver.calls == []

@@ -12,6 +12,7 @@ from ampi.printers import moonraker
 from ampi.printers.moonraker import MoonrakerPrinter
 from ampi.web import create_app
 from tests.test_server import add_fake_printer
+from tests.test_plugin_vision import install_fake_vision
 
 OLD = b"\xff\xd8old\xff\xd9"
 FRESH = b"\xff\xd8fresh\xff\xd9"
@@ -129,7 +130,7 @@ def test_camera_that_stays_asleep_reports_the_image_time():
     asyncio.run(scenario())
 
 
-def test_old_image_is_marked_in_the_web_view_and_skipped_by_vision(tmp_path):
+def test_old_image_is_marked_in_the_web_view_and_skipped_by_vision(tmp_path, monkeypatch):
     async def scenario():
         hub = Hub(tmp_path)
         async with TestClient(TestServer(create_app(hub))) as client:
@@ -149,7 +150,7 @@ def test_old_image_is_marked_in_the_web_view_and_skipped_by_vision(tmp_path):
             async def fake_ai(data, mime):
                 judged.append(data)
                 return {"failing": False, "confidence": 0.0}
-            hub.vision._ai = fake_ai
+            install_fake_vision(monkeypatch, fake_ai)
             result = await hub.vision.check("u1", alert=False)
             assert result.get("error") and not judged          # an old image is not judged
 

@@ -274,7 +274,8 @@ def normalize_webhook(w: dict, existing: set[str]) -> dict:
 
 def normalize_vision(v: dict) -> dict:
     out = dict(v)
-    out["backend"] = v.get("backend") if v.get("backend") in ("ai", "obico") else "ai"
+    backend = plugin_key(v.get("backend"), ("ai", "obico"), "ai")
+    out["backend"] = backend
     out["action"] = v.get("action") if v.get("action") in ("none", "pause") else "none"
     try:
         out["interval_s"] = min(3600, max(10, int(v.get("interval_s") or 120)))
@@ -284,6 +285,10 @@ def normalize_vision(v: dict) -> dict:
     for key in ("obico_url", "frame_url"):
         out[key] = str(v.get(key) or "").strip().rstrip("/")
     out["enabled"] = bool(v.get("enabled"))
+    if backend not in ("ai", "obico"):
+        # A backend from a building block keeps its own settings in vision.<key>, filtered like a printer's.
+        raw = v.get(backend)
+        out[backend] = keep_plugin_fields(raw if isinstance(raw, dict) else {}, {})
     return out
 
 
