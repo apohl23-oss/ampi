@@ -485,14 +485,26 @@ Bleibt das Modellfeld bei einem OpenAI-kompatiblen Anbieter leer, nutzt AMPI das
 Modellwechsel). Ein Claude-Pro/Max-Abo darf nicht über fremde Apps genutzt werden – dafür gibt es den API-Schlüssel.
 
 **Ein Modell für Bilder.** Der Blick in die Kamera, die Bildprüfung und der Bericht des KI-Wächters und das
-Etikett-Foto brauchen ein Modell mit Bildeingabe. Kleine reichen (Namen wie in Ollama; die Instruct-Varianten
-antworten ohne lange Denkphase):
+Etikett-Foto brauchen ein Modell mit Bildeingabe. Kleine reichen (Namen wie in Ollama). Gemessen mit AMPIs eigenen
+Prüfungen an 20 Kamera- und Fehlerfotos (7 Fehldrucke, 8 normale Bilder) und drei Chatfragen:
 
-| Modell | Empfohlene Hardware | Zeit je Bild (grob) |
-|---|---|---|
-| `qwen3-vl:4b-instruct` (3,3 GB) | Mini-PC oder Notebook mit 8 GB RAM, ohne Grafikkarte | einige zehn Sekunden – reicht für eine Prüfung alle 2 Minuten |
-| `qwen3-vl:8b-instruct` (6,1 GB) | Grafikkarte mit 8 GB oder Mac mit Apple-Chip und 16 GB | wenige Sekunden |
-| `gemma3:4b` (3,3 GB) | wie `qwen3-vl:4b` | einige zehn Sekunden |
+| Modell | Empfohlene Hardware | Fehler erkannt · Fehlalarme | Hinweise |
+|---|---|---|---|
+| `qwen3-vl:4b-instruct` (3,3 GB) | Mini-PC oder Notebook mit 8 GB RAM, auch ohne Grafikkarte | 6 von 7 · keiner | das schnellste der drei; nutzte die Werkzeuge zuverlässig |
+| `qwen3.5:4b` | wie `qwen3-vl:4b` | 7 von 7 · einer (Spülreste) | Begründungen immer in deiner Sprache; denkt standardmäßig nach (siehe unten) |
+| `qwen3-vl:8b-instruct` (6,1 GB) | Grafikkarte mit 8 GB oder Mac mit Apple-Chip und 16 GB | 7 von 7 · einer | ohne Grafikkarte deutlich langsamer als die 4b-Modelle |
+
+`gemma4` prüft Bilder gut, nutzte im Chat aber die Werkzeuge unzuverlässig; `bonsai-2:4b` ist auf einer Grafikkarte
+mit 4 GB schnell, begründet aber auf Englisch.
+
+**Nachdenken.** Modelle wie qwen3.5 oder gemma4 denken vor jeder Antwort nach. AMPI schaltet das für Bildprüfungen
+ab (`reasoning_effort: none`, bei Servern, die das ablehnen, weggelassen); sonst verbraucht das Nachdenken eine kurze
+Antwort ganz, und sie kommt leer zurück. Für den Chat antwortet *Nachdenken → aus* beim Anbieter schneller.
+
+**Ollama: Kontextlänge.** Mit fünf Druckern schickt der Chat etwa 4.500 Token. Ollama nimmt auf Rechnern mit weniger
+als 24 GB Grafikspeicher 4.096 als Vorgabe und kürzt längere Anfragen ohne Hinweis: Der Antwort fehlen dann die
+Druckerdaten, und sie kommt oft auf Englisch. Auf 16384 stellen – in der Ollama-App unter *Einstellungen → Context
+length*, beim Server mit `OLLAMA_CONTEXT_LENGTH=16384`.
 
 Ein Raspberry Pi ist für Bildmodelle zu langsam: das Modell auf einem anderen Rechner im Netz betreiben oder ein
 Cloud-Modell nutzen. Der Chatknopf auf jeder Seite, die Bildprüfung per KI und der KI-Wächter erscheinen und laufen

@@ -2904,6 +2904,7 @@ async function renderSettings(reload = true) {
   const providers = c.ai.providers || [];
   const kinds = [["openai", t("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)")], ["anthropic", t("Claude (Anthropic API)")]];
   const efforts = [["", t("model default")], ["low", t("low (fastest)")], ["medium", t("medium")], ["high", t("high")]];
+  const thinking = [["", t("model default")], ["none", t("none (fastest)")], ["low", t("low")], ["medium", t("medium")], ["high", t("high")]];
   const changeProviders = (fn) => () => {
     S.config = collectConfig();
     fn(S.config.ai.providers);
@@ -2923,7 +2924,8 @@ async function renderSettings(reload = true) {
       field(t("Additional instructions"), "ai.extra_instructions", "textarea", { wide: true })),
     h("h4", {}, t("Providers")),
     h("p", { class: "hint" }, t("The first active provider answers. If it cannot be reached, the next one takes over – e.g. the local model first and Claude as a fallback while the local server is busy.")),
-    h("p", { class: "hint" }, t("Model with image input for the camera, the AI watcher and label photos, also on small hardware: qwen3-vl:4b-instruct (mini PC or notebook with 8 GB RAM, no graphics card; some ten seconds per image), better qwen3-vl:8b-instruct (graphics card with 8 GB or a Mac with 16 GB; a few seconds per image), or gemma3:4b. A Raspberry Pi is too slow for image models: run the model on another computer in your network, or use a cloud model.")),
+    h("p", { class: "hint" }, t("Model with image input for the camera, the AI watcher and label photos: qwen3-vl:4b-instruct runs without a graphics card too (mini PC or notebook with 8 GB RAM) and is reliable in the chat; qwen3.5:4b found the most failures in our test and writes its reasons in your language; qwen3-vl:8b-instruct with a graphics card with 8 GB or a Mac with 16 GB. gemma4 checks images well but used the tools unreliably in the chat. A Raspberry Pi is too slow for image models: run the model on another computer in your network, or use a cloud model.")),
+    h("p", { class: "hint" }, t("Ollama: set the context length to 16384 (Ollama app: Settings → Context length; server: OLLAMA_CONTEXT_LENGTH=16384). With its default of 4096 on smaller graphics cards, Ollama cuts AMPI's requests without notice and the answers miss the printer data.")),
     providers.map((p, i) => h("div", { class: "printer-box" },
       h("div", { class: "fields" },
         field(t("Name"), `ai.providers.${i}.name`),
@@ -2938,6 +2940,7 @@ async function renderSettings(reload = true) {
           field(t("API key (if needed)"), `ai.providers.${i}.api_key`, "secret"),
           field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: t("empty = currently loaded model") }),
           field(t("Send temperature"), `ai.providers.${i}.send_temperature`, "bool"),
+          field(t("Thinking"), `ai.providers.${i}.effort`, "select", { options: thinking, hint: t("Models such as qwen3.5 or gemma4 think before every answer. “none” answers faster; image checks always run without thinking.") }),
         ])),
       h("datalist", { id: `models-${i}` }),
       h("div", { class: "row", style: "margin-top:8px" },

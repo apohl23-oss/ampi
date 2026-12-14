@@ -232,7 +232,7 @@ def normalize_watch(v: dict) -> dict:
 
 
 PROVIDER_KINDS = ("openai", "anthropic")
-EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
+EFFORTS = ("", "none", "low", "medium", "high", "xhigh", "max")      # "none": OpenAI-compatible servers only
 
 
 def migrate_ai(raw_ai: dict) -> dict:
@@ -250,6 +250,8 @@ def normalize_provider(p: dict, existing: set[str]) -> dict:
     kind = p.get("kind") if p.get("kind") in PROVIDER_KINDS else "openai"
     name = (p.get("name") or ("Claude" if kind == "anthropic" else tr("AI server"))).strip()
     effort = p.get("effort") if p.get("effort") in EFFORTS else ""
+    if kind == "anthropic" and effort == "none":
+        effort = ""
     ident = p.get("id") or slugify(name, "ki")
     base, n = ident, 2
     while ident in existing:

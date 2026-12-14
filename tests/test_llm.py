@@ -93,3 +93,48 @@ def test_fallback_chain_uses_next_provider(tmp_path, monkeypatch):
     first, second = asyncio.run(scenario())
     assert first["text"] == "Antwort aus der Cloud" and first["provider"] == "Ersatz"
     assert second["ok"] is False and "Wartung" in second["text"]     # ohne Ersatz kommt der Fehler durch
+
+
+def test_image_checks_switch_thinking_off(tmp_path, monkeypatch):
+    """Models that think by default (qwen3.5, gemma4) spent the 400 tokens of an image check on thinking and answered
+    nothing; ask_image sends reasoning_effort "none", a server that refuses it gets the request without, and the
+    chat sends the provider's own setting."""
+    sent = []
+
+    async def post(self, path, payload):
+        sent.append(dict(payload))
+        if self.cfg["id"] == "strict" and "reasoning_effort" in payload:
+            raise ProviderError("Server meldet 400: unknown field reasoning_effort", 400)
+        return {"choices": [{"message": {"content": '{"visible": true, "failure": false, "confidence": 0.9, '
+                                                    '"reason": "sauber"}'}}]}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", post)
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        ai = hub.config.data["ai"]
+        ai["providers"] = [{"id": "lokal", "name": "Ollama", "kind": "openai", "base_url": "http://x/v1",
+                            "model": "qwen3.5:4b", "effort": "low"}]
+        hub.config.update({"ai": ai})
+        answer, provider = await hub.assistant.ask_image("prompt", "Prüfe", (b"jpg", "image/jpeg"), str)
+        await hub.chat("Wie geht's?", speak=False)
+        ai["providers"][0].update(id="strict", effort="")
+        hub.config.update({"ai": ai})
+        hub.assistant.reset()
+        await hub.assistant.ask_image("prompt", "Prüfe", (b"jpg", "image/jpeg"), str)
+        return provider
+
+    assert asyncio.run(scenario()) == "Ollama"
+    check, chat, strict_first = sent[:3]
+    assert check["reasoning_effort"] == "none" and check["max_tokens"] == 400
+    assert chat["reasoning_effort"] == "low"                                 # the provider's own setting
+    assert strict_first["reasoning_effort"] == "none"
+    # Refused: first without the temperature (as before), then without reasoning_effort
+    assert [("temperature" in p, "reasoning_effort" in p) for p in sent[2:]] == [(True, True), (False, True),
+                                                                              (False, False)]
+
+
+def test_thinking_off_only_for_openai_compatible_providers():
+    from ampi.config import normalize_provider
+    assert normalize_provider({"kind": "openai", "effort": "none"}, set())["effort"] == "none"
+    assert normalize_provider({"kind": "anthropic", "effort": "none"}, set())["effort"] == ""

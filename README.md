@@ -465,13 +465,26 @@ With an empty model field, an OpenAI-compatible provider uses the model that is 
 A Claude Pro/Max subscription must not be used through third-party apps – use an API key.
 
 **A model for images.** The camera look, the AI watcher's image checks and report and the label photo need a model
-with image input. Small ones are enough (Ollama names; the instruct variants answer without a long thinking phase):
+with image input. Small ones are enough (Ollama names). Measured with AMPI's own checks on 20 camera and failure
+photos (7 failed prints, 8 normal images) and three chat questions:
 
-| Model | Recommended hardware | Time per image (rough) |
-|---|---|---|
-| `qwen3-vl:4b-instruct` (3.3 GB) | mini PC or notebook with 8 GB RAM, no graphics card | some ten seconds – enough for a check every 2 minutes |
-| `qwen3-vl:8b-instruct` (6.1 GB) | graphics card with 8 GB, or a Mac with Apple silicon and 16 GB | a few seconds |
-| `gemma3:4b` (3.3 GB) | like `qwen3-vl:4b` | some ten seconds |
+| Model | Recommended hardware | Failures found · false alarms | Notes |
+|---|---|---|---|
+| `qwen3-vl:4b-instruct` (3.3 GB) | mini PC or notebook with 8 GB RAM, also without a graphics card | 6 of 7 · none | the fastest of the three; used the tools reliably |
+| `qwen3.5:4b` | like `qwen3-vl:4b` | 7 of 7 · one (purge waste) | reasons always in your language; thinks by default (see below) |
+| `qwen3-vl:8b-instruct` (6.1 GB) | graphics card with 8 GB, or a Mac with Apple silicon and 16 GB | 7 of 7 · one | clearly slower than the 4b models without a graphics card |
+
+`gemma4` checks images well but used the tools unreliably in the chat; `bonsai-2:4b` is fast on a 4 GB graphics card
+but writes its reasons in English.
+
+**Thinking.** Models such as qwen3.5 or gemma4 think before every answer. AMPI switches that off for image checks
+(`reasoning_effort: none`, left out for servers that refuse it); otherwise a short answer is used up by thinking and
+comes back empty. For the chat, *Thinking → none* under the provider answers faster.
+
+**Ollama: context length.** With five printers the chat sends about 4,500 tokens. Ollama's default is 4,096 on
+machines with less than 24 GB of graphics memory, and it cuts longer requests without notice: the answer then misses
+the printer data and often comes in English. Set it to 16384 – in the Ollama app under *Settings → Context length*,
+for the server with `OLLAMA_CONTEXT_LENGTH=16384`.
 
 A Raspberry Pi is too slow for image models: run the model on another computer in your network, or use a cloud
 model. The chat button on every tab, the AI image checks and the AI watcher only appear and run while the assistant

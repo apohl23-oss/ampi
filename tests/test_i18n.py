@@ -169,7 +169,9 @@ def test_assistant_in_english(tmp_path):
         assert summary["temperatures"] == {"Kopf 1": "209 °C (target 210 °C)"}
         assert "Answer in English" in hub.assistant.system_prompt()
         result = await hub.assistant.run_tool("pause_print", {"printer": "U1"})
-        assert result == {"status": "waiting for the user to confirm", "action": "U1: pause print"}
+        assert {k: result[k] for k in ("status", "action", "done")} == {
+            "status": "waiting for the user to confirm", "action": "U1: pause print", "done": False}
+        assert result["note"].startswith("Nothing has happened yet.")      # models said "I have paused it" before
         answer = await hub.chat("nope", speak=False)
         assert answer["text"] == "All right, I won't do anything." and not hub.pending
 

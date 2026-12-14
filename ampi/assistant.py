@@ -253,7 +253,7 @@ class Assistant:
         ids = self.active_ids()
         if not ids:
             raise ValueError(tr("No AI provider is active. Set one up under Settings → AI."))
-        settings = {**self.settings, "max_tokens": max_tokens}
+        settings = {**self.settings, "max_tokens": max_tokens, "reasoning": "none"}   # a short answer: no thinking
         errors = []
         for provider_id in ids:
             cfg = next(p for p in self.settings["providers"] if p["id"] == provider_id)
@@ -284,6 +284,9 @@ class Assistant:
             "- If there is only one printer, that one is always meant.",
             now=now, printers=json.dumps(printers, ensure_ascii=False))
         prompt += "\n" + tr("- To see how a print looks, use look_at_camera; never guess what a camera shows.")
+        prompt += "\n" + tr("- Only a tool call prepares an action. Never say that you have paused, started or "
+                            "changed something: say what you have prepared and that it waits for the user's "
+                            "confirmation.")
         profiles = "; ".join(_profile(p) for p in self.hub.materials)
         if profiles:
             prompt += "\n" + tr("Material profiles of the user (preheat nozzle/bed in °C, ranges, heat soak): "
@@ -354,7 +357,9 @@ class Assistant:
             else:
                 return {"error": tr("Unknown tool {name}", name=name)}
             pending = self.hub.propose(state.id, action, params, source="ai", turn=self._turn)
-            return {"status": tr("waiting for the user to confirm"), "action": pending.description}
+            return {"status": tr("waiting for the user to confirm"), "action": pending.description, "done": False,
+                    "note": tr("Nothing has happened yet. Tell the user what you have prepared and that it takes "
+                               "effect only once they confirm; do not say it is done.")}
         except Exception as exc:
             return {"error": str(exc)}
 

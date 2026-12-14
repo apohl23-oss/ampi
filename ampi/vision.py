@@ -43,7 +43,8 @@ PROMPT = (
     "the air, a clear layer shift. Normal and NOT a failure: support structures, purge lines or a purge tower, a "
     "partly finished part, motion blur, reflections. Answer only with this JSON and nothing else: "
     '{{"visible": true|false, "failure": true|false, "confidence": 0.0-1.0, "reason": "at most eight words in '
-    '{language}"}}. visible = false if the image is too dark or does not show the print.'
+    '{language}"}}. visible = false if the image is too dark or does not show the print. Write the reason in '
+    '{language}, even though these instructions are in English.'
 )
 LANGUAGES = {"de": "German", "en": "English"}
 # The assistant's look at a camera (tool look_at_camera); model-facing, therefore English
@@ -205,8 +206,9 @@ class Vision:
                    + (", the camera image is older (the camera was asleep)" if getattr(driver, "stale_image_time", None)
                       else ""))
         prompt = LOOK_PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
-        text, provider = await self.hub.assistant.ask_image(prompt, f"{context}\nQuestion: {question or '-'}",
-                                                            (data, mime), _plain)
+        language = LANGUAGES.get(get_language(), "English")
+        text, provider = await self.hub.assistant.ask_image(
+            prompt, f"{context}\nQuestion: {question or '-'}\nAnswer in {language}.", (data, mime), _plain)
         return {"text": text, "image": image, "provider": provider}
 
     def _judge(self, pid: str, result: dict, now: float, uid: str = "") -> bool:
@@ -242,8 +244,9 @@ class Vision:
 
     async def _ai(self, data: bytes, mime: str) -> dict:
         prompt = PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
-        answer, provider = await self.hub.assistant.ask_image(prompt, "Check this image.", (data, mime),
-                                                              parse_answer)
+        language = LANGUAGES.get(get_language(), "English")
+        answer, provider = await self.hub.assistant.ask_image(
+            prompt, f"Check this image. Write the reason in {language}.", (data, mime), parse_answer)
         return {**answer, "provider": provider}
 
     async def _obico(self, data: bytes, mime: str) -> dict:

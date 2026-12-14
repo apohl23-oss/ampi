@@ -81,12 +81,18 @@ class OpenAICompatProvider:
         messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": content}]
         oa_tools = [{"type": "function", "function": t} for t in tools] if tools else None
         send_temperature = bool(self.cfg.get("send_temperature", True))
+        # Thinking: "none" for image checks (ask_image), else the provider's effort. Models that think by default
+        # (qwen3.5, gemma4 …) otherwise spend a short answer's whole budget on thinking and return nothing.
+        # Ollama, OpenAI and Gemini take reasoning_effort; a server that refuses it gets the request without.
+        reasoning = str(self.settings.get("reasoning") or self.cfg.get("effort") or "").strip()
         model = await self.resolve_model()
         for _ in range(8):
             payload = {"model": model, "messages": messages, "stream": False,
                        "max_tokens": int(self.settings.get("max_tokens") or 900)}
             if send_temperature:
                 payload["temperature"] = float(self.settings.get("temperature", 0.4))
+            if reasoning:
+                payload["reasoning_effort"] = reasoning
             if oa_tools:
                 payload["tools"] = oa_tools
                 payload["tool_choice"] = "auto"
@@ -96,6 +102,10 @@ class OpenAICompatProvider:
                 # Some servers reject temperature or tools: retry without them, one at a time
                 if exc.status in (400, 422) and send_temperature:
                     send_temperature = False
+                    continue
+                if exc.status in (400, 422) and reasoning:
+                    log.info("Server rejects reasoning_effort %r, continuing without: %s", reasoning, exc)
+                    reasoning = ""
                     continue
                 if exc.status in (400, 422) and oa_tools:
                     log.info("Server rejects tools, continuing without: %s", exc)
