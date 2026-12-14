@@ -1252,15 +1252,24 @@ class Hub:
         settings = copy.deepcopy(self.config.get("plugins") or {})
         settings[plugin_id] = {"enabled": bool(enabled)}
         self.config.update({"plugins": settings})
-        await self.reload_printers()      # configures the registry and rebuilds the drivers that changed
+        await self._plugins_changed()
         return next(item for item in plugins.REGISTRY.describe() if item["id"] == plugin_id)
 
     async def rescan_plugins(self) -> dict:
         """Looks for building blocks again: the plugin folder and the installed packages. Nothing is imported,
         so this stays safe with a plugin a user just copied in."""
         self._discover_plugins()
-        await self.reload_printers()
+        await self._plugins_changed()
         return self.plugins_overview()
+
+    async def _plugins_changed(self) -> None:
+        """Everything that uses a building block follows a switch or a rescan: the printers are rebuilt (which
+        configures the registry), AI providers built from the old state are forgotten, and the browsers get a fresh
+        client message, so none keeps using a voice building block that was just switched off."""
+        await self.reload_printers()
+        self.assistant.reset()
+        await self.broadcast({"type": "client", "client": self.client_config()})
+        asyncio.get_running_loop().create_task(self.probe_ai())     # an AI building block came or went
 
     # --- Language -----------------------------------------------------
     async def set_language(self, setting: str) -> dict:

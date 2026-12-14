@@ -2788,6 +2788,48 @@ function collectConfig() {
   return cfg;
 }
 
+/* ---------- Building blocks in the settings form ----------
+   The same helpers for every kind (printer, ai, notify, tts, stt, vision), see docs/adr/0002. S.plugins is what
+   GET /api/plugins answered when the settings page was loaded, or null. */
+const pluginsOf = (kind) => ((S.plugins && S.plugins.plugins) || []).filter((p) => p.kind === kind);
+
+// Building blocks from outside that can be chosen or added right now: switched on and nothing in the way
+const usablePlugins = (kind) => pluginsOf(kind).filter((p) => p.usable && p.source !== "builtin");
+
+// The building block from outside that owns a key, as the registry decides it: a built-in always keeps its key,
+// otherwise the first one without a problem, else the first one listed (its problem tells why nothing works)
+function pluginOwner(kind, key) {
+  const same = pluginsOf(kind).filter((p) => p.key === key);
+  if (!key || same.some((p) => p.source === "builtin")) return null;
+  return same.find((p) => !p.problem) || same[0] || null;
+}
+
+// Select options: the built-ins as given ([[value, label], …]), then every usable building block from outside,
+// then the current value marked as not available when nothing offers it – a setting is never changed silently
+function kindOptions(kind, builtIns, current) {
+  const options = [...builtIns];
+  for (const p of usablePlugins(kind)) if (!options.some(([value]) => value === p.key)) options.push([p.key, p.name]);
+  if (current && !options.some(([value]) => value === current)) {
+    options.push([current, t("{type} (not available)", { type: current })]);
+  }
+  return options;
+}
+
+// The inputs of a building block's manifest fields under pathPrefix (e.g. "printers.3", "ai.providers.0",
+// "tts.mytts"); [] for a built-in key or a key nobody offers
+function pluginFieldsFor(kind, key, pathPrefix) {
+  const owner = pluginOwner(kind, key);
+  return owner ? (owner.fields || []).map((f) => field(f.label, `${pathPrefix}.${f.key}`, f.type,
+    { hint: f.hint || "", options: f.type === "select" ? f.options : undefined })) : [];
+}
+
+// The default values of a building block's fields, for a new entry
+function pluginDefaults(p) {
+  const values = {};
+  for (const f of p.fields || []) if (f.default !== null && f.default !== undefined) values[f.key] = f.default;
+  return values;
+}
+
 const EVENT_LABELS = {
   print_started: "Print started", print_finished: "Print finished", print_paused: "Print paused",
   print_resumed: "Print resumed", print_cancelled: "Print cancelled", print_error: "Printer error",
@@ -2886,26 +2928,12 @@ async function renderSettings(reload = true) {
   };
 
   const pluginList = (S.plugins && S.plugins.plugins) || [];
-  const pluginPrinters = pluginList.filter((p) => p.kind === "printer" && p.usable && p.source !== "builtin");
-  const pluginByType = (type) => {
-    const sameKey = pluginList.filter((p) => p.kind === "printer" && p.source !== "builtin" && p.key === type);
-    return sameKey.find((p) => !p.problem) || sameKey[0];    // the owner first: a broken plugin never owns a key
-  };
   const sourceLabel = (source) => (source === "builtin" ? t("built in")
     : source === "folder" ? t("plugin folder") : t("Python package"));
-  const typeOptions = (current) => {
-    const options = [["moonraker", "Klipper / Moonraker"], ["bambu", "Bambu Lab (LAN)"],
-      ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"],
-      ...(current === "demo" ? [["demo", t("Demo (simulated)")]] : [])];
-    for (const p of pluginPrinters) if (!options.some(([value]) => value === p.key)) options.push([p.key, p.name]);
-    if (!options.some(([value]) => value === current)) options.push([current, t("{type} (not available)", { type: current })]);
-    return options;
-  };
-  const newPluginPrinter = (p) => {
-    const entry = { name: p.name, type: p.key, host: "", enabled: true };
-    for (const f of p.fields || []) if (f.default !== null && f.default !== undefined) entry[f.key] = f.default;
-    return entry;
-  };
+  const typeOptions = (current) => kindOptions("printer", [["moonraker", "Klipper / Moonraker"],
+    ["bambu", "Bambu Lab (LAN)"], ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"],
+    ...(current === "demo" ? [["demo", t("Demo (simulated)")]] : [])], current);
+  const newPluginPrinter = (p) => ({ name: p.name, type: p.key, host: "", enabled: true, ...pluginDefaults(p) });
   const togglePlugin = (p) => async (ev) => {
     const input = ev.target;
     const wanted = input.checked;
@@ -2965,12 +2993,10 @@ async function renderSettings(reload = true) {
           field(t("Serial number"), `printers.${i}.serial`, "text", { hint: t("Printer settings, under About or Network.") }),
           field(t("Check code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer under Settings → Network → LAN Only, once LAN-only mode is on.") }),
           field(t("Model"), `printers.${i}.model`, "select", { options: [["creator5", "Creator 5"], ["creator5pro", "Creator 5 Pro"]] }),
-        ] : p.type === "demo" ? [] : pluginByType(p.type) ? (pluginByType(p.type).fields || []).map((f) =>
-          field(f.label, `printers.${i}.${f.key}`, f.type,
-            { hint: f.hint || "", options: f.type === "select" ? f.options : undefined })) : p.type === "moonraker" ? [
+        ] : p.type === "moonraker" ? [
           field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 via the web interface, 7125 directly to Moonraker.") }),
           field(t("API key (optional)"), `printers.${i}.api_key`, "secret"),
-        ] : []),
+        ] : pluginFieldsFor("printer", p.type, `printers.${i}`)),
         field(t("Camera URL (optional)"), `printers.${i}.camera_url`, "text", { placeholder: t("empty = detect automatically") }),
         field(t("Active"), `printers.${i}.enabled`, "bool")),
       h("div", { class: "row", style: "margin-top:8px" },
@@ -2986,7 +3012,7 @@ async function renderSettings(reload = true) {
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Bambu Lab", type: "bambu", host: "", serial: "", access_code: "", model: "p1", enabled: true }) }, t("Add Bambu printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Creator 5", type: "flashforge", host: "", serial: "", access_code: "", model: "creator5", enabled: true }) }, t("Add FlashForge printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Duet", type: "reprap", host: "", port: 80, password: "", enabled: true }) }, t("Add RepRapFirmware printer")),
-      ...pluginPrinters.map((p) => h("button", { class: "plain", type: "button",
+      ...usablePlugins("printer").map((p) => h("button", { class: "plain", type: "button",
         onclick: addPrinter(newPluginPrinter(p)) }, t("Add {name}", { name: p.name })))),
     h("p", { class: "hint" }, t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")),
     h("div", { class: "fields" }, field(t("Load HMS texts from Bambu Lab"), "bambu.hms_texts", "bool", { wide: true })),

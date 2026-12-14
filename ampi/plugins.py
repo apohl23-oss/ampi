@@ -1,8 +1,9 @@
-"""The plugin registry: building blocks AMPI grows with – printer drivers now, more kinds later.
+"""The plugin registry: building blocks AMPI grows with – printer drivers, AI providers, notification formats,
+speech output and recognition, and image checks.
 
 A building block comes built in, from a folder in the data directory or from an installed Python package, and
 describes itself in a manifest (plugin.json). Discovery reads manifests only: no code of a building block runs before
-the user switches it on, because a building block runs with AMPI's rights. Stage 1 knows printer drivers.
+the user switches it on, because a building block runs with AMPI's rights.
 """
 
 from __future__ import annotations
@@ -23,14 +24,22 @@ log = logging.getLogger(__name__)
 
 API_VERSION = (1, 0)
 API_VERSION_TEXT = "1.0"
-KINDS = ("printer",)
+KINDS = ("printer", "ai", "notify", "tts", "stt", "vision")
 PLUGIN_FILE = "plugin.json"
 ENTRY_POINT_GROUP = "ampi.plugins"
 ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{1,63}$"
 KEY_PATTERN = r"^[a-z][a-z0-9_-]{1,31}$"
 FIELD_KEY_PATTERN = r"^[a-z_][a-z0-9_]{0,39}$"
 GENERIC_PRINTER_KEYS = ("id", "name", "type", "enabled", "host", "camera_url")
-SECRET_FIELD_KEYS = ("access_code", "api_key", "password")
+RESERVED_FIELD_KEYS: dict[str, tuple[str, ...]] = {
+    "printer": GENERIC_PRINTER_KEYS,
+    "ai": ("id", "name", "kind", "enabled"),
+    "notify": ("id", "name", "url", "enabled", "format", "events"),
+    "tts": (),
+    "stt": (),
+    "vision": (),
+}
+SECRET_FIELD_KEYS = ("access_code", "api_key", "password", "secret")
 FIELD_TYPES = ("text", "num", "secret", "bool", "select")
 PERMISSION_PATTERN = r"^[a-z][a-z0-9_-]{0,31}$"
 MAX_PERMISSIONS = 10
@@ -54,7 +63,7 @@ class PluginError(Exception):
 
 @dataclass(frozen=True)
 class Field:
-    """One extra setting a printer of this kind shows, e.g. an access code or a choice of model."""
+    """One extra setting a building block shows in its form, e.g. an access code or a choice of model."""
 
     key: str
     label: str
@@ -100,15 +109,15 @@ def _check_entry(entry: str) -> None:
         raise PluginError("field 'entry' must be a dotted module path and an identifier, like 'pkg.driver:Driver'")
 
 
-def _field_from_dict(data: Any) -> Field:
-    """One entry of a printer plugin's "fields", checked against the rules the printer form relies on."""
+def _field_from_dict(data: Any, kind: str) -> Field:
+    """One entry of a plugin's "fields", checked against the rules the shared form relies on."""
     if not isinstance(data, dict):
         raise PluginError("field 'fields' entries must be JSON objects")
     key = _required_text(data, "key")
     if not _FIELD_KEY_RE.fullmatch(key):
         raise PluginError(f"field 'key' must match {FIELD_KEY_PATTERN}")
-    if key in GENERIC_PRINTER_KEYS:
-        raise PluginError(f"field 'key' must not use the generic printer key {key!r}")
+    if key in RESERVED_FIELD_KEYS.get(kind, ()):
+        raise PluginError(f"field 'key' must not use the key {key!r}, which AMPI manages for kind {kind!r}")
     label = _required_text(data, "label")
     field_type = data.get("type", "text")
     if not isinstance(field_type, str) or field_type not in FIELD_TYPES:
@@ -219,14 +228,12 @@ class Manifest:
             raw_fields = ()
         if not isinstance(raw_fields, (list, tuple)):
             raise PluginError("field 'fields' must be a list")
-        if raw_fields and kind != "printer":
-            raise PluginError("field 'fields' is only allowed for kind 'printer'")
         if len(raw_fields) > MAX_FIELDS:
             raise PluginError(f"field 'fields' may list at most {MAX_FIELDS} entries")
         fields: list[Field] = []
         seen: set[str] = set()
         for item in raw_fields:
-            current = _field_from_dict(item)
+            current = _field_from_dict(item, kind)
             if current.key in seen:
                 raise PluginError(f"field 'fields' lists the key {current.key!r} twice")
             seen.add(current.key)
@@ -390,8 +397,9 @@ class Registry:
         return self._plugins.get(plugin_id)
 
     def find(self, kind: str, key: str) -> Plugin | None:
-        """The plugin that owns this printer type, even while it is switched off or cannot be used. A plugin with
-        an invalid manifest never owns a key, so a half-written plugin.json cannot take a working driver's type."""
+        """The plugin that owns this key of its kind (e.g. a printer type), even while it is switched off or cannot
+        be used. A plugin with an invalid manifest never owns a key, so a half-written plugin.json cannot take a
+        working building block's key."""
         if not key:
             return None
         if self._owners is not None:
@@ -401,6 +409,14 @@ class Registry:
                     and plugin.manifest.id not in self._manifest_errors):
                 return plugin
         return None
+
+    def resolve(self, kind: str, key: str, missing: str) -> object:
+        """The loaded entry object of the owner of (kind, key). No owner raises PluginError(missing); a PluginError
+        of load() (switched off, cannot be used, could not be loaded) passes through unchanged."""
+        plugin = self.find(kind, key)
+        if plugin is None:
+            raise PluginError(missing)
+        return plugin.load()
 
     def describe(self) -> list[dict]:
         """The web API's view: the manifest plus source, location, switch state and what blocks it."""

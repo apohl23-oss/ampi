@@ -27,7 +27,7 @@ MAX_PLUGIN_FIELDS = 30      # extra settings a printer of a building block keeps
 MAX_PLUGIN_TEXT = 500       # characters of one such setting
 
 _PLUGIN_ID_RE = re.compile(ID_PATTERN)
-_PRINTER_KEY_RE = re.compile(KEY_PATTERN)
+_PLUGIN_KEY_RE = re.compile(KEY_PATTERN)
 _PLUGIN_FIELD_RE = re.compile(FIELD_KEY_PATTERN)
 
 DEFAULTS: dict[str, Any] = {
@@ -172,12 +172,33 @@ def make_printer_id(name: str, existing: set[str]) -> str:
     return ident
 
 
+def plugin_key(value, built_ins: tuple[str, ...], fallback: str) -> str:
+    """A config value naming a building block: a built-in stays, another valid key stays, everything else becomes
+    the fallback."""
+    if value in built_ins:
+        return str(value)
+    return value if isinstance(value, str) and _PLUGIN_KEY_RE.fullmatch(value) else fallback
+
+
 def printer_type(value) -> str:
     """The type as AMPI stores it: a built-in driver, the key of a printer building block (plugins.py), or
     Moonraker for everything that is neither."""
-    if value in BUILT_IN_TYPES:
-        return str(value)
-    return value if isinstance(value, str) and _PRINTER_KEY_RE.fullmatch(value) else "moonraker"
+    return plugin_key(value, BUILT_IN_TYPES, "moonraker")
+
+
+def keep_plugin_fields(raw: dict, out: dict, reserved: tuple[str, ...] = ()) -> dict:
+    """The extra settings a building block keeps: plain values under a sensible key, no key AMPI manages, at most
+    MAX_PLUGIN_FIELDS of them."""
+    copied = 0
+    for key, value in raw.items():
+        if copied >= MAX_PLUGIN_FIELDS:
+            break
+        if key in out or key in reserved or not _PLUGIN_FIELD_RE.fullmatch(str(key)):
+            continue
+        if isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= MAX_PLUGIN_TEXT):
+            out[key] = value
+            copied += 1
+    return out
 
 
 def normalize_printer(p: dict, existing: set[str]) -> dict:
@@ -212,15 +233,7 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     else:
         # A printer from a building block: its extra settings stay, but only plain values under a sensible key,
         # so an old or hand-edited file cannot keep whatever the plugin form once sent.
-        extra = 0
-        for key, value in p.items():
-            if extra >= MAX_PLUGIN_FIELDS:
-                break
-            if key in out or not _PLUGIN_FIELD_RE.fullmatch(str(key)):
-                continue
-            if isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= MAX_PLUGIN_TEXT):
-                out[key] = value
-                extra += 1
+        keep_plugin_fields(p, out)
     return out
 
 
