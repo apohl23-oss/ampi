@@ -3,29 +3,39 @@
 Every event that appears in AMPI's event list can be sent; each webhook chooses a preset (important events, print
 jobs only, everything). Delivery runs in the background and never blocks or fails AMPI itself. JSON webhooks with a
 secret carry an HMAC-SHA256 signature of the body in X-AMPI-Signature, so the receiver can check the sender.
+
+The formats are building blocks of kind ``notify`` (see ampi/plugins.py): the four that come with AMPI register
+themselves here, a format from outside registers through the plugin folder. The modules with the bodies are imported
+only when a format is used.
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
-import json
 import logging
 import time
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 import aiohttp
 
-from . import __version__
+from . import __version__, plugins
+from .i18n import N_, tr, tr_marked
 
 if TYPE_CHECKING:
     from .hub import Hub
 
 log = logging.getLogger(__name__)
 
-FORMATS = ("json", "ntfy", "discord", "slack")
+# The notification formats that come with AMPI: plugin id, key (the "format" in the settings), name, module and
+# function. Module and function stay names here, so importing this file imports no format.
+BUILT_IN = (
+    ("notify.json", "json", N_("JSON (Home Assistant, own scripts)"), "json", "build_json"),
+    ("notify.ntfy", "ntfy", N_("ntfy"), "ntfy", "build_ntfy"),
+    ("notify.discord", "discord", N_("Discord"), "discord", "build_discord"),
+    ("notify.slack", "slack", N_("Slack"), "slack", "build_slack"),
+)
+BUILT_IN_API = ">=1.0,<2"
+FORMATS = tuple(key for _plugin_id, key, _name, _module, _function in BUILT_IN)
 PRESETS = {
     "important": {"print_started", "print_finished", "print_cancelled", "print_error", "printer_alert",
                   "vision_alert", "printer_offline", "temp_limit", "preheat_ready", "queue_next", "queue_done",
@@ -35,7 +45,25 @@ PRESETS = {
              "queue_failed"},
     "all": None,
 }
-NTFY_PRIORITY = {"critical": "urgent", "warn": "high", "info": "default"}
+
+
+def register_builtins() -> None:
+    """Registers the AMPI notification formats as building blocks, without importing a single format module."""
+    for plugin_id, key, name, module, function in BUILT_IN:
+        plugins.REGISTRY.register_builtin(plugins.Manifest(
+            id=plugin_id, kind="notify", key=key, name=name, version=__version__, api=BUILT_IN_API,
+            entry=f"ampi.notify_formats:{function}", builtin=True))
+
+
+register_builtins()
+
+
+def _display_name(fmt: str) -> str:
+    """The name a person reads for a format, or the key when nothing owns it."""
+    plugin = plugins.REGISTRY.find("notify", fmt)
+    if plugin is None:
+        return fmt
+    return tr_marked(plugin.manifest.name) if plugin.source == "builtin" else plugin.manifest.name
 
 
 def wants(hook: dict, kind: str) -> bool:
@@ -46,34 +74,19 @@ def wants(hook: dict, kind: str) -> bool:
 
 
 def build(hook: dict, record: dict, state: dict | None = None) -> tuple[bytes, dict]:
-    """Body and headers of one delivery in the webhook's format."""
-    text = str(record.get("text") or "")
-    fmt = hook.get("format") if hook.get("format") in FORMATS else "json"
-    if fmt == "ntfy":
-        headers = {"Title": f"AMPI – {record.get('printer_name') or ''}".strip(" –"),
-                   "Priority": NTFY_PRIORITY.get(record.get("severity"), "default"), "Tags": "printer"}
-        return text.encode("utf-8"), {"Content-Type": "text/plain; charset=utf-8", **headers}
-    if fmt in ("discord", "slack"):
-        key = "content" if fmt == "discord" else "text"
-        return json.dumps({key: text}, ensure_ascii=False).encode("utf-8"), {"Content-Type": "application/json"}
-    ts = float(record.get("ts") or time.time())
-    payload = {
-        "source": "ampi", "version": __version__, "event": record.get("kind"), "severity": record.get("severity"),
-        "printer_id": record.get("printer_id"), "printer": record.get("printer_name"), "text": text,
-        "time": datetime.fromtimestamp(ts, timezone.utc).isoformat(), "ts": ts,
-    }
-    if record.get("job"):                   # the print it belongs to: start, end and alerts share it
-        payload["job"] = record["job"]
-    if record.get("queue"):                 # print queue: entry, file, reference (e.g. an order), copy of copies
-        payload["queue"] = record["queue"]
-    if state:
-        payload["state"] = {k: state.get(k) for k in ("status", "filename", "progress", "remaining_s", "elapsed_s")}
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    headers = {"Content-Type": "application/json", "User-Agent": f"AMPI/{__version__}"}
-    if hook.get("secret"):
-        digest = hmac.new(str(hook["secret"]).encode("utf-8"), body, hashlib.sha256).hexdigest()
-        headers["X-AMPI-Signature"] = f"sha256={digest}"
-    return body, headers
+    """Body and headers of one delivery in the webhook's format, built by its building block."""
+    fmt = str(hook.get("format") or "json")          # no format at all still means JSON
+    target = plugins.REGISTRY.resolve(
+        "notify", fmt, missing=tr("No building block for the notification format “{format}”.", format=fmt))
+    if not callable(target):
+        raise plugins.PluginError(tr("The building block “{name}” does not provide a notification format.",
+                                     name=_display_name(fmt)))
+    result = target(hook, record, state)
+    if not (isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], bytes)
+            and isinstance(result[1], dict)):
+        raise plugins.PluginError(tr("The building block “{name}” does not provide a notification format.",
+                                     name=_display_name(fmt)))
+    return result
 
 
 class Webhooks:
@@ -90,15 +103,19 @@ class Webhooks:
                 asyncio.get_running_loop().create_task(self.send(hook, record, snapshot))
 
     async def send(self, hook: dict, record: dict, state: dict | None = None) -> bool:
-        body, headers = build(hook, record, state)
         error = ""
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                async with session.post(hook["url"], data=body, headers=headers) as resp:
-                    if resp.status >= 400:
-                        error = f"HTTP {resp.status}"
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            body, headers = build(hook, record, state)
+        except Exception as exc:            # a format that cannot be resolved or chokes: report, never send
             error = str(exc) or type(exc).__name__
+        if not error:
+            try:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+                    async with session.post(hook["url"], data=body, headers=headers) as resp:
+                        if resp.status >= 400:
+                            error = f"HTTP {resp.status}"
+            except Exception as exc:        # network trouble, but also a body or header a format got wrong
+                error = str(exc) or type(exc).__name__
         self.status[hook.get("id", "")] = {"ok": not error, "time": time.time(), "error": error}
         if error:
             log.info("Webhook %s failed: %s", hook.get("name") or hook.get("id"), error)

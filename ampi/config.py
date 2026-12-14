@@ -262,10 +262,14 @@ def normalize_webhook(w: dict, existing: set[str]) -> dict:
     base, n = ident, 2
     while ident in existing:
         ident, n = f"{base}-{n}", n + 1
-    return {"id": ident, "name": name, "url": (w.get("url") or "").strip(), "enabled": bool(w.get("enabled", True)),
-            "format": w.get("format") if w.get("format") in WEBHOOK_FORMATS else "json",
-            "events": w.get("events") if w.get("events") in WEBHOOK_EVENTS else "important",
-            "secret": w.get("secret", "")}
+    out = {"id": ident, "name": name, "url": (w.get("url") or "").strip(), "enabled": bool(w.get("enabled", True)),
+           "format": plugin_key(w.get("format"), WEBHOOK_FORMATS, "json"),
+           "events": w.get("events") if w.get("events") in WEBHOOK_EVENTS else "important",
+           "secret": w.get("secret", "")}
+    # A format from a building block may bring settings of its own; a built-in keeps exactly its fields.
+    if out["format"] not in WEBHOOK_FORMATS:
+        keep_plugin_fields(w, out, RESERVED_FIELD_KEYS["notify"])
+    return out
 
 
 def normalize_vision(v: dict) -> dict:

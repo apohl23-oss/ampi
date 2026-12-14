@@ -637,5 +637,11 @@
   "OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)": "OpenAI-kompatibel (llama.cpp, Ollama, OpenAI, Gemini …)",
   "Claude (Anthropic API)": "Claude (Anthropic API)",
   "No building block for the AI kind “{kind}”.": "Für die KI-Art „{kind}“ gibt es keinen Baustein.",
-  "The building block “{name}” does not provide an AI provider.": "Der Baustein „{name}“ stellt keinen KI-Anbieter bereit."
+  "The building block “{name}” does not provide an AI provider.": "Der Baustein „{name}“ stellt keinen KI-Anbieter bereit.",
+  "JSON (Home Assistant, own scripts)": "JSON (Home Assistant, eigene Skripte)",
+  "ntfy": "ntfy",
+  "Discord": "Discord",
+  "Slack": "Slack",
+  "No building block for the notification format “{format}”.": "Für das Benachrichtigungsformat „{format}“ gibt es keinen Baustein.",
+  "The building block “{name}” does not provide a notification format.": "Der Baustein „{name}“ stellt kein Benachrichtigungsformat bereit."
 }
