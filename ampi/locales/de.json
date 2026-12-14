@@ -643,5 +643,13 @@
   "Discord": "Discord",
   "Slack": "Slack",
   "No building block for the notification format “{format}”.": "Für das Benachrichtigungsformat „{format}“ gibt es keinen Baustein.",
-  "The building block “{name}” does not provide a notification format.": "Der Baustein „{name}“ stellt kein Benachrichtigungsformat bereit."
+  "The building block “{name}” does not provide a notification format.": "Der Baustein „{name}“ stellt kein Benachrichtigungsformat bereit.",
+  "Browser (device voice)": "Browser (Stimme des Geräts)",
+  "OpenAI-compatible server": "OpenAI-kompatibler Server",
+  "SSH command (e.g. Mac mini)": "SSH-Befehl (z. B. Mac mini)",
+  "Browser (Chrome/Edge/Safari)": "Browser (Chrome/Edge/Safari)",
+  "No building block for the speech output “{provider}”.": "Für die Sprachausgabe „{provider}“ gibt es keinen Baustein.",
+  "No building block for the speech recognition “{provider}”.": "Für die Spracherkennung „{provider}“ gibt es keinen Baustein.",
+  "The building block “{name}” does not provide speech output.": "Der Baustein „{name}“ stellt keine Sprachausgabe bereit.",
+  "The building block “{name}” does not provide speech recognition.": "Der Baustein „{name}“ stellt keine Spracherkennung bereit."
 }

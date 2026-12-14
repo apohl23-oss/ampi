@@ -287,6 +287,30 @@ def normalize_vision(v: dict) -> dict:
     return out
 
 
+VOICE_PROVIDERS = ("browser", "openai", "ssh")
+
+
+def normalize_voice_section(section: Any, built_ins: tuple[str, ...] = VOICE_PROVIDERS) -> dict:
+    """A tts/stt section: the provider is a built-in, the key of a voice building block, or the fallback. For a
+    non-built-in provider its settings dict is filtered like a printer's extra settings; a built-in section stays
+    exactly as it is."""
+    out = dict(section) if isinstance(section, dict) else {}
+    provider = plugin_key(out.get("provider"), built_ins, "browser")
+    out["provider"] = provider
+    if provider not in built_ins:
+        raw = out.get(provider)
+        out[provider] = keep_plugin_fields(raw if isinstance(raw, dict) else {}, {})
+    return out
+
+
+def normalize_tts(section: Any) -> dict:
+    return normalize_voice_section(section, VOICE_PROVIDERS)
+
+
+def normalize_stt(section: Any) -> dict:
+    return normalize_voice_section(section, VOICE_PROVIDERS)
+
+
 def normalize_watch(v: dict) -> dict:
     def number(key: str, default: int, low: int, high: int) -> int:
         try:
@@ -398,6 +422,8 @@ class Config:
                 hooks.append(normalize_webhook(w, {h["id"] for h in hooks}))
         data["webhooks"] = hooks
         data["vision"] = normalize_vision(data.get("vision") or {})
+        data["tts"] = normalize_tts(data.get("tts"))
+        data["stt"] = normalize_stt(data.get("stt"))
         data["watch"] = normalize_watch(data.get("watch") if isinstance(data.get("watch"), dict) else {})
         data["materials"] = normalize_materials(data.get("materials") or {})
         bambu = data.get("bambu") if isinstance(data.get("bambu"), dict) else {}

@@ -3,16 +3,37 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 
-import aiohttp
-
-from .i18n import get_language, tr
+from . import __version__, plugins
+from .i18n import N_, get_language, tr, tr_marked
 from .speech import sprechtext
 
 log = logging.getLogger(__name__)
+
+# The speech providers that come with AMPI: plugin id, key (the value in the settings), name, class.
+# Module and class stay names here, so registering imports no provider: that happens on first use.
+BUILT_IN = (
+    ("tts.browser", "tts", "browser", N_("Browser (device voice)"), "BrowserTTS"),
+    ("tts.openai", "tts", "openai", N_("OpenAI-compatible server"), "OpenAITTS"),
+    ("tts.ssh", "tts", "ssh", N_("SSH command (e.g. Mac mini)"), "SshTTS"),
+    ("stt.browser", "stt", "browser", N_("Browser (Chrome/Edge/Safari)"), "BrowserSTT"),
+    ("stt.openai", "stt", "openai", N_("OpenAI-compatible server"), "OpenAISTT"),
+    ("stt.ssh", "stt", "ssh", N_("SSH command (e.g. Mac mini)"), "SshSTT"),
+)
+BUILT_IN_API = ">=1.0,<2"
+
+
+def register_builtins() -> None:
+    """Registers the AMPI speech providers as building blocks, without importing a provider module."""
+    for plugin_id, kind, key, name, class_name in BUILT_IN:
+        plugins.REGISTRY.register_builtin(plugins.Manifest(
+            id=plugin_id, kind=kind, key=key, name=name, version=__version__, api=BUILT_IN_API,
+            entry=f"ampi.voice_providers:{class_name}", builtin=True))
+
+
+register_builtins()
 
 
 class VoiceError(Exception):
@@ -73,36 +94,40 @@ def _base(cfg: dict) -> str:
     return base
 
 
+def _display_name(plugin: plugins.Plugin) -> str:
+    """The name a person reads. A name from a built-in is a marked source string, so it is translated here."""
+    return tr_marked(plugin.manifest.name) if plugin.source == "builtin" else plugin.manifest.name
+
+
+def _provider(kind: str, key: str, missing: str) -> tuple[plugins.Plugin, object]:
+    """The owner of a speech provider key and its loaded entry object. A missing or unusable building block
+    raises VoiceError with the reason the ADR asks for."""
+    plugin = plugins.REGISTRY.find(kind, key)
+    if plugin is None:
+        raise VoiceError(missing)
+    try:
+        return plugin, plugins.REGISTRY.resolve(kind, key, missing)
+    except plugins.PluginError as exc:
+        raise VoiceError(str(exc)) from exc
+
+
 async def synthesize(tts: dict, text: str) -> tuple[bytes, str] | None:
     """Creates audio for the text. None = the browser speaks itself."""
     provider = tts.get("provider", "browser")
-    if provider == "browser":
-        return None
+    plugin, entry = _provider("tts", provider, tr("No building block for the speech output “{provider}”.",
+                                                  provider=provider))
+    if not (isinstance(entry, type) and callable(getattr(entry, "synthesize", None))):
+        raise VoiceError(tr("The building block “{name}” does not provide speech output.",
+                            name=_display_name(plugin)))
     spoken = sprechtext(text, spell_numbers=bool(tts.get("spell_numbers")))
     if not spoken:
         return None
-    if provider == "openai":
-        cfg = tts.get("openai") or {}
-        payload = {"model": cfg.get("model") or "tts-1", "input": spoken, "voice": cfg.get("voice") or "alloy",
-                   "response_format": cfg.get("format") or "mp3", **(cfg.get("extra") or {})}
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=180)) as session:
-            async with session.post(_base(cfg) + "/audio/speech", json=payload, headers=_auth(cfg)) as resp:
-                body = await resp.read()
-                if resp.status >= 400:
-                    raise VoiceError(tr("TTS server returned {status}: {detail}", status=resp.status,
-                                        detail=body[:300].decode("utf-8", "replace")))
-        return body, audio_type(body)
-    if provider == "ssh":
-        cfg = tts.get("ssh") or {}
-        if cfg.get("stdin") == "text":
-            data = spoken.encode("utf-8")
-        else:
-            data = json.dumps({**(cfg.get("payload") or {}), "input": spoken}, ensure_ascii=False).encode("utf-8")
-        audio = await run_ssh(cfg, cfg.get("remote_command") or "tts", data, float(cfg.get("timeout_s") or 180))
-        if len(audio) < 100:
-            raise VoiceError(tr("The TTS command returned no audio."))
-        return audio, audio_type(audio)
-    raise VoiceError(tr("Unknown TTS provider: {provider}", provider=provider))
+    try:
+        return await entry().synthesize(tts.get(provider) or {}, spoken)
+    except VoiceError:
+        raise
+    except Exception as exc:        # a building block that chokes may not stop AMPI; the user reads why
+        raise VoiceError(str(exc)) from exc
 
 
 async def transcribe(stt: dict, wav: bytes) -> str:
@@ -111,25 +136,14 @@ async def transcribe(stt: dict, wav: bytes) -> str:
     language = (stt.get("language") or get_language()).strip()   # empty = follow the AMPI language
     if not (wav[:4] == b"RIFF" and wav[8:12] == b"WAVE"):
         raise VoiceError(tr("A WAV recording is expected."))
-    if provider == "openai":
-        cfg = stt.get("openai") or {}
-        form = aiohttp.FormData()
-        form.add_field("file", wav, filename="recording.wav", content_type="audio/wav")
-        form.add_field("model", cfg.get("model") or "whisper-1")
-        form.add_field("language", language)
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=180)) as session:
-            async with session.post(_base(cfg) + "/audio/transcriptions", data=form, headers=_auth(cfg)) as resp:
-                text = await resp.text()
-                if resp.status >= 400:
-                    raise VoiceError(tr("STT server returned {status}: {detail}", status=resp.status,
-                                        detail=text[:300]))
-        try:
-            return str(json.loads(text).get("text", "")).strip()
-        except ValueError:
-            return text.strip()
-    if provider == "ssh":
-        cfg = stt.get("ssh") or {}
-        command = (cfg.get("remote_command") or "stt {lang}").replace("{lang}", language).strip()
-        out = await run_ssh(cfg, command, wav, float(cfg.get("timeout_s") or 120))
-        return out.decode("utf-8", "replace").strip()
-    raise VoiceError(tr("Speech recognition runs in the browser."))
+    plugin, entry = _provider("stt", provider, tr("No building block for the speech recognition “{provider}”.",
+                                                  provider=provider))
+    if not (isinstance(entry, type) and callable(getattr(entry, "hear", None))):
+        raise VoiceError(tr("The building block “{name}” does not provide speech recognition.",
+                            name=_display_name(plugin)))
+    try:
+        return await entry().hear(stt.get(provider) or {}, wav, language)
+    except VoiceError:
+        raise
+    except Exception as exc:        # a building block that chokes may not stop AMPI; the user reads why
+        raise VoiceError(str(exc)) from exc

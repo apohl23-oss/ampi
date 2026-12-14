@@ -2474,7 +2474,7 @@ function setMic(mode) {
 
 async function startMic() {
   const provider = S.client.stt_provider || "browser";
-  if (provider === "browser") {
+  if (!isServerProvider("stt", provider)) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return toast(t("This browser has no speech recognition. Choose a server provider under Settings → Speech recognition."), "warn");
     const r = new SR();
@@ -2830,6 +2830,13 @@ function pluginDefaults(p) {
   return values;
 }
 
+// Whether a provider is one the server handles. Only AMPI's own "browser" key speaks or records in the browser;
+// a building block from outside always behaves like a server provider (openai/ssh), even if it used that key.
+function isServerProvider(kind, key) {
+  if (key !== "browser") return true;
+  return !pluginsOf(kind).some((p) => p.key === key && p.source === "builtin");
+}
+
 const EVENT_LABELS = {
   print_started: "Print started", print_finished: "Print finished", print_paused: "Print paused",
   print_resumed: "Print resumed", print_cancelled: "Print cancelled", print_error: "Printer error",
@@ -3101,7 +3108,7 @@ async function renderSettings(reload = true) {
   const tp = c.tts.provider;
   const tts = h("fieldset", {}, h("legend", {}, t("Speech output")),
     h("div", { class: "fields" },
-      field(t("Provider"), "tts.provider", "select", { options: [["browser", t("Browser (device voice)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], onchange: rerender }),
+      field(t("Provider"), "tts.provider", "select", { options: kindOptions("tts", [["browser", t("Browser (device voice)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], tp), onchange: rerender }),
       tp === "browser" ? null : field(t("Spell out numbers"), "tts.spell_numbers", "bool"),
       "speechSynthesis" in window ? deviceVoiceField() : null,
       ...(tp === "openai" ? [
@@ -3120,6 +3127,7 @@ async function renderSettings(reload = true) {
         field(t("Time limit (seconds)"), "tts.ssh.timeout_s", "num"),
         field(t("JSON fields (model, reference voice …)"), "tts.ssh.payload", "json", { wide: true, hint: t("Sent via stdin together with the text in the “input” field. Expected output: WAV or MP3.") }),
       ] : [])),
+      ...pluginFieldsFor("tts", tp, `tts.${tp}`)),
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: testTTS }, t("Play sample")),
       h("span", { class: "muted", id: "tts-result" })));
@@ -3127,7 +3135,7 @@ async function renderSettings(reload = true) {
   const sp = c.stt.provider;
   const stt = h("fieldset", {}, h("legend", {}, t("Speech recognition")),
     h("div", { class: "fields" },
-      field(t("Provider"), "stt.provider", "select", { options: [["browser", t("Browser (Chrome/Edge/Safari)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], onchange: rerender }),
+      field(t("Provider"), "stt.provider", "select", { options: kindOptions("stt", [["browser", t("Browser (Chrome/Edge/Safari)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], sp), onchange: rerender }),
       field(t("Language"), "stt.language", "text", { placeholder: t("empty = same as AMPI"), hint: t("Language code such as de or en.") }),
       ...(sp === "openai" ? [
         field(t("Base URL"), "stt.openai.base_url"),
@@ -3140,6 +3148,7 @@ async function renderSettings(reload = true) {
         field(t("Command on the target"), "stt.ssh.remote_command", "text", { hint: t("{lang} is replaced by the language. Input: WAV (16 kHz, mono) via stdin, output: text.") }),
         field(t("Time limit (seconds)"), "stt.ssh.timeout_s", "num"),
       ] : [])),
+      ...pluginFieldsFor("stt", sp, `stt.${sp}`)),
     h("p", { class: "hint" }, sp === "browser"
       ? t("Browser recognition sends the recording to the browser vendor's service.")
       : t("The microphone only works over HTTPS or on localhost.")));
