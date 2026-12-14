@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ampi"
-version = "0.4.0"
+version = "0.4.1"
 description = "AMPI – AI Multi-Printer Interface: local monitoring, announcements, G-code checks and voice control for Klipper/Moonraker and Bambu Lab 3D printers"
 readme = "README.md"
 license = "MIT"
