@@ -4,18 +4,31 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 from .i18n import N_, tr, tr_marked
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
+from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN
 from .printer_files import normalize_settings as normalize_storage
+from .printers import BUILT_IN as BUILT_IN_DRIVERS
 from .storage import read_json, restrict, slugify, write_json
 
 log = logging.getLogger(__name__)
 
 MASK = "********"
 SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "password", "secret", "obico_token"}
+
+# The printer types that come with AMPI, as printers.BUILT_IN lists them; anything else that is a key stands for a
+# building block (plugins.py).
+BUILT_IN_TYPES = tuple(key for _plugin_id, key, *_rest in BUILT_IN_DRIVERS)
+MAX_PLUGIN_FIELDS = 30      # extra settings a printer of a building block keeps
+MAX_PLUGIN_TEXT = 500       # characters of one such setting
+
+_PLUGIN_ID_RE = re.compile(ID_PATTERN)
+_PRINTER_KEY_RE = re.compile(KEY_PATTERN)
+_PLUGIN_FIELD_RE = re.compile(FIELD_KEY_PATTERN)
 
 DEFAULTS: dict[str, Any] = {
     "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, then the system locale)
@@ -126,6 +139,9 @@ DEFAULTS: dict[str, Any] = {
     # Printer storage by printer id: {own_uploads: delete AMPI's upload after its print, cache_days: 0 = keep}.
     # Changed only through /api/printers/{id}/storage/settings, never by saving the settings page.
     "storage": {},
+    # Printer building blocks by plugin id: {"<id>": {"enabled": bool}}; one from outside starts switched off.
+    # Changed only through /api/plugins/{id}, never by saving the settings page (like storage).
+    "plugins": {},
 }
 
 
@@ -156,12 +172,19 @@ def make_printer_id(name: str, existing: set[str]) -> str:
     return ident
 
 
+def printer_type(value) -> str:
+    """The type as AMPI stores it: a built-in driver, the key of a printer building block (plugins.py), or
+    Moonraker for everything that is neither."""
+    if value in BUILT_IN_TYPES:
+        return str(value)
+    return value if isinstance(value, str) and _PRINTER_KEY_RE.fullmatch(value) else "moonraker"
+
+
 def normalize_printer(p: dict, existing: set[str]) -> dict:
-    kind = p.get("type", "moonraker")
     out = {
         "id": p.get("id") or make_printer_id(p.get("name", ""), existing),
         "name": (p.get("name") or tr("Printer")).strip(),
-        "type": kind if kind in ("moonraker", "bambu", "flashforge", "reprap", "demo") else "moonraker",
+        "type": printer_type(p.get("type", "moonraker")),
         "enabled": bool(p.get("enabled", True)),
         "host": (p.get("host") or "").strip(),
         "camera_url": (p.get("camera_url") or "").strip(),
@@ -180,12 +203,39 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     elif out["type"] == "demo":       # simulated printer (ampi serve --demo)
         out["model"] = (p.get("model") or "u1").strip().lower()
         out["scenario"] = p.get("scenario") if p.get("scenario") in ("printing", "alert", "idle") else "idle"
-    else:
+    elif out["type"] == "bambu":      # Bambu Lab over the LAN interface; extra settings per model series
         out["serial"] = (p.get("serial") or "").strip()
         out["access_code"] = p.get("access_code", "")
         out["model"] = (p.get("model") or "p1").strip().lower()
         # Bambu firmware only accepts control commands in developer mode; in cloud mode only monitor
         out["control"] = bool(p.get("control", False))
+    else:
+        # A printer from a building block: its extra settings stay, but only plain values under a sensible key,
+        # so an old or hand-edited file cannot keep whatever the plugin form once sent.
+        extra = 0
+        for key, value in p.items():
+            if extra >= MAX_PLUGIN_FIELDS:
+                break
+            if key in out or not _PLUGIN_FIELD_RE.fullmatch(str(key)):
+                continue
+            if isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= MAX_PLUGIN_TEXT):
+                out[key] = value
+                extra += 1
+    return out
+
+
+def normalize_plugins(raw: Any) -> dict:
+    """The building block switches as they are stored: {"<id>": {"enabled": bool}}, everything else dropped.
+
+    Only the plugin endpoints write this section, never the settings page (like storage). A building block
+    from outside AMPI stays switched off until a user turns it on."""
+    out: dict[str, dict] = {}
+    if not isinstance(raw, dict):
+        return out
+    for plugin_id, choice in raw.items():
+        enabled = choice.get("enabled") if isinstance(choice, dict) else None
+        if isinstance(enabled, bool) and _PLUGIN_ID_RE.fullmatch(str(plugin_id)):
+            out[str(plugin_id)] = {"enabled": enabled}
     return out
 
 
@@ -334,6 +384,7 @@ class Config:
         data["bambu"] = {"hms_texts": bambu.get("hms_texts", True) is not False}
         storage = data.get("storage") if isinstance(data.get("storage"), dict) else {}
         data["storage"] = {pid: normalize_storage(v) for pid, v in storage.items() if pid in seen}
+        data["plugins"] = normalize_plugins(data.get("plugins"))   # building block switches, see plugins.py
         return data
 
     def get(self, *keys: str, default: Any = None) -> Any:

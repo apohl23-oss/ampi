@@ -1,0 +1,526 @@
+"""The plugin registry: building blocks AMPI grows with – printer drivers now, more kinds later.
+
+A building block comes built in, from a folder in the data directory or from an installed Python package, and
+describes itself in a manifest (plugin.json). Discovery reads manifests only: no code of a building block runs before
+the user switches it on, because a building block runs with AMPI's rights. Stage 1 knows printer drivers.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.metadata
+import json
+import logging
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .i18n import tr, tr_marked
+
+log = logging.getLogger(__name__)
+
+API_VERSION = (1, 0)
+API_VERSION_TEXT = "1.0"
+KINDS = ("printer",)
+PLUGIN_FILE = "plugin.json"
+ENTRY_POINT_GROUP = "ampi.plugins"
+ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{1,63}$"
+KEY_PATTERN = r"^[a-z][a-z0-9_-]{1,31}$"
+FIELD_KEY_PATTERN = r"^[a-z_][a-z0-9_]{0,39}$"
+GENERIC_PRINTER_KEYS = ("id", "name", "type", "enabled", "host", "camera_url")
+SECRET_FIELD_KEYS = ("access_code", "api_key", "password")
+FIELD_TYPES = ("text", "num", "secret", "bool", "select")
+PERMISSION_PATTERN = r"^[a-z][a-z0-9_-]{0,31}$"
+MAX_PERMISSIONS = 10
+MAX_FIELDS = 20
+MAX_NAME = 60
+MAX_DESCRIPTION = 500
+SOURCE_ORDER = {"builtin": 0, "folder": 1, "package": 2}
+
+_ID_RE = re.compile(ID_PATTERN)
+_KEY_RE = re.compile(KEY_PATTERN)
+_FIELD_KEY_RE = re.compile(FIELD_KEY_PATTERN)
+_PERMISSION_RE = re.compile(PERMISSION_PATTERN)
+_API_CLAUSE_RE = re.compile(r"(>=|<=|==|>|<)\s*(\d+)(?:\.(\d+))?")
+_MODULE_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+class PluginError(Exception):
+    """A manifest is invalid, or a building block cannot be loaded."""
+
+
+@dataclass(frozen=True)
+class Field:
+    """One extra setting a printer of this kind shows, e.g. an access code or a choice of model."""
+
+    key: str
+    label: str
+    type: str = "text"
+    hint: str = ""
+    options: tuple[tuple[str, str], ...] = ()
+    default: str | int | float | bool | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Plain JSON types, the same keys as the field in plugin.json."""
+        return {
+            "key": self.key,
+            "label": self.label,
+            "type": self.type,
+            "hint": self.hint,
+            "options": [[value, label] for value, label in self.options],
+            "default": self.default,
+        }
+
+
+def _required_text(data: dict, name: str) -> str:
+    value = data.get(name)
+    if not isinstance(value, str) or not value.strip():
+        raise PluginError(f"field {name!r} is required and must be a non-empty string")
+    return value.strip()
+
+
+def _optional_text(data: dict, name: str) -> str:
+    value = data.get(name, "")
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise PluginError(f"field {name!r} must be a string")
+    return value.strip()
+
+
+def _check_entry(entry: str) -> None:
+    """A manifest names its code as "module.path:Attr", never a file or a path."""
+    module, separator, attribute = entry.partition(":")
+    if not separator or ":" in attribute:
+        raise PluginError("field 'entry' must be 'module.path:Attr' with exactly one ':'")
+    if not _MODULE_RE.fullmatch(module) or not _IDENTIFIER_RE.fullmatch(attribute):
+        raise PluginError("field 'entry' must be a dotted module path and an identifier, like 'pkg.driver:Driver'")
+
+
+def _field_from_dict(data: Any) -> Field:
+    """One entry of a printer plugin's "fields", checked against the rules the printer form relies on."""
+    if not isinstance(data, dict):
+        raise PluginError("field 'fields' entries must be JSON objects")
+    key = _required_text(data, "key")
+    if not _FIELD_KEY_RE.fullmatch(key):
+        raise PluginError(f"field 'key' must match {FIELD_KEY_PATTERN}")
+    if key in GENERIC_PRINTER_KEYS:
+        raise PluginError(f"field 'key' must not use the generic printer key {key!r}")
+    label = _required_text(data, "label")
+    field_type = data.get("type", "text")
+    if not isinstance(field_type, str) or field_type not in FIELD_TYPES:
+        raise PluginError(f"field 'type' must be one of {', '.join(FIELD_TYPES)}")
+    hint = data.get("hint", "")
+    if hint is None:
+        hint = ""
+    if not isinstance(hint, str):
+        raise PluginError("field 'hint' must be a string")
+    raw_options = data.get("options", ())
+    if raw_options is None:
+        raw_options = ()
+    if not isinstance(raw_options, (list, tuple)):
+        raise PluginError("field 'options' must be a list of [value, label] pairs")
+    options: list[tuple[str, str]] = []
+    for option in raw_options:
+        if (not isinstance(option, (list, tuple)) or len(option) != 2
+                or not all(isinstance(part, str) and part.strip() for part in option)):
+            raise PluginError("field 'options' entries must be [value, label] with two non-empty strings")
+        options.append((option[0].strip(), option[1].strip()))
+    if field_type == "select" and not options:
+        raise PluginError("field 'options' is required for type 'select'")
+    if field_type != "select" and options:
+        raise PluginError("field 'options' is only allowed for type 'select'")
+    default = data.get("default")
+    if default is not None and not isinstance(default, (str, int, float, bool)):
+        raise PluginError("field 'default' must be a string, a number, a boolean or null")
+    if field_type == "secret" and key not in SECRET_FIELD_KEYS:
+        raise PluginError(f"field 'key' of a secret must be one of {', '.join(SECRET_FIELD_KEYS)}")
+    return Field(key=key, label=label, type=field_type, hint=hint.strip(),
+                 options=tuple(options), default=default)
+
+
+def _broken_manifest(plugin_id: str, data: dict) -> Manifest:
+    """What is readable from an invalid manifest, so the settings page can still name it."""
+    kind = data.get("kind") if data.get("kind") in KINDS else KINDS[0]
+    key = data.get("key")
+    key = key.strip() if isinstance(key, str) and _KEY_RE.fullmatch(key.strip()) else ""
+    name = data.get("name")
+    name = name.strip()[:MAX_NAME] if isinstance(name, str) and name.strip() else plugin_id
+    version = data.get("version")
+    version = version.strip() if isinstance(version, str) else ""
+    return Manifest(id=plugin_id, kind=kind, key=key, name=name, version=version, api="", entry="")
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """What a building block says about itself in plugin.json: enough to list it, judge it and nothing to run."""
+
+    id: str
+    kind: str
+    key: str
+    name: str
+    version: str
+    api: str
+    entry: str
+    description: str = ""
+    author: str = ""
+    homepage: str = ""
+    permissions: tuple[str, ...] = ()
+    fields: tuple[Field, ...] = ()
+    builtin: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict, builtin: bool = False) -> Manifest:
+        """A checked manifest from the plain JSON of plugin.json. PluginError names the field at fault."""
+        if not isinstance(data, dict):
+            raise PluginError("plugin.json must hold a JSON object")
+        plugin_id = _required_text(data, "id")
+        if not _ID_RE.fullmatch(plugin_id):
+            raise PluginError(f"field 'id' must match {ID_PATTERN}")
+        kind = _required_text(data, "kind")
+        if kind not in KINDS:
+            raise PluginError(f"field 'kind' must be one of {', '.join(KINDS)}")
+        key = _required_text(data, "key")
+        if not _KEY_RE.fullmatch(key):
+            raise PluginError(f"field 'key' must match {KEY_PATTERN}")
+        name = _required_text(data, "name")
+        if len(name) > MAX_NAME:
+            raise PluginError(f"field 'name' must be at most {MAX_NAME} characters")
+        version = _required_text(data, "version")
+        api = _required_text(data, "api")
+        try:
+            parse_api(api)
+        except PluginError as exc:
+            raise PluginError(f"field 'api': {exc}") from exc
+        entry = _required_text(data, "entry")
+        _check_entry(entry)
+        description = _optional_text(data, "description")
+        if len(description) > MAX_DESCRIPTION:
+            raise PluginError(f"field 'description' must be at most {MAX_DESCRIPTION} characters")
+        author = _optional_text(data, "author")
+        homepage = _optional_text(data, "homepage")
+        raw_permissions = data.get("permissions", ())
+        if raw_permissions is None:
+            raw_permissions = ()
+        if not isinstance(raw_permissions, (list, tuple)):
+            raise PluginError("field 'permissions' must be a list of short names")
+        if len(raw_permissions) > MAX_PERMISSIONS:
+            raise PluginError(f"field 'permissions' may list at most {MAX_PERMISSIONS} entries")
+        permissions: list[str] = []
+        for permission in raw_permissions:
+            if not isinstance(permission, str) or not _PERMISSION_RE.fullmatch(permission):
+                raise PluginError(f"field 'permissions' entries must match {PERMISSION_PATTERN}")
+            permissions.append(permission)
+        raw_fields = data.get("fields", ())
+        if raw_fields is None:
+            raw_fields = ()
+        if not isinstance(raw_fields, (list, tuple)):
+            raise PluginError("field 'fields' must be a list")
+        if raw_fields and kind != "printer":
+            raise PluginError("field 'fields' is only allowed for kind 'printer'")
+        if len(raw_fields) > MAX_FIELDS:
+            raise PluginError(f"field 'fields' may list at most {MAX_FIELDS} entries")
+        fields: list[Field] = []
+        seen: set[str] = set()
+        for item in raw_fields:
+            current = _field_from_dict(item)
+            if current.key in seen:
+                raise PluginError(f"field 'fields' lists the key {current.key!r} twice")
+            seen.add(current.key)
+            fields.append(current)
+        return cls(id=plugin_id, kind=kind, key=key, name=name, version=version, api=api, entry=entry,
+                   description=description, author=author, homepage=homepage,
+                   permissions=tuple(permissions), fields=tuple(fields), builtin=builtin)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Plain JSON types, the same keys as plugin.json."""
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "key": self.key,
+            "name": self.name,
+            "version": self.version,
+            "api": self.api,
+            "entry": self.entry,
+            "description": self.description,
+            "author": self.author,
+            "homepage": self.homepage,
+            "permissions": list(self.permissions),
+            "fields": [item.to_dict() for item in self.fields],
+            "builtin": self.builtin,
+        }
+
+
+def _version_pair(version: tuple[int, ...]) -> tuple[int, int]:
+    """A version as (major, minor); a bare major counts as x.0."""
+    major = int(version[0]) if version else 0
+    minor = int(version[1]) if len(version) > 1 else 0
+    return major, minor
+
+
+def parse_api(spec: str) -> list[tuple[str, tuple[int, int]]]:
+    """The clauses of an API range: ">=1.0,<2" -> [(">=", (1, 0)), ("<", (2, 0))]."""
+    if not isinstance(spec, str) or not spec.strip():
+        raise PluginError("API range is empty")
+    clauses: list[tuple[str, tuple[int, int]]] = []
+    for part in spec.split(","):
+        clause = part.strip()
+        match = _API_CLAUSE_RE.fullmatch(clause)
+        if match is None:
+            raise PluginError(f"API range clause {clause!r} is not valid")
+        operator, major, minor = match.groups()
+        clauses.append((operator, (int(major), int(minor or 0))))
+    return clauses
+
+
+def api_compatible(spec: str, version: tuple[int, ...] = API_VERSION) -> bool:
+    """Whether every clause of a range holds for this AMPI. A broken range fits no AMPI."""
+    try:
+        clauses = parse_api(spec)
+    except PluginError:
+        return False
+    current = _version_pair(version)
+    for operator, wanted in clauses:
+        if operator == ">=":
+            fits = current >= wanted
+        elif operator == ">":
+            fits = current > wanted
+        elif operator == "<=":
+            fits = current <= wanted
+        elif operator == "<":
+            fits = current < wanted
+        else:
+            fits = current == wanted
+        if not fits:
+            return False
+    return True
+
+
+@dataclass
+class Plugin:
+    """A building block the registry knows: what it says about itself, where it came from and how it is set."""
+
+    manifest: Manifest
+    source: str
+    location: str = ""
+    enabled: bool = False
+    problem: str = ""
+    _object: Any = field(default=None, init=False, repr=False, compare=False)
+    _loaded: bool = field(default=False, init=False, repr=False, compare=False)
+
+    @property
+    def usable(self) -> bool:
+        """Switched on and nothing in the way. Only a usable plugin's code is ever imported."""
+        return bool(self.enabled and not self.problem)
+
+    def load(self) -> object:
+        """The plugin's entry point object, imported once. PluginError while it is off, blocked or broken – also
+        after an earlier load, so switching a building block off always takes effect."""
+        name = _display_name(self)
+        if self.problem:
+            raise PluginError(tr("The building block “{name}” cannot be used: {problem}",
+                                 name=name, problem=self.problem))
+        if not self.enabled:
+            raise PluginError(tr("The building block “{name}” is switched off.", name=name))
+        if self._loaded:
+            return self._object
+        try:
+            # A folder plugin brings its own package. At the end of sys.path, once per folder (a rescan makes new
+            # Plugin objects): a module the folder happens to hold never hides one of AMPI's or Python's own.
+            if self.source == "folder" and self.location and self.location not in sys.path:
+                sys.path.append(self.location)
+            module_name, _, attribute = self.manifest.entry.partition(":")
+            target: Any = importlib.import_module(module_name)
+            for part in attribute.split("."):
+                target = getattr(target, part)
+        except Exception as exc:
+            raise PluginError(tr("The building block “{name}” could not be loaded: {error}",
+                                 name=name, error=exc)) from exc
+        self._object = target
+        self._loaded = True
+        return target
+
+
+def _display_name(plugin: Plugin) -> str:
+    """The name a person sees: a built-in's name is a marked source string and translated when shown."""
+    return tr_marked(plugin.manifest.name) if plugin.source == "builtin" else plugin.manifest.name
+
+
+def _declares_plugins(distribution: Any) -> bool:
+    """Whether a distribution asks to be looked at: an entry point in AMPI's plugin group."""
+    entry_points = getattr(distribution, "entry_points", ())
+    if isinstance(entry_points, dict):
+        return ENTRY_POINT_GROUP in entry_points
+    return any(getattr(entry_point, "group", None) == ENTRY_POINT_GROUP for entry_point in entry_points)
+
+
+def _distribution_name(distribution: Any) -> str:
+    metadata = getattr(distribution, "metadata", None)
+    name = metadata.get("Name") if hasattr(metadata, "get") else None
+    return str(name or getattr(distribution, "name", "") or "")
+
+
+class Registry:
+    """Every building block AMPI knows, from its own code, the plugin folder and installed packages."""
+
+    def __init__(self) -> None:
+        self._plugins: dict[str, Plugin] = {}
+        self._manifest_errors: dict[str, str] = {}
+        self._key_conflicts: set[str] = set()
+        self._owners: dict[tuple[str, str], Plugin] | None = None    # set by configure(); None before
+
+    def register_builtin(self, manifest: Manifest) -> None:
+        """AMPI's own drivers: always listed and on unless the user turns one off."""
+        existing = self._plugins.get(manifest.id)
+        if existing is not None and existing.source != "builtin":
+            log.warning("built-in plugin %s replaces the %s plugin at %s", manifest.id, existing.source,
+                        existing.location)
+        self._plugins[manifest.id] = Plugin(manifest=manifest, source="builtin", enabled=True)
+        self._manifest_errors.pop(manifest.id, None)
+
+    def plugins(self, kind: str | None = None) -> list[Plugin]:
+        """Built-ins first, then folders, then packages – the order that decides who owns a key."""
+        found = [plugin for plugin in self._plugins.values() if kind is None or plugin.manifest.kind == kind]
+        return sorted(found, key=lambda plugin: SOURCE_ORDER.get(plugin.source, len(SOURCE_ORDER)))
+
+    def get(self, plugin_id: str) -> Plugin | None:
+        return self._plugins.get(plugin_id)
+
+    def find(self, kind: str, key: str) -> Plugin | None:
+        """The plugin that owns this printer type, even while it is switched off or cannot be used. A plugin with
+        an invalid manifest never owns a key, so a half-written plugin.json cannot take a working driver's type."""
+        if not key:
+            return None
+        if self._owners is not None:
+            return self._owners.get((kind, key))
+        for plugin in self.plugins(kind):             # before configure(): the same rule, worked out on the spot
+            if (plugin.manifest.key == key and plugin.manifest.id not in self._key_conflicts
+                    and plugin.manifest.id not in self._manifest_errors):
+                return plugin
+        return None
+
+    def describe(self) -> list[dict]:
+        """The web API's view: the manifest plus source, location, switch state and what blocks it."""
+        described: list[dict] = []
+        for plugin in self.plugins():
+            entry = plugin.manifest.to_dict()
+            entry.update(source=plugin.source, location=plugin.location, enabled=plugin.enabled,
+                         usable=plugin.usable, problem=plugin.problem)
+            if plugin.source == "builtin":
+                entry["name"] = tr_marked(plugin.manifest.name)
+            described.append(entry)
+        return described
+
+    def discover(self, folder: Path | None, packages: bool = True) -> None:
+        """Read <folder>/*/plugin.json and the manifests of installed packages. Never imports plugin code."""
+        self._plugins = {plugin_id: plugin for plugin_id, plugin in self._plugins.items()
+                         if plugin.source == "builtin"}
+        self._manifest_errors.clear()
+        self._key_conflicts.clear()
+        self._owners = None
+        if folder is not None:
+            self._discover_folder(Path(folder))
+        if packages:
+            self._discover_packages()
+
+    def configure(self, settings: dict | None) -> None:
+        """Apply {"<id>": {"enabled": bool}} and work out what blocks each plugin. Being switched off is no
+        problem by itself."""
+        settings = settings if isinstance(settings, dict) else {}
+        owners: dict[tuple[str, str], Plugin] = {}
+        self._key_conflicts = set()
+        for plugin in self.plugins():
+            manifest = plugin.manifest
+            choice = settings.get(manifest.id)
+            enabled = plugin.source == "builtin"
+            if isinstance(choice, dict) and isinstance(choice.get("enabled"), bool):
+                enabled = choice["enabled"]
+            plugin.enabled = enabled
+            broken = manifest.id in self._manifest_errors
+            problem = (tr("The manifest is invalid: {reason}", reason=self._manifest_errors[manifest.id])
+                       if broken else "")
+            if not broken and not api_compatible(manifest.api):
+                problem = tr("Written for AMPI plugin API {api}; this AMPI has {version}.",
+                             api=manifest.api, version=API_VERSION_TEXT)
+            if not broken and manifest.key:
+                owner = owners.get((manifest.kind, manifest.key))
+                if owner is None:
+                    owners[(manifest.kind, manifest.key)] = plugin
+                else:
+                    self._key_conflicts.add(manifest.id)
+                    if not problem:
+                        problem = tr("The key “{key}” is already used by {other}.",
+                                     key=manifest.key, other=_display_name(owner))
+            plugin.problem = problem
+        self._owners = owners
+
+    def _discover_folder(self, folder: Path) -> None:
+        try:
+            entries = sorted(folder.iterdir(), key=lambda path: path.name)
+        except OSError:
+            return                          # no folder yet: the first plugin installed creates it
+        for entry in entries:
+            if entry.is_dir() and (entry / PLUGIN_FILE).is_file():
+                self._add_file(entry / PLUGIN_FILE, "folder", str(entry))
+
+    def _discover_packages(self) -> None:
+        """Every installed distribution that declares AMPI's entry point group. Its metadata is parsed lazily and
+        may be broken (a damaged RECORD, entry_points.txt …): such a package is logged and skipped, never fatal."""
+        try:
+            distributions = list(importlib.metadata.distributions())
+        except Exception as exc:
+            log.warning("cannot list the installed Python packages: %s", exc)
+            return
+        for distribution in distributions:
+            location = "?"
+            try:
+                if not _declares_plugins(distribution):
+                    continue
+                location = f"{_distribution_name(distribution)} {getattr(distribution, 'version', '') or ''}".strip()
+                for package_file in getattr(distribution, "files", None) or ():
+                    if getattr(package_file, "name", None) != PLUGIN_FILE and Path(str(package_file)).name != PLUGIN_FILE:
+                        continue
+                    try:
+                        data = json.loads(package_file.read_text(encoding="utf-8"))
+                    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        log.warning("cannot read %s of %s: %s", package_file, location, exc)
+                        continue
+                    self._add_data(data, "package", location)
+            except Exception as exc:
+                log.warning("cannot inspect the Python package %s: %s", location, exc)
+
+    def _add_file(self, path: Path, source: str, location: str) -> None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            log.warning("cannot read %s: %s", path, exc)
+            return
+        self._add_data(data, source, location)
+
+    def _add_data(self, data: Any, source: str, location: str) -> None:
+        """A checked manifest, or a listable plugin with the reason when the manifest is invalid."""
+        plugin_id = data.get("id") if isinstance(data, dict) else None
+        try:
+            manifest = Manifest.from_dict(data)
+        except PluginError as exc:
+            if not isinstance(plugin_id, str) or not _ID_RE.fullmatch(plugin_id.strip()):
+                log.warning("skipped a plugin at %s: %s", location, exc)
+                return
+            manifest = _broken_manifest(plugin_id.strip(), data)
+            error = str(exc)
+        else:
+            error = ""
+        if manifest.id in self._plugins:
+            log.warning("skipped the plugin %s at %s: the id is already taken", manifest.id, location)
+            return
+        self._plugins[manifest.id] = Plugin(manifest=manifest, source=source, location=location, enabled=False,
+                                            problem=tr("The manifest is invalid: {reason}", reason=error)
+                                            if error else "")
+        if error:
+            self._manifest_errors[manifest.id] = error
+
+
+REGISTRY = Registry()

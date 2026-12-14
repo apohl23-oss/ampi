@@ -58,6 +58,8 @@
   "Bambu Lab (LAN)": "Bambu Lab (LAN)",
   "FlashForge Creator 5 (LAN)": "FlashForge Creator 5 (LAN)",
   "Klipper / Moonraker": "Klipper / Moonraker",
+  "RepRapFirmware (Duet)": "RepRapFirmware (Duet)",
+  "Demo (simulated)": "Demo (simuliert)",
   "No answer from {host}. Is the address right and the printer switched on?": "Keine Antwort von {host}. Stimmt die Adresse, und ist der Drucker eingeschaltet?",
   "{host} is reachable but refuses the connection. Check the printer type and the port.": "{host} ist erreichbar, verweigert aber die Verbindung. Prüfe den Druckertyp und den Port.",
   "{host} cannot be reached ({error}).": "{host} ist nicht erreichbar ({error}).",
@@ -621,5 +623,15 @@
   "- Only a tool call prepares an action. Never say that you have paused, started or changed something: say what you have prepared and that it waits for the user's confirmation.": "- Nur ein Werkzeugaufruf bereitet eine Aktion vor. Sage nie, du hättest etwas pausiert, gestartet oder geändert: Sage, was du vorbereitet hast und dass es auf die Bestätigung des Nutzers wartet.",
   "Nothing has happened yet. Tell the user what you have prepared and that it takes effect only once they confirm; do not say it is done.": "Noch ist nichts geschehen. Sage dem Nutzer, was du vorbereitet hast und dass es erst mit seiner Bestätigung wirkt; sage nicht, es sei erledigt.",
   "Start prints on Bambu printers from the G-code check: there you choose the AMS slots, and AMPI knows the plate.": "Drucke auf Bambu-Druckern bitte aus der G-Code-Prüfung starten: Dort wählst du die AMS-Plätze, und AMPI kennt die Druckplatte.",
-  "{name}: emergency stop while the file was being checked – it was not started.": "{name}: Not-Aus während der Prüfung – die Datei wurde nicht gestartet."
+  "{name}: emergency stop while the file was being checked – it was not started.": "{name}: Not-Aus während der Prüfung – die Datei wurde nicht gestartet.",
+  "Written for AMPI plugin API {api}; this AMPI has {version}.": "Geschrieben für die AMPI-Plugin-API {api}; dieses AMPI hat {version}.",
+  "The key “{key}” is already used by {other}.": "Der Schlüssel „{key}“ wird bereits von {other} verwendet.",
+  "The building block “{name}” is switched off.": "Der Baustein „{name}“ ist ausgeschaltet.",
+  "The building block “{name}” cannot be used: {problem}": "Der Baustein „{name}“ kann nicht verwendet werden: {problem}",
+  "The building block “{name}” could not be loaded: {error}": "Der Baustein „{name}“ konnte nicht geladen werden: {error}",
+  "The manifest is invalid: {reason}": "Das Manifest ist ungültig: {reason}",
+  "No building block for the printer type “{type}”.": "Für den Druckertyp „{type}“ gibt es keinen Baustein.",
+  "The building block “{name}” does not provide a printer driver.": "Der Baustein „{name}“ stellt keinen Druckertreiber bereit.",
+  "Unknown building block: {id}.": "Unbekannter Baustein: {id}.",
+  "Invalid plugin setting": "Ungültige Baustein-Einstellung"
 }

@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import i18n
+from . import i18n, plugins
 from .assistant import Assistant
 from .config import Config
 from .db import Database
@@ -25,7 +25,8 @@ from .i18n import N_, tr, tr_marked
 from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
-from .printers import NotSupported, PrinterDriver, PrinterError, bambu_hms, create_driver
+from .printers import (NotSupported, PrinterDriver, PrinterError, bambu_hms, create_driver,
+                       unavailable_reason)
 from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, file_list, normalize_settings,
                             same_print, size_text)
 from .printqueue import PrintQueue, check_copies
@@ -128,6 +129,7 @@ class Hub:
         i18n.set_language(self.config.get("general", "language"))
         self.drivers: dict[str, PrinterDriver] = {}
         self.states: dict[str, PrinterState] = {}
+        self._block_reasons: dict[str, str] = {}    # why each driver is an unavailable one, "" for a real driver
         self.monitor = Monitor()
         self.db = Database(data_dir / "ampi.db")
         self.db.import_jsonl(data_dir / "events.jsonl", data_dir / "jobs.jsonl")     # files of earlier versions
@@ -157,12 +159,14 @@ class Hub:
         self._dirty: set[str] = set()
         self._tasks: list[asyncio.Task] = []
         self._tts_lock = asyncio.Lock()
+        self._reload_lock = asyncio.Lock()     # settings, plugin switches and rescans reload the printers
         self._chat_lock = asyncio.Lock()
         self._checks: OrderedDict[str, dict] = OrderedDict()   # G-code check results by file and printer state
         self._stop_epoch = 0          # counts emergency stops: a print being sent while one happens does not start
 
     # --- Lifecycle ----------------------------------------------------
     async def start(self) -> None:
+        self._discover_plugins()
         await self.reload_printers()
         self._tasks.append(asyncio.create_task(self._ticker(), name="ampi-ticker"))
 
@@ -174,18 +178,30 @@ class Hub:
         self.drivers.clear()
 
     async def reload_printers(self) -> None:
+        """Brings the drivers in line with the settings. One reload at a time: the loops below wait for drivers
+        to stop, and a second reload in between would find printers gone that its own list still holds."""
+        async with self._reload_lock:
+            await self._reload_printers()
+
+    async def _reload_printers(self) -> None:
+        plugins.REGISTRY.configure(self.config.get("plugins"))    # which printer types exist right now
         bambu_hms.TEXTS.configure(self.data_dir / "hms", self.config.get("bambu", "hms_texts", default=True))
         wanted = {p["id"]: p for p in self.config.get("printers") if p.get("enabled", True)}
         for pid in list(self.drivers):
-            if pid not in wanted or self.drivers[pid].cfg != wanted[pid]:
+            pcfg = wanted.get(pid)
+            # the driver also goes when its building block appeared, vanished or changed: the reason must update
+            reason = "" if pcfg is None else unavailable_reason(pcfg)
+            if pcfg is None or self.drivers[pid].cfg != pcfg or self._block_reasons.get(pid) != reason:
                 await self.drivers.pop(pid).stop()
                 self.states.pop(pid, None)
                 self.monitor.forget(pid)
+                self._block_reasons.pop(pid, None)
         for pid, pcfg in wanted.items():
             if pid not in self.drivers:
                 driver = create_driver(copy.deepcopy(pcfg), self._on_state)
                 self.drivers[pid] = driver
                 self.states[pid] = driver.state
+                self._block_reasons[pid] = unavailable_reason(pcfg)
                 await driver.start()
         await self.broadcast({"type": "printers", "states": [s.to_dict() for s in self.states.values()]})
 
@@ -1211,6 +1227,40 @@ class Hub:
         if ok and speak and reply and self.config.get("announce", "speak_chat_replies"):
             asyncio.get_running_loop().create_task(self.say(reply, kind="chat"))
         return answer
+
+    # --- Building blocks --------------------------------------------------
+    def _discover_plugins(self) -> None:
+        """Looks for building blocks again: the plugin folder in the data directory and the installed packages.
+        Only plugin.json is read, so nothing of a plugin runs here; and a folder AMPI cannot even read is only
+        logged – AMPI has to start and Settings has to answer whatever a user copied in."""
+        try:
+            plugins.REGISTRY.discover(self.data_dir / "plugins")
+        except Exception as exc:            # a broken plugin folder may never break AMPI
+            log.warning("Looking for building blocks failed: %s", exc)
+
+    def plugins_overview(self) -> dict:
+        """What Settings shows under "Building blocks": the plugin API of this AMPI, the folder where the
+        plugins go, and every building block found – with the reason when it cannot be used."""
+        return {"api": plugins.API_VERSION_TEXT, "folder": str(self.data_dir / "plugins"),
+                "plugins": plugins.REGISTRY.describe()}
+
+    async def set_plugin_enabled(self, plugin_id: str, enabled: bool) -> dict:
+        """Switches one building block on or off and reconnects the printers that need it. Only the web API
+        with the full access token gets here, which is what starting a building block takes."""
+        if plugins.REGISTRY.get(plugin_id) is None:
+            raise ValueError(tr("Unknown building block: {id}.", id=plugin_id))
+        settings = copy.deepcopy(self.config.get("plugins") or {})
+        settings[plugin_id] = {"enabled": bool(enabled)}
+        self.config.update({"plugins": settings})
+        await self.reload_printers()      # configures the registry and rebuilds the drivers that changed
+        return next(item for item in plugins.REGISTRY.describe() if item["id"] == plugin_id)
+
+    async def rescan_plugins(self) -> dict:
+        """Looks for building blocks again: the plugin folder and the installed packages. Nothing is imported,
+        so this stays safe with a plugin a user just copied in."""
+        self._discover_plugins()
+        await self.reload_printers()
+        return self.plugins_overview()
 
     # --- Language -----------------------------------------------------
     async def set_language(self, setting: str) -> dict:

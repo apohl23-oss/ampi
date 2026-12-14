@@ -345,6 +345,22 @@ Umgesetzt nach der RepRapFirmware-Dokumentation und dem Quellcode von Duet Web C
 an einem echten Drucker getestet. Wenn du einen hast, schick bitte eine
 [Druckermeldung](docs/compatibility.md#report-your-printer).
 
+## Bausteine
+
+AMPI lässt sich in Teilen erweitern. Druckertreiber können als **Baustein** von außen kommen, statt in AMPI
+eingebaut zu sein: aus dem Ordner `plugins` in deinem Datenordner oder aus einem Python-Paket, das einen
+Entry-Point in der Gruppe `ampi.plugins` angibt. Den Pfad des Plugin-Ordners zeigt **Einstellungen → Bausteine**.
+Kopiere einen Plugin-Ordner dorthin, drücke **Erneut suchen** und schalte den Baustein ein. Sein Druckertyp
+erscheint dann im Druckerformular.
+
+Bausteine von außen sind zunächst ausgeschaltet und laufen nach dem Einschalten mit den Rechten von AMPI –
+schalte deshalb nur Bausteine ein, denen du vertraust. Fehlt der Baustein zu einem Drucker oder ist er
+ausgeschaltet, bleibt der Drucker in den Einstellungen und sagt, warum er nicht verfügbar ist.
+
+`contrib/plugins/example-printer` ist ein kommentierter Beispieltreiber zum Kopieren. Für Plugin-Autoren stehen
+die Manifest-Felder, die API-Version und der Treiber-Vertrag in [docs/plugins.md](docs/plugins.md); eine kurze
+Anleitung für Nutzer gibt es in [docs/bausteine.md](docs/bausteine.md).
+
 ## G-Code prüfen
 
 Unter **G-Code prüfen** eine `.gcode` oder geslicte `.3mf` wählen (geprüft wird die erste Platte) und den

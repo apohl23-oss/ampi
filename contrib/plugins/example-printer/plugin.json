@@ -1,0 +1,26 @@
+{
+  "id": "example.virtual-printer",
+  "kind": "printer",
+  "key": "example-virtual",
+  "name": "Example: virtual printer",
+  "version": "0.1.0",
+  "api": ">=1.0,<2",
+  "entry": "ampi_example_printer.driver:VirtualPrinter",
+  "description": "A printer that exists only in AMPI: it shows a nozzle warming up to the temperature from its settings. Copy it as a starting point for your own printer driver.",
+  "author": "AMPI contributors",
+  "permissions": [],
+  "fields": [
+    {
+      "key": "nozzle_target",
+      "label": "Nozzle temperature (°C)",
+      "type": "num",
+      "default": 0
+    },
+    {
+      "key": "greeting",
+      "label": "Status message",
+      "type": "text",
+      "default": "Hello from a building block"
+    }
+  ]
+}

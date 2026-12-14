@@ -720,5 +720,18 @@
   "Download {file}": "{file} herunterladen",
   "Print …": "Drucken …",
   "“Print …” checks the file first; below the check you choose the AMS slots and start the print.": "„Drucken …“ prüft die Datei zuerst; unter der Prüfung wählst du die AMS-Plätze und startest den Druck.",
-  "Print from the storage of {printer}": "Aus dem Speicher von {printer} drucken"
+  "Print from the storage of {printer}": "Aus dem Speicher von {printer} drucken",
+  "Building blocks": "Bausteine",
+  "built in": "eingebaut",
+  "plugin folder": "Plugin-Ordner",
+  "No building blocks found.": "Keine Bausteine gefunden.",
+  "Permissions: {permissions}": "Berechtigungen: {permissions}",
+  "Enabled": "Aktiv",
+  "Plugin folder: {folder}": "Plugin-Ordner: {folder}",
+  "Search again": "Erneut suchen",
+  "New building blocks start switched off. Once switched on, they run inside AMPI with its rights – only switch on building blocks you trust.": "Neue Bausteine sind zuerst ausgeschaltet. Einmal eingeschaltet, laufen sie mit AMPIs Rechten in AMPI – schalte nur Bausteine ein, denen du vertraust.",
+  "{type} (not available)": "{type} (nicht verfügbar)",
+  "Add {name}": "{name} hinzufügen",
+  "Switch on “{name}”? Its code then runs inside AMPI, with AMPI's rights. Only switch on building blocks you trust.": "„{name}“ einschalten? Sein Code läuft dann in AMPI, mit AMPIs Rechten. Schalte nur Bausteine ein, denen du vertraust.",
+  "Switch on": "Einschalten"
 }

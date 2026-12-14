@@ -77,7 +77,7 @@ const ACTIVE = ["printing", "paused"];
 const REPORT_URL = "https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml";
 
 const S = {
-  states: {}, events: [], chat: [], pending: [], client: {}, config: null, tab: "overview",
+  states: {}, events: [], chat: [], pending: [], client: {}, config: null, plugins: null, tab: "overview",
   queue: { entries: [], plates: {} },
   sound: (localStorage.getItem("ampi-sound") ?? localStorage.getItem("dw-sound")) === "1",
   controlId: localStorage.getItem("ampi-control") || "",
@@ -2838,6 +2838,11 @@ async function renderSettings(reload = true) {
       box.replaceChildren(h("p", { class: "muted" }, e.message));
       return;
     }
+    try {
+      S.plugins = await api("/api/plugins");
+    } catch {
+      S.plugins = null;                 // the settings page still works without the building blocks section
+    }
   }
   fields = [];
   const c = S.config;
@@ -2880,6 +2885,58 @@ async function renderSettings(reload = true) {
     }
   };
 
+  const pluginList = (S.plugins && S.plugins.plugins) || [];
+  const pluginPrinters = pluginList.filter((p) => p.kind === "printer" && p.usable && p.source !== "builtin");
+  const pluginByType = (type) => {
+    const sameKey = pluginList.filter((p) => p.kind === "printer" && p.source !== "builtin" && p.key === type);
+    return sameKey.find((p) => !p.problem) || sameKey[0];    // the owner first: a broken plugin never owns a key
+  };
+  const sourceLabel = (source) => (source === "builtin" ? t("built in")
+    : source === "folder" ? t("plugin folder") : t("Python package"));
+  const typeOptions = (current) => {
+    const options = [["moonraker", "Klipper / Moonraker"], ["bambu", "Bambu Lab (LAN)"],
+      ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"],
+      ...(current === "demo" ? [["demo", t("Demo (simulated)")]] : [])];
+    for (const p of pluginPrinters) if (!options.some(([value]) => value === p.key)) options.push([p.key, p.name]);
+    if (!options.some(([value]) => value === current)) options.push([current, t("{type} (not available)", { type: current })]);
+    return options;
+  };
+  const newPluginPrinter = (p) => {
+    const entry = { name: p.name, type: p.key, host: "", enabled: true };
+    for (const f of p.fields || []) if (f.default !== null && f.default !== undefined) entry[f.key] = f.default;
+    return entry;
+  };
+  const togglePlugin = (p) => async (ev) => {
+    const input = ev.target;
+    const wanted = input.checked;
+    if (wanted && p.source !== "builtin") {
+      const sure = await confirmBox(t("Switch on “{name}”? Its code then runs inside AMPI, with AMPI's rights. Only switch on building blocks you trust.", { name: p.name }), t("Switch on"));
+      if (!sure) {
+        input.checked = false;
+        return;
+      }
+    }
+    input.disabled = true;
+    try {
+      await api(`/api/plugins/${encodeURIComponent(p.id)}`, { method: "PUT", body: { enabled: wanted } });
+      renderSettings(true);
+    } catch (e) {
+      input.checked = !wanted;
+      input.disabled = S.access === "read";
+      toast(e.message, "warn");
+    }
+  };
+  const rescanPlugins = async (ev) => {
+    ev.target.disabled = true;
+    try {
+      await api("/api/plugins/rescan", { method: "POST" });
+      renderSettings(true);
+    } catch (e) {
+      ev.target.disabled = false;
+      toast(e.message, "warn");
+    }
+  };
+
   const themeSelect = h("select", { onchange: (e) => applyTheme(e.target.value) },
     THEMES.map(([k, label]) => h("option", { value: k, selected: k === currentTheme() }, t(label))));
   const look = h("fieldset", {}, h("legend", {}, t("Appearance")),
@@ -2894,8 +2951,7 @@ async function renderSettings(reload = true) {
     c.printers.map((p, i) => h("div", { class: "printer-box" },
       h("div", { class: "fields" },
         field(t("Name"), `printers.${i}.name`),
-        field(t("Type"), `printers.${i}.type`, "select", { options: [["moonraker", "Klipper / Moonraker"], ["bambu", "Bambu Lab (LAN)"], ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"],
-          ...(p.type === "demo" ? [["demo", t("Demo (simulated)")]] : [])], onchange: rerender }),
+        field(t("Type"), `printers.${i}.type`, "select", { options: typeOptions(p.type), onchange: rerender }),
         field(t("Address (IP or host name)"), `printers.${i}.host`, "text", { placeholder: "192.168.1.50" }),
         ...(p.type === "bambu" ? [
           field(t("Serial number"), `printers.${i}.serial`),
@@ -2909,10 +2965,12 @@ async function renderSettings(reload = true) {
           field(t("Serial number"), `printers.${i}.serial`, "text", { hint: t("Printer settings, under About or Network.") }),
           field(t("Check code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer under Settings → Network → LAN Only, once LAN-only mode is on.") }),
           field(t("Model"), `printers.${i}.model`, "select", { options: [["creator5", "Creator 5"], ["creator5pro", "Creator 5 Pro"]] }),
-        ] : p.type === "demo" ? [] : [
+        ] : p.type === "demo" ? [] : pluginByType(p.type) ? (pluginByType(p.type).fields || []).map((f) =>
+          field(f.label, `printers.${i}.${f.key}`, f.type,
+            { hint: f.hint || "", options: f.type === "select" ? f.options : undefined })) : p.type === "moonraker" ? [
           field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 via the web interface, 7125 directly to Moonraker.") }),
           field(t("API key (optional)"), `printers.${i}.api_key`, "secret"),
-        ]),
+        ] : []),
         field(t("Camera URL (optional)"), `printers.${i}.camera_url`, "text", { placeholder: t("empty = detect automatically") }),
         field(t("Active"), `printers.${i}.enabled`, "bool")),
       h("div", { class: "row", style: "margin-top:8px" },
@@ -2927,12 +2985,34 @@ async function renderSettings(reload = true) {
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: t("New printer"), type: "moonraker", host: "", port: 80, enabled: true }) }, t("Add Klipper printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Bambu Lab", type: "bambu", host: "", serial: "", access_code: "", model: "p1", enabled: true }) }, t("Add Bambu printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Creator 5", type: "flashforge", host: "", serial: "", access_code: "", model: "creator5", enabled: true }) }, t("Add FlashForge printer")),
-      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Duet", type: "reprap", host: "", port: 80, password: "", enabled: true }) }, t("Add RepRapFirmware printer"))),
+      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Duet", type: "reprap", host: "", port: 80, password: "", enabled: true }) }, t("Add RepRapFirmware printer")),
+      ...pluginPrinters.map((p) => h("button", { class: "plain", type: "button",
+        onclick: addPrinter(newPluginPrinter(p)) }, t("Add {name}", { name: p.name })))),
     h("p", { class: "hint" }, t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")),
     h("div", { class: "fields" }, field(t("Load HMS texts from Bambu Lab"), "bambu.hms_texts", "bool", { wide: true })),
     h("p", { class: "hint" }, t("When a Bambu printer reports an HMS message or a print error, AMPI loads Bambu Lab's texts for its model once and keeps them; only the language and the model code are sent. Without them AMPI shows the code and, for an AMS, the slot.")),
     h("p", { class: "hint" }, t("FlashForge Creator 5: AMPI uses the printer's LAN interface, which only answers in LAN-only mode. Moving the head and extruding are not possible over it.")),
     h("p", { class: "hint" }, t("RepRapFirmware (Duet): AMPI connects like Duet Web Control, directly to the board or to the Raspberry Pi in SBC mode. Enter the camera URL from the Duet Web Control settings if there is a camera.")));
+
+  const blocks = S.plugins ? h("fieldset", {}, h("legend", {}, t("Building blocks")),
+    pluginList.length ? null : h("p", { class: "muted" }, t("No building blocks found.")),
+    pluginList.map((p) => h("div", { class: "printer-box" },
+      h("div", { class: "row", style: "justify-content:space-between;align-items:flex-start" },
+        h("div", {},
+          h("b", {}, p.name), " ", h("span", { class: "muted" }, p.version), " ",
+          h("span", { class: "badge" }, sourceLabel(p.source)),
+          p.description ? h("p", { class: "hint" }, p.description) : null,
+          p.permissions && p.permissions.length
+            ? h("p", { class: "hint" }, t("Permissions: {permissions}", { permissions: p.permissions.join(", ") })) : null,
+          p.problem ? h("p", { class: "notice" }, p.problem) : null),
+        h("label", { class: "field check" },
+          h("input", { type: "checkbox", checked: !!p.enabled, disabled: S.access === "read",
+            onchange: togglePlugin(p) }),
+          h("span", {}, t("Enabled")))))),
+    h("p", { class: "hint" }, t("Plugin folder: {folder}", { folder: S.plugins.folder || "" })),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: rescanPlugins }, t("Search again"))),
+    h("p", { class: "hint" }, t("New building blocks start switched off. Once switched on, they run inside AMPI with its rights – only switch on building blocks you trust."))) : null;
 
   const providers = c.ai.providers || [];
   const kinds = [["openai", t("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)")], ["anthropic", t("Claude (Anthropic API)")]];
@@ -3229,7 +3309,7 @@ async function renderSettings(reload = true) {
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
-  box.replaceChildren(h("div", { class: "settings" }, look, printers, ai, tts, stt, announce, rules, materials, vision, webhooks, updates, server, save));
+  box.replaceChildren(h("div", { class: "settings" }, look, printers, blocks, ai, tts, stt, announce, rules, materials, vision, webhooks, updates, server, save));
 }
 
 async function saveSettings(quiet = false) {

@@ -158,12 +158,33 @@ async def get_config(request: web.Request) -> web.Response:
     return web.json_response(request.app[HUB].config.public())
 
 
+async def get_plugins(request: web.Request) -> web.Response:
+    return web.json_response(request.app[HUB].plugins_overview())
+
+
+async def put_plugin(request: web.Request) -> web.Response:
+    try:
+        data = await request.json()
+    except ValueError:
+        raise ValueError(tr("Invalid plugin setting")) from None
+    if (not isinstance(data, dict) or set(data) != {"enabled"}
+            or not isinstance(data["enabled"], bool)):
+        raise ValueError(tr("Invalid plugin setting"))
+    return web.json_response(await request.app[HUB].set_plugin_enabled(
+        request.match_info["id"], data["enabled"]))
+
+
+async def rescan_plugins(request: web.Request) -> web.Response:
+    return web.json_response(await request.app[HUB].rescan_plugins())
+
+
 async def put_config(request: web.Request) -> web.Response:
     hub = request.app[HUB]
     data = await request.json()
     if not isinstance(data, dict):
         raise ValueError(tr("Invalid configuration"))
     data.pop("storage", None)           # changed only by its own route: a settings page opened earlier holds old values
+    data.pop("plugins", None)           # same for building blocks: only PUT /api/plugins/{id} changes them
     server = data.get("server") if isinstance(data.get("server"), dict) else None
     if server is not None:
         token, read = server.get("access_token", ""), server.get("read_token", "")
@@ -684,6 +705,9 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/state", get_state)
     r.add_get("/api/config", get_config)
     r.add_put("/api/config", put_config)
+    r.add_get("/api/plugins", get_plugins)
+    r.add_put("/api/plugins/{id}", put_plugin)
+    r.add_post("/api/plugins/rescan", rescan_plugins)
     r.add_post("/api/language", set_language)
     r.add_post("/api/printer-test", try_printer)
     r.add_post("/api/printers/{pid}/action", printer_action)
