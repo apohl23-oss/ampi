@@ -110,7 +110,7 @@ the webhook, or the voice or image check section. Allowed keys:
 | `type` | no | One of `text`, `num`, `secret`, `bool`, `select`; default `text`. |
 | `hint` | no | A short help text under the input. |
 | `options` | for `select` | A list of `[value, label]` pairs with two non-empty strings; required for `select`, not allowed otherwise. |
-| `default` | no | A string, number, boolean or `null`. |
+| `default` | no | A string, number, boolean or `null`. The form starts a field that was never set at this value. |
 
 Keys AMPI manages itself and a field may not use:
 
