@@ -4,6 +4,7 @@ provider whose building block is missing, switched off or broken reaching the ca
 
 import asyncio
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 from ampi import plugins
 from ampi import llm
 from ampi import printers
+from ampi.assistant import AIError
 from ampi.config import normalize_provider
 from ampi.hub import Hub
 from ampi.llm import ProviderError, create_provider
@@ -115,6 +117,23 @@ def test_normalize_provider_keeps_a_plugin_kind_and_its_fields():
     assert provider["kind"] == "mein_ki"
     assert provider["base_url"] == "http://localhost:8000/v1" and provider["model"] == "gross"
     assert provider["extra"] == "bleibt" and provider["number"] == 3 and provider["flag"] is True
+
+
+def test_normalize_provider_leaves_the_fields_of_a_plugin_kind_their_own_type():
+    # model, base_url and effort are ordinary fields of a building block: a number must not crash every save, and
+    # an effort outside the built-in list is the block's own value
+    provider = normalize_provider({"kind": "mein_ki", "model": 7, "base_url": True, "effort": "turbo"}, set())
+    assert provider["model"] == 7 and provider["base_url"] is True and provider["effort"] == "turbo"
+    assert "send_temperature" not in provider and "api_key" not in provider
+
+
+def test_registering_the_built_ins_imports_no_provider_module():
+    code = ("import sys, ampi.llm, ampi.plugins as p; "
+            "print(p.REGISTRY.find('ai', 'openai') is not None, p.REGISTRY.find('ai', 'anthropic') is not None, "
+            "'ampi.llm.openai_compat' in sys.modules, 'ampi.llm.anthropic_api' in sys.modules)")
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                            cwd=Path(__file__).resolve().parent.parent)
+    assert result.stdout.split() == ["True", "True", "False", "False"], result.stderr
 
 
 def test_normalize_provider_turns_junk_into_the_fallback():
@@ -228,3 +247,48 @@ def test_the_final_error_names_every_provider_with_its_reason(registry, tmp_path
     assert answer["ok"] is False
     assert "Erster: Für die KI-Art „gibtsnicht“ gibt es keinen Baustein." in answer["text"]
     assert "Zweiter: Für die KI-Art „auchweg“ gibt es keinen Baustein." in answer["text"]
+
+
+def test_the_test_button_and_the_print_report_name_a_missing_building_block(registry, tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        ai = hub.config.data["ai"]
+        ai["providers"] = [{"id": "fehlt", "name": "Fehlt", "kind": "gibtsnicht", "enabled": True}]
+        hub.config.update({"ai": ai})
+        hub.assistant.reset()
+        errors = []
+        for call in (hub.assistant.test("fehlt"), hub.assistant.analyze("Prüfe", "Bericht")):
+            with pytest.raises(AIError) as error:
+                await call
+            errors.append(str(error.value))
+        return errors
+
+    tested, analyzed = asyncio.run(scenario())
+    assert "„gibtsnicht“ gibt es keinen Baustein" in tested           # POST /api/ai/test answers 502, not 500
+    assert analyzed == "Fehlt: Für die KI-Art „gibtsnicht“ gibt es keinen Baustein."
+
+
+def test_a_switched_off_builtin_kind_says_so_and_the_chain_goes_on(registry, monkeypatch, tmp_path):
+    async def fake_post(self, path, payload):
+        return {"choices": [{"message": {"content": "Antwort vom Ersatz"}}]}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", fake_post)
+    registry.configure({"ai.anthropic": {"enabled": False}})
+    with pytest.raises(ProviderError, match="ausgeschaltet"):
+        create_provider({"kind": "anthropic", "name": "Claude"}, {})
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        ai = hub.config.data["ai"]
+        ai["providers"] = [
+            {"id": "claude", "name": "Claude", "kind": "anthropic", "enabled": True},
+            {"id": "lokal", "name": "Lokal", "kind": "openai", "base_url": "http://localhost:11434/v1",
+             "model": "qwen", "enabled": True},
+        ]
+        hub.config.update({"ai": ai})
+        hub.assistant.reset()
+        return await hub.chat("Wie geht's?", speak=False), hub.config.get("ai")["providers"][0]["kind"]
+
+    answer, kind = asyncio.run(scenario())
+    assert answer["ok"] is True and answer["provider"] == "Lokal"
+    assert kind == "anthropic"                                       # the setting is never rewritten

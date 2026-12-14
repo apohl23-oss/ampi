@@ -2474,7 +2474,7 @@ function setMic(mode) {
 
 async function startMic() {
   const provider = S.client.stt_provider || "browser";
-  if (!isServerProvider("stt", provider)) {
+  if (provider === "browser") {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return toast(t("This browser has no speech recognition. Choose a server provider under Settings → Speech recognition."), "warn");
     const r = new SR();
@@ -2830,13 +2830,6 @@ function pluginDefaults(p) {
   return values;
 }
 
-// Whether a provider is one the server handles. Only AMPI's own "browser" key speaks or records in the browser;
-// a building block from outside always behaves like a server provider (openai/ssh), even if it used that key.
-function isServerProvider(kind, key) {
-  if (key !== "browser") return true;
-  return !pluginsOf(kind).some((p) => p.key === key && p.source === "builtin");
-}
-
 const EVENT_LABELS = {
   print_started: "Print started", print_finished: "Print finished", print_paused: "Print paused",
   print_resumed: "Print resumed", print_cancelled: "Print cancelled", print_error: "Printer error",
@@ -3126,7 +3119,7 @@ async function renderSettings(reload = true) {
         field(t("Input"), "tts.ssh.stdin", "select", { options: [["json", t("JSON with an “input” field")], ["text", t("plain text")]] }),
         field(t("Time limit (seconds)"), "tts.ssh.timeout_s", "num"),
         field(t("JSON fields (model, reference voice …)"), "tts.ssh.payload", "json", { wide: true, hint: t("Sent via stdin together with the text in the “input” field. Expected output: WAV or MP3.") }),
-      ] : [])),
+      ] : []),
       ...pluginFieldsFor("tts", tp, `tts.${tp}`)),
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: testTTS }, t("Play sample")),
@@ -3147,7 +3140,7 @@ async function renderSettings(reload = true) {
         field(t("Key file"), "stt.ssh.key_file", "text", { placeholder: "~/.ssh/id_ed25519_ampi" }),
         field(t("Command on the target"), "stt.ssh.remote_command", "text", { hint: t("{lang} is replaced by the language. Input: WAV (16 kHz, mono) via stdin, output: text.") }),
         field(t("Time limit (seconds)"), "stt.ssh.timeout_s", "num"),
-      ] : [])),
+      ] : []),
       ...pluginFieldsFor("stt", sp, `stt.${sp}`)),
     h("p", { class: "hint" }, sp === "browser"
       ? t("Browser recognition sends the recording to the browser vendor's service.")
@@ -3242,7 +3235,7 @@ async function renderSettings(reload = true) {
         field(t("Address (URL)"), `webhooks.${i}.url`, "text", { placeholder: "https://ntfy.sh/your-topic" }),
         field(t("Format"), `webhooks.${i}.format`, "select", { options: kindOptions("notify",
           [["json", t("JSON (Home Assistant, own scripts)")], ["ntfy", "ntfy"], ["discord", "Discord"], ["slack", "Slack"]],
-          w.format) }),
+          w.format), onchange: rerender }),
         field(t("Events"), `webhooks.${i}.events`, "select", { options: [["important", t("important events")], ["jobs", t("print jobs only")], ["all", t("all events")]] }),
         field(t("Secret for the signature (optional)"), `webhooks.${i}.secret`, "secret", { hint: t("JSON only: AMPI signs the body with HMAC-SHA256 in the X-AMPI-Signature header.") }),
         field(t("Active"), `webhooks.${i}.enabled`, "bool"),

@@ -10,7 +10,7 @@ from typing import Any
 
 from .i18n import N_, tr, tr_marked
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
-from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN, RESERVED_FIELD_KEYS
+from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN, RESERVED_FIELD_KEYS, RESERVED_KEYS
 from .printer_files import normalize_settings as normalize_storage
 from .printers import BUILT_IN as BUILT_IN_DRIVERS
 from .storage import read_json, restrict, slugify, write_json
@@ -172,12 +172,13 @@ def make_printer_id(name: str, existing: set[str]) -> str:
     return ident
 
 
-def plugin_key(value, built_ins: tuple[str, ...], fallback: str) -> str:
+def plugin_key(value, built_ins: tuple[str, ...], fallback: str, reserved: tuple[str, ...] = ()) -> str:
     """A config value naming a building block: a built-in stays, another valid key stays, everything else becomes
-    the fallback."""
+    the fallback. A reserved key (plugins.RESERVED_KEYS) can never name a block, so it is junk as well."""
     if value in built_ins:
         return str(value)
-    return value if isinstance(value, str) and _PLUGIN_KEY_RE.fullmatch(value) else fallback
+    valid = isinstance(value, str) and _PLUGIN_KEY_RE.fullmatch(value) and value not in reserved
+    return value if valid else fallback
 
 
 def printer_type(value) -> str:
@@ -274,7 +275,7 @@ def normalize_webhook(w: dict, existing: set[str]) -> dict:
 
 def normalize_vision(v: dict) -> dict:
     out = dict(v)
-    backend = plugin_key(v.get("backend"), ("ai", "obico"), "ai")
+    backend = plugin_key(v.get("backend"), ("ai", "obico"), "ai", RESERVED_KEYS["vision"])
     out["backend"] = backend
     out["action"] = v.get("action") if v.get("action") in ("none", "pause") else "none"
     try:
@@ -295,12 +296,13 @@ def normalize_vision(v: dict) -> dict:
 VOICE_PROVIDERS = ("browser", "openai", "ssh")
 
 
-def normalize_voice_section(section: Any, built_ins: tuple[str, ...] = VOICE_PROVIDERS) -> dict:
+def normalize_voice_section(section: Any, built_ins: tuple[str, ...] = VOICE_PROVIDERS,
+                            reserved: tuple[str, ...] = ()) -> dict:
     """A tts/stt section: the provider is a built-in, the key of a voice building block, or the fallback. For a
     non-built-in provider its settings dict is filtered like a printer's extra settings; a built-in section stays
     exactly as it is."""
     out = dict(section) if isinstance(section, dict) else {}
-    provider = plugin_key(out.get("provider"), built_ins, "browser")
+    provider = plugin_key(out.get("provider"), built_ins, "browser", reserved)
     out["provider"] = provider
     if provider not in built_ins:
         raw = out.get(provider)
@@ -309,11 +311,11 @@ def normalize_voice_section(section: Any, built_ins: tuple[str, ...] = VOICE_PRO
 
 
 def normalize_tts(section: Any) -> dict:
-    return normalize_voice_section(section, VOICE_PROVIDERS)
+    return normalize_voice_section(section, VOICE_PROVIDERS, RESERVED_KEYS["tts"])
 
 
 def normalize_stt(section: Any) -> dict:
-    return normalize_voice_section(section, VOICE_PROVIDERS)
+    return normalize_voice_section(section, VOICE_PROVIDERS, RESERVED_KEYS["stt"])
 
 
 def normalize_watch(v: dict) -> dict:
@@ -352,12 +354,14 @@ def normalize_provider(p: dict, existing: set[str]) -> dict:
     base, n = ident, 2
     while ident in existing:
         ident, n = f"{base}-{n}", n + 1
-    out = {"id": ident, "name": name, "kind": kind, "enabled": bool(p.get("enabled", True)),
-           "base_url": (p.get("base_url") or "").strip(), "api_key": p.get("api_key", ""),
-           "model": (p.get("model") or "").strip(), "send_temperature": bool(p.get("send_temperature", True)),
-           "effort": effort or ("low" if kind == "anthropic" and "effort" not in p else effort)}
-    if kind not in PROVIDER_KINDS:       # a provider from a building block keeps its own settings
-        keep_plugin_fields(p, out, RESERVED_FIELD_KEYS["ai"])
+    out = {"id": ident, "name": name, "kind": kind, "enabled": bool(p.get("enabled", True))}
+    if kind not in PROVIDER_KINDS:
+        # A provider from a building block keeps its own settings, filtered like a printer's. Its model, base_url or
+        # effort are its own fields, of its own type: the rules of the built-in kinds below do not apply to them.
+        return keep_plugin_fields(p, out, RESERVED_FIELD_KEYS["ai"])
+    out.update({"base_url": (p.get("base_url") or "").strip(), "api_key": p.get("api_key", ""),
+                "model": (p.get("model") or "").strip(), "send_temperature": bool(p.get("send_temperature", True)),
+                "effort": effort or ("low" if kind == "anthropic" and "effort" not in p else effort)})
     return out
 
 

@@ -64,6 +64,7 @@ OBICO_HIGH = 0.78             # alarm above this smoothed score (Obico's upper t
 OBICO_LOW = 0.38              # the score has to fall below this again before the next alarm
 WARM_UP_S = 300               # no alarm in the first five minutes of a job (purge, first layer), as Obico
 FRAME_TTL = 60.0
+CHECK_TIMEOUT_S = 60          # longest one image check may take, built-in or building block
 
 # The image checks that come with AMPI: plugin id, key (the "backend" in the settings), name and class.
 # The class names stay strings here, so importing this module imports no check code beyond this file.
@@ -147,6 +148,15 @@ class Vision:
                                 name=_display_name(plugins.REGISTRY.find("vision", backend))))
         return entry
 
+    def problem(self) -> str:
+        """Why the chosen image check cannot run at all – no building block, switched off, broken, no image check –
+        or "". Not being ready (the AI check while the assistant is off) is no problem: that only pauses checks."""
+        try:
+            self._engine(str(self.cfg.get("backend") or "ai"))
+        except Exception as exc:
+            return str(exc) or type(exc).__name__
+        return ""
+
     @property
     def active(self) -> bool:
         """Switched on, the backend resolves and its ready() is true (no ready(): ready). Never raises: tick asks
@@ -158,19 +168,20 @@ class Vision:
             instance = self._engine(str(cfg.get("backend") or "ai"))(self)
             ready = getattr(instance, "ready", None)
             return bool(ready()) if callable(ready) else True
-        except Exception:      # the reason reaches the user through check(); active just stays quiet
+        except Exception:      # the printer card shows the reason (problem()); active just stays quiet
             return False
 
     def tick(self, now: float | None = None) -> None:
         """Called every few seconds: starts the checks that are due."""
         cfg, now = self.cfg, now or time.time()
+        active = self.active               # once per tick: it may load and ask the chosen check
         for token, (_, _, created) in list(self.frames.items()):
             if now - created > FRAME_TTL:
                 self.frames.pop(token, None)
         for pid, state in list(self.hub.states.items()):
             if state.status not in ("printing", "paused"):
                 self._jobs.pop(pid, None)                # job over: start fresh with the next one
-            if (not self.active or state.status != "printing" or not state.camera or pid in self._busy):
+            if not active or state.status != "printing" or not state.camera or pid in self._busy:
                 continue
             if now - self._last.get(pid, 0.0) < cfg.get("interval_s", 120):
                 continue
@@ -198,7 +209,7 @@ class Vision:
             data, mime = shot
             backend = str(self.cfg.get("backend") or "ai")
             engine = self._engine(backend)
-            result = await asyncio.wait_for(engine(self).check(data, mime), 60)
+            result = await asyncio.wait_for(engine(self).check(data, mime), CHECK_TIMEOUT_S)
             if not _valid_result(result):
                 raise ValueError(tr("The image check gave no usable result."))
             result["time"], result["job"] = time.time(), uid
@@ -240,16 +251,14 @@ class Vision:
     def card(self, pid: str) -> dict | None:
         """What the printer card shows about the image checks of the print running now (None: nothing)."""
         state = self.hub.states.get(pid)
-        if state is None or state.status not in ACTIVE or not state.camera:
+        if not self.cfg.get("enabled") or state is None or state.status not in ACTIVE or not state.camera:
+            return None
+        problem = self.problem()
+        if problem:              # switched on, but the chosen check cannot run at all: the card says why
+            return {"level": "off", "text": problem, "time": None}
+        if not self.active:
             return None
         result = self.status.get(pid)
-        if not self.active:
-            # Switched on but the backend cannot run: a failed check still names the reason on the card, so a
-            # switched-off or missing building block does not just make the card disappear.
-            if (self.cfg.get("enabled") and result and result.get("error") and not result.get("stale")
-                    and result.get("job") == self._job_uid(pid)):
-                return self.assess(result)
-            return None
         if not result or result.get("job") != self._job_uid(pid) or result.get("stale"):
             return {"level": "wait", "text": "", "time": None}
         return self.assess(result)

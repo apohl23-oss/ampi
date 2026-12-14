@@ -12,8 +12,8 @@ from .speech import sprechtext
 
 log = logging.getLogger(__name__)
 
-# The speech providers that come with AMPI: plugin id, key (the value in the settings), name, class.
-# Module and class stay names here, so registering imports no provider: that happens on first use.
+# The speech providers that come with AMPI: plugin id, kind, key (the provider in the settings), name and class in
+# ampi/voice_providers.py. The class stays a name here, so registering imports no provider: that happens on first use.
 BUILT_IN = (
     ("tts.browser", "tts", "browser", N_("Browser (device voice)"), "BrowserTTS"),
     ("tts.openai", "tts", "openai", N_("OpenAI-compatible server"), "OpenAITTS"),
@@ -127,7 +127,7 @@ async def synthesize(tts: dict, text: str) -> tuple[bytes, str] | None:
     except VoiceError:
         raise
     except Exception as exc:        # a building block that chokes may not stop AMPI; the user reads why
-        raise VoiceError(str(exc)) from exc
+        raise VoiceError(str(exc) or type(exc).__name__) from exc
 
 
 async def transcribe(stt: dict, wav: bytes) -> str:
@@ -146,4 +146,4 @@ async def transcribe(stt: dict, wav: bytes) -> str:
     except VoiceError:
         raise
     except Exception as exc:        # a building block that chokes may not stop AMPI; the user reads why
-        raise VoiceError(str(exc)) from exc
+        raise VoiceError(str(exc) or type(exc).__name__) from exc

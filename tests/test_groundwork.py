@@ -70,13 +70,26 @@ def test_the_reserved_keys_are_the_contract():
     assert RESERVED_FIELD_KEYS == {
         "printer": plugins.GENERIC_PRINTER_KEYS,
         "ai": ("id", "name", "kind", "enabled"),
-        "notify": ("id", "name", "url", "enabled", "format", "events"),
+        "notify": ("id", "name", "url", "enabled", "format", "events", "secret"),
         "tts": (),
         "stt": (),
         "vision": (),
     }
     assert SECRET_FIELD_KEYS == ("access_code", "api_key", "password", "secret")
     assert set(SECRET_FIELD_KEYS) <= config.SECRET_KEYS
+
+
+def test_the_reserved_building_block_keys_are_the_contract():
+    # tts, stt and vision keep a block's settings under its key in their own section, next to their own settings
+    assert plugins.RESERVED_KEYS == {
+        "tts": ("provider", "spell_numbers", "browser_voice"),
+        "stt": ("provider", "language"),
+        "vision": ("enabled", "backend", "interval_s", "obico_url", "obico_token", "frame_url", "sensitivity",
+                   "action"),
+    }
+    for kind, keys in plugins.RESERVED_KEYS.items():
+        section = config.DEFAULTS[kind]
+        assert set(keys) == {key for key, value in section.items() if not isinstance(value, dict)}, kind
 
 
 @pytest.mark.parametrize("kind, reserved", [
@@ -165,6 +178,32 @@ def test_resolve_finds_the_owner_in_the_right_kind(tmp_path, imported_plugins):
     with pytest.raises(PluginError, match="Kein AI-Baustein"):
         registry.resolve("notify", "beispiel", "Kein AI-Baustein")
     assert ai.__name__ == "Beispiel"
+
+
+def test_a_failed_import_is_not_tried_again_until_the_next_search(tmp_path, imported_plugins):
+    # Parts of AMPI ask often (the printer card for its image check): a broken module must not run every time
+    folder = tmp_path / "plugins"
+    directory = make_plugin(folder, "kaputt", "vision")
+    (directory / "kaputt_driver.py").write_text(
+        "from pathlib import Path\n"
+        f"tries = Path({str(directory / 'tries')!r})\n"
+        "tries.write_text(tries.read_text() + 'x' if tries.exists() else 'x')\n"
+        "raise RuntimeError('kaputt')\n", encoding="utf-8")
+    registry = Registry()
+    registry.discover(folder, packages=False)
+    registry.configure({"vision.kaputt": {"enabled": True}})
+    for _ in range(3):
+        with pytest.raises(PluginError, match="konnte nicht geladen werden: kaputt"):
+            registry.resolve("vision", "kaputt", "fehlt")
+    assert (directory / "tries").read_text() == "x"
+    registry.configure({"vision.kaputt": {"enabled": False}})
+    with pytest.raises(PluginError, match="ausgeschaltet"):         # switching off still says so
+        registry.resolve("vision", "kaputt", "fehlt")
+    registry.discover(folder, packages=False)                       # a new search tries again
+    registry.configure({"vision.kaputt": {"enabled": True}})
+    with pytest.raises(PluginError):
+        registry.resolve("vision", "kaputt", "fehlt")
+    assert (directory / "tries").read_text() == "xx"
 
 
 @pytest.mark.parametrize("value, fallback", [

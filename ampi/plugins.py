@@ -34,10 +34,17 @@ GENERIC_PRINTER_KEYS = ("id", "name", "type", "enabled", "host", "camera_url")
 RESERVED_FIELD_KEYS: dict[str, tuple[str, ...]] = {
     "printer": GENERIC_PRINTER_KEYS,
     "ai": ("id", "name", "kind", "enabled"),
-    "notify": ("id", "name", "url", "enabled", "format", "events"),
+    "notify": ("id", "name", "url", "enabled", "format", "events", "secret"),
     "tts": (),
     "stt": (),
     "vision": (),
+}
+# Keys a building block may not take, per kind: tts, stt and vision keep a block's settings under its key in their
+# own section (tts.<key>), next to the section's own settings, so a block named like one of those would overwrite it.
+RESERVED_KEYS: dict[str, tuple[str, ...]] = {
+    "tts": ("provider", "spell_numbers", "browser_voice"),
+    "stt": ("provider", "language"),
+    "vision": ("enabled", "backend", "interval_s", "obico_url", "obico_token", "frame_url", "sensitivity", "action"),
 }
 SECRET_FIELD_KEYS = ("access_code", "api_key", "password", "secret")
 FIELD_TYPES = ("text", "num", "secret", "bool", "select")
@@ -195,6 +202,8 @@ class Manifest:
         key = _required_text(data, "key")
         if not _KEY_RE.fullmatch(key):
             raise PluginError(f"field 'key' must match {KEY_PATTERN}")
+        if key in RESERVED_KEYS.get(kind, ()):
+            raise PluginError(f"field 'key' must not be {key!r}, a setting of AMPI's own {kind!r} section")
         name = _required_text(data, "name")
         if len(name) > MAX_NAME:
             raise PluginError(f"field 'name' must be at most {MAX_NAME} characters")
@@ -317,6 +326,7 @@ class Plugin:
     problem: str = ""
     _object: Any = field(default=None, init=False, repr=False, compare=False)
     _loaded: bool = field(default=False, init=False, repr=False, compare=False)
+    _failure: str = field(default="", init=False, repr=False, compare=False)
 
     @property
     def usable(self) -> bool:
@@ -325,7 +335,9 @@ class Plugin:
 
     def load(self) -> object:
         """The plugin's entry point object, imported once. PluginError while it is off, blocked or broken – also
-        after an earlier load, so switching a building block off always takes effect."""
+        after an earlier load, so switching a building block off always takes effect. A failed import is not tried
+        again until the next search (a rescan makes new Plugin objects): parts of AMPI ask often, e.g. the printer
+        card for its image check, and a broken module's code must not run on every question."""
         name = _display_name(self)
         if self.problem:
             raise PluginError(tr("The building block “{name}” cannot be used: {problem}",
@@ -334,6 +346,8 @@ class Plugin:
             raise PluginError(tr("The building block “{name}” is switched off.", name=name))
         if self._loaded:
             return self._object
+        if self._failure:
+            raise PluginError(self._failure)
         try:
             # A folder plugin brings its own package. At the end of sys.path, once per folder (a rescan makes new
             # Plugin objects): a module the folder happens to hold never hides one of AMPI's or Python's own.
@@ -344,8 +358,8 @@ class Plugin:
             for part in attribute.split("."):
                 target = getattr(target, part)
         except Exception as exc:
-            raise PluginError(tr("The building block “{name}” could not be loaded: {error}",
-                                 name=name, error=exc)) from exc
+            self._failure = tr("The building block “{name}” could not be loaded: {error}", name=name, error=exc)
+            raise PluginError(self._failure) from exc
         self._object = target
         self._loaded = True
         return target

@@ -1,6 +1,6 @@
 # ADR 0002: More building block kinds – AI, notifications, voice, image checks
 
-- Status: proposed
+- Status: accepted (implemented in stage 1b)
 - Date: 2026-12-14
 - Builds on: [ADR 0001](0001-building-blocks.md) (the registry, manifests, sources, switching on)
 
@@ -37,17 +37,26 @@ turns those analyses into one contract.
 - `KINDS = ("printer", "ai", "notify", "tts", "stt", "vision")`.
 - `RESERVED_FIELD_KEYS: dict[str, tuple[str, ...]]` – keys a field of that kind may not use, because AMPI manages
   them: `printer` = `GENERIC_PRINTER_KEYS`; `ai` = `("id", "name", "kind", "enabled")`; `notify` =
-  `("id", "name", "url", "enabled", "format", "events")`; `tts`, `stt`, `vision` = `()`. Replaces the printer-only
-  check; the rule "fields only for kind `printer`" is removed.
+  `("id", "name", "url", "enabled", "format", "events", "secret")` (`secret` is the signature secret of every
+  webhook); `tts`, `stt`, `vision` = `()`. Replaces the printer-only check; the rule "fields only for kind `printer`"
+  is removed.
+- `RESERVED_KEYS: dict[str, tuple[str, ...]]` – keys a building block of that kind may not take, because its settings
+  live under its key in a section that has settings of its own: `tts` = `("provider", "spell_numbers",
+  "browser_voice")`, `stt` = `("provider", "language")`, `vision` = every flat key of the `vision` section. A
+  manifest with such a key is refused like any other invalid manifest.
 - `SECRET_FIELD_KEYS = ("access_code", "api_key", "password", "secret")` – all four are in `config.SECRET_KEYS`.
 - `Registry.resolve(kind: str, key: str, missing: str) -> object`: the loaded entry object of the owner of
   `(kind, key)`; raises `PluginError(missing)` when there is no owner, and the `PluginError` of `Plugin.load()` (switched
   off, cannot be used, could not be loaded – the texts of ADR 0001) otherwise. Callers pass `missing` translated.
+- `Plugin.load()` remembers a failed import and raises its error again without running the module, until the next
+  search makes new `Plugin` objects: parts of AMPI ask often (the printer card for its image check), and a broken
+  module's top-level code must not run on every question.
 
 `ampi/config.py`:
 
-- `plugin_key(value, built_ins: tuple[str, ...], fallback: str) -> str` – generalises `printer_type`: a built-in value
-  stays, another value matching `KEY_PATTERN` stays, everything else becomes `fallback`. `printer_type` uses it.
+- `plugin_key(value, built_ins: tuple[str, ...], fallback: str, reserved: tuple[str, ...] = ()) -> str` – generalises
+  `printer_type`: a built-in value stays, another value matching `KEY_PATTERN` and not in `reserved` stays, everything
+  else becomes `fallback`. `printer_type` uses it; tts, stt and vision pass their `RESERVED_KEYS`.
 - `keep_plugin_fields(raw: dict, out: dict, reserved: tuple[str, ...] = ()) -> dict` – the loop of
   `normalize_printer` for plugin types, shared: copies every key of `raw` that is not in `out` or `reserved`, matches
   `FIELD_KEY_PATTERN` and holds a str (at most 500 characters), int, float or bool; at most 30 keys; returns `out`.
@@ -97,8 +106,12 @@ dict itself, filtered the same way); built-in values are normalised exactly as t
 - `create_provider(cfg, settings)` uses `REGISTRY.resolve("ai", kind, missing=tr("No building block for the AI kind
   “{kind}”."))`; a `PluginError` becomes `ProviderError(str(exc))`, so the fallback chain moves on and the final error
   names every provider with its reason. A missing kind still means `openai`.
-- `config.normalize_provider`: `kind` through `plugin_key(…, ("openai", "anthropic"), "openai")`; a non-built-in kind
-  keeps its fields. The effort rules stay keyed to the built-in names.
+- `config.normalize_provider`: `kind` through `plugin_key(…, ("openai", "anthropic"), "openai")`. A non-built-in kind
+  gets `id`, `name`, `kind` and `enabled` from AMPI and keeps every other value with `keep_plugin_fields`: its
+  `model`, `base_url` or `effort` are its own fields, of its own type. The rules for those keys (text, the effort
+  list) stay keyed to the built-in names.
+- A building block that raises something other than `ProviderError` from `chat` ends the fallback chain for that
+  question (the chat answers with the error); raising `ProviderError` lets the next provider try.
 - Settings page: the kind select from `kindOptions("ai", …)`, a non-built-in kind shows its fields, one "Add <name>"
   button per usable `ai` plugin.
 
@@ -139,10 +152,14 @@ dict itself, filtered the same way); built-in values are normalised exactly as t
   `async check(self, data: bytes, mime: str) -> dict` returning one of the two result shapes – AI
   `{"visible": bool, "failure": bool, "confidence": float, "reason": str}` or score `{"score": float, "boxes": int}` –
   and optionally `ready(self) -> bool` (default True; `AiCheck.ready()` is `hub.assistant.ready`). A result in neither
-  shape is an error result, not "no failure". `Vision` wraps the call in `asyncio.wait_for(…, 60)`.
+  shape is an error result, not "no failure". `Vision` wraps the call in `asyncio.wait_for(…, CHECK_TIMEOUT_S)`
+  (60 s).
 - `Vision.check` resolves the backend with `REGISTRY.resolve("vision", backend, missing=tr("No building block for
   the image check “{backend}”."))`; a `PluginError` becomes the usual error result (level "off" on the card) and
-  `Vision.active` is False. Changing the backend resets the per-job judgement (`_jobs[pid]`).
+  `Vision.active` is False. Because no check starts while `active` is False, `Vision.problem()` gives the reason the
+  chosen check cannot run at all, and the card of a printing printer shows it (level "off") until it is fixed; an AI
+  check that only waits for the assistant shows no card, as before. Changing the backend resets the per-job
+  judgement (`_jobs[pid]`).
 - `config.normalize_vision`: `backend` through `plugin_key(…, ("ai", "obico"), "ai")`; a non-built-in backend keeps
   `vision.<key>`.
 - Settings page: backend select from `kindOptions("vision", …)`, fields of a non-built-in backend under `vision.<key>`.

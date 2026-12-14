@@ -68,9 +68,12 @@ def discover(registry, folder: Path, plugin_id: str, enabled: bool = True) -> No
     registry.configure({plugin_id: {"enabled": enabled}})
 
 
-def fake_http(monkeypatch, payload: bytes, text: str = "") -> None:
-    """Replaces aiohttp in the provider module: the OpenAI-compatible requests answer with fixed bytes."""
+def fake_http(monkeypatch, payload: bytes, text: str = "") -> list[tuple[str, dict]]:
+    """Replaces aiohttp in the provider module: the OpenAI-compatible requests answer with fixed bytes. Returns the
+    list the requests land in, as (url, keyword arguments of post)."""
     import ampi.voice_providers as providers
+
+    calls: list[tuple[str, dict]] = []
 
     class Response:
         status = 200
@@ -97,10 +100,12 @@ def fake_http(monkeypatch, payload: bytes, text: str = "") -> None:
         async def __aexit__(self, *exc):
             return False
 
-        def post(self, *args, **kwargs):
+        def post(self, url, **kwargs):
+            calls.append((url, kwargs))
             return Response()
 
     monkeypatch.setattr(providers.aiohttp, "ClientSession", Session)
+    return calls
 
 
 # --- The providers that come with AMPI ----------------------------------------
@@ -135,13 +140,20 @@ def test_browser_tts_returns_none_and_browser_stt_says_where_it_runs(registry):
 
 
 def test_openai_tts_and_stt_work_as_before(registry, monkeypatch):
-    fake_http(monkeypatch, b"ID3audio")
-    result = asyncio.run(synthesize({"provider": "openai", "openai": {"base_url": "http://localhost:8880/v1"}},
-                                    "Hallo"))
+    server = {"base_url": "http://localhost:8880/v1/", "api_key": "sk-test"}
+    calls = fake_http(monkeypatch, b"ID3audio")
+    result = asyncio.run(synthesize({"provider": "openai", "openai": {**server, "extra": {"speed": 1.2}}}, "Hallo"))
     assert result == (b"ID3audio", "audio/mpeg")
-    fake_http(monkeypatch, b"", text=json.dumps({"text": " Hallo "}))
-    assert asyncio.run(transcribe({"provider": "openai", "openai": {"base_url": "http://localhost:8880/v1"}},
-                                  WAV)) == "Hallo"
+    url, kwargs = calls[0]
+    assert url == "http://localhost:8880/v1/audio/speech"
+    assert kwargs["headers"] == {"Authorization": "Bearer sk-test"}
+    assert kwargs["json"] == {"model": "tts-1", "input": "Hallo", "voice": "alloy", "response_format": "mp3",
+                              "speed": 1.2}
+    calls = fake_http(monkeypatch, b"", text=json.dumps({"text": " Hallo "}))
+    assert asyncio.run(transcribe({"provider": "openai", "language": "de", "openai": server}, WAV)) == "Hallo"
+    url, kwargs = calls[0]
+    assert url == "http://localhost:8880/v1/audio/transcriptions"
+    assert kwargs["headers"] == {"Authorization": "Bearer sk-test"}
 
 
 def test_ssh_tts_and_stt_work_as_before(registry, monkeypatch):
@@ -213,6 +225,20 @@ def test_a_raising_provider_becomes_a_voice_error_with_its_text(registry, tmp_pa
         asyncio.run(synthesize({"provider": "meins"}, "Hallo"))
 
 
+def test_an_error_without_text_still_says_what_happened(registry, tmp_path, plugin_imports):
+    # asyncio.TimeoutError and some network errors have no text: the user must not read an empty error
+    folder = write_voice_plugin(tmp_path / "plugins" / "meins", name="meins", kind="stt")
+    (folder / "meins_voice.py").write_text(
+        "import asyncio\n"
+        "class Provider:\n"
+        "    async def hear(self, cfg, wav, language):\n"
+        "        raise asyncio.TimeoutError()\n", encoding="utf-8")
+    discover(registry, tmp_path / "plugins", "stt.meins")
+    with pytest.raises(VoiceError) as error:
+        asyncio.run(transcribe({"provider": "meins"}, WAV))
+    assert str(error.value) == "TimeoutError"
+
+
 # --- Normalisation of the tts and stt sections --------------------------------
 def test_normalisation_keeps_a_plugin_key_and_its_fields(tmp_path):
     path = tmp_path / "config.json"
@@ -233,6 +259,22 @@ def test_normalisation_turns_a_junk_provider_into_the_fallback(tmp_path):
     data = Config(path).data
     assert data["tts"]["provider"] == "browser"
     assert data["stt"]["provider"] == "browser"
+
+
+@pytest.mark.parametrize("kind, key", [("tts", "provider"), ("tts", "spell_numbers"), ("stt", "provider"),
+                                       ("stt", "language")])
+def test_a_key_of_the_section_cannot_name_a_building_block(registry, tmp_path, kind, key):
+    # tts.<key> holds a block's settings: a block named "provider" would replace the provider with its settings
+    folder = write_voice_plugin(tmp_path / "plugins" / "eigen", name="eigen", kind=kind)
+    data = json.loads((folder / plugins.PLUGIN_FILE).read_text(encoding="utf-8"))
+    (folder / plugins.PLUGIN_FILE).write_text(json.dumps({**data, "key": key}), encoding="utf-8")
+    registry.discover(tmp_path / "plugins", packages=False)
+    entry = next(e for e in registry.describe() if e["id"] == f"{kind}.eigen")
+    assert entry["usable"] is False and f"'{key}'" in entry["problem"]
+    path = tmp_path / "config.json"                    # hand-edited: the provider falls back, nothing is overwritten
+    path.write_text(json.dumps({kind: {"provider": key, "language": "en", "spell_numbers": False}}), encoding="utf-8")
+    section = Config(path).data[kind]
+    assert section["provider"] == "browser" and section["language"] == "en" and section["spell_numbers"] is False
 
 
 def test_normalisation_leaves_a_builtin_section_alone(tmp_path):

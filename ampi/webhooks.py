@@ -26,16 +26,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# The notification formats that come with AMPI: plugin id, key (the "format" in the settings), name, module and
-# function. Module and function stay names here, so importing this file imports no format.
+# The notification formats that come with AMPI: plugin id, key (the "format" in the settings), name and function
+# in ampi/notify_formats.py. The function stays a name here, so importing this file imports no format.
 BUILT_IN = (
-    ("notify.json", "json", N_("JSON (Home Assistant, own scripts)"), "json", "build_json"),
-    ("notify.ntfy", "ntfy", N_("ntfy"), "ntfy", "build_ntfy"),
-    ("notify.discord", "discord", N_("Discord"), "discord", "build_discord"),
-    ("notify.slack", "slack", N_("Slack"), "slack", "build_slack"),
+    ("notify.json", "json", N_("JSON (Home Assistant, own scripts)"), "build_json"),
+    ("notify.ntfy", "ntfy", N_("ntfy"), "build_ntfy"),
+    ("notify.discord", "discord", N_("Discord"), "build_discord"),
+    ("notify.slack", "slack", N_("Slack"), "build_slack"),
 )
 BUILT_IN_API = ">=1.0,<2"
-FORMATS = tuple(key for _plugin_id, key, _name, _module, _function in BUILT_IN)
+FORMATS = tuple(key for _plugin_id, key, _name, _function in BUILT_IN)
 PRESETS = {
     "important": {"print_started", "print_finished", "print_cancelled", "print_error", "printer_alert",
                   "vision_alert", "printer_offline", "temp_limit", "preheat_ready", "queue_next", "queue_done",
@@ -49,7 +49,7 @@ PRESETS = {
 
 def register_builtins() -> None:
     """Registers the AMPI notification formats as building blocks, without importing a single format module."""
-    for plugin_id, key, name, module, function in BUILT_IN:
+    for plugin_id, key, name, function in BUILT_IN:
         plugins.REGISTRY.register_builtin(plugins.Manifest(
             id=plugin_id, kind="notify", key=key, name=name, version=__version__, api=BUILT_IN_API,
             entry=f"ampi.notify_formats:{function}", builtin=True))

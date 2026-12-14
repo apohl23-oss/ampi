@@ -78,12 +78,24 @@ def test_the_four_built_ins_are_registered(registry):
         assert entry["entry"] == f"ampi.notify_formats:{function}"
 
 
-def test_registering_the_built_ins_imports_no_format_module():
+def test_importing_webhooks_registers_the_built_ins_but_imports_no_format_module():
+    # Only the module-level register_builtins() puts the formats into the registry: without it no webhook sends
     import subprocess
-    code = ("import sys, ampi.webhooks as w; print('ampi.notify_formats' in sys.modules)")
+    code = ("import sys, ampi.webhooks as w, ampi.plugins as p; "
+            "print(all(p.REGISTRY.find('notify', key) is not None for key in ('json', 'ntfy', 'discord', 'slack')), "
+            "'ampi.notify_formats' in sys.modules)")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
                          cwd=Path(__file__).resolve().parents[1])
-    assert out.stdout.strip() == "False"
+    assert out.stdout.split() == ["True", "False"]
+
+
+def test_a_field_named_secret_is_refused_because_the_signature_uses_it(registry, tmp_path):
+    # webhooks.<i>.secret is the signature secret: a second input bound to it would overwrite it on every save
+    write_notify_plugin(tmp_path / "plugins", "mitgeheim", "def build(hook, record, state):\n    return b'', {}\n",
+                        fields=[{"key": "secret", "label": "Zugang", "type": "secret"}])
+    registry.discover(tmp_path / "plugins", packages=False)
+    entry = next(e for e in registry.describe() if e["id"] == "notify.mitgeheim")
+    assert entry["usable"] is False and "'secret'" in entry["problem"]
 
 
 def test_the_json_format_keeps_its_exact_body_and_signature(registry):

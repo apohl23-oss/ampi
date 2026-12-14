@@ -279,6 +279,73 @@ def test_active_is_quiet_for_a_broken_folder_building_block(tmp_path, registry, 
     assert folder.exists()
 
 
+def test_a_folder_check_not_switched_on_is_never_imported(tmp_path, registry, plugin_imports):
+    hub = camera_hub(tmp_path)
+    write_check(tmp_path / "plugins" / "mein_check")
+    registry.discover(tmp_path / "plugins", packages=False)
+    registry.configure({})                                         # found, but the user has not switched it on
+    hub.config.data["vision"].update(enabled=True, backend="mein_check")
+    assert hub.vision.active is False and "ausgeschaltet" in hub.vision.card("u1")["text"]
+    result = asyncio.run(hub.vision.check("u1", alert=False))
+    assert "ausgeschaltet" in result["error"]
+    assert "mein_check_check" not in sys.modules
+
+
+def test_a_check_that_hangs_ends_at_the_time_limit(tmp_path, registry, plugin_imports, monkeypatch):
+    hub = camera_hub(tmp_path)
+    write_check(tmp_path / "plugins" / "mein_check", body=(
+        "import asyncio\n"
+        "class MeinCheck:\n"
+        "    def __init__(self, owner):\n"
+        "        self.vision = owner\n"
+        "    async def check(self, data, mime):\n"
+        "        await asyncio.sleep(3600)\n"
+    ))
+    registry.discover(tmp_path / "plugins", packages=False)
+    registry.configure({"vision.mein_check": {"enabled": True}})
+    hub.config.data["vision"].update(enabled=True, backend="mein_check")
+    monkeypatch.setattr(vision, "CHECK_TIMEOUT_S", 0.05)
+    result = asyncio.run(hub.vision.check("u1", alert=False))
+    assert result["error"] == "TimeoutError" and "u1" not in hub.vision._busy
+    assert hub.vision.active is True                               # the next tick checks again
+
+
+@pytest.mark.parametrize("key", ["enabled", "backend", "interval_s", "action"])
+def test_a_key_of_the_vision_section_cannot_name_a_building_block(tmp_path, registry, key):
+    # vision.<key> holds a block's settings: a block named "enabled" would overwrite the on/off switch
+    folder = tmp_path / "plugins" / "eigen"
+    write_check(folder)
+    data = json.loads((folder / plugins.PLUGIN_FILE).read_text(encoding="utf-8"))
+    (folder / plugins.PLUGIN_FILE).write_text(json.dumps({**data, "key": key}), encoding="utf-8")
+    registry.discover(tmp_path / "plugins", packages=False)
+    entry = next(e for e in registry.describe() if e["id"] == "vision.mein_check")
+    assert entry["usable"] is False and f"'{key}'" in entry["problem"]
+    # a hand-edited config.json naming it falls back to the AI check and keeps the section's own value
+    out = normalize_vision({"enabled": True, "backend": key, "interval_s": 30, "action": "pause"})
+    assert out["backend"] == "ai" and out["enabled"] is True and out["interval_s"] == 30 and out["action"] == "pause"
+
+
+def test_the_card_says_why_the_check_cannot_run_before_any_check(tmp_path, registry):
+    # tick starts no check while the chosen building block cannot run, so the card alone has to say why
+    hub = camera_hub(tmp_path)
+    hub.config.data["vision"].update(enabled=True, backend="gibt_es_nicht")
+    card = hub.vision.card("u1")
+    assert card["level"] == "off" and "gibt_es_nicht" in card["text"] and "keinen Baustein" in card["text"]
+    registry.configure({"vision.ai": {"enabled": False}})
+    hub.config.data["vision"].update(backend="ai")
+    assert hub.vision.card("u1")["level"] == "off" and "ausgeschaltet" in hub.vision.card("u1")["text"]
+    hub.config.data["vision"].update(enabled=False)
+    assert hub.vision.card("u1") is None               # image checks off: no card, as before
+
+
+def test_the_ai_check_waiting_for_the_assistant_shows_no_card_as_before(tmp_path, registry):
+    hub = camera_hub(tmp_path)
+    hub.config.data["vision"].update(enabled=True, backend="ai")
+    assert hub.assistant.ready is False                # a fresh AMPI: the AI has not answered yet
+    hub.vision.status["u1"] = {"time": time.time(), "error": "KI nicht erreichbar", "job": hub.vision._job_uid("u1")}
+    assert hub.vision.problem() == "" and hub.vision.card("u1") is None
+
+
 def test_active_asks_the_checks_ready_and_never_raises(registry):
     class FakeHub:
         def __init__(self, ready):

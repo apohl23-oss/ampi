@@ -291,7 +291,6 @@
   "Base URL is missing.": "Basis-URL fehlt.",
   "TTS server returned {status}: {detail}": "TTS-Server meldet {status}: {detail}",
   "The TTS command returned no audio.": "Der TTS-Befehl lieferte kein Audio.",
-  "Unknown TTS provider: {provider}": "Unbekannter TTS-Anbieter: {provider}",
   "A WAV recording is expected.": "Erwartet wird eine WAV-Aufnahme.",
   "STT server returned {status}: {detail}": "STT-Server meldet {status}: {detail}",
   "Speech recognition runs in the browser.": "Die Spracherkennung läuft im Browser.",
