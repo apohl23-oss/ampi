@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 import aiohttp
 
 from .i18n import get_language, tr
+from .imaging import for_ai
 from .model import ACTIVE
 from .monitor import Event
 
@@ -207,8 +208,9 @@ class Vision:
                       else ""))
         prompt = LOOK_PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
         language = LANGUAGES.get(get_language(), "English")
+        small = await asyncio.to_thread(for_ai, data, mime)          # the stored image keeps its size
         text, provider = await self.hub.assistant.ask_image(
-            prompt, f"{context}\nQuestion: {question or '-'}\nAnswer in {language}.", (data, mime), _plain)
+            prompt, f"{context}\nQuestion: {question or '-'}\nAnswer in {language}.", small, _plain)
         return {"text": text, "image": image, "provider": provider}
 
     def _judge(self, pid: str, result: dict, now: float, uid: str = "") -> bool:
@@ -245,8 +247,9 @@ class Vision:
     async def _ai(self, data: bytes, mime: str) -> dict:
         prompt = PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
         language = LANGUAGES.get(get_language(), "English")
+        small = await asyncio.to_thread(for_ai, data, mime)          # an alarm stores the full image
         answer, provider = await self.hub.assistant.ask_image(
-            prompt, f"Check this image. Write the reason in {language}.", (data, mime), parse_answer)
+            prompt, f"Check this image. Write the reason in {language}.", small, parse_answer)
         return {**answer, "provider": provider}
 
     async def _obico(self, data: bytes, mime: str) -> dict:

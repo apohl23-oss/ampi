@@ -502,6 +502,10 @@ mit 4 GB schnell, begründet aber auf Englisch.
 ab (`reasoning_effort: none`, bei Servern, die das ablehnen, weggelassen); sonst verbraucht das Nachdenken eine kurze
 Antwort ganz, und sie kommt leer zurück. Für den Chat antwortet *Nachdenken → aus* beim Anbieter schneller.
 
+**Bildgröße.** Kamerabilder gehen mit höchstens 1024 Pixeln an der längeren Seite an die KI; das gespeicherte Bild
+behält seine Größe. Verglichen mit dem vollen Bild an 20 Kamerabildern: dieselben Fehler oder mehr erkannt, keine
+neuen Fehlalarme, 12–40 % weniger Bild-Token – die ein Cloud-Modell berechnet.
+
 **Ollama: Kontextlänge.** Mit fünf Druckern schickt der Chat etwa 4.500 Token. Ollama nimmt auf Rechnern mit weniger
 als 24 GB Grafikspeicher 4.096 als Vorgabe und kürzt längere Anfragen ohne Hinweis: Der Antwort fehlen dann die
 Druckerdaten, und sie kommt oft auf Englisch. Auf 16384 stellen – in der Ollama-App unter *Einstellungen → Context

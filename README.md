@@ -482,6 +482,10 @@ but writes its reasons in English.
 (`reasoning_effort: none`, left out for servers that refuse it); otherwise a short answer is used up by thinking and
 comes back empty. For the chat, *Thinking → none* under the provider answers faster.
 
+**Image size.** Camera images go to the AI with at most 1024 pixels on the longer side; the stored image keeps its
+size. Compared with the full image on 20 camera images: the same failures or more found, no new false alarms, 12–40 %
+fewer image tokens – which a cloud model bills.
+
 **Ollama: context length.** With five printers the chat sends about 4,500 tokens. Ollama's default is 4,096 on
 machines with less than 24 GB of graphics memory, and it cuts longer requests without notice: the answer then misses
 the printer data and often comes in English. Set it to 16384 – in the Ollama app under *Settings → Context length*,

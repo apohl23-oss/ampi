@@ -26,6 +26,7 @@ dependencies = [
     "aiohttp>=3.9",
     "paho-mqtt>=2.0",
     "anthropic>=2.20",
+    "pillow>=10",
 ]
 
 [project.urls]
@@ -36,7 +37,6 @@ Releases = "https://github.com/apohl23-oss/ampi/releases"
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
-icons = ["pillow"]
 build = ["pyinstaller>=6"]
 
 [project.scripts]

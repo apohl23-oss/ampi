@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .i18n import get_language, tr
+from .imaging import for_ai
 from .model import ACTIVE, PrinterState
 from .monitor import Event, short_name
 
@@ -246,7 +247,8 @@ class ProcessWatch:
         if image:
             path = self.hub.image_dir / image
             if path.is_file():
-                picture = (path.read_bytes(), "image/png" if image.endswith(".png") else "image/jpeg")
+                picture = await asyncio.to_thread(for_ai, path.read_bytes(),
+                                                  "image/png" if image.endswith(".png") else "image/jpeg")
         prompt = REPORT_PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
         try:
             text, provider = await self.hub.assistant.analyze(prompt, json.dumps(summary, ensure_ascii=False), picture)
