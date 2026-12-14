@@ -260,3 +260,40 @@ def test_send_through_the_hub_checks_and_maps_the_trays(tmp_path, monkeypatch):
     assert command["param"] == "Metadata/plate_1.gcode" and command["ams_mapping"] == [0, -1, 1]
     assert "„plate.gcode.3mf“ senden und den Druck starten (Filament 1 → " in event and "Filament 3 → " in event
     assert message.startswith("Erledigt")
+
+
+def test_a_testers_p1s_without_ams_sends_from_the_external_spool(monkeypatch):
+    """A tester's P1S as its report shows it (firmware 01.10.00.00, no AMS, white PLA on the external spool): with LAN
+    control AMPI offers sending and the storage, waits for the running print, prints from the external spool without
+    the AMS and names the file on the SD card as for the A1 mini."""
+    from pathlib import Path
+
+    path = Path(__file__).parent / "fixtures" / "printers" / "bambu-p1s-external-spool.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    stored = []
+    monkeypatch.setattr(bambu_files, "upload_file", lambda host, code, name, data: stored.append(name))
+
+    async def scenario():
+        printer = BambuPrinter({"id": "p1s", "name": "P1S", "serial": "S", "model": report["model"], "control": True,
+                                "host": "192.168.1.50", "access_code": "12345678"}, lambda s: None)
+        printer._apply({"print": report["report"]})
+        state = printer.state
+        assert state.status == "printing" and state.can_upload and state.can_manage_storage
+        assert [f.slot for f in state.filaments] == ["ext"]
+        payload, words = printer.filament_mapping(tools((0, "PLA", "#FFFFFF")), None)
+        assert payload == {"use_ams": False, "ams_mapping": [0]} and words == ["Filament 1 → Externe Spule"]
+        with pytest.raises(PrinterError, match="beschäftigt"):
+            await printer.upload("plate.gcode.3mf", b"PK")                # not while the tester's print runs
+        printer._apply({"print": {"gcode_state": "FINISH"}})
+        printer._loop = asyncio.get_running_loop()
+        sent = connect(printer)
+        await printer.upload("plate.gcode.3mf", b"PK")
+        task = asyncio.create_task(printer.start_print("plate.gcode.3mf", mappings=payload, leveling=True))
+        await asyncio.sleep(0)
+        command = sent[-1]["print"]
+        printer._apply({"print": {"command": "project_file", "sequence_id": command["sequence_id"], "result": "success"}})
+        await task
+        return command
+    command = asyncio.run(scenario())
+    assert stored == ["plate.gcode.3mf"]
+    assert command["url"] == "file:///sdcard/plate.gcode.3mf" and command["use_ams"] is False
