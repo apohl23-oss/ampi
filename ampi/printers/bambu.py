@@ -348,6 +348,9 @@ class BambuPrinter(PrinterDriver):
         self._objects_note = ""
         self._objects_task: asyncio.Task | None = None
         self._acks: dict[str, tuple[str, asyncio.Future]] = {}   # sequence id → (command, the printer's reply)
+        # Elapsed time: when AMPI saw the running print start, and whether it saw the printer outside a print first
+        self._started_at: float | None = None
+        self._seen_idle = False
         if cfg.get("camera_url"):
             self._camera_mode = "url"
         elif self.model.startswith(JPEG_CAMERA_MODELS):
@@ -458,6 +461,7 @@ class BambuPrinter(PrinterDriver):
         if "gcode_state" not in self._store and "nozzle_temper" not in self._store:
             return  # no complete picture yet
         map_report(self.state, self._store, self.model)
+        self._track_start()
         # Sending needs LAN control, and one nozzle: two nozzles and tool changers also map trays to a nozzle
         self.state.can_upload = (self.state.can_control and len(self.state.heaters_of("nozzle")) == 1
                                  and not self.model.startswith(NO_SEND_MODELS))
@@ -465,6 +469,23 @@ class BambuPrinter(PrinterDriver):
         self._map_objects()
         self.state.camera = bool(self._camera_mode)
         self.publish()
+
+    def _track_start(self) -> None:
+        """Elapsed time when the printer sends no gcode_start_time: none of the X1C, A1 mini and P1S reports seen so
+        far has one, so AMPI counts from the moment it saw the print start. A print that was already running when
+        AMPI connected gets no elapsed time rather than a wrong one. A finished print keeps its last value, which the
+        "Print finished" message reports as its duration."""
+        state = self.state
+        if state.status not in ACTIVE:
+            self._started_at, self._seen_idle = None, True
+            return
+        if state.elapsed_s is not None:              # the printer said when the print started
+            return
+        now = time.time()
+        if self._started_at is None and self._seen_idle:
+            self._started_at = now
+        if self._started_at is not None:
+            state.elapsed_s = max(0.0, now - self._started_at)
 
     # --- Object skipping ----------------------------------------------
     def _print_key(self) -> tuple | None:

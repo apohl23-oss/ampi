@@ -132,3 +132,35 @@ def test_login_problems_keep_their_reason():
     printer._on_message(client, None, SimpleNamespace(payload=b'{"print": {}}'))
     printer._on_disconnect(client, None, {}, gone)
     assert printer.state.message == "Verbindung getrennt"
+
+
+def test_elapsed_time_without_a_start_time_from_the_printer(monkeypatch):
+    """The X1C, A1 mini and P1S send no gcode_start_time, so AMPI counts from the start it saw itself."""
+    from ampi.printers import bambu
+
+    t0 = 1_800_000_000.0
+    clock = [t0]
+    monkeypatch.setattr(bambu.time, "time", lambda: clock[0])
+    printer = BambuPrinter({"id": "p1s", "name": "P1S", "serial": "S", "model": "p1"}, lambda s: None)
+
+    def report(state: str, after: float, **extra) -> None:
+        clock[0] = t0 + after
+        printer._apply({"print": {"gcode_state": state, "nozzle_temper": 200, "bed_temper": 60, "mc_percent": 10,
+                                  "mc_remaining_time": 50, **extra}})
+
+    report("RUNNING", 0)                        # already printing when AMPI connected: the start is unknown
+    assert printer.state.status == "printing" and printer.state.elapsed_s is None
+    report("FINISH", 100)
+    assert printer.state.status == "complete" and printer.state.elapsed_s is None
+    report("PREPARE", 1_000)
+    assert printer.state.elapsed_s == 0.0
+    report("RUNNING", 3_400)
+    assert printer.state.elapsed_s == 2_400.0
+    report("PAUSE", 3_500)
+    assert printer.state.elapsed_s == 2_500.0
+    report("FINISH", 3_560)                     # the finished print keeps its duration for the message
+    assert printer.state.status == "complete" and printer.state.elapsed_s == 2_500.0
+    report("IDLE", 4_000)
+    assert printer.state.elapsed_s is None
+    report("RUNNING", 6_000, gcode_start_time=str(int(t0 + 5_000)))     # a start time from the printer comes first
+    assert printer.state.elapsed_s == 1_000.0
