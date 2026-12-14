@@ -25,6 +25,7 @@ import aiohttp
 from ..gcode_check import color_list, color_type, colors_of, material_key, model_info, set_distance
 from ..i18n import N_, get_language, tr, tr_marked
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
+from ..printer_files import stream_blocking
 from . import bambu_files, bambu_hms
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
 
@@ -51,6 +52,7 @@ START_ACK_S = 15.0
 # Storage AMPI may list and delete in: where sent files and Bambu Studio's prints land, and the timelapse videos.
 # Never logger, recorder, model, image or ipcam (the printer's own), never subfolders.
 STORAGE_FOLDERS = (("/", N_("Main folder")), ("/cache", N_("Cache")), ("/timelapse", N_("Timelapse videos")))
+PRINT_FOLDERS = ("/", "/cache")            # where print files lie: sent in LAN mode, sent through the cloud
 
 
 def tray_number(slot: str) -> int | None:
@@ -426,6 +428,7 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
 
 class BambuPrinter(PrinterDriver):
     kind = "bambu"
+    start_needs_mapping = True
 
     def __init__(self, cfg: dict, on_update):
         super().__init__(cfg, on_update)
@@ -572,6 +575,7 @@ class BambuPrinter(PrinterDriver):
         self.state.can_upload = (self.state.can_control and len(self.state.heaters_of("nozzle")) == 1
                                  and not self.model.startswith(NO_SEND_MODELS))
         self.state.can_manage_storage = self.state.can_control       # FTPS with the LAN access code
+        self.state.can_list_files = self.state.can_manage_storage
         self._map_objects()
         self.state.camera = bool(self._camera_mode)
         self.publish()
@@ -769,13 +773,15 @@ class BambuPrinter(PrinterDriver):
 
     async def start_print(self, filename: str, mappings: dict | None = None, leveling: bool = False,
                           plate: int | None = None) -> None:
-        """Prints a 3MF that upload stored (print.project_file). Only from "Send and print": without the plate and
-        the trays AMPI would start a file blind."""
+        """Prints a 3MF on the card (print.project_file): one upload stored, or one of list_files ("cache/…" in the
+        cache). Only with the trays chosen in the G-code check: without the plate and the trays AMPI would start a
+        file blind."""
         if mappings is None:
-            raise NotSupported(tr("Start prints on Bambu printers from the G-code check (Send and print), so AMPI "
-                                  "knows the plate and the AMS slots."))
+            raise NotSupported(tr("Start prints on Bambu printers from the G-code check: there you choose the AMS "
+                                  "slots, and AMPI knows the plate."))
         self._check_send()
-        stem = filename[:-len(".gcode.3mf")] if filename.lower().endswith(".gcode.3mf") else filename.rsplit(".", 1)[0]
+        base = filename.rpartition("/")[2]       # "cache/a.gcode.3mf": a file in the cache, printed from there
+        stem = base[:-len(".gcode.3mf")] if base.lower().endswith(".gcode.3mf") else base.rsplit(".", 1)[0]
         url = f"file:///sdcard/{filename}" if self.model.startswith(SDCARD_URL_MODELS) else f"ftp:///{filename}"
         seq = str(next(self._seq))
         waiting = asyncio.get_running_loop().create_future()
@@ -816,6 +822,42 @@ class BambuPrinter(PrinterDriver):
 
     def upload_path(self, filename: str) -> str:
         return "/" + filename                # upload() stores in the root, as Bambu Studio does in LAN mode
+
+    def _print_path(self, filename: str) -> str:
+        """A print file as list_files names it ("a.gcode.3mf", "cache/a.gcode.3mf") → its path on the card."""
+        path = self._storage_path("/" + str(filename or ""))
+        if (path.rpartition("/")[0] or "/") not in PRINT_FOLDERS:
+            raise PrinterError(tr("AMPI does not touch “{path}” on the printer.", path=filename))
+        if not path.lower().endswith(".3mf"):
+            raise PrinterError(tr("Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the "
+                                  "plate as a sliced file (.gcode.3mf)."))
+        if not self.state.can_manage_storage:
+            raise NotSupported(f"{self.state.name}: {tr_marked(CLOUD_NOTE)}")
+        return path
+
+    async def list_files(self) -> list[dict]:
+        """The sliced 3MF files in the main folder and the cache, newest first. The name is the path on the card
+        without the leading slash ("cache/a.gcode.3mf"), as download and start_print take it."""
+        files = []
+        for folder in await self.list_storage(list(PRINT_FOLDERS)):
+            prefix = folder["path"].strip("/")
+            files += [{"name": f"{prefix}/{f['name']}" if prefix else f["name"], "size": f["size"],
+                       "modified": f["modified"], "path": f["path"], "folder": folder["label"]}
+                      for f in folder["files"] if f["name"].lower().endswith(".3mf")]
+        files.sort(key=lambda f: f["modified"] or 0, reverse=True)
+        return files
+
+    async def download(self, filename: str) -> bytes:
+        """A print file from the card, whole: for the G-code check and the check before a print from the storage."""
+        path = self._print_path(filename)
+        try:
+            return await asyncio.to_thread(bambu_files.fetch_file, self.cfg["host"], self.cfg["access_code"], path)
+        except FileNotFoundError:
+            raise PrinterError(tr("File “{file}” does not exist on the printer.", file=filename)) from None
+        except bambu_files.FileTooLarge:
+            raise PrinterError(tr("The file is too large for the check.")) from None
+        except (OSError, EOFError, ftplib.Error, ssl.SSLError) as exc:
+            raise PrinterError(tr("The printer's storage could not be read: {error}", error=exc)) from exc
 
     def cache_folder(self) -> str:
         return "/cache"                      # where Bambu Studio's prints pile up
@@ -861,6 +903,19 @@ class BambuPrinter(PrinterDriver):
             raise PrinterError(tr("Files on the printer could not be deleted: {error}", error=exc)) from exc
         log.info("%s: deleted %d of %d files on the printer", self.state.name, len(deleted), len(paths))
         return deleted
+
+    async def read_storage(self, path: str):
+        if not self.state.can_manage_storage:
+            raise NotSupported(f"{self.state.name}: {tr_marked(CLOUD_NOTE)}")
+        path = self._storage_path(path)
+        read = partial(bambu_files.read_file, self.cfg["host"], self.cfg["access_code"], path)
+        try:
+            async for item in stream_blocking(read):
+                yield item
+        except FileNotFoundError:
+            raise PrinterError(tr("File “{file}” does not exist on the printer.", file=path)) from None
+        except (OSError, EOFError, ftplib.Error, ssl.SSLError) as exc:
+            raise PrinterError(tr("The printer's storage could not be read: {error}", error=exc)) from exc
 
     def _request_pushall(self) -> None:
         self._last_pushall = time.time()

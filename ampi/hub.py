@@ -14,6 +14,7 @@ from collections import OrderedDict, deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import AsyncIterator
 
 from . import i18n
 from .assistant import Assistant
@@ -611,10 +612,14 @@ class Hub:
         elif action == "set_fan":
             await driver.set_fan(params["fan"], float(params["speed"]))
         elif action == "start_print":
-            # Binding check before every print start, whoever asks for it; only a user may skip it.
-            if not forced and type(driver).start_print is not PrinterDriver.start_print:
-                await self._check_before_print(driver, printer_id, params["file"])
-            await driver.start_print(params["file"])
+            if driver.start_needs_mapping:
+                words = await self._start_stored(driver, printer_id, params, forced)
+                description += f" ({', '.join(words)})" if words else ""
+            else:
+                # Binding check before every print start, whoever asks for it; only a user may skip it.
+                if not forced and type(driver).start_print is not PrinterDriver.start_print:
+                    await self._check_before_print(driver, printer_id, params["file"])
+                await driver.start_print(params["file"])
         elif action == "jog":
             await driver.jog(*check_jog(params["axis"], params["distance"]))
         elif action == "home":
@@ -834,6 +839,13 @@ class Hub:
             await self._action_event(printer_id, name, tr("{name}: delete on the printer: {files}", name=name,
                                                           files=file_list(deleted)), source, False)
         return deleted
+
+    async def storage_file(self, printer_id: str, path: str) -> tuple[str, int | None, AsyncIterator[bytes]]:
+        """One file of the printer's storage for a download: its name, its size (None if unknown) and its blocks.
+        The path checks and the connection happen here, before the browser gets an answer."""
+        blocks = self.driver(printer_id).read_storage(str(path or ""))
+        size = await anext(blocks)
+        return str(path).rpartition("/")[2], size, blocks
 
     async def _delete_own_upload(self, printer_id: str, job: str) -> None:
         """After a finished print: deletes the file AMPI sent for it, if that is switched on for the printer. The
@@ -1137,6 +1149,29 @@ class Hub:
             while len(self._checks) > 20:
                 self._checks.popitem(last=False)
         return copy.deepcopy(report)
+
+    async def _start_stored(self, driver: PrinterDriver, printer_id: str, params: dict, forced: bool) -> list[str]:
+        """Prints a file already on a printer whose start needs the filament → slot mapping (Bambu): read back from the
+        printer, checked like a file being sent, started with the plate of that check and the slots chosen in the
+        G-code check. Without a chosen mapping the driver refuses: the AI and the MCP server choose no slots."""
+        name = str(params.get("file") or "")
+        if not isinstance(params.get("mapping"), dict):
+            await driver.start_print(name)               # explains where such prints are started
+            return []
+        epoch = self._stop_epoch
+        data = await driver.download(name)
+        report = await self.analyze_printer_file(printer_id, name, data)
+        mappings, words = driver.filament_mapping(report.get("tools") or [], params["mapping"])
+        if not forced and report.get("verdict") == "fehler":
+            errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
+            raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
+                                  name=driver.state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
+        if self._stop_epoch != epoch:
+            raise PrinterError(tr("{name}: emergency stop while the file was being checked – it was not started.",
+                                  name=driver.state.name))
+        await driver.start_print(name, mappings=mappings, leveling=bool(params.get("leveling")),
+                                 plate=report.get("plate"))
+        return words
 
     async def _check_before_print(self, driver: PrinterDriver, printer_id: str, filename: str) -> None:
         """Refuses a print start when the G-code check finds errors or cannot read the file."""

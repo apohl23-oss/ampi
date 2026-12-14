@@ -28,7 +28,6 @@
   "Fans": "Lüfter",
   "No fans reported.": "Keine Lüfter gemeldet.",
   "“Load” fetches the file list from the printer.": "„Laden“ holt die Dateiliste vom Drucker.",
-  "Not available for Bambu printers yet.": "Für Bambu-Drucker noch nicht verfügbar.",
   "Loading …": "Lade …",
   "Check": "Prüfen",
   "Analysis": "Prüfung",
@@ -715,5 +714,11 @@
   "Models such as qwen3.5 or gemma4 think before every answer. “none” answers faster; image checks always run without thinking.": "Modelle wie qwen3.5 oder gemma4 denken vor jeder Antwort nach. „aus“ antwortet schneller; Bildprüfungen laufen immer ohne Nachdenken.",
   "none (fastest)": "aus (am schnellsten)",
   "low": "niedrig",
-  "Thinking": "Nachdenken"
+  "Thinking": "Nachdenken",
+  "Not available for this printer.": "Für diesen Drucker nicht verfügbar.",
+  "Download": "Herunterladen",
+  "Download {file}": "{file} herunterladen",
+  "Print …": "Drucken …",
+  "“Print …” checks the file first; below the check you choose the AMS slots and start the print.": "„Drucken …“ prüft die Datei zuerst; unter der Prüfung wählst du die AMS-Plätze und startest den Druck.",
+  "Print from the storage of {printer}": "Aus dem Speicher von {printer} drucken"
 }

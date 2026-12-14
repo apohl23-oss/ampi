@@ -9,8 +9,11 @@ a person picks in the storage view.
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 from contextlib import contextmanager
+from typing import AsyncIterator, Callable
 
 from . import i18n
 
@@ -58,6 +61,55 @@ def same_print(file_name: str, print_name: str) -> bool:
     file "clip_plate_1.gcode", so one name starting with the other counts."""
     a, b = file_key(file_name), file_key(print_name)
     return bool(a and b) and (a.startswith(b) or b.startswith(a))
+
+
+class _Stopped(Exception):
+    """The download ended early (the browser went away): the reading thread stops at its next block."""
+
+
+async def stream_blocking(read: Callable[[Callable], None], ahead: int = 8) -> AsyncIterator:
+    """Runs a blocking reader in a thread and yields what it hands over, in order: read(deliver) calls deliver(item)
+    for each item (a download: its size first, then the blocks). At most `ahead` items wait in memory, so a slow
+    browser slows the printer's transfer down instead of filling the memory; when the consumer stops early, the next
+    deliver() raises and the reader ends its transfer."""
+    loop = asyncio.get_running_loop()
+    items: asyncio.Queue = asyncio.Queue()
+    room = threading.Semaphore(ahead)
+    stop = threading.Event()
+    done = object()
+
+    def deliver(item) -> None:
+        while not room.acquire(timeout=0.5):
+            if stop.is_set():
+                raise _Stopped
+        if stop.is_set():
+            raise _Stopped
+        loop.call_soon_threadsafe(items.put_nowait, item)
+
+    def run() -> None:
+        try:
+            read(deliver)
+            result = done
+        except BaseException as exc:            # handed to the consumer, raised there
+            result = exc
+        if not stop.is_set():
+            try:
+                loop.call_soon_threadsafe(items.put_nowait, result)
+            except RuntimeError:                # the event loop has ended meanwhile
+                pass
+
+    loop.run_in_executor(None, run)             # run() never raises: nothing to wait for when the consumer leaves
+    try:
+        while True:
+            item = await items.get()
+            room.release()
+            if item is done:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        stop.set()
 
 
 def normalize_settings(value) -> dict:

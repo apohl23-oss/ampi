@@ -301,3 +301,137 @@ def test_demo_bambu_printers_have_a_card():
     u1 = DemoPrinter({"id": "u", "name": "U1", "model": "u1"}, lambda s: None)
     u1.refresh()
     assert not u1.state.can_manage_storage and u1.upload_path("a.gcode") == ""
+
+
+# --- Downloading files of the storage --------------------------------------------------
+def test_blocks_from_a_thread_arrive_in_order_and_an_early_end_stops_the_reader():
+    import threading
+
+    from ampi.printer_files import stream_blocking
+
+    async def main():
+        ended = threading.Event()
+
+        def reader(deliver):
+            try:
+                deliver(1000)                                # the size first, then the blocks
+                for i in range(1000):
+                    deliver(bytes([i % 256]))
+            finally:
+                ended.set()
+
+        got = [item async for item in stream_blocking(reader)]
+        assert got[0] == 1000 and b"".join(got[1:]) == bytes(i % 256 for i in range(1000))
+        ended.clear()
+        blocks = stream_blocking(reader, ahead=2)
+        assert await anext(blocks) == 1000
+        await blocks.aclose()                                # the browser went away after the first block
+        assert await asyncio.to_thread(ended.wait, 5)        # the reader stopped, 999 blocks were never read
+
+        def broken(deliver):
+            deliver(None)
+            raise OSError("connection reset")
+        with pytest.raises(OSError, match="reset"):
+            [item async for item in stream_blocking(broken)]
+    asyncio.run(main())
+
+
+class CardFTP:
+    """A Bambu card over FTPS as far as reading goes: LIST, SIZE and RETR."""
+
+    def __init__(self):
+        self.commands, self.closed = [], False
+        self.files = {"/a.gcode.3mf": b"PK-root", "/cache/b.gcode.3mf": b"PK-cache", "/cache/c.gcode": b"G1"}
+
+    def retrlines(self, cmd, callback):
+        folder = cmd.split(" ", 1)[1]
+        stamps = {"/a.gcode.3mf": "Jun 12 2026", "/cache/b.gcode.3mf": "Jul 01 2026", "/cache/c.gcode": "Jul 02 2026"}
+        for path, data in self.files.items():
+            if (path.rpartition("/")[0] or "/") == folder:
+                callback(f"-rw-rw-rw-   1 root  root  {len(data):8d} {stamps[path]} {path.rpartition('/')[2]}")
+
+    def voidcmd(self, cmd):
+        self.commands.append(cmd)
+
+    def size(self, path):
+        if path not in self.files:
+            raise ftplib.error_perm("550 Could not get file size.")
+        return len(self.files[path])
+
+    def retrbinary(self, cmd, callback, blocksize=8192):
+        path = cmd.split(" ", 1)[1]
+        self.commands.append(cmd)
+        if path not in self.files:
+            raise ftplib.error_perm("550 Failed to open file.")
+        data = self.files[path]
+        for start in range(0, len(data), 3):
+            callback(data[start:start + 3])
+
+    def quit(self):
+        self.closed = True
+
+
+def test_bambu_lists_its_print_files_and_reads_them_back(monkeypatch):
+    ftp = CardFTP()
+    monkeypatch.setattr(bambu_files, "_session", lambda host, code, timeout: ftp)
+    printer = bambu()
+
+    async def main():
+        files = await printer.list_files()
+        assert [(f["name"], f["path"], f["folder"]) for f in files] == [
+            ("cache/b.gcode.3mf", "/cache/b.gcode.3mf", "Cache"), ("a.gcode.3mf", "/a.gcode.3mf", "Hauptordner")]
+        assert await printer.download("cache/b.gcode.3mf") == b"PK-cache"           # for the check before printing
+        for bad, text in (("timelapse/video.mp4", "fasst"), ("../etc/x.3mf", "fasst"), ("cache/c.gcode", "3MF"),
+                          ("logger/x.3mf", "fasst")):
+            with pytest.raises(PrinterError, match=text):
+                await printer.download(bad)
+        with pytest.raises(PrinterError, match="gibt es auf dem Drucker nicht"):
+            await printer.download("gone.gcode.3mf")
+        blocks = [item async for item in printer.read_storage("/cache/b.gcode.3mf")]
+        assert blocks[0] == 8 and b"".join(blocks[1:]) == b"PK-cache"
+        assert "RETR /cache/b.gcode.3mf" in ftp.commands and ftp.closed
+        with pytest.raises(PrinterError, match="gibt es auf dem Drucker nicht"):
+            [item async for item in printer.read_storage("/cache/gone.gcode.3mf")]
+        with pytest.raises(PrinterError, match="fasst"):
+            [item async for item in printer.read_storage("/logger/x.log")]
+    asyncio.run(main())
+    cloud = bambu(control=False)
+    with pytest.raises(Exception, match="Nur Überwachung"):
+        asyncio.run(cloud.download("a.gcode.3mf"))
+
+
+def test_names_of_downloads_survive_umlauts_and_quotes():
+    from ampi.web import attachment
+    assert attachment("Würfel (2).gcode.3mf") == ("attachment; filename=\"W_rfel _2_.gcode.3mf\"; "
+                                                  "filename*=UTF-8''W%C3%BCrfel%20%282%29.gcode.3mf")
+    assert 'filename="a_b.3mf"' in attachment('a"b.3mf')
+
+
+def test_storage_download_over_the_web(tmp_path):
+    from ampi.hub import Hub
+    from ampi.printers.demo import DemoPrinter
+    from ampi.web import create_app
+
+    async def main():
+        hub = Hub(tmp_path)
+        hub.config.data["server"] = {"access_token": "full-token", "read_token": "watch-token"}
+        full, watch = {"Authorization": "Bearer full-token"}, {"Authorization": "Bearer watch-token"}
+        url, path = "/api/printers/a/storage/download", "/timelapse/video_demo.mp4"
+        async with TestClient(TestServer(create_app(hub))) as client:
+            a1 = DemoPrinter({"id": "a", "name": "A1", "model": "a1mini"}, hub._on_state)
+            a1.refresh()
+            hub.drivers["a"], hub.states["a"] = a1, a1.state
+            look = await client.get(url, params={"path": path, "check": "1"}, headers=full)
+            assert (await look.json())["name"] == "video_demo.mp4"
+            resp = await client.get(url, params={"path": path}, headers=full)
+            body = await resp.read()
+            assert resp.status == 200 and body.startswith(b"; HEADER_BLOCK_START")
+            assert resp.headers["Content-Length"] == str(len(body)) and resp.content_type == "video/mp4"
+            assert resp.headers["Content-Disposition"].startswith('attachment; filename="video_demo.mp4"')
+            gone = await client.get(url, params={"path": "/cache/gone.gcode"}, headers=full)
+            assert gone.status == 400 and "gibt es auf dem Drucker nicht" in (await gone.json())["error"]
+            system = await client.get(url, params={"path": "/logger/x.log"}, headers=full)
+            assert system.status == 400 and "fasst" in (await system.json())["error"]
+            assert (await client.get("/api/printers/a/storage", headers=watch)).status == 200    # watching: the list
+            assert (await client.get(url, params={"path": path}, headers=watch)).status == 403   # not the files
+    asyncio.run(main())

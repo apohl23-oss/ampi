@@ -7,9 +7,10 @@ import hashlib
 import hmac
 import json
 import logging
+import mimetypes
 import re
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from aiohttp import ClientSession, WSMsgType, web
 
@@ -41,6 +42,7 @@ ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_f
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
 READ_ONLY_DENIED = {"/api/config"}             # GET requests a monitoring token must not make
+READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
 
 
 def _session_value(token: str) -> str:
@@ -67,7 +69,8 @@ def access_level(request: web.Request) -> str:
 def _read_only_allowed(request: web.Request) -> bool:
     if request.path == "/mcp":          # the MCP server itself only offers read tools to a monitoring token
         return True
-    return request.method in ("GET", "HEAD") and request.path not in READ_ONLY_DENIED
+    return (request.method in ("GET", "HEAD") and request.path not in READ_ONLY_DENIED
+            and not request.path.endswith(READ_ONLY_DENIED_ENDS))
 
 
 @web.middleware
@@ -361,6 +364,38 @@ async def storage_delete(request: web.Request) -> web.Response:
         raise ValueError(tr("No files chosen."))
     deleted = await request.app[HUB].delete_storage(request.match_info["pid"], data["paths"])
     return web.json_response({"ok": True, "deleted": deleted})
+
+
+def attachment(name: str) -> str:
+    """Content-Disposition for a download: the name as it is (RFC 5987) and a plain fallback for old browsers."""
+    plain = re.sub(r'[^A-Za-z0-9._ -]', "_", name) or "download"
+    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+async def storage_download(request: web.Request) -> web.StreamResponse:
+    """One file of the printer's storage as a download (?path=/cache/a.gcode.3mf as storage_list gave it), passed on
+    while it comes from the printer. A transfer that breaks off closes the connection, so the browser reports the
+    download as failed instead of keeping half a file."""
+    name, size, blocks = await request.app[HUB].storage_file(request.match_info["pid"], request.query.get("path", ""))
+    if request.query.get("check"):         # the browser looks first, so a missing file shows a message
+        await blocks.aclose()
+        return web.json_response({"ok": True, "name": name, "size": size})
+    resp = web.StreamResponse(headers={"Content-Disposition": attachment(name), "Cache-Control": "no-store"})
+    resp.content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    if size is not None:
+        resp.content_length = size
+    try:
+        await resp.prepare(request)
+        async for block in blocks:
+            await resp.write(block)
+        await resp.write_eof()
+    except Exception as exc:                 # after prepare() there is no other answer than closing
+        log.info("Download of %s broken off: %s", name, exc)
+        if request.transport is not None:
+            request.transport.close()
+    finally:
+        await blocks.aclose()
+    return resp
 
 
 async def storage_settings(request: web.Request) -> web.Response:
@@ -679,6 +714,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/printers/{pid}/slots", printer_slots)
     r.add_get("/api/printers/{pid}/storage", storage_list)
     r.add_post("/api/printers/{pid}/storage/delete", storage_delete)
+    r.add_get("/api/printers/{pid}/storage/download", storage_download)
     r.add_put("/api/printers/{pid}/storage/settings", storage_settings)
     r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
     r.add_get("/api/printers/{pid}/report", printer_report)

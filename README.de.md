@@ -53,7 +53,8 @@ pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
 - **Warteschlange** – je Drucker eine Warteschlange für Serien desselben Teils oder Aufträge aus einem Webshop: nach
   jedem Druck bestätigst du, dass die Platte frei ist, dann startet der nächste; Webhooks melden jeden Druck mit seiner
   Bestellreferenz.
-- **Speicher auf dem Drucker** – sehen, was die Karte eines Bambu-Lab-Druckers füllt, und es löschen; AMPI löscht seine
+- **Speicher auf dem Drucker** – sehen, was die Karte eines Bambu-Lab-Druckers füllt, Dateien herunterladen und
+  löschen und eine Datei von der Karte mit den gewählten AMS-Plätzen erneut drucken; AMPI löscht seine
   eigenen Uploads nach ihrem Druck und auf Wunsch alte Dateien im Cache.
 - **Vorheizen mit Materialprofilen** – eine Bestätigung heizt Kopf und Bett für das geladene Filament, bei ABS und
   ähnlichen Materialien auf geschlossenen Druckern mit Aufheizphase des Betts. Profile mit Temperaturbereichen sind
@@ -608,9 +609,15 @@ Status) – genug, damit ein Shop-System das Versandetikett druckt, wenn seine B
 
 Eine volle Karte kann einen Druck abbrechen lassen. Bambu Studio lässt jeden gesendeten Druck im Ordner `cache` des
 Druckers liegen, und von AMPI gesendete Dateien würden sich genauso sammeln. Für Bambu-Lab-Drucker im LAN-Modus listet
-**Geräteansicht → Speicher** den Hauptordner, den Cache und die Zeitraffer-Videos mit Größe und Datum und löscht, was du
-ankreuzt (nach einer Bestätigung). Die eigenen Ordner des Druckers (Protokolle, Kamera, Modelle) fasst AMPI nie an, und
-nie eine Datei, die der laufende Druck brauchen könnte.
+**Geräteansicht → Speicher** den Hauptordner, den Cache und die Zeitraffer-Videos mit Größe und Datum, lädt eine Datei
+mit **⤓** herunter und löscht, was du ankreuzt (nach einer Bestätigung). Die eigenen Ordner des Druckers (Protokolle,
+Kamera, Modelle) fasst AMPI nie an, und nie eine Datei, die der laufende Druck brauchen könnte.
+
+**Steuerung → Druckdateien → Laden** listet die geslicten 3MF-Dateien aus Hauptordner und Cache, die neuesten zuerst,
+mit *Prüfen*, *Herunterladen* und *Drucken …*. Ein Bambu-Druck braucht die AMS-Plätze, deshalb öffnet *Drucken …* die
+G-Code-Prüfung der Datei; unter dem Bericht wählst du für jedes Filament einen Platz (oder die externe Spule) und
+startest den Druck dort, wo die Datei liegt – nichts wird erneut gesendet. Geprüft wird vor jedem Start, wie bei einer
+gesendeten Datei.
 
 Selbst aufräumen, je Drucker:
 
@@ -622,8 +629,10 @@ Selbst aufräumen, je Drucker:
 
 Den freien Platz meldet der Drucker über die LAN-Verbindung nicht, deshalb zeigt AMPI, was in den Ordnern liegt. Der
 FlashForge Creator 5 meldet seinen freien Platz, die Geräteansicht zeigt ihn; löschen lässt sich über seine
-LAN-Schnittstelle nichts. Per REST-API: `GET /api/printers/<id>/storage`, `POST /api/printers/<id>/storage/delete` mit
-`{"paths": [...]}` und `PUT /api/printers/<id>/storage/settings` mit `{"own_uploads": true, "cache_days": 30}`.
+LAN-Schnittstelle nichts. Per REST-API: `GET /api/printers/<id>/storage`,
+`GET /api/printers/<id>/storage/download?path=…` (ein Pfad wie in der Liste; das Überwachungs-Token darf die Liste
+sehen, aber nichts herunterladen), `POST /api/printers/<id>/storage/delete` mit `{"paths": [...]}` und
+`PUT /api/printers/<id>/storage/settings` mit `{"own_uploads": true, "cache_days": 30}`.
 
 ### Webhooks
 

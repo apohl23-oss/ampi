@@ -297,3 +297,40 @@ def test_a_testers_p1s_without_ams_sends_from_the_external_spool(monkeypatch):
     command = asyncio.run(scenario())
     assert stored == ["plate.gcode.3mf"]
     assert command["url"] == "file:///sdcard/plate.gcode.3mf" and command["use_ams"] is False
+
+
+def test_a_file_on_the_card_prints_again_with_the_trays_chosen_in_the_check(tmp_path, monkeypatch):
+    """Print files → "Print …": the file is read back from the card and checked like a sent one, then started where
+    it lies – a file in the cache with its folder in the URL – on the trays chosen in the check. Nothing is sent. The
+    assistant, which chooses no trays, is sent to the G-code check."""
+    fetched = []
+    monkeypatch.setattr(bambu_files, "fetch_file", lambda host, code, path: (fetched.append(path), sliced_3mf())[1])
+    monkeypatch.setattr(bambu_files, "upload_file", lambda *a: pytest.fail("a file on the card is not sent again"))
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        printer = a1()
+        printer._loop = asyncio.get_running_loop()
+        hub.drivers["a1"], hub.states["a1"] = printer, printer.state
+        sent = connect(printer)
+        with pytest.raises(NotSupported, match="aus der G-Code-Prüfung"):
+            await hub.perform("a1", "start_print", {"file": "cache/plate.gcode.3mf"}, source="ai")
+        with pytest.raises(PrinterError, match="fasst"):
+            await hub.perform("a1", "start_print", {"file": "timelapse/plate.3mf", "mapping": {}})
+
+        async def answer():
+            while not sent or sent[-1]["print"].get("command") != "project_file":
+                await asyncio.sleep(0.01)
+            printer._apply({"print": {"command": "project_file", "sequence_id": sent[-1]["print"]["sequence_id"],
+                                      "result": "success"}})
+        responder = asyncio.create_task(answer())
+        message = await hub.perform("a1", "start_print", {"file": "cache/plate.gcode.3mf", "leveling": True,
+                                                          "mapping": {"0": "1-2", "2": "1-1"}})
+        await responder
+        return message, sent[-1]["print"]
+    message, command = asyncio.run(scenario())
+    assert fetched == ["/cache/plate.gcode.3mf"]
+    assert {k: command[k] for k in ("url", "subtask_name", "param", "ams_mapping", "bed_leveling")} == {
+        "url": "file:///sdcard/cache/plate.gcode.3mf", "subtask_name": "plate", "param": "Metadata/plate_1.gcode",
+        "ams_mapping": [1, -1, 0], "bed_leveling": True}
+    assert "„cache/plate.gcode.3mf“ drucken (Filament 1 → " in message

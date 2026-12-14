@@ -470,7 +470,6 @@
   "AMPI prints from the external spool only when the file uses one filament. Load the filaments into the AMS, or start this print on the printer.": "Von der externen Spule druckt AMPI nur, wenn die Datei ein einziges Filament verwendet. Die Filamente ins AMS einlegen oder diesen Druck am Drucker starten.",
   "Bambu printers print sliced 3MF files: in Bambu Studio or OrcaSlicer, export the plate as a sliced file (.gcode.3mf).": "Bambu-Drucker drucken geslicte 3MF-Dateien: in Bambu Studio oder OrcaSlicer die Druckplatte als geslicte Datei exportieren (.gcode.3mf).",
   "The file could not be sent to the printer: {error}": "Die Datei ließ sich nicht an den Drucker schicken: {error}",
-  "Start prints on Bambu printers from the G-code check (Send and print), so AMPI knows the plate and the AMS slots.": "Drucke auf Bambu-Druckern bitte aus der G-Code-Prüfung starten (Senden und drucken), damit AMPI Druckplatte und AMS-Plätze kennt.",
   "The printer has not confirmed the start yet. Watch the printer: it may still be preparing.": "Der Drucker hat den Start noch nicht bestätigt. Bitte am Drucker nachsehen: Er bereitet sich womöglich noch vor.",
   "The printer refused to start the print ({reason}).": "Der Drucker hat den Druckstart abgelehnt ({reason}).",
   "Print between 1 and {max} copies.": "Bitte zwischen 1 und {max} Stück drucken.",
@@ -620,5 +619,7 @@
   "Checking under the bed for foreign objects": "Unter dem Bett wird auf Fremdkörper geprüft",
   "Pre-extruding before the print": "Vorextrusion vor dem Druck",
   "- Only a tool call prepares an action. Never say that you have paused, started or changed something: say what you have prepared and that it waits for the user's confirmation.": "- Nur ein Werkzeugaufruf bereitet eine Aktion vor. Sage nie, du hättest etwas pausiert, gestartet oder geändert: Sage, was du vorbereitet hast und dass es auf die Bestätigung des Nutzers wartet.",
-  "Nothing has happened yet. Tell the user what you have prepared and that it takes effect only once they confirm; do not say it is done.": "Noch ist nichts geschehen. Sage dem Nutzer, was du vorbereitet hast und dass es erst mit seiner Bestätigung wirkt; sage nicht, es sei erledigt."
+  "Nothing has happened yet. Tell the user what you have prepared and that it takes effect only once they confirm; do not say it is done.": "Noch ist nichts geschehen. Sage dem Nutzer, was du vorbereitet hast und dass es erst mit seiner Bestätigung wirkt; sage nicht, es sei erledigt.",
+  "Start prints on Bambu printers from the G-code check: there you choose the AMS slots, and AMPI knows the plate.": "Drucke auf Bambu-Druckern bitte aus der G-Code-Prüfung starten: Dort wählst du die AMS-Plätze, und AMPI kennt die Druckplatte.",
+  "{name}: emergency stop while the file was being checked – it was not started.": "{name}: Not-Aus während der Prüfung – die Datei wurde nicht gestartet."
 }

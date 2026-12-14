@@ -668,21 +668,28 @@ function renderControl() {
         onclick: act("firmware_restart", {}, t("{name}: restart the firmware? Do it only when the cause of the stop is cleared.", { name: s.name })) },
         t("Restart firmware")) : null));
 
+  // Bambu: the sliced 3MF files of the main folder and the cache. A print needs the AMS slots, so "Print …" opens the
+  // G-code check of the file, where they are chosen; files of the storage (f.path) can be downloaded.
+  const bambu = s.kind === "bambu";
   const list = h("div", { class: "files", id: "files" },
-    h("p", { class: "muted" }, s.can_list_files ? t("“Load” fetches the file list from the printer.") : t("Not available for Bambu printers yet.")));
+    h("p", { class: "muted" }, s.can_list_files ? t("“Load” fetches the file list from the printer.") : (s.control_note || t("Not available for this printer."))));
   const loadFiles = async () => {
     list.replaceChildren(h("p", { class: "muted" }, t("Loading …")));
     try {
       const files = await api(`/api/printers/${encodeURIComponent(id)}/files`);
       list.replaceChildren(...(files.length ? files.map((f) => h("div", { class: "file-row" },
         s.can_thumbnail ? h("img", { class: "file-thumb", "data-file": f.name, hidden: true, alt: "" }) : null,
-        h("span", {}, f.name, h("br"), h("small", { class: "muted" }, f.modified ? fmtDate(f.modified) : "")),
+        h("span", {}, f.path ? f.name.split("/").pop() : f.name, h("br"),
+          h("small", { class: "muted" }, [f.folder, f.modified ? fmtDate(f.modified) : "", f.size ? fmtSize(f.size) : ""].filter(Boolean).join(" · "))),
         h("div", { class: "row" },
           s.kind === "flashforge" ? null : h("button", { class: "ghost", "data-keep": "1", onclick: () => checkRemote(id, f.name) }, t("Check")),
-          h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print")))))
+          f.path && S.access !== "read" ? h("button", { class: "ghost", "data-keep": "1", onclick: () => downloadStored(id, f.path) }, t("Download")) : null,
+          !bambu ? h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print"))
+            : s.can_upload ? h("button", { class: "plain", onclick: () => checkRemote(id, f.name) }, t("Print …")) : null)))
         : [h("p", { class: "muted" }, t("No files found."))]));
       // The Creator 5's LAN interface only lists the most recent files (10 seen) and has no other file listing
       if (s.kind === "flashforge") list.append(h("p", { class: "muted" }, t("The printer only reports its most recently used files over the network; start older ones on the printer.")));
+      if (bambu && files.length && s.can_upload) list.append(h("p", { class: "muted" }, t("“Print …” checks the file first; below the check you choose the AMS slots and start the print.")));
       if (s.can_control === false || S.access === "read") list.querySelectorAll("button:not([data-keep])").forEach((b) => (b.disabled = true));
       fileThumbs(id, list);
     } catch (e) {
@@ -1886,6 +1893,21 @@ function autoOffDialog(s, act) {
     h("p", { class: "muted" }, t("The printer switches itself off. AMPI then shows it as offline until it is switched on again."))));
 }
 
+// A file of the printer's storage as a download: a quick look first, so a file that has gone or a printer that is off
+// shows a message instead of a failed download; then the browser downloads it directly (with progress, any size)
+async function downloadStored(pid, path) {
+  const url = `/api/printers/${encodeURIComponent(pid)}/storage/download?path=${encodeURIComponent(path)}`;
+  try {
+    await api(`${url}&check=1`);
+  } catch (e) {
+    return toast(e.message, "warn");
+  }
+  const a = h("a", { href: url, download: path.split("/").pop() });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
 const fmtSize = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toLocaleString(locale(), { maximumFractionDigits: 1 })} GB`
   : `${(bytes / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`);
 const storageText = (s) => (s.disk_free_gb === null || s.disk_free_gb === undefined ? t("Files on the printer")
@@ -1935,7 +1957,9 @@ function storageDialog(s) {
           f.own ? h("span", { class: "chip on" }, t("sent by AMPI")) : null,
           f.in_use ? h("span", { class: "chip warn" }, t("running print")) : null,
           h("small", { class: "muted" }, f.modified ? new Date(f.modified * 1000).toLocaleDateString(locale()) : "–"),
-          h("small", { class: "st-size" }, fmtSize(f.size)));
+          h("small", { class: "st-size" }, fmtSize(f.size)),
+          write ? h("button", { type: "button", class: "ghost st-get", title: t("Download"), "aria-label": t("Download {file}", { file: f.name }),
+            onclick: (e) => { e.preventDefault(); downloadStored(s.id, f.path); } }, "⤓") : null);
       });
       const all = h("input", { type: "checkbox", disabled: !write || !dir.files.some((f) => !f.in_use),
         "aria-label": t("Select all in “{folder}”", { folder: dir.label }), onchange: (e) => {
@@ -2048,7 +2072,7 @@ $("#gcode-run").addEventListener("click", () => {
 async function checkRemote(pid, file) {
   switchTab("gcode");
   $("#gcode-printer").value = pid;
-  G.reportFile = null;               // a file on the printer: nothing to send
+  G.reportFile = { name: file, stored: true };   // a file on the printer: nothing to send, Bambu prints it from there
   await runGcodeCheck(file, () => api(`/api/printers/${encodeURIComponent(pid)}/files/analyze`, { method: "POST", body: { file } }));
 }
 async function runGcodeCheck(label, call) {
@@ -2122,9 +2146,12 @@ function renderGcodeReport() {
 
 // Sends the checked file to the printer it was checked for and, if wanted, prints it. On a material station each
 // filament of a .3mf goes to a chosen slot (the printer's own default: filament 1 → slot 1 …).
+// file: the local file the report is of, or { name, stored: true } for a file on the printer. Only Bambu printers get a
+// card for a stored file (its start needs the AMS slots); the others print stored files with "Print" in the controls.
 function sendCard(r, file) {
   const s = S.states[r.printer_id];
-  if (!s || !s.can_upload || !file) return null;
+  if (!s || !s.can_upload || !file || (file.stored && s.kind !== "bambu")) return null;
+  const stored = !!file.stored;
   const is3mf = /\.3mf$/i.test(file.name);
   // FlashForge and Snapmaker U1: heads 1–4 (sent as numbers); Bambu: AMS trays and the external spool (slot ids).
   // The U1 prints G-code and takes the head assignment with the start; the others take it for sliced 3MF files only.
@@ -2182,23 +2209,28 @@ function sendCard(r, file) {
   const startBox = h("input", { type: "checkbox", checked: true });
   const levelBox = h("input", { type: "checkbox", checked: true });     // measuring the bed is the safe default
   const btn = h("button", { type: "button" });
-  const caption = () => { btn.textContent = startBox.checked ? t("Send and print") : t("Send only"); };
+  const caption = () => { btn.textContent = stored ? t("Print") : startBox.checked ? t("Send and print") : t("Send only"); };
   startBox.addEventListener("change", caption);
   caption();
   const ready = s.online && !["printing", "paused", "busy"].includes(s.status);
   const sendable = ready && (gcodeOnly ? !is3mf : is3mf || heads);   // Bambu: sliced 3MF only; Klipper, RRF: G-code
   btn.disabled = !sendable;
   const send = async (force) => {
+    const pid = encodeURIComponent(r.printer_id);
     const q = new URLSearchParams({ name: file.name, start: startBox.checked ? "1" : "0", leveling: levelBox.checked ? "1" : "0",
       force: force ? "1" : "0", mapping: JSON.stringify(choosable ? choice : {}) });
     btn.disabled = true;
-    toast(t("Sending {file} to {printer} …", { file: shortFile(file.name), printer: s.name }));
+    toast(stored ? t("Checking the file before printing …") : t("Sending {file} to {printer} …", { file: shortFile(file.name), printer: s.name }));
     try {
-      const res = await api(`/api/printers/${encodeURIComponent(r.printer_id)}/send?${q}`, { method: "POST", body: file });
+      // A stored file: the same check and slot mapping as a sent one, started where it lies
+      const res = stored
+        ? await api(`/api/printers/${pid}/action`, { method: "POST", body: { action: "start_print",
+          params: { file: file.name, mapping: choice, leveling: levelBox.checked, force } } })
+        : await api(`/api/printers/${pid}/send?${q}`, { method: "POST", body: file });
       toast(res.message);
     } catch (e) {
       // The check found errors: only a person can decide to print anyway
-      if (e.code === "gcode_check" && startBox.checked && !force
+      if (e.code === "gcode_check" && (stored || startBox.checked) && !force
           && await confirmBox(`${e.message} ${t("Print anyway, without the check?")}`, t("Print anyway"))) {
         return send(true);
       }
@@ -2209,8 +2241,9 @@ function sendCard(r, file) {
   };
   btn.addEventListener("click", async () => {
     const vars = { file: shortFile(file.name), printer: s.name };
-    if (await confirmBox(startBox.checked ? t("Send {file} to {printer} and start the print?", vars) : t("Send {file} to {printer}?", vars),
-      btn.textContent)) send(false);
+    const ask = stored ? t("{name}: print “{file}” now?", { name: s.name, file: shortFile(file.name) })
+      : startBox.checked ? t("Send {file} to {printer} and start the print?", vars) : t("Send {file} to {printer}?", vars);
+    if (await confirmBox(ask, btn.textContent)) send(false);
   });
   // Print queue: the same file, head or slot choice and bed measuring, printed as often as wanted, one plate at a time.
   // Allowed while the printer prints: the entry just waits for its turn.
@@ -2232,15 +2265,15 @@ function sendCard(r, file) {
     }
   });
   return h("div", { class: "card send-card" },
-    h("h3", {}, t("Send to {printer}", { printer: s.name })),
+    h("h3", {}, stored ? t("Print from the storage of {printer}", { printer: s.name }) : t("Send to {printer}", { printer: s.name })),
     choosable && r.tools.length ? h("p", { class: "muted" }, heads ? t("Choose the head that prints each filament of the file.")
       : t("Choose the AMS slot or the external spool for each filament of the file.")) : null,
     rows,
-    h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
+    stored ? null : h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
     asSliced ? null : h("label", { class: "check" }, levelBox, h("span", {}, t("Measure the bed before printing"))),
     ready ? null : h("div", { class: "notice" }, t("{printer} is not ready: it is printing, busy or offline.", { printer: s.name })),
     h("div", { class: "row" }, btn),
-    h("div", { class: "queue-add" }, h("h4", { class: "dev-sub" }, t("Print queue")),
+    stored ? null : h("div", { class: "queue-add" }, h("h4", { class: "dev-sub" }, t("Print queue")),
       h("div", { class: "row" }, h("label", { class: "q-count" }, h("span", {}, t("Copies")), copies), reference, queueBtn),
       h("small", { class: "muted" }, t("Queued copies print one after the other: after each print, clear the plate and press “Plate clear”."))));
 }

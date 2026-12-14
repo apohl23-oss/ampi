@@ -264,6 +264,53 @@ def delete_files(host: str, access_code: str, paths: list[str], timeout: float =
         _close(ftp)
 
 
+def _missing(exc: ftplib.error_perm) -> bool:
+    return str(exc).startswith("550")
+
+
+def read_file(host: str, access_code: str, path: str, deliver, timeout: float = 30.0) -> None:
+    """Reads one file of the printer for a download: deliver(size) first – None if the printer does not say –, then
+    deliver(block) for every block; an exception from deliver ends the transfer. FileNotFoundError if the file is not
+    there. Blocking (FTPS): run it in a thread. The caller decides which paths are allowed."""
+    ftp = _session(host, access_code, timeout)
+    try:
+        ftp.voidcmd("TYPE I")
+        try:
+            size = ftp.size(path)
+        except ftplib.error_perm as exc:
+            if _missing(exc):
+                raise FileNotFoundError(path) from None
+            size = None                        # SIZE not offered: the download runs without a length
+        except (ftplib.error_reply, ValueError):
+            size = None
+        deliver(size)
+        try:
+            ftp.retrbinary("RETR " + path, deliver, blocksize=64 * 1024)
+        except ftplib.error_perm as exc:
+            if _missing(exc):
+                raise FileNotFoundError(path) from None
+            raise
+    finally:
+        _close(ftp)
+
+
+def fetch_file(host: str, access_code: str, path: str, timeout: float = 30.0) -> bytes:
+    """One file of the printer, whole (at most MAX_FILE), for the G-code check before a print from the storage.
+    FileNotFoundError if it is not there, FileTooLarge if it is larger. Blocking (FTPS): run it in a thread."""
+    ftp = _session(host, access_code, timeout)
+    try:
+        try:
+            archive = _download(ftp, path)
+        except ftplib.error_perm as exc:
+            if _missing(exc):
+                raise FileNotFoundError(path) from None
+            raise
+        with archive:
+            return archive.read()
+    finally:
+        _close(ftp)
+
+
 def upload_file(host: str, access_code: str, name: str, data: bytes, timeout: float = 30.0) -> None:
     """Stores a file in the root of the printer's storage, where Bambu Studio puts the files it sends in LAN mode.
 

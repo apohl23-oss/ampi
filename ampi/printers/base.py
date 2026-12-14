@@ -7,7 +7,7 @@ import logging
 import math
 import time
 from abc import ABC, abstractmethod
-from typing import Callable
+from typing import AsyncIterator, Callable
 
 import aiohttp
 
@@ -152,6 +152,9 @@ class PrinterDriver(ABC):
     # Whether filament_mapping also applies to plain G-code (the Snapmaker U1 maps T numbers to heads at the start);
     # elsewhere only sliced 3MF files carry a mapping
     remaps_gcode = False
+    # Whether a file already on the printer needs the filament → slot mapping to print (Bambu: the AMS trays and the
+    # plate go with the start); the hub then checks it and maps the slots chosen in the G-code check
+    start_needs_mapping = False
 
     def mapped_heads(self, mappings) -> dict[int, int] | None:
         """The head (0-based) each filament prints with under mappings, {filament index: head}, so the G-code check
@@ -216,6 +219,12 @@ class PrinterDriver(ABC):
     async def delete_storage(self, paths: list[str]) -> list[str]:
         """Deletes files (paths as list_storage gave them); returns those deleted. Checked by the hub first."""
         raise NotSupported(tr("AMPI cannot manage the storage of this printer."))
+
+    async def read_storage(self, path: str) -> AsyncIterator:
+        """One file of storage_folders() for a download (path as list_storage gave it), as an async generator: first
+        its size in bytes (None if unknown), then its content in blocks."""
+        raise NotSupported(tr("AMPI cannot manage the storage of this printer."))
+        yield b""                              # an async generator, like the drivers' own
 
     async def thumbnail(self, filename: str = "") -> tuple[bytes, str] | None:
         """Preview image of a file on the printer, or of the running print without a name (state.can_thumbnail)."""

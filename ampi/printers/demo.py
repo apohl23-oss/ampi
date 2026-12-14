@@ -19,7 +19,7 @@ from ..gcode_check import model_info
 from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, PrintObject
 from .bambu import STORAGE_FOLDERS, BambuPrinter, map_report
-from .base import PrinterDriver, PrinterError, check_speed, check_target
+from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
 from .moonraker import build_state, skip_lock
 
 SPEED = 6.0   # the demo runs six times faster than real time, so progress visibly moves
@@ -447,6 +447,17 @@ class DemoPrinter(PrinterDriver):
             return await super().delete_storage(paths)
         paths = [BambuPrinter._storage_path(p) for p in paths]
         return [p for p in paths if self.card.pop(p, None) is not None]
+
+    async def read_storage(self, path: str):
+        if self.card is None:
+            raise NotSupported(tr("AMPI cannot manage the storage of this printer."))
+        path = BambuPrinter._storage_path(path)
+        if path not in self.card:
+            raise PrinterError(tr("File “{file}” does not exist on the printer.", file=path))
+        data = demo_gcode(next(iter(DEMO_FILES)))         # stands in for the file: the demo card has no content
+        yield len(data)
+        for start in range(0, len(data), 4096):
+            yield data[start:start + 4096]
 
     async def list_files(self) -> list[dict]:
         now = time.time()

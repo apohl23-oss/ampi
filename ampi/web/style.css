@@ -278,7 +278,7 @@ textarea { width: 100%; min-height: 80px; font-family: var(--font-mono); font-si
 .control-line input[type="range"] { width: 100%; }
 .control-note { margin-bottom: 14px; }
 .files { max-height: 420px; overflow: auto; }
-.file-row { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.file-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .file-row span { word-break: break-all; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .chip { padding: 4px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); font-family: var(--font-display); }
@@ -394,7 +394,9 @@ button.fil-tile:hover .fil-body, button.fil-tile:focus-visible .fil-body { outli
 .job-thumb, .file-thumb { flex: none; object-fit: contain; border-radius: var(--radius-sm); background: var(--well, var(--panel-2)); border: 1px solid var(--line); }
 .job-thumb { width: 56px; height: 56px; }
 .file-thumb { width: 44px; height: 44px; }
-.file-row > span { flex: 1; }
+/* The name keeps room to be read; with several buttons in a narrow card they move below it */
+.file-row > span { flex: 1 1 14em; min-width: 0; }
+.file-row > .row { justify-content: flex-end; margin-left: auto; }
 
 /* Print queue */
 .queue-line { display: flex; align-items: center; gap: 10px; font-size: 14px; }
@@ -426,6 +428,7 @@ button.fil-tile:hover .fil-body, button.fil-tile:focus-visible .fil-body { outli
 .st-file.in-use { cursor: default; opacity: .75; }
 .st-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-size { min-width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
+.st-get { padding: 2px 9px; min-height: 0; font-size: 16px; line-height: 1.2; }
 .pal-swatch { width: 36px; height: 36px; padding: 0; border-radius: 50%; background: var(--sw); border: 2px solid var(--line); cursor: pointer; }
 .pal-swatch[aria-checked="true"] { outline: 3px solid var(--select, var(--accent)); outline-offset: 2px; }
 

@@ -50,8 +50,9 @@ paused with an alert, idle) and sample files for the G-code check.
   FlashForge, Bambu Lab).
 - **Print queue** – one queue per printer for series of the same part or jobs from a web shop: after each print you
   confirm the plate is clear, and the next copy starts; webhooks report each copy with its order reference.
-- **Storage on the printer** – see what fills the card of a Bambu Lab printer and delete it; AMPI deletes its own
-  uploads after their print and, if you like, old files in the cache.
+- **Storage on the printer** – see what fills the card of a Bambu Lab printer, download files and delete them, and
+  print a file from the card again with the AMS slots you choose; AMPI deletes its own uploads after their print and,
+  if you like, old files in the cache.
 - **Preheating with material profiles** – one confirmation heats head and bed for the loaded filament, with a heat
   soak of the bed for ABS and similar materials on enclosed printers. Profiles with temperature ranges are editable,
   own materials can be added.
@@ -584,8 +585,14 @@ print the shipping label when its order is done.
 
 A full card can stop a print. Bambu Studio leaves every print it sends in the printer's `cache` folder, and files sent
 from AMPI would pile up the same way. For Bambu Lab printers in LAN mode, **Device → Storage** lists the main folder,
-the cache and the timelapse videos with size and date, and deletes what you tick (after a confirmation). AMPI never
-touches the printer's own folders (logs, camera, models), and never a file the running print may use.
+the cache and the timelapse videos with size and date, downloads a file with **⤓** and deletes what you tick (after a
+confirmation). AMPI never touches the printer's own folders (logs, camera, models), and never a file the running print
+may use.
+
+**Control → Print files → Load** lists the sliced 3MF files of the main folder and the cache, newest first, with
+*Check*, *Download* and *Print …*. A Bambu print needs the AMS slots, so *Print …* opens the G-code check of the file;
+below the report you choose a slot (or the external spool) for each filament and start the print where the file lies –
+nothing is sent again. The file is checked before every start, as a file you send.
 
 Tidying up by itself, per printer:
 
@@ -596,8 +603,9 @@ Tidying up by itself, per printer:
 
 The printer does not report its free space over the LAN connection, so AMPI shows what the folders hold. The
 FlashForge Creator 5 reports its free space, which the device panel shows; files cannot be deleted over its LAN
-interface. Over the REST API: `GET /api/printers/<id>/storage`, `POST /api/printers/<id>/storage/delete` with
-`{"paths": [...]}` and `PUT /api/printers/<id>/storage/settings` with `{"own_uploads": true, "cache_days": 30}`.
+interface. Over the REST API: `GET /api/printers/<id>/storage`, `GET /api/printers/<id>/storage/download?path=…`
+(a path as the list gives it; the monitoring token may list, not download), `POST /api/printers/<id>/storage/delete`
+with `{"paths": [...]}` and `PUT /api/printers/<id>/storage/settings` with `{"own_uploads": true, "cache_days": 30}`.
 
 ### Webhooks
 
