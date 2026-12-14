@@ -63,6 +63,7 @@ def test_known_details_of_the_maintainers_printers():
     p1s_state = diagnose.replay(load(next(p for p in FIXTURES if p.stem == "bambu-p1s-external-spool")))
     assert p1s_state.progress == 0.02 and p1s_state.remaining_s == 273 * 60 and p1s_state.total_layers == 339
     assert p1s_state.filaments[0].loaded                                  # tray_now 254: the external spool
+    assert p1s_state.message == "Bett wird vermessen"                   # stg_cur 1, the nozzle at 140 °C
     # First real FlashForge: a colleague's Creator 5 Pro on firmware 2.0.0 (the driver follows docs for 1.9.x)
     c5 = by_name["flashforge-creator5pro"]
     assert c5["model"] == "creator5pro" and c5["status"] == "standby" and c5["light"] is True

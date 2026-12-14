@@ -237,6 +237,12 @@ stay available to third-party software; control commands need Bambu Studio/Bambu
 - **Cloud mode (default):** AMPI only monitors – status, temperatures, AMS, HMS messages, camera. Bambu Handy and
   Bambu Studio keep working. Control buttons and AI actions are locked for this printer.
 - **Developer mode:** enable it on the printer and tick "Allow control" in AMPI.
+- **HMS messages and print errors** show Bambu Lab's own text: when a printer reports one, AMPI loads the texts
+  for its model once in AMPI's language and keeps them in `data/hms` (only the language and the model code –
+  the first three characters of the serial number – are sent). *Settings → Printers → Load HMS texts from
+  Bambu Lab* switches this off; AMPI then shows the code and, for an AMS, the slot.
+- **During a print** the card shows what the printer is doing – measuring the bed, heating, changing filament –
+  and why it paused (filament ran out, paused by the user, nozzle clogged …).
 
 | Series | On the printer screen |
 |---|---|
@@ -677,3 +683,5 @@ Moonraker, Anthropic, OpenAI or Tailscale. Their names are used only to describe
 
 The filament catalogue is downloaded on request from [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) (MIT, © Donkie)
 and is not part of this repository.
+The texts of Bambu Lab HMS messages are loaded from Bambu Lab when a printer reports one and are not part of this
+repository either.

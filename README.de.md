@@ -246,6 +246,12 @@ für Drittsoftware verfügbar; Steuerbefehle brauchen Bambu Studio/Bambu Connect
 - **Cloud-Modus (Standard):** AMPI überwacht nur – Status, Temperaturen, AMS, HMS-Meldungen, Kamera. Bambu Handy und
   Bambu Studio funktionieren weiter. Steuertasten und KI-Aktionen sind für diesen Drucker gesperrt.
 - **Entwicklermodus:** am Drucker einschalten und in AMPI „Steuern erlauben“ anhaken.
+- **HMS-Meldungen und Druckfehler** zeigen den Text von Bambu Lab: Meldet ein Drucker eine, lädt AMPI einmal die
+  Texte für sein Modell in AMPIs Sprache und behält sie in `data/hms` (gesendet werden nur die Sprache und das
+  Modellkürzel – die ersten drei Zeichen der Seriennummer). *Einstellungen → Drucker → HMS-Texte von Bambu Lab
+  laden* schaltet das ab; AMPI zeigt dann den Code und bei einem AMS den Platz.
+- **Während eines Drucks** zeigt die Karte, was der Drucker gerade tut – Bett vermessen, aufheizen, Filament
+  wechseln – und warum er pausiert (Filament aufgebraucht, vom Nutzer pausiert, Düse verstopft …).
 
 | Reihe | Am Druckerbildschirm |
 |---|---|
@@ -696,3 +702,5 @@ Moonraker, Anthropic, OpenAI oder Tailscale verbunden. Deren Namen dienen nur zu
 
 Der Filamentkatalog wird auf Anfrage von [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) geladen (MIT, © Donkie)
 und ist nicht Teil dieses Repositorys.
+Die Texte der Bambu-Lab-HMS-Meldungen werden von Bambu Lab geladen, wenn ein Drucker eine meldet, und sind ebenfalls
+nicht Teil dieses Repositorys.

@@ -18,14 +18,14 @@ import struct
 import time
 import uuid
 from dataclasses import replace
-from functools import reduce
+from functools import partial, reduce
 
 import aiohttp
 
 from ..gcode_check import color_list, color_type, colors_of, material_key, model_info, set_distance
-from ..i18n import N_, tr, tr_marked
+from ..i18n import N_, get_language, tr, tr_marked
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
-from . import bambu_files
+from . import bambu_files, bambu_hms
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
 
 log = logging.getLogger(__name__)
@@ -66,12 +66,92 @@ def tray_number(slot: str) -> int | None:
 # HMS: module = top byte of attr, severity = upper 16 bits of code.
 # Texts are English source strings, translated where they are used.
 HMS_MODULES = {0x03: N_("Motion control"), 0x05: N_("Mainboard"), 0x07: N_("AMS"), 0x08: N_("Print head"),
-               0x0C: N_("Camera AI detection"), 0x12: N_("AMS lite")}
+               0x0C: N_("Camera AI detection"), 0x12: N_("AMS lite"), 0x18: N_("AMS HT")}
 HMS_SEVERITY = {1: N_("fatal"), 2: N_("serious"), 3: N_("notice"), 4: N_("info")}
 # HMS codes the printer sends for routine progress, not for a problem (ha-bambulab keeps the same list as
 # HMS_STATUS_CODES): shown as what the printer is doing right now, never as an alert or an event. The X1C, for
 # example, pauses after the first layer, lowers the nozzle to 140 °C and scans the layer.
 HMS_STATUS = {"0C00_0300_0003_000B": N_("Inspecting the first layer – please wait a moment")}
+# What the printer is doing during a print (print.stg_cur), shown as its message while it prints or is paused.
+# The numbers follow Bambu Studio (DeviceManager, get_stage_string); the wording is AMPI's. 0 is printing,
+# 255 and -1 mean none. A pause shows its reason here, so the texts for pauses name only the reason.
+STAGES = {
+    1: N_("Measuring the bed"),
+    2: N_("Preheating the bed"),
+    3: N_("Calibrating vibration compensation"),
+    4: N_("Changing filament"),
+    5: N_("Pause in the print file (M400)"),
+    6: N_("Filament ran out"),
+    7: N_("Heating the nozzle"),
+    8: N_("Calibrating the flow dynamics"),
+    9: N_("Scanning the bed surface"),
+    10: N_("Inspecting the first layer"),
+    11: N_("Identifying the build plate"),
+    12: N_("Calibrating the micro lidar"),
+    13: N_("Homing the toolhead"),
+    14: N_("Cleaning the nozzle tip"),
+    15: N_("Checking the extruder temperature"),
+    16: N_("Paused by the user"),
+    17: N_("Front cover fell off"),
+    18: N_("Calibrating the micro lidar"),
+    19: N_("Calibrating the flow ratio"),
+    20: N_("Nozzle temperature fault"),
+    21: N_("Bed temperature fault"),
+    22: N_("Unloading filament"),
+    23: N_("Step loss"),
+    24: N_("Loading filament"),
+    25: N_("Calibrating motor noise cancellation"),
+    26: N_("AMS offline"),
+    27: N_("Heatbreak fan too slow"),
+    28: N_("Chamber temperature control problem"),
+    29: N_("Cooling the chamber"),
+    30: N_("Pause the user added to the print file"),
+    31: N_("Playing the motor noise test"),
+    32: N_("Filament clumped on the nozzle"),
+    33: N_("Filament cutter error"),
+    34: N_("First layer error"),
+    35: N_("Nozzle clogged"),
+    36: N_("Measuring the motion precision"),
+    37: N_("Improving the motion precision"),
+    38: N_("Measuring the motion precision"),
+    39: N_("Calibrating the nozzle offset"),
+    40: N_("Measuring the bed at high temperature"),
+    41: N_("Checking the quick-release lever"),
+    42: N_("Checking the door and the top cover"),
+    43: N_("Calibrating the laser"),
+    44: N_("Checking the platform"),
+    45: N_("Locating the BirdsEye camera"),
+    46: N_("Calibrating the BirdsEye camera"),
+    47: N_("Measuring the bed (phase 1)"),
+    48: N_("Measuring the bed (phase 2)"),
+    49: N_("Heating the chamber"),
+    50: N_("Adjusting the bed temperature"),
+    51: N_("Printing calibration lines"),
+    52: N_("Checking the material"),
+    53: N_("Calibrating the live view camera"),
+    54: N_("Waiting for the bed to reach its temperature"),
+    55: N_("Checking the material position"),
+    56: N_("Calibrating the cutting module offset"),
+    57: N_("Measuring the surface"),
+    58: N_("Warming up for a better first layer"),
+    59: N_("Homing the blade holder"),
+    60: N_("Calibrating the camera offset"),
+    61: N_("Calibrating the blade holder position"),
+    62: N_("Testing the hotend change"),
+    63: N_("Waiting for the chamber temperature to even out"),
+    64: N_("Preparing the hotend"),
+    65: N_("Calibrating the clump detection"),
+    66: N_("Cleaning the chamber air"),
+    67: N_("Measuring the rotary attachment"),
+    68: N_("Moving the toolhead over the purge chute"),
+    69: N_("Cooling the nozzle"),
+    70: N_("Moving the toolhead to the middle of the bed"),
+    72: N_("Detecting the hotend type"),
+    73: N_("Checking the build plate alignment"),
+    74: N_("Checking the bed for foreign objects"),
+    75: N_("Checking under the bed for foreign objects"),
+    76: N_("Pre-extruding before the print"),
+}
 XCAM_FLAGS = (("spaghetti_detector", N_("Spaghetti")), ("first_layer_inspector", N_("First layer")),
               ("buildplate_marker_detector", N_("Detect build plate")), ("print_halt", N_("Halt on error")))
 CLOUD_NOTE = N_("Monitoring only: in cloud mode the printer does not accept control commands from AMPI. "
@@ -97,20 +177,39 @@ def hms_code(item: dict) -> str | None:
     return f"{attr >> 16:04X}_{attr & 0xFFFF:04X}_{code >> 16:04X}_{code & 0xFFFF:04X}"
 
 
-def hms_alert(item: dict) -> Alert | None:
+def hms_place(attr: int) -> str:
+    """The AMS unit and slot an HMS code names, labelled as AMPI labels the slots ("AMS 2 · 1"); "" for other
+    modules. attr is module, unit and part, one byte each: an AMS (0x07) or AMS lite (0x12) counts its units from
+    0 (Bambu's A), a slot is part 0x20–0x23; an AMS HT (0x18) is unit 0–7 or 0x80–0x87."""
+    module, unit, part = (attr >> 24) & 0xFF, (attr >> 16) & 0xFF, (attr >> 8) & 0xFF
+    if module == 0x18 and (unit & 0x7F) < 8:
+        return _tray_label(128 + (unit & 0x7F), 0)
+    if module in (0x07, 0x12) and unit < 8:
+        if part >> 4 == 2 and (part & 0xF) < 4:
+            return _tray_label(unit, part & 0xF)
+        return tr("AMS {unit}", unit=unit + 1)
+    return ""
+
+
+def hms_alert(item: dict, texts=None) -> Alert | None:
+    """texts(kind, code): Bambu's own text for the code, or "" (see bambu_hms)."""
     full = hms_code(item)
     if full is None or full in HMS_STATUS:          # routine progress is no alert
         return None
     attr, code = int(item.get("attr", 0)), int(item.get("code", 0))
-    module_id = (attr >> 24) & 0xFF
-    module = tr_marked(HMS_MODULES[module_id]) if module_id in HMS_MODULES else tr("Printer")
     severity = code >> 16
+    level = "critical" if severity in (1, 2) else "warn"
+    known = texts("hms", full) if texts else ""
+    if known:
+        return Alert(key=f"hms-{full}", level=level, text=known, code=full)
+    module_id = (attr >> 24) & 0xFF
+    module = hms_place(attr) or (tr_marked(HMS_MODULES[module_id]) if module_id in HMS_MODULES else tr("Printer"))
     if severity in HMS_SEVERITY:
         text = tr("{module} reports HMS {code} ({severity})", module=module, code=full,
                   severity=tr_marked(HMS_SEVERITY[severity]))
     else:
         text = tr("{module} reports HMS {code}", module=module, code=full)
-    return Alert(key=f"hms-{full}", level="critical" if severity in (1, 2) else "warn", text=text, code=full)
+    return Alert(key=f"hms-{full}", level=level, text=text, code=full)
 
 
 def _tls_context() -> ssl.SSLContext:
@@ -202,8 +301,9 @@ def _loaded_trays(store: dict, extruders: list[dict], heaters: list[Heater]) -> 
     return feeds
 
 
-def map_report(state: PrinterState, store: dict, model: str, now: float | None = None) -> None:
-    """Maps the merged report onto the common model (labels in the current language)."""
+def map_report(state: PrinterState, store: dict, model: str, now: float | None = None, texts=None) -> None:
+    """Maps the merged report onto the common model (labels in the current language). texts(kind, code): Bambu's own
+    text for an HMS code or a print error, or "" (see bambu_hms); without it the alerts name the code."""
     now = now or time.time()
     error_code = int(_num(store.get("print_error"), 0) or 0)
     gcode_state = str(store.get("gcode_state") or "").upper()
@@ -293,15 +393,17 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     state.filaments = filaments
 
     hms = [item for item in store.get("hms") or [] if isinstance(item, dict)]
-    alerts = [a for a in map(hms_alert, hms) if a]
+    alerts = [a for a in (hms_alert(item, texts) for item in hms) if a]
     steps = [HMS_STATUS[c] for c in map(hms_code, hms) if c in HMS_STATUS]
     code = f"{error_code >> 16:04X}_{error_code & 0xFFFF:04X}"
+    known = texts("error", f"{error_code:08X}") if error_code and texts else ""
     if error_code:
-        alerts.insert(0, Alert(key=f"err-{code}", level="critical", text=tr("Print error {code}", code=code),
+        alerts.insert(0, Alert(key=f"err-{code}", level="critical", text=known or tr("Print error {code}", code=code),
                                code=code))
     state.alerts = alerts
-    state.error = tr("Error code {code}", code=code) if error_code else ""
-    state.message = tr_marked(steps[0]) if steps else ""
+    state.error = (known or tr("Error code {code}", code=code)) if error_code else ""
+    stage = STAGES.get(int(_num(store.get("stg_cur"), -1) or 0)) if state.status in ACTIVE else None
+    state.message = tr_marked(steps[0]) if steps else tr_marked(stage) if stage else ""
     xcam = store.get("xcam") if isinstance(store.get("xcam"), dict) else {}
     state.detection = {tr_marked(label): bool(xcam[key]) for key, label in XCAM_FLAGS if key in xcam}
     state.motion = True
@@ -460,8 +562,12 @@ class BambuPrinter(PrinterDriver):
         self.state.control_note = "" if self.state.can_control else tr_marked(CLOUD_NOTE)
         if "gcode_state" not in self._store and "nozzle_temper" not in self._store:
             return  # no complete picture yet
-        map_report(self.state, self._store, self.model)
+        prefix, lang = bambu_hms.model_prefix(self.serial, self.model), bambu_hms.language(get_language())
+        texts = partial(bambu_hms.TEXTS.text, prefix, lang)
+        map_report(self.state, self._store, self.model, texts=texts)
         self._track_start()
+        if self.state.alerts and self._loop is not None and bambu_hms.TEXTS.wanted(prefix, lang):
+            self._loop.create_task(self._load_texts(prefix, lang))
         # Sending needs LAN control, and one nozzle: two nozzles and tool changers also map trays to a nozzle
         self.state.can_upload = (self.state.can_control and len(self.state.heaters_of("nozzle")) == 1
                                  and not self.model.startswith(NO_SEND_MODELS))
@@ -469,6 +575,11 @@ class BambuPrinter(PrinterDriver):
         self._map_objects()
         self.state.camera = bool(self._camera_mode)
         self.publish()
+
+    async def _load_texts(self, prefix: str, lang: str) -> None:
+        """Bambu's texts for the HMS codes and print errors of this model, then the alerts again with them."""
+        if await bambu_hms.TEXTS.download(prefix, lang):
+            self.refresh()
 
     def _track_start(self) -> None:
         """Elapsed time when the printer sends no gcode_start_time: none of the X1C, A1 mini and P1S reports seen so

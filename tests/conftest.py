@@ -33,3 +33,13 @@ def never_update_this_checkout(monkeypatch):
         return guarded
     for name in ("_apply_git", "_apply_source", "_apply_pip", "_apply_windows", "_pip_editable"):
         monkeypatch.setattr(updater.Updater, name, guard(getattr(updater.Updater, name)))
+
+
+@pytest.fixture(autouse=True)
+def no_hms_texts_from_bambu(monkeypatch):
+    """No test may ask Bambu Lab for HMS texts: every Hub configures the shared store, so it stays without a folder
+    (nothing is loaded). Tests of the texts use stores of their own with a made-up answer."""
+    from ampi.printers import bambu_hms
+
+    monkeypatch.setattr(bambu_hms, "TEXTS", bambu_hms.HmsTexts())
+    monkeypatch.setattr(bambu_hms.TEXTS, "configure", lambda directory, enabled=True: None)

@@ -2896,6 +2896,8 @@ async function renderSettings(reload = true) {
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Creator 5", type: "flashforge", host: "", serial: "", access_code: "", model: "creator5", enabled: true }) }, t("Add FlashForge printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Duet", type: "reprap", host: "", port: 80, password: "", enabled: true }) }, t("Add RepRapFirmware printer"))),
     h("p", { class: "hint" }, t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")),
+    h("div", { class: "fields" }, field(t("Load HMS texts from Bambu Lab"), "bambu.hms_texts", "bool", { wide: true })),
+    h("p", { class: "hint" }, t("When a Bambu printer reports an HMS message or a print error, AMPI loads Bambu Lab's texts for its model once and keeps them; only the language and the model code are sent. Without them AMPI shows the code and, for an AMS, the slot.")),
     h("p", { class: "hint" }, t("FlashForge Creator 5: AMPI uses the printer's LAN interface, which only answers in LAN-only mode. Moving the head and extruding are not possible over it.")),
     h("p", { class: "hint" }, t("RepRapFirmware (Duet): AMPI connects like Duet Web Control, directly to the board or to the Raspberry Pi in SBC mode. Enter the camera URL from the Duet Web Control settings if there is a camera.")));
 

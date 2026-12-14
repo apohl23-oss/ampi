@@ -24,7 +24,7 @@ from .i18n import N_, tr, tr_marked
 from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
-from .printers import NotSupported, PrinterDriver, PrinterError, create_driver
+from .printers import NotSupported, PrinterDriver, PrinterError, bambu_hms, create_driver
 from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, file_list, normalize_settings,
                             same_print, size_text)
 from .printqueue import PrintQueue, check_copies
@@ -173,6 +173,7 @@ class Hub:
         self.drivers.clear()
 
     async def reload_printers(self) -> None:
+        bambu_hms.TEXTS.configure(self.data_dir / "hms", self.config.get("bambu", "hms_texts", default=True))
         wanted = {p["id"]: p for p in self.config.get("printers") if p.get("enabled", True)}
         for pid in list(self.drivers):
             if pid not in wanted or self.drivers[pid].cfg != wanted[pid]:

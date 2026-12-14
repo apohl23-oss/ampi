@@ -121,6 +121,8 @@ DEFAULTS: dict[str, Any] = {
     },
     # Update check (updater.py): asks GitHub every interval_h hours whether there is something newer
     "updates": {"check": True, "interval_h": 6},
+    # Bambu Lab: load the texts of HMS messages and print errors from Bambu Lab when a printer reports one
+    "bambu": {"hms_texts": True},
     # Printer storage by printer id: {own_uploads: delete AMPI's upload after its print, cache_days: 0 = keep}.
     # Changed only through /api/printers/{id}/storage/settings, never by saving the settings page.
     "storage": {},
@@ -326,6 +328,8 @@ class Config:
         data["vision"] = normalize_vision(data.get("vision") or {})
         data["watch"] = normalize_watch(data.get("watch") if isinstance(data.get("watch"), dict) else {})
         data["materials"] = normalize_materials(data.get("materials") or {})
+        bambu = data.get("bambu") if isinstance(data.get("bambu"), dict) else {}
+        data["bambu"] = {"hms_texts": bambu.get("hms_texts", True) is not False}
         storage = data.get("storage") if isinstance(data.get("storage"), dict) else {}
         data["storage"] = {pid: normalize_storage(v) for pid, v in storage.items() if pid in seen}
         return data
