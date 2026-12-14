@@ -119,10 +119,17 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref_type == 'tag'
     steps:
+      # Only the release files: a rerun also finds the Docker action's build record (*.dockerbuild), which
+      # download-artifact cannot extract (v0.4.1 failed on it after the macOS bundle had to be run again)
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          pattern: bundle-*
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          name: python-package
       # The Windows update only runs an installer whose SHA-256 matches this list
       - run: cd artifacts && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
