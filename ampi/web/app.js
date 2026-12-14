@@ -2819,8 +2819,15 @@ function kindOptions(kind, builtIns, current) {
 // "tts.mytts"); [] for a built-in key or a key nobody offers
 function pluginFieldsFor(kind, key, pathPrefix) {
   const owner = pluginOwner(kind, key);
-  return owner ? (owner.fields || []).map((f) => field(f.label, `${pathPrefix}.${f.key}`, f.type,
-    { hint: f.hint || "", options: f.type === "select" ? f.options : undefined })) : [];
+  if (!owner) return [];
+  // A field that was never set starts at its manifest default – also after switching a format, a voice provider or
+  // the image check to this block, not only through an "Add" button. A value the user emptied stays empty.
+  for (const f of owner.fields || []) {
+    const path = `${pathPrefix}.${f.key}`;
+    if (f.default !== null && f.default !== undefined && getPath(S.config, path) === undefined) setPath(S.config, path, f.default);
+  }
+  return (owner.fields || []).map((f) => field(f.label, `${pathPrefix}.${f.key}`, f.type,
+    { hint: f.hint || "", options: f.type === "select" ? f.options : undefined }));
 }
 
 // The default values of a building block's fields, for a new entry
