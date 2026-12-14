@@ -19,6 +19,7 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 | Bambu Lab X1C + AMS | 01.12.01.00 | ✅ incl. chamber | ✅ RTSPS (needs ffmpeg) | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab A1 mini + AMS lite | 01.09.00.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab A1 mini, external spool | 01.08.01.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
+| Bambu Lab P1S, external spool (tester's report) | 01.10.00.00 | ✅ while printing (bed levelling) | 🟡 | 🟡 | 🟡 | 🟡 HMS (the report has no detection settings) | 🟡 |
 | FlashForge Creator 5 Pro (4 heads) | 2.0.0 | ✅ at rest: 4 heads, bed, chamber, material station, light · ❔ while printing · files ⁴ | ✅ | 🟡 | 🟡 light ✅ · speed, Z offset, filament of a head ⁵ · ➖ fans | 🟡 error codes | 🟡 |
 
 ¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Sending a
@@ -65,7 +66,7 @@ and replayed by the test suite, so a change in AMPI cannot silently break it.
 
 | Printer family | Why it should work | Known limits |
 |---|---|---|
-| Bambu Lab P1P, P1S, A1, P2S | same MQTT protocol as X1C and A1 mini; G-code profiles included | ❔ |
+| Bambu Lab P1P, A1, P2S | same MQTT protocol as X1C, A1 mini and P1S; G-code profiles included | ❔ |
 | Bambu Lab H2S, H2D, H2C | 🟡 newer report format (temperatures packed with their targets in `device.*.info`) implemented after Bambu Studio and ha-bambulab; H2D/H2C show both nozzles and set them separately (`set_nozzle_temp`) | ❔ active chamber heating is shown but not set; the H2C hotend rack is not shown |
 | Bambu Lab H3C, P3C (tool changers) | 🟡 as the H2 series; the loaded tray comes from `device.extruder.info[].snow`, the built-in AMS is listed | ❔ only the active tool's nozzle temperature; P3C firmware not seen yet |
 | Voron, RatRig and other self-built Klipper printers | standard Moonraker; heads, fans, lights and sensors are detected from the Klipper objects | ❔ G-code check uses the travel limits as build volume |
