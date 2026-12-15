@@ -10,6 +10,7 @@ from ampi.hub import Hub
 from ampi.lightshow import IDLE, LightShow, eligible, frames
 from ampi.model import Heater, PrinterState
 from ampi.printers import PrinterError
+from ampi.printers.bambu import BambuPrinter
 from ampi.web import create_app
 from tests.test_server import FakeDriver
 
@@ -28,6 +29,17 @@ class LampDriver(FakeDriver):
 class DeadLampDriver(LampDriver):
     async def set_light(self, on):
         self.lights.append((asyncio.get_running_loop().time(), on))
+
+
+class LateLampDriver(LampDriver):
+    """Like a Bambu printer without its answer: the light reports "on" only with a later report."""
+    async def set_light(self, on):
+        self.lights.append((asyncio.get_running_loop().time(), on))
+
+        def report():
+            self.state.light = on
+            self.publish()
+        asyncio.get_running_loop().call_later(0.12, report)
 
 
 def printer(hub: Hub, pid: str = "p1", name: str = "P1", light: bool = False) -> PrinterState:
@@ -211,6 +223,60 @@ def test_a_printer_that_gets_busy_stops_the_show(tmp_path):
         assert not show.status()["running"]
 
     asyncio.run(scenario())
+
+
+def test_a_light_that_confirms_late_still_takes_part(tmp_path):
+    """The first runs on real printers: A1 minis reported their light 2.7-4 s after the command, past the check."""
+    async def scenario():
+        hub = Hub(tmp_path)
+        printer(hub, "p1", "P1")
+        printer(hub, "p2", "P2")
+        late = LateLampDriver({"id": "p3", "name": "P3"}, hub._on_state)
+        late.state = PrinterState(id="p3", name="P3", kind="bambu", online=True, status="standby", light=False)
+        hub.drivers["p3"], hub.states["p3"] = late, late.state
+        seen = await capture(hub)
+        hub.lightshow = show = LightShow(hub, step_s=0.02, check_s=0.5, beat_s=0.01)
+        await show.start()
+        await asyncio.wait_for(show.task, 5)
+        checks = {m["printer"]: m["ok"] for m in seen if m["phase"] == "check"}
+        assert checks == {"P1": True, "P2": True, "P3": True}
+        assert seen[-1]["phase"] == "done"
+        await asyncio.sleep(0.4)                          # its last reports (the finale, then the restore) arrive
+        assert hub.states["p3"].light is False and late.lights[-1][1] is False
+        steps = late.lights[1:3]                          # on in its step, off once it confirmed (not before)
+        assert [on for _, on in steps] == [True, False] and steps[1][0] - steps[0][0] >= 0.1
+
+    asyncio.run(scenario())
+
+
+def test_a_bambu_printer_confirms_its_light_with_its_answer():
+    """Measured: the answer to ledctrl comes after 0.01-0.6 s, the report with the light 1.7-4 s later."""
+    p = BambuPrinter({"id": "a1", "name": "A1 mini", "serial": "S", "model": "a1mini", "control": True,
+                      "host": "192.168.1.50", "access_code": "12345678"}, lambda s: None)
+    p._apply({"print": {"gcode_state": "IDLE", "nozzle_temper": 25, "bed_temper": 24, "lights_report": [
+        {"node": "chamber_light", "mode": "off"}, {"node": "work_light", "mode": "flashing"}]}})
+    assert p.state.light is False
+
+    def answer(mode, result="success"):
+        p._apply({"system": {"command": "ledctrl", "led_node": "chamber_light", "led_mode": mode,
+                             "sequence_id": "7", "result": result}})
+
+    answer("on")
+    assert p.state.light is True
+    assert {"node": "work_light", "mode": "flashing"} in p._store["lights_report"]
+    p._apply({"print": {"nozzle_temper": 26}})                   # a part of a report without the light: still on
+    assert p.state.light is True
+    p._apply({"print": {"lights_report": [{"node": "chamber_light", "mode": "off"}]}})   # a report has the last word
+    assert p.state.light is False
+    answer("on", result="failed")
+    assert p.state.light is False
+
+    q = BambuPrinter({"id": "a2", "name": "A1 mini 2", "serial": "T", "model": "a1mini", "control": True,
+                      "host": "192.168.1.50", "access_code": "12345678"}, lambda s: None)
+    q._apply({"print": {"gcode_state": "IDLE", "nozzle_temper": 25, "bed_temper": 24}})
+    assert q.state.light is None                                 # never reported a light
+    q._apply({"system": {"command": "ledctrl", "led_node": "chamber_light", "led_mode": "on", "result": "success"}})
+    assert q.state.light is True
 
 
 def test_too_few_lights_come_on(tmp_path):

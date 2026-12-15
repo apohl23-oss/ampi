@@ -255,6 +255,23 @@ def merge_report(store: dict, message: dict) -> None:
             store["ams"]["ams"] = _merge_units(known, units)
 
 
+def note_light(store: dict, reply: dict) -> None:
+    """The printer's answer to ledctrl: a light it switched, taken into the report at once. Its next report says so
+    only 1.7 to 4 s later (measured on an X1C and two A1 minis, which report every 1 to 3 s when idle), while the
+    answer comes after 0.01 to 0.6 s. An answer without success changes nothing."""
+    node, mode = str(reply.get("led_node") or ""), str(reply.get("led_mode") or "")
+    if reply.get("result") != "success" or not node or mode not in ("on", "off", "flashing"):
+        return
+    lights = [dict(item) for item in store.get("lights_report") or [] if isinstance(item, dict)]
+    for item in lights:
+        if item.get("node") == node:
+            item["mode"] = mode
+            break
+    else:
+        lights.append({"node": node, "mode": mode})
+    store["lights_report"] = lights
+
+
 def _merge_units(known: list, units: list) -> list:
     """AMS units and their trays by id. The firmware also sends a unit or tray with only the fields that changed
     (a tray's new flow value after extrusion_cali_sel), which must not blank its material and colour. Units not in
@@ -636,6 +653,9 @@ class BambuPrinter(PrinterDriver):
             command, waiting = self._acks.get(str(reply["sequence_id"]), ("", None))
             if waiting is not None and not waiting.done() and reply.get("command") == command:
                 waiting.set_result(reply)
+        system = payload.get("system")
+        if isinstance(system, dict) and system.get("command") == "ledctrl":
+            note_light(self._store, system)
         merge_report(self._store, payload)
         self.state.control_note = "" if self.state.can_control else tr_marked(CLOUD_NOTE)
         if "gcode_state" not in self._store and "nozzle_temper" not in self._store:

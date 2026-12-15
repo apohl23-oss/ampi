@@ -29,8 +29,9 @@ log = logging.getLogger(__name__)
 MIN_PRINTERS = 3
 BPM = 126.0
 IDLE = ("standby", "complete", "cancelled")
-COUNT_STEP_S = 1.5     # one countdown step per printer
-LIGHT_CHECK_S = 2.5    # how long a light may take to report "on" in its step (a Bambu printer tells in its next report)
+COUNT_STEP_S = 2.0     # one countdown step per printer: its light is on alone for a moment
+LIGHT_CHECK_S = 5.0    # how long a light may take to report "on": a Bambu printer answers the command in 0.01-0.6 s,
+                       # its report follows 1.7-4 s later (measured), and either counts
 MAX_LEAD_S = 0.3       # a slow printer (Klipper runs the light as G-code) is switched this much earlier at most
 SWITCH_TIMEOUT_S = 5.0 # a printer that does not answer a switch command in this time is given up on for that command
 BEATS = 64
@@ -158,7 +159,8 @@ class LightShow:
         return None
 
     async def _countdown(self, states: list[PrinterState]) -> tuple[list[PrinterState], dict[str, float]]:
-        """Each light on alone for one step: which came on, and how long each switch call took (the lead)."""
+        """Each light on alone for one step: which came on, and how long each took to confirm it (the lead: a Bambu
+        printer's switch call returns at once, the printer switches when it answers)."""
         loop = asyncio.get_running_loop()
         passed: list[PrinterState] = []
         lead: dict[str, float] = {}
@@ -167,7 +169,6 @@ class LightShow:
             await self._broadcast(phase="countdown", number=len(states) - index, printer=state.name)
             t0 = loop.time()
             ok = await self._switch(driver, True)
-            took = loop.time() - t0
             until = t0 + self.check_s
             while ok:
                 current = self.hub.states.get(state.id)
@@ -177,6 +178,11 @@ class LightShow:
                     ok = False
                     break
                 await asyncio.sleep(POLL_S)
+            took = loop.time() - t0
+            if ok:
+                log.info("light show: %s confirmed its light after %.2f s", state.name, took)
+            else:
+                log.warning("light show: %s did not confirm its light within %.1f s", state.name, self.check_s)
             await self._broadcast(phase="check", printer=state.name, ok=ok)
             wait = t0 + self.step_s - loop.time()
             if wait > 0:
