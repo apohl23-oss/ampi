@@ -18,6 +18,7 @@ from typing import AsyncIterator
 
 from . import i18n, plugins
 from .assistant import Assistant
+from .colorimetry import ColourCatalogue
 from .config import Config
 from .db import Database
 from .gcode_check import HEAD_KINDS, analyze, summary_for_ai
@@ -147,6 +148,7 @@ class Hub:
         self.uploads = UploadLog(self.db)              # files AMPI sent, deleted after their print if wanted
         self._storage_checked: dict[str, float] = {}   # last look for old cache files, by printer
         self.catalog = Catalog(data_dir)              # SpoolmanDB, downloaded on request
+        self.colours = ColourCatalogue(data_dir)      # the user's own colour catalogue (AMPI ships none)
         self._print_slots: dict[str, set[str]] = {}     # slots loaded while a print ran (single nozzle)
         self._ending: set[str] = set()                   # printers whose job end event is on its way
         self.webhooks = Webhooks(self)

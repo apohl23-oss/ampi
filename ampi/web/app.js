@@ -1390,6 +1390,188 @@ async function shrinkPhoto(file, edge = 1600) {
   }
 }
 
+/* ---------- Measure a colour ----------
+   A photo with the grey card beside the filament, two taps (the card, then the filament). The server takes the median
+   colour of both spots, corrects light and exposure with the card and compares the result with the colour catalogue
+   the user loaded (none ships with AMPI). Always approximate, always with ΔE00. Mobile first: taps, no hover. */
+const MEASURE_NOTE = "Approximate: light and camera change the result. Below ΔE00 2 the difference is hard to see, above 5 it is clear.";
+
+function measureColour(apply) {
+  const photo = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
+  photo.addEventListener("change", () => {
+    const file = photo.files && photo.files[0];
+    photo.value = "";
+    if (file) measureDialog(file, apply);
+  });
+  document.body.append(photo);
+  photo.click();
+  setTimeout(() => photo.remove(), 60000);
+}
+
+function measureDialog(file, apply) {
+  const dialog = h("dialog", { class: "panel-dialog spool-dialog colour-dialog" });
+  const canvas = h("canvas", { class: "colour-photo" });
+  const prompt = h("p", { class: "colour-prompt", "aria-live": "polite" });
+  const answer = h("div", { class: "colour-result" });
+  const again = h("button", { class: "ghost", type: "button", hidden: true }, t("Measure again"));
+  const use = h("button", { class: "primary", type: "button", hidden: true }, t("Use this colour"));
+  const footer = h("p", { class: "muted small colour-catalogue" });
+  const taps = [];                      // fractions of the picture: the grey card first, then the filament
+  let closed = false, tapsDrawn = [], result = null, picked = null, bitmap = null;
+
+  const draw = () => {
+    const ctx = canvas.getContext("2d");
+    if (!ctx || !bitmap) return;         // not decoded yet or no 2D canvas: the taps still count, only the rings go
+    const w = canvas.width, hgt = canvas.height;
+    ctx.drawImage(bitmap, 0, 0, w, hgt);
+    const r = Math.max(8, Math.min(w, hgt) / 26);
+    tapsDrawn.forEach(([x, y], i) => {
+      ctx.lineWidth = Math.max(2, r / 6);
+      for (const [radius, colour] of [[r, "rgba(0,0,0,0.6)"], [r - ctx.lineWidth * 1.8,
+        i === 0 ? "#e8e8e8" : result ? result.color : "#ffd54f"]]) {
+        ctx.beginPath();
+        ctx.arc(x * w, y * hgt, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = colour;
+        ctx.stroke();
+      }
+    });
+  };
+  const sizeCanvas = () => {
+    const width = Math.round(Math.max(200, Math.min(520, (dialog.clientWidth || 360) - 40)));
+    canvas.style.width = `${width}px`;
+    canvas.style.maxWidth = "100%";
+    canvas.style.height = "auto";
+    draw();
+  };
+
+  const reset = () => {
+    taps.length = tapsDrawn.length = 0;
+    result = null;
+    picked = null;
+    draw();
+    answer.replaceChildren();
+    use.hidden = again.hidden = true;
+    prompt.textContent = t("Tap the grey card.");
+  };
+
+  const measure = async () => {
+    prompt.textContent = t("Measuring …");
+    const [card, spot] = taps;
+    try {
+      const r = await api(`/api/colour/measure?card=${card[0]},${card[1]}&spot=${spot[0]},${spot[1]}`,
+        { method: "POST", body: await shrinkPhoto(file) });
+      if (closed) return;
+      result = r;
+      prompt.textContent = t("Result");
+      drawResult();
+    } catch (e) {
+      if (closed) return;
+      // Start over from the card: the error may be about either tap (no grey card, or a spot too dark or too bright)
+      taps.length = tapsDrawn.length = 0;
+      draw();
+      prompt.textContent = `${e.message} ${t("Tap the grey card.")}`;
+    }
+  };
+
+  const drawResult = () => {
+    const r = result;
+    const hit = (m) => h("button", { type: "button", class: "catalog-hit", "aria-pressed": String(m === picked), onclick: () => {
+      picked = picked === m ? null : m;
+      drawResult();
+    } }, h("i", { class: "swatch", style: `background:${m.hex}` }),
+    h("span", { class: "hit-name" }, t("≈ {name} (ΔE00 {de})", { name: m.name, de: m.de00.toFixed(1) })));
+    const nearest = r.nearest;
+    answer.replaceChildren(h("div", { class: "row colour-swatch-row" },
+      h("i", { class: "colour-swatch", style: `background:${r.color}` }), h("b", { class: "colour-hex" }, r.color.toUpperCase())),
+    ...r.notes.map((n) => h("div", { class: "notice" }, n)),
+    nearest ? h("div", { class: "catalog-hits" }, nearest.matches.map(hit),
+      nearest.verdict === "ambiguous" ? h("small", { class: "hint" }, t("Several colours are about as close."))
+        : nearest.verdict === "none" ? h("small", { class: "hint" }, t("No catalogue colour is close.")) : null,
+      h("small", { class: "hint" }, t("Tap a match to take its name with the colour."))) : null,
+    h("p", { class: "hint" }, t(MEASURE_NOTE)));
+    use.hidden = again.hidden = false;
+    draw();
+  };
+
+  canvas.addEventListener("pointerdown", async (e) => {
+    if (taps.length >= 2 || !bitmap) return;
+    const box = canvas.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const x = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width));
+    const y = Math.min(1, Math.max(0, (e.clientY - box.top) / box.height));
+    taps.push([+x.toFixed(4), +y.toFixed(4)]);
+    tapsDrawn.push([x, y]);
+    draw();                             // the ring, before the photo is sent
+    if (taps.length === 1) prompt.textContent = t("Now tap the filament.");
+    else await measure();
+  });
+  again.addEventListener("click", reset);
+  use.addEventListener("click", () => {
+    apply(result.color.toUpperCase(), picked ? picked.name : "");
+    dialog.close();
+  });
+
+  dialog.append(h("h3", {}, t("Measure colour")), prompt, canvas, answer, h("div", { class: "row" }, again, use), footer,
+    h("menu", {}, h("button", { class: "ghost", type: "button", onclick: () => dialog.close() }, t("Cancel"))));
+  dialog.addEventListener("close", () => {
+    closed = true;
+    if (bitmap && bitmap.close) bitmap.close();
+    dialog.remove();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  reset();
+  drawCatalogue(footer, reset);
+  // A File is no image: decode it once. createImageBitmap turns it upright as the camera held it, the same way
+  // shrinkPhoto does for the copy the server measures, so a tap's fractions point at the same spot in both.
+  createImageBitmap(file).then((img) => {
+    if (closed) {
+      if (img.close) img.close();
+      return;
+    }
+    const scale = Math.min(1, 1024 / Math.max(img.width, img.height));
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    bitmap = img;
+    sizeCanvas();
+  }).catch(() => {
+    if (!closed) prompt.textContent = t("This browser cannot open the photo: use a JPEG.");
+  });
+  window.addEventListener("resize", function resize() {
+    if (closed) window.removeEventListener("resize", resize);
+    else sizeCanvas();
+  });
+}
+
+// The user's colour catalogue: shown below the camera, loaded with a file, removed on request
+async function drawCatalogue(box, after) {
+  let info = { name: null, count: 0 };
+  try {
+    info = await api("/api/colour/catalogue");
+  } catch { /* monitoring only: the catalogue stays unknown */ }
+  const file = h("input", { type: "file", accept: ".csv,.json,text/csv,application/json", hidden: true });
+  file.addEventListener("change", async () => {
+    const chosen = file.files && file.files[0];
+    file.value = "";
+    if (!chosen) return;
+    box.textContent = t("Loading …");
+    try {
+      const r = await api(`/api/colour/catalogue?name=${encodeURIComponent(chosen.name)}`, { method: "PUT", body: chosen });
+      toast(r.skipped ? t("Colour catalogue: {name} ({count} colours, {skipped} rows skipped)", r) : t("Colour catalogue: {name} ({count} colours)", r));
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+    drawCatalogue(box, after);
+  });
+  const loaded = info && info.name;
+  box.replaceChildren(h("small", {}, loaded ? t("Colour catalogue: {name} ({count} colours)", info) : t("No colour catalogue loaded")),
+    h("button", { class: "ghost", type: "button", onclick: () => file.click() }, t("Load catalogue…")),
+    loaded ? h("button", { class: "ghost", type: "button", onclick: async () => {
+      try { await api("/api/colour/catalogue", { method: "DELETE" }); } catch (e) { toast(e.message, "warn"); }
+      drawCatalogue(box, after);
+    } }, t("Remove")) : null, file);
+}
+
 // round: spools already saved in this sitting with "Save and next spool" (taking stock of a shelf);
 // preset: values a new spool starts with (material, colour and slot of a spool AMPI asks about)
 function editSpool(sp, round = 0, preset = null) {
@@ -1590,12 +1772,19 @@ function editSpool(sp, round = 0, preset = null) {
   };
   f.net_weight.addEventListener("input", showTare);
   showTare();
+  // Colour from a photo: the phone camera, a grey card beside the filament, two taps. The result is approximate
+  // (light and camera change it) and AMPI ships no colour data – only a catalogue the user loads is compared.
+  const measure = h("button", { class: "ghost", type: "button", onclick: () => measureColour((hex, name) => {
+    colorsEd.set(hex.toLowerCase());
+    if (name && !f.color_name.value.trim()) f.color_name.value = name;
+  }) }, t("Measure colour"));
   const form = h("div", {},
     round ? h("p", { class: "notice info" }, t("Saved in this round: {count}. Next spool: photo of the label.", { count: round })) : null,
     sp ? null : h("fieldset", { class: "catalog" }, h("legend", {}, t("From a label photo or the catalogue (SpoolmanDB)")),
       h("div", { class: "row" }, photoButton, photo, h("small", { class: "hint" }, t("The photo goes to your AI provider and is not stored."))),
       sp ? null : nfcRow, h("div", { class: "row" }, query, download), catalogInfo, hits),
     sp ? nfcRow : null,
+    h("div", { class: "row" }, measure, h("small", { class: "hint" }, t("with the phone camera and a grey card"))),
     h("div", { class: "fields" },
       row(t("Name"), f.name), row(t("Manufacturer"), f.vendor), row(t("Material"), f.material),
       h("div", { class: "field" }, h("span", {}, t("Colour")), colorsEd.el), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),

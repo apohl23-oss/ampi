@@ -780,5 +780,22 @@
   "Music later by (ms, negative: earlier)": "Musik später um (ms, negativ: früher)",
   "Length (s)": "Dauer (s)",
   "Set the tempo of your music and the second of its first beat after which the lights start. If the lights run ahead of the music, move the music earlier.": "Stell das Tempo deiner Musik ein und die Sekunde ihres ersten Schlags, ab der das Licht einsetzt. Läuft das Licht der Musik voraus, schieb die Musik früher.",
-  "The music could not start: {error}": "Die Musik ließ sich nicht starten: {error}"
+  "The music could not start: {error}": "Die Musik ließ sich nicht starten: {error}",
+  "Measure colour": "Farbe messen",
+  "with the phone camera and a grey card": "mit Handykamera und Graukarte",
+  "Approximate: light and camera change the result. Below ΔE00 2 the difference is hard to see, above 5 it is clear.": "Ungefähr: Licht und Kamera verändern das Ergebnis. Unter ΔE00 2 ist der Unterschied kaum zu sehen, über 5 deutlich.",
+  "Measure again": "Noch einmal messen",
+  "Use this colour": "Diese Farbe übernehmen",
+  "Tap the grey card.": "Tippe die Graukarte an.",
+  "Now tap the filament.": "Tippe jetzt das Filament an.",
+  "Measuring …": "Messung läuft …",
+  "≈ {name} (ΔE00 {de})": "≈ {name} (ΔE00 {de})",
+  "Several colours are about as close.": "Mehrere Farben sind ungefähr gleich nah.",
+  "No catalogue colour is close.": "Keine Farbe aus dem Katalog liegt nah.",
+  "Tap a match to take its name with the colour.": "Tippe auf einen Treffer, um seinen Namen mit der Farbe zu übernehmen.",
+  "Colour catalogue: {name} ({count} colours)": "Farbkatalog: {name} ({count} Farben)",
+  "Colour catalogue: {name} ({count} colours, {skipped} rows skipped)": "Farbkatalog: {name} ({count} Farben, {skipped} Zeilen übersprungen)",
+  "No colour catalogue loaded": "Kein Farbkatalog geladen",
+  "Load catalogue…": "Katalog laden …",
+  "This browser cannot open the photo: use a JPEG.": "Dieser Browser kann das Foto nicht öffnen: Nimm ein JPEG."
 }

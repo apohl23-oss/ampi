@@ -191,6 +191,9 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .spool-card h3 { display: flex; align-items: center; gap: 8px; }
 .swatch { width: 16px; height: 16px; border-radius: 50%; display: inline-block; border: 1px solid var(--line); flex: none; }
 .spool-dialog .catalog { margin-bottom: 12px; }
+.colour-photo { display: block; margin: 8px 0; border-radius: var(--radius-sm); cursor: crosshair; touch-action: manipulation; }
+.colour-swatch-row { align-items: center; gap: 10px; margin: 6px 0; }
+.colour-swatch { width: 40px; height: 40px; border-radius: var(--radius-sm); display: inline-block; border: 1px solid var(--line); flex: none; }
 .color-editor { display: flex; flex-direction: column; gap: 6px; }
 input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; }
 .color-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

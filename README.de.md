@@ -480,6 +480,13 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
   mit ihrem Spulentyp zur Wahl, denn dasselbe Filament gibt es oft auf Papp- und auf Kunststoffspule. Der Browser
   verkleinert das Foto auf 1600 px. AMPI speichert es nicht, es geht aber an den KI-Anbieter – bei einem Cloud-Modell
   also in die Cloud.
+- **Farbe messen.** *Farbe messen* (auch beim Bearbeiten einer Spule) öffnet die Handykamera: das Filament neben einer
+  18-%-Graukarte fotografieren, die Graukarte und dann das Filament antippen. AMPI
+  nimmt die mittlere Farbe beider Stellen, korrigiert Licht und Belichtung mit der Karte und trägt die Farbe ein – und
+  nennt, wenn du einen eigenen Farbkatalog geladen hast, die nächstgelegenen Namen. Einen solchen Katalog lädst du
+  selbst (CSV `name,hex` oder `name,L,a,b`, oder JSON); AMPI bringt keine Farbdaten mit, du darfst aber natürlich einen
+  gekauften verwenden. Das Ergebnis ist immer ungefähr – Licht, Kamera und Glanz verändern es –, deshalb zeigt AMPI
+  auch den Farbabstand ΔE00 (unter 2 kaum zu sehen, über 5 deutlich).
 - **RFID-Spulen und Spulenwechsel (Bambu-AMS).** Eine Bambu-Spule mit RFID-Etikett kommt von selbst in die
   Bibliothek, sobald das AMS sie liest: Name, Material, Farbe, Gewicht und Durchmesser stammen vom Etikett, der Rest
   vom AMS, wo es ihn misst (das AMS lite meldet für jede Spule 100 % – also nur ein Startwert). Später erkennt AMPI die

@@ -443,6 +443,13 @@ profile.
 The tab **Filament** lists your spools: manufacturer, material, colour, diameter, density, spool size (250 g to
 10 kg, or any value), the weight of the empty spool and the filament left. Assign a spool to a printer slot (a U1
 head, an AMS tray, the external spool), and the overview shows the rest under that filament in grams and as a bar.
+- **Measuring the colour.** *Measure colour* (also when editing a spool) opens the phone camera: photograph the
+  filament beside an 18 % grey card, tap the card and then the filament. AMPI takes the
+  median colour of both spots, corrects light and exposure with the card and fills in the colour – and, if you
+  loaded a colour catalogue of your own, lists the nearest names. Such a catalogue is a file you load yourself
+  (CSV `name,hex` or `name,L,a,b`, or JSON); AMPI ships no colour data, but you may of course use one you bought.
+  The result is always approximate – light, camera and gloss change it – so AMPI also shows the colour difference
+  ΔE00 (below 2 it is hard to see, above 5 it is clear).
 
 - **Several colours.** A spool can have one colour, a **gradient** that changes along the filament (rainbow) or
   **several colours side by side** (dual or tri colour silk), with up to eight colours; *Rainbow* fills in six. The
