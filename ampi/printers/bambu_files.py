@@ -51,6 +51,7 @@ class PlateObjects:
     objects: list[PrintObject] = field(default_factory=list)
     labelled: bool = True             # sliced with object labels, so the printer can leave objects out
     layers: int | None = None         # total layer count from the G-code header
+    filaments: dict[int, float] = field(default_factory=dict)   # filament index (0-based) → grams used
 
 
 # --- Finding the file ---------------------------------------------------------------------------------------------
@@ -174,7 +175,8 @@ def load_plate(host: str, access_code: str, gcode_file: str, subtask_name: str, 
                 log.info("Bambu print file %s has %s layers, the print %s – another file of that name",
                          path, plate.layers, layers)
                 continue
-            log.info("Bambu print file %s: %d objects, labelled %s", path, len(plate.objects), plate.labelled)
+            log.info("Bambu print file %s: %d objects, labelled %s, grams %s", path, len(plate.objects),
+                     plate.labelled, sorted(plate.filaments.items()))
             return plate
         return None
     finally:
@@ -340,7 +342,7 @@ def read_plate(archive: IO[bytes], hint: int | None = None) -> PlateObjects:
         info = _plate_info(z, number)
         if info is None:
             raise ValueError(f"slice_info.config has no plate {number}")
-        entries, labelled = info
+        entries, labelled, filaments = info
         gcode = z.getinfo(plates[number])
         outlines, layers = {}, None
         if gcode.file_size <= MAX_GCODE:
@@ -348,10 +350,11 @@ def read_plate(archive: IO[bytes], hint: int | None = None) -> PlateObjects:
                 outlines, layers = gcode_outlines(io.TextIOWrapper(raw, encoding="utf-8", errors="replace"))
         else:
             log.info("Plate G-code of %d MB: objects without outlines", gcode.file_size // 1_000_000)
-    return PlateObjects(objects=_objects(entries, outlines), labelled=labelled, layers=layers)
+    return PlateObjects(objects=_objects(entries, outlines), labelled=labelled, layers=layers, filaments=filaments)
 
 
-def _plate_info(z: zipfile.ZipFile, number: int) -> tuple[list[tuple[str, str, bool]], bool] | None:
+def _plate_info(z: zipfile.ZipFile, number: int) -> tuple[list[tuple[str, str, bool]], bool, dict[int, float]] | None:
+    """Objects, whether they are labelled, and the grams each filament (0-based index) uses on this plate."""
     try:
         item = z.getinfo("Metadata/slice_info.config")
     except KeyError:
@@ -365,8 +368,24 @@ def _plate_info(z: zipfile.ZipFile, number: int) -> tuple[list[tuple[str, str, b
             continue
         entries = [(str(o.get("identify_id")), str(o.get("name") or ""), str(o.get("skipped")).lower() == "true")
                    for o in plate.findall("object") if str(o.get("identify_id") or "").isdigit()]
-        return entries, str(meta.get("label_object_enabled", "true")).lower() != "false"
+        return (entries, str(meta.get("label_object_enabled", "true")).lower() != "false",
+                _filaments(plate))
     return None
+
+
+def _filaments(plate) -> dict[int, float]:
+    """What each filament of a plate uses: id is the slicer's 1-based filament number, index = id - 1. Several slicer
+    filaments can feed from one tray, so the caller sums by tray."""
+    used: dict[int, float] = {}
+    for filament in plate.findall("filament"):
+        try:
+            index = int(filament.get("id")) - 1
+            grams = float(filament.get("used_g"))
+        except (TypeError, ValueError):
+            continue
+        if index >= 0 and grams > 0:
+            used[index] = grams
+    return used
 
 
 def _objects(entries: list[tuple[str, str, bool]], outlines: dict[str, list[list[float]]]) -> list[PrintObject]:

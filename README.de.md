@@ -500,9 +500,11 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
   Gramm mehr wiegen.
 - **Nach einem Druck** zieht AMPI ab, was der Druck laut G-Code-Analyse verbraucht hat (ein abgebrochener Druck
   anteilig nach Fortschritt), und vermerkt das in den Ereignissen. Das geht, wo AMPI die Datei herunterladen kann
-  (Klipper, RepRapFirmware); bei mehreren Köpfen druckt Werkzeug *n* mit Kopf *n*. Bei Bambu und FlashForge den Rest
-  von Hand wiegen oder korrigieren. Jeder Druck wird ab seinem Start mit den dann eingelegten Spulen festgehalten:
-  Eine während des Drucks getauschte Spule bekommt seinen Verbrauch nicht, und kein Druck wird doppelt abgebucht.
+  (Klipper, RepRapFirmware); bei mehreren Köpfen druckt Werkzeug *n* mit Kopf *n*. Bei Bambu-Lab-Druckern im
+  LAN-Modus nimmt AMPI je Filament die Gramm aus der Druckdatei von der Spule im zugehörigen AMS-Fach (auch bei
+  mehreren Filamenten und bei der externen Spule); beim FlashForge den Rest von Hand wiegen oder korrigieren. Jeder
+  Druck wird ab seinem Start mit den dann eingelegten Spulen festgehalten: Eine während des Drucks getauschte Spule
+  bekommt seinen Verbrauch nicht, und kein Druck wird doppelt abgebucht.
   Ein Druck, der läuft, während AMPI neu startet, behält seinen Eintrag; einer, der endete, während AMPI aus war,
   wird beim nächsten Start nachgetragen (ohne Ansage). Zeigt der Drucker nicht mehr, wie er endete (z. B. nach einem
   Neustart), steht im Verlauf „unbekannt“ und es wird nichts abgezogen.

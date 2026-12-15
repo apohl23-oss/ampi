@@ -379,30 +379,55 @@ class Hub:
             log.exception("Report on the print failed")
 
     async def _use_filament(self, job: dict, share: float, slots: set[str] = frozenset()) -> None:
-        """After a print: takes what the G-code analysis says it used off the spools of this job – those that were
-        loaded when it ran, not those in the slots now – and only once per job. slots: the slots seen loaded during
-        the print (picks the spool of a single-nozzle printer)."""
+        """After a print: takes what it used off the spools of this job – those that were loaded when it ran, not
+        those in the slots now – and only once per job. What it used comes from the driver when it reports it (Bambu:
+        the tray per filament and the grams from the print's file), else from the G-code analysis. slots: the slots
+        seen loaded during the print (cross-checks Bambu's trays, picks the spool of a single-nozzle printer)."""
         printer_id, filename = job["printer_id"], job["file"]
         state = self.states.get(printer_id)
         spools = {str(slot): sid for slot, sid in (job.get("spools") or {}).items()}
         if not filename or share <= 0 or state is None or not spools:
             return
         try:
-            report = await self.analyze_printer_file(printer_id, filename)
-        except Exception as exc:                  # e.g. Bambu: the file cannot be downloaded
+            usage = await self.driver(printer_id).print_usage(filename)
+        except Exception as exc:
             log.info("%s: filament use of %s unknown: %s", state.name, filename, exc)
             return
-        tools = [t for t in report.get("tools") or [] if t.get("used_g")]
         used: dict[int, float] = {}
-        if state.kind in HEAD_KINDS and len(state.heaters_of("nozzle")) > 1:
-            for t in tools:                       # head n prints tool n
-                if str(t["index"]) in spools:
-                    sid = spools[str(t["index"])]
-                    used[sid] = used.get(sid, 0.0) + t["used_g"] * share
-        elif len(tools) == 1:
-            candidates = slots & set(spools) if slots else set(spools)
-            if len(candidates) == 1:
-                used = {spools[candidates.pop()]: tools[0]["used_g"] * share}
+        if usage is not None:
+            tools = [t for t in usage if t.get("used_g") and t["used_g"] > 0]
+            # Every filament's tray must be known and seen loaded during the print (a stale mapping fails that);
+            # then each tray's spool is charged, and a tray without a library spool is simply left out
+            if tools and all(t.get("slot") for t in tools) and (not slots or all(t["slot"] in slots for t in tools)):
+                for t in tools:
+                    if t["slot"] in spools:
+                        sid = spools[t["slot"]]
+                        used[sid] = used.get(sid, 0.0) + t["used_g"] * share
+            elif len(tools) == 1:
+                candidates = slots & set(spools) if slots else set(spools)
+                if len(candidates) == 1:
+                    used = {spools[candidates.pop()]: tools[0]["used_g"] * share}
+                else:
+                    log.info("%s: %s: no single spool for its filament use, nothing charged", state.name, filename)
+            elif tools:
+                log.info("%s: %s: the trays of filaments %s are not known, nothing charged", state.name, filename,
+                         [t.get("index", 0) + 1 for t in tools])
+        else:
+            try:
+                report = await self.analyze_printer_file(printer_id, filename)
+            except Exception as exc:              # e.g. Bambu: the file cannot be downloaded
+                log.info("%s: filament use of %s unknown: %s", state.name, filename, exc)
+                return
+            tools = [t for t in report.get("tools") or [] if t.get("used_g")]
+            if state.kind in HEAD_KINDS and len(state.heaters_of("nozzle")) > 1:
+                for t in tools:                   # head n prints tool n
+                    if str(t["index"]) in spools:
+                        sid = spools[str(t["index"])]
+                        used[sid] = used.get(sid, 0.0) + t["used_g"] * share
+            elif len(tools) == 1:
+                candidates = slots & set(spools) if slots else set(spools)
+                if len(candidates) == 1:
+                    used = {spools[candidates.pop()]: tools[0]["used_g"] * share}
         changed = self.spools.charge_job(job["uid"], used)
         if changed:
             texts = [tr("{spool}: {grams:.0f} g used, about {left:.0f} g left", spool=spool["name"],

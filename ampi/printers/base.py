@@ -177,6 +177,12 @@ class PrinterDriver(ABC):
         event list ("filament 1 → AMS 1 slot 2"). chosen: {filament index (0-based): slot}."""
         raise NotSupported(tr("AMPI cannot send files to this printer yet."))
 
+    async def print_usage(self, filename: str) -> list[dict] | None:
+        """Grams of each filament of the print that just ended and the slot that fed it, [{"index", "used_g",
+        "slot"}] (slot None where unknown), for printers whose files the G-code check cannot read; None = ask the
+        G-code check."""
+        return None
+
     async def skip_objects(self, ids: list[str]) -> None:
         """Leaves objects of the running print out (ids of state.objects, checked by the hub)."""
         raise NotSupported(tr("This printer cannot skip objects."))

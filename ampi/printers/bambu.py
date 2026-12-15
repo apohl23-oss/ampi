@@ -188,6 +188,8 @@ OBJECTS_UNREADABLE = N_("AMPI could not read this print's file from the printer,
 OBJECTS_UNLABELLED = N_("This print was sliced without object labels, so the printer cannot leave objects out.")
 OBJECT_TRIES, OBJECT_RETRY_S = 3, 20.0     # the printer may still be unpacking the file when the print starts
 SKIP_ACK_S = 8.0
+# Filament use after a print: which trays fed its filaments (print_trays) and the plate's grams (bambu_files)
+USAGE_TRIES = 2                    # the printer may still hold the file right after the print, but not for long
 
 
 def hms_code(item: dict) -> str | None:
@@ -315,6 +317,67 @@ def _num(value, default=None):
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def slot_id(unit: int, tray: int) -> str:
+    """AMPI's slot id of an AMS unit and tray (0-based ids), named as map_report names the trays: "1-4" for unit 0
+    tray 3, "129-1" for the first AMS HT (unit 128, one tray); "ext" for the external spool (unit 254/255)."""
+    if unit in (EXTERNAL_TRAY, NO_TRAY):
+        return "ext"
+    return f"{unit + 1}-{tray + 1}"
+
+
+def _tray_slot(unit: int, tray: int) -> str | None:
+    """slot_id for a unit and tray a mapping names, None when no such tray exists (an AMS has trays 0–3, an AMS HT
+    one, the external spool is unit 254/255)."""
+    if unit in (EXTERNAL_TRAY, NO_TRAY):
+        return "ext"
+    if 0 <= unit < 128 and 0 <= tray < 4 or 128 <= unit < EXTERNAL_TRAY and tray == 0:
+        return slot_id(unit, tray)
+    return None
+
+
+def print_trays(report: dict) -> dict[int, str] | None:
+    """Which tray feeds each filament of the print a report belongs to, {filament index (0-based): slot id}.
+
+    Three task-level fields carry it, array index = slicer filament − 1: mapping (unit << 8 | tray, 65535 unused),
+    ams_mapping (unit × 4 + tray, AMS HT its own id, 254/255 external, -1 unused) and ams_mapping2 ([{ams_id,
+    slot_id}]). mapping first, then ams_mapping2, then ams_mapping. Unused entries are left out; None when the report
+    has none of the three fields."""
+    if not isinstance(report, dict):
+        return None
+    used: dict[int, str] | None = None
+    raw = report.get("mapping")
+    if isinstance(raw, list):
+        used = {}
+        for index, value in enumerate(raw):
+            value = _num(value)
+            slot = _tray_slot(int(value) >> 8, int(value) & 0xFF) if value is not None and 0 <= value < 0xFFFF \
+                else None
+            if slot:
+                used[index] = slot
+    raw = report.get("ams_mapping2")
+    if used is None and isinstance(raw, list):
+        used = {}
+        for index, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            unit, tray = _num(item.get("ams_id")), _num(item.get("slot_id"))
+            if unit is None or tray is None or not 0 <= unit < 0xFFFF or not 0 <= tray < NO_TRAY:
+                continue                      # -1 not mapped, slot_id 255 not used
+            slot = "ext" if int(unit) in (EXTERNAL_TRAY, NO_TRAY) else _tray_slot(int(unit), int(tray))
+            if slot:
+                used[index] = slot
+    raw = report.get("ams_mapping")
+    if used is None and isinstance(raw, list):
+        used = {}
+        for index, value in enumerate(raw):
+            value = _num(value)
+            if value is None or not 0 <= value < 256:
+                continue
+            # An AMS HT is its own id with one tray, which slot_id names as "129-1"
+            used[index] = slot_id(int(value), 0) if int(value) >= 128 else slot_id(int(value) // 4, int(value) % 4)
+    return used
 
 
 def _color(value) -> str:
@@ -544,6 +607,14 @@ class BambuPrinter(PrinterDriver):
         self._objects_for: tuple | None = None
         self._objects_note = ""
         self._objects_task: asyncio.Task | None = None
+        # Filament use: the trays of the print running (or of the one that last ended), and its plate's grams
+        self._trays: dict[int, str] = {}                    # trays seen while the current print runs
+        self._pending_trays: dict[int, str] = {}            # last trays outside a print (the echo may come early)
+        self._last: tuple[tuple, dict[int, str]] | None = None  # (key, trays) of the print that ended last
+        self._started_key: tuple | None = None              # the print whose trays _trays holds
+        self._usage_plate: dict[int, float] = {}            # grams per filament of the print's plate
+        self._plate_for: tuple | None = None                # the print whose plate _usage_plate holds
+        self._plate_hints: tuple | None = None              # what load_plate needs to read that plate again
         self._acks: dict[str, tuple[str, asyncio.Future]] = {}   # sequence id → (command, the printer's reply)
         # Elapsed time: when AMPI saw the running print start, and whether it saw the printer outside a print first
         self._started_at: float | None = None
@@ -664,6 +735,9 @@ class BambuPrinter(PrinterDriver):
         texts = partial(bambu_hms.TEXTS.text, prefix, lang)
         map_report(self.state, self._store, self.model, texts=texts)
         self._track_start()
+        # After map_report: the trays belong to the print state of this very report, and the hub, which asks for
+        # them as soon as it hears that a print ended (publish below), finds them frozen already
+        self._note_trays(payload.get("print"))
         if self.state.alerts and self._loop is not None and bambu_hms.TEXTS.wanted(prefix, lang):
             self._loop.create_task(self._load_texts(prefix, lang))
         # Sending and entering a tray's filament need LAN control, and one nozzle: two nozzles and tool changers also
@@ -676,6 +750,28 @@ class BambuPrinter(PrinterDriver):
         self._map_objects()
         self.state.camera = bool(self._camera_mode)
         self.publish()
+
+    def _note_trays(self, report) -> None:
+        """Keeps which trays feed which filament of the running print, and freezes them for the print that ends here.
+
+        The firmware never clears mapping/ams_mapping/ams_mapping2 after a print, and the ams_mapping echo arrives
+        just before gcode_state turns PREPARE. So trays seen outside a print are only a candidate for the next one;
+        the hub cross-checks them against the slots it saw loaded. A new print starts with them – or none – and the
+        trays seen while it runs replace them; when it ends, its key and trays are kept for print_usage."""
+        key = self._print_key()
+        if key is not None and self._started_key is None:
+            self._started_key, self._trays = key, dict(self._pending_trays)
+        elif key is None and self._started_key is not None:
+            self._last, self._started_key = (self._started_key, dict(self._trays)), None
+            self._trays, self._pending_trays = {}, {}
+        trays = print_trays(report)
+        if trays is None:
+            return
+        if key is not None:
+            self._trays = trays                 # the print runs (or is about to): this is its mapping
+        elif self._last is None or trays != self._last[1]:
+            self._pending_trays = trays         # the same trays as the print that just ended: the firmware repeating
+                                                # its old mapping, no echo of a new print
 
     async def _load_texts(self, prefix: str, lang: str) -> None:
         """Bambu's texts for the HMS codes and print errors of this model, then the alerts again with them."""
@@ -731,8 +827,11 @@ class BambuPrinter(PrinterDriver):
     async def _load_objects(self, key: tuple) -> None:
         """Reads the running plate's objects from the print's file on the printer (FTPS, in a thread)."""
         s = self._store
-        hints = (str(s.get("gcode_file") or ""), str(s.get("subtask_name") or ""), s.get("plate_idx"),
-                 int(_num(s.get("total_layer_num"), 0) or 0) or None)
+        hints = self._plate_hints = (str(s.get("gcode_file") or ""), str(s.get("subtask_name") or ""),
+                                     s.get("plate_idx"), int(_num(s.get("total_layer_num"), 0) or 0) or None)
+        # The grams of the plate belong to this print. They stay after its end (print_usage asks then), but only
+        # for one print: a print whose plate could not be read must not show the previous one's grams.
+        self._usage_plate, self._plate_for = {}, key
         log.info("%s: looking for the print file (gcode_file=%r, subtask_name=%r, plate_idx=%r, layers=%r)",
                  self.state.name, *hints)
         note = OBJECTS_MISSING
@@ -750,15 +849,66 @@ class BambuPrinter(PrinterDriver):
             if key != self._objects_for:
                 return
             if plate is not None:
+                if key == self._plate_for:
+                    self._usage_plate = dict(plate.filaments)
                 self._objects = plate.objects if plate.labelled else []
                 self._objects_note = "" if plate.labelled and plate.objects else OBJECTS_UNLABELLED
-                log.info("%s: %d objects in this print", self.state.name, len(self._objects))
+                log.info("%s: %d objects in this print, filament use %s g", self.state.name, len(self._objects),
+                         sorted(self._usage_plate.items()))
                 self.refresh()
                 return
         log.info("%s: no objects for this print (%s)", self.state.name,
                  "file not found" if note == OBJECTS_MISSING else "file not readable")
         self._objects_note = note
         self.refresh()
+
+    async def print_usage(self, filename: str) -> list[dict] | None:
+        """Grams of each filament of the print that just ended (or still runs) and the tray that fed it.
+
+        The G-code check cannot read a Bambu print, so the grams come from the plate in the print's file and the
+        trays from the report (see print_trays); None when this was not the last print, or when its grams are
+        unknown."""
+        name = str(filename or "").strip()
+        key = self._print_key()
+        if key is not None and self._matches_key(key, name):
+            trays = dict(self._trays)
+        elif self._last is not None and self._matches_key(self._last[0], name):
+            key, trays = self._last
+        else:
+            return None
+        grams = dict(self._usage_plate) if key == self._plate_for else {}
+        if not grams and self._plate_hints and self.cfg.get("host") and self.cfg.get("access_code"):
+            grams = await self._read_usage()
+        if not grams:
+            return None
+        return [{"index": index, "used_g": used, "slot": trays.get(index)}
+                for index, used in sorted(grams.items()) if used > 0]
+
+    @staticmethod
+    def _matches_key(key: tuple, name: str) -> bool:
+        """The job names the print by its subtask name or its file (possibly as "cache/a.gcode.3mf")."""
+        base = name.replace("\\", "/").rsplit("/", 1)[-1]
+        for value in (key[1], key[2].replace("\\", "/").rsplit("/", 1)[-1]):
+            if value and base in (value, f"{value}.gcode.3mf", f"{value}.3mf"):
+                return True
+        return False
+
+    async def _read_usage(self) -> dict[int, float]:
+        """Reads the plate of the print that ended once more, as _load_objects does; {} if it cannot be read."""
+        for attempt in range(USAGE_TRIES):
+            if attempt:
+                await asyncio.sleep(OBJECT_RETRY_S)
+            try:
+                plate = await asyncio.to_thread(bambu_files.load_plate, self.cfg["host"], self.cfg["access_code"],
+                                                *self._plate_hints)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.info("%s: reading the plate after the print failed: %s", self.state.name, exc)
+                continue
+            if plate is not None:
+                return dict(plate.filaments)
+        return {}
 
     async def skip_objects(self, ids: list[str]) -> None:
         """Leaves objects out: the ids are the identify_id values of the file, checked by the hub."""
@@ -938,6 +1088,12 @@ class BambuPrinter(PrinterDriver):
         seq = str(next(self._seq))
         waiting = asyncio.get_running_loop().create_future()
         self._acks[seq] = ("project_file", waiting)
+        # The trays AMPI chose, in case the printer's ams_mapping echo is missed (the external spool has no tray
+        # number in ams_mapping, so it is left out there: "ext" only when this print uses that one filament)
+        mapping = dict(print_trays({"ams_mapping": mappings.get("ams_mapping")}) or {})
+        if mappings.get("use_ams") is False and len(mapping) <= 1 and mapping:
+            mapping = {0: "ext"}
+        self._pending_trays = mapping
         log.info("%s: starting %s (url %s, plate %s, use_ams %s, ams_mapping %s)", self.state.name, filename, url,
                  int(plate or 1), bool(mappings.get("use_ams")), mappings.get("ams_mapping"))
         try:
