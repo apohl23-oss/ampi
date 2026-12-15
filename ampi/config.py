@@ -225,6 +225,12 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     elif out["type"] == "demo":       # simulated printer (ampi serve --demo)
         out["model"] = (p.get("model") or "u1").strip().lower()
         out["scenario"] = p.get("scenario") if p.get("scenario") in ("printing", "alert", "idle") else "idle"
+        try:                          # a spool swap without a tag after this many seconds (demo X1C, off by default)
+            swap = float(p.get("spool_swap_s") or 0)
+        except (TypeError, ValueError):
+            swap = 0.0
+        if swap > 0:
+            out["spool_swap_s"] = swap
     elif out["type"] == "bambu":      # Bambu Lab over the LAN interface; extra settings per model series
         out["serial"] = (p.get("serial") or "").strip()
         out["access_code"] = p.get("access_code", "")

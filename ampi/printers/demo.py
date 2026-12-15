@@ -18,11 +18,13 @@ from pathlib import Path
 from ..gcode_check import model_info
 from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, PrintObject
-from .bambu import STORAGE_FOLDERS, BambuPrinter, map_report
+from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
 from .moonraker import build_state, skip_lock
 
 SPEED = 6.0   # the demo runs six times faster than real time, so progress visibly moves
+SENT_JOB_S = 60.0     # a file AMPI sent to a demo Bambu printer prints for a minute, then waits for "plate clear"
+SWAP_EMPTY_S = 20.0   # spool_swap_s: how long the tray stays empty (AMPI counts a spool as taken out after 15 s)
 
 DEMO_PRINTERS = [
     {"id": "demo-u1", "name": "Snapmaker U1", "type": "demo", "model": "u1", "scenario": "printing"},
@@ -203,6 +205,16 @@ class DemoPrinter(PrinterDriver):
         self.level = 2
         self.light = self.model != "a1mini"
         self.card = None if self.model in KLIPPER_MODELS else demo_card(self.filename or "demo.3mf", time.time())
+        self.model_s = self.total_s
+        self.sent: dict[str, bytes] = {}      # files AMPI sent: they print in SENT_JOB_S, then finish, and download
+        self.short = self.finished = False    # the running print is one AMPI sent / it has finished
+        # The demo AMS (X1C): material, colour, profile, remaining %; the first three spools carry a tag (DEMO_TAGS)
+        self.trays = [["PLA", "161616FF", "PLA Basic", 80], ["PLA", "F2F2F2FF", "PLA Basic", 45],
+                      ["PETG", "1E5BD8FF", "PETG HF", 100], ["PLA", "C9A13BFF", "PLA Silk", 15]]
+        self.tags = dict(DEMO_TAGS)
+        self.external = ["PLA" if self.scenario == "alert" else "TPU", "2E8B57FF"]
+        swap = cfg.get("spool_swap_s")
+        self.swap_at = self.started + float(swap) if swap and self.model == "x1" else None
 
     # --- Simulation ---------------------------------------------------
     def _progress(self) -> float:
@@ -210,7 +222,11 @@ class DemoPrinter(PrinterDriver):
             return 0.0
         if self.paused:
             return self.progress0
-        return min(0.995, self.progress0 + (time.time() - self.started) * SPEED / self.total_s)
+        progress = self.progress0 + (time.time() - self.started) * SPEED / self.total_s
+        if self.short and progress >= 1.0:          # a file AMPI sent is done: the plate waits to be cleared
+            self.active, self.finished = False, True
+            return 0.0
+        return min(0.995, progress)
 
     def _temp(self, target: float, ambient: float = 24.0, phase: float = 0.0) -> float:
         base = target if target else ambient
@@ -230,6 +246,9 @@ class DemoPrinter(PrinterDriver):
         self.state.can_list_files = True
         self.state.model, self.state.nozzle_diameter = self.model, 0.4
         self.state.can_manage_storage = self.card is not None
+        # A demo Bambu printer takes files and a tray's filament like a real one in LAN mode (one nozzle each)
+        self.state.can_upload = self.card is not None
+        self.state.can_set_slots = self.card is not None and bool(self.state.filaments)
         self.state.can_emergency_stop = self.model in KLIPPER_MODELS
         # Object skipping as on the real printers: the demo U1 is locked like a U1 with firmware 2.0.0
         lock = skip_lock(self.model, "2.0.0.205_20260914173503") if self.model in KLIPPER_MODELS else ""
@@ -294,14 +313,16 @@ class DemoPrinter(PrinterDriver):
 
     def _bambu(self) -> None:
         progress = self._progress()
-        gcode_state = "PAUSE" if self.active and self.paused else "RUNNING" if self.active else "IDLE"
+        gcode_state = ("PAUSE" if self.active and self.paused else "RUNNING" if self.active
+                       else "FINISH" if self.finished else "IDLE")
         nozzle = self._target("nozzle", 220)
         bed = self._target("bed", 60)
-        trays = [("PLA", "161616FF", "PLA Basic", 80), ("PLA", "F2F2F2FF", "PLA Basic", 45),
-                 ("PETG", "1E5BD8FF", "PETG HF", 100), ("PLA", "C9A13BFF", "PLA Silk", 15)]
+        self._swap()
         store = {
-            "gcode_state": gcode_state, "print_error": 0, "subtask_name": self.filename if self.active else "",
-            "mc_percent": round(progress * 100), "mc_remaining_time": round((1 - progress) * self.total_s / 60),
+            "gcode_state": gcode_state, "print_error": 0,
+            "subtask_name": self.filename if self.active or self.finished else "",
+            "mc_percent": 100 if self.finished else round(progress * 100),
+            "mc_remaining_time": 0 if self.finished else round((1 - progress) * self.total_s / 60),
             "gcode_start_time": str(int(time.time() - progress * self.total_s)),
             "layer_num": int(progress * 180), "total_layer_num": 180,
             "nozzle_temper": self._temp(nozzle), "nozzle_target_temper": nozzle,
@@ -317,16 +338,27 @@ class DemoPrinter(PrinterDriver):
         }
         if self.model == "x1":
             store["ams"] = {"ams": [{"id": "0", "tray": [{"id": str(i), "tray_type": t, "tray_color": c,
-                                                         "tray_sub_brands": s, "remain": r, **DEMO_TAGS.get(i, {})}
-                                                        for i, (t, c, s, r) in enumerate(trays)]}]}
+                                                         "tray_sub_brands": s, "remain": r, **self.tags.get(i, {})}
+                                                        for i, (t, c, s, r) in enumerate(self.trays)]}]}
         else:
-            store["vt_tray"] = {"tray_type": "PLA" if self.scenario == "alert" else "TPU", "tray_color": "2E8B57FF"}
+            store["vt_tray"] = {"tray_type": self.external[0], "tray_color": self.external[1]}
         objects = DEMO_BAMBU_OBJECTS.get(self.model, []) if self.active else []
         store["s_obj"] = sorted(int(i) for i in self.skipped)        # what the printer reports as left out
         self.raw = ("bambu", store)
         map_report(self.state, store, self.model)
         self.state.objects = [PrintObject(id=ident, name=name, center=[cx, cy], polygon=poly, skipped=ident in self.skipped)
                               for ident, name, cx, cy, poly in objects]
+
+    def _swap(self) -> None:
+        """Only with spool_swap_s in the demo X1C's settings: that many seconds after the start, the spool without a
+        tag in AMS slot 4 is taken out, and another one goes in SWAP_EMPTY_S later – so AMPI asks which spool it is."""
+        if self.swap_at is None or time.time() < self.swap_at:
+            return
+        if time.time() < self.swap_at + SWAP_EMPTY_S:
+            self.trays[3][0] = ""
+        else:
+            self.trays[3] = ["PLA", "F57C00FF", "PLA Basic", 100]
+            self.swap_at = None
 
     async def run(self) -> None:
         while True:
@@ -348,7 +380,7 @@ class DemoPrinter(PrinterDriver):
         self.publish()
 
     async def cancel(self) -> None:
-        self.active, self.paused = False, False
+        self.active, self.paused, self.finished = False, False, False
         self.skipped.clear()
         self.refresh()
         self.publish()
@@ -426,6 +458,49 @@ class DemoPrinter(PrinterDriver):
         self.light = on
         self._changed()
 
+    # --- Sending and the AMS of a demo Bambu printer (in memory, with BambuPrinter's checks) ----------
+    def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
+        return BambuPrinter.slot_proposal(self, tools) if self.card is not None else super().slot_proposal(tools)
+
+    def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[object, list[str]]:
+        if self.card is None:
+            return super().filament_mapping(tools, chosen)
+        return BambuPrinter.filament_mapping(self, tools, chosen)
+
+    def slot_options(self) -> dict | None:
+        return BambuPrinter.slot_options(self) if self.card is not None else None
+
+    def slot_suggestion(self, material: str, color: str) -> tuple[str, str]:
+        return BambuPrinter.slot_suggestion(self, material, color) if self.card is not None else ("", "")
+
+    def check_slot(self, slot: str, material: str, color: str) -> tuple[str, str, str, str]:
+        if self.card is None:
+            return super().check_slot(slot, material, color)
+        return BambuPrinter.check_slot(self, slot, material, color)
+
+    async def set_slot(self, slot: str, material: str, color: str) -> None:
+        if self.card is None:
+            return await super().set_slot(slot, material, color)
+        _label, material, color, _name = self.check_slot(slot, material, color)
+        if self.state.status in ACTIVE:
+            raise PrinterError(tr("The printer is busy."))
+        tray_type = SLOT_TYPES[material][0]
+        if slot == "ext":
+            self.external = [tray_type, color[1:] + "FF"]
+        else:
+            index = int(slot.split("-")[1]) - 1
+            self.trays[index] = [tray_type, color[1:] + "FF", material, self.trays[index][3] if self.trays[index][0] else 100]
+            self.tags.pop(index, None)                 # a spool entered by hand carries no tag
+        self._changed()
+
+    async def upload(self, filename: str, data: bytes) -> None:
+        if self.card is None:
+            return await super().upload(filename, data)
+        if self.state.status in ACTIVE:
+            raise PrinterError(tr("The printer is already printing."))
+        self.card[self.upload_path(filename)] = (len(data), time.time())
+        self.sent[filename] = data
+
     # --- Storage of a demo Bambu printer (in memory, like BambuPrinter over FTPS) ---------------
     def upload_path(self, filename: str) -> str:
         return "/" + filename if self.card is not None else ""
@@ -471,13 +546,18 @@ class DemoPrinter(PrinterDriver):
                 for i, name in enumerate(DEMO_FILES)]
 
     async def download(self, filename: str) -> bytes:
+        if filename in self.sent:
+            return self.sent[filename]
         if filename not in DEMO_FILES:
             raise PrinterError(tr("File “{file}” does not exist on the printer.", file=filename))
         return demo_gcode(filename)
 
-    async def start_print(self, filename: str) -> None:
+    async def start_print(self, filename: str, mappings: dict | None = None, leveling: bool = False,
+                          plate: int | None = None) -> None:
         if self.state.status in ACTIVE:
             raise PrinterError(tr("The printer is already printing."))
-        self.filename, self.active, self.paused = filename, True, False
+        self.filename, self.active, self.paused, self.finished = filename, True, False, False
         self.progress0, self.started, self.scenario = 0.0, time.time(), "printing"
+        self.short = filename in self.sent
+        self.total_s = SENT_JOB_S * SPEED if self.short else self.model_s
         self.skipped.clear()

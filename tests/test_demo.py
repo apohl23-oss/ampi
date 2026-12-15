@@ -7,7 +7,12 @@ from ampi.config import Config
 from ampi.gcode_check import analyze
 from ampi.hub import Hub
 from ampi.printers import create_driver
-from ampi.printers.demo import DEMO_FILES, DEMO_PRINTERS, demo_gcode, seed
+import time
+
+import pytest
+
+from ampi.printers.base import PrinterError
+from ampi.printers.demo import DEMO_FILES, DEMO_PRINTERS, SENT_JOB_S, SWAP_EMPTY_S, demo_gcode, seed
 
 
 def test_seed_writes_printers_and_events(tmp_path):
@@ -58,3 +63,74 @@ def test_demo_commands_change_the_simulation(tmp_path):
         assert report["target"] == "Demo"
 
     asyncio.run(scenario())
+
+
+def demo(pid: str, **extra):
+    cfg = dict(next(p for p in DEMO_PRINTERS if p["id"] == pid), **extra)
+    driver = create_driver(cfg, lambda s: None)
+    driver.refresh()
+    return driver
+
+
+def test_a_demo_bambu_printer_takes_a_file_prints_it_and_finishes():
+    async def scenario():
+        x1 = demo("demo-x1c")
+        assert x1.state.can_upload and x1.state.can_set_slots
+        with pytest.raises(PrinterError):
+            await x1.upload("teil.3mf", b"data")                      # it is still printing its own job
+        await x1.cancel()
+        await x1.upload("teil.3mf", b"data")
+        assert x1.card["/teil.3mf"][0] == 4
+        assert await x1.download("teil.3mf") == b"data"                 # read back for the check on confirmation
+        tools = [{"index": 0, "type": "PETG", "color": "#1E5BD8"}]
+        payload, words = x1.filament_mapping(tools, None)              # BambuPrinter's checks on the demo AMS
+        assert payload == {"use_ams": True, "ams_mapping": [2]} and words == ["Filament 1 → AMS 1 · 3"]
+        await x1.start_print("teil.3mf", mappings=payload, leveling=True, plate=1)
+        x1.refresh()
+        assert x1.state.status == "printing" and x1.state.filename == "teil.3mf"
+        x1.started -= SENT_JOB_S + 1                                  # a minute later
+        x1.refresh()
+        assert x1.state.status == "complete" and x1.state.progress == 1.0
+        await x1.start_print("Benchy_multicolor.3mf")                 # a file of its own prints as long as before
+        assert not x1.short and x1.total_s > SENT_JOB_S * 6
+    asyncio.run(scenario())
+
+
+def test_a_demo_bambu_printer_takes_the_filament_of_a_slot():
+    async def scenario():
+        x1, mini = demo("demo-x1c"), demo("demo-a1mini-2")
+        with pytest.raises(PrinterError):
+            await x1.set_slot("1-4", "PLA Silk", "#FF8800")            # busy printing
+        await x1.cancel()
+        with pytest.raises(PrinterError):
+            x1.check_slot("1-4", "Unobtainium", "#FF8800")
+        assert x1.slot_options()["materials"] and x1.slot_suggestion("PLA Matte", "#ff8800")[1] == "#FF8800"
+        await x1.set_slot("1-1", "PETG HF", "#FF8800")
+        slot = next(f for f in x1.state.filaments if f.slot == "1-1")
+        assert (slot.material, slot.color, slot.rfid) == ("PETG", "#FF8800", None)   # entered by hand: no tag
+        assert slot.remaining == 80                                    # the rest stays the same spool's
+        await mini.set_slot("ext", "PLA", "#2244AA")
+        assert [(f.slot, f.material, f.color) for f in mini.state.filaments] == [("ext", "PLA", "#2244AA")]
+        u1 = demo("demo-u1")
+        assert u1.slot_options() is None
+        with pytest.raises(PrinterError):
+            await u1.upload("teil.gcode", b"G1")
+    asyncio.run(scenario())
+
+
+def test_the_demo_x1c_can_swap_a_spool_without_a_tag(tmp_path):
+    x1 = demo("demo-x1c")
+    assert x1.swap_at is None                                         # off unless the settings ask for it
+    x1 = demo("demo-x1c", spool_swap_s=30)
+    slot4 = lambda: next(f for f in x1.state.filaments if f.slot == "1-4")
+    assert slot4().present and slot4().rfid is None
+    x1.swap_at = time.time() - 1
+    x1.refresh()
+    assert not slot4().present
+    x1.swap_at = time.time() - SWAP_EMPTY_S - 1
+    x1.refresh()
+    assert slot4().present and slot4().color == "#F57C00" and x1.swap_at is None
+    config = Config(tmp_path / "config.json")
+    config.update({"printers": [dict(DEMO_PRINTERS[1], spool_swap_s="45"), dict(DEMO_PRINTERS[2], spool_swap_s="x")]})
+    assert [p.get("spool_swap_s") for p in config.data["printers"]] == [45.0, None]
+

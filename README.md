@@ -20,8 +20,9 @@ and can be installed as an app on iPhone and Android. English and German, nine d
 
 ![AMPI in action: overview, designs, device panel and G-code check (demo mode)](docs/images/ampi-demo.gif)
 
-**Try it without printers:** `ampi serve --demo --open` starts AMPI with four simulated printers (printing,
-paused with an alert, idle) and sample files for the G-code check.
+**Try it without printers:** `ampi serve --demo --open` starts AMPI with five simulated printers (printing,
+paused with an alert, idle) and sample files for the G-code check. The simulated Bambu Lab printers also take files you
+send, print queues and the filament of an AMS tray.
 
 ## Features
 

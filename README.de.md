@@ -20,8 +20,9 @@ PC und auf dem Handy und lässt sich auf iPhone und Android als App installieren
 
 ![AMPI in Aktion: Übersicht, Designs, Geräteansicht und G-Code-Prüfung (Demo-Modus)](docs/images/ampi-demo.gif)
 
-**Ohne Drucker ausprobieren:** `ampi serve --demo --open` startet AMPI mit vier simulierten Druckern (druckt,
-pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung.
+**Ohne Drucker ausprobieren:** `ampi serve --demo --open` startet AMPI mit fünf simulierten Druckern (druckt,
+pausiert mit Meldung, bereit) und Beispieldateien für die G-Code-Prüfung. Die simulierten Bambu-Lab-Drucker nehmen auch
+gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 
 ## Funktionen
 
