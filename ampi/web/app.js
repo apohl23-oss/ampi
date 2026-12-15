@@ -82,6 +82,7 @@ const S = {
   queue: { entries: [], plates: {} },
   sound: (localStorage.getItem("ampi-sound") ?? localStorage.getItem("dw-sound")) === "1",
   controlId: localStorage.getItem("ampi-control") || "",
+  lightshow: { running: false },     // the hidden light show (see "Light show" below)
 };
 
 let toastTimer;
@@ -230,7 +231,9 @@ function handle(m) {
       if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
       reloadAfterUpdate(m.update);
       S.update = m.update;
+      S.lightshow = { running: !!(m.lightshow && m.lightshow.running) };
       renderAll();
+      lightshowResume();
       renderUpdate();
       renderFab();
       loadQueue();
@@ -253,10 +256,15 @@ function handle(m) {
     case "printers":
       S.states = Object.fromEntries(m.states.map((s) => [s.id, s]));
       renderAll();
+      renderLightshow();
       break;
     case "state":
       S.states[m.printer.id] = m.printer;
       updatePrinter(m.printer);
+      renderLightshow();
+      break;
+    case "lightshow":
+      lightshowMessage(m);
       break;
     case "event":
       S.events.push(m.event);
@@ -1577,6 +1585,154 @@ async function spoolQuestion(q) {
   });
   document.body.append(dialog);
   dialog.showModal();
+}
+
+/* ---------- Light show ----------
+   A hidden Easter egg: with at least three idle printers that have a switchable light, a small button below the
+   cards starts a countdown (each light once, to check it), then a short rhythmic show. The server runs it and
+   sends "lightshow" messages; this part only draws the button and the overlay. */
+const LIGHTSHOW_MIN = 3;
+const LIGHTSHOW_STATES = ["standby", "complete", "cancelled"];
+// The printers that can take part – the same rule as the server
+function lightshowPrinters() {
+  return Object.values(S.states).filter((s) =>
+    s.online
+    && s.light !== null && s.light !== undefined
+    && s.can_control !== false
+    && LIGHTSHOW_STATES.includes(s.status)
+    && !s.preheat
+    && !(s.heaters || []).some((x) => x.target));
+}
+const LIGHTSHOW = { btn: null, dialog: null, overlay: null, checks: null };   // checks: printer name → light came on
+
+// The button, built once and kept at the end of the overview tab
+function lightshowButton() {
+  if (LIGHTSHOW.btn) return LIGHTSHOW.btn;
+  const svg = sv("svg", { viewBox: "0 0 24 24", class: "ico", "aria-hidden": "true" },
+    sv("path", { d: "M13 2 4.5 13.5H11L10 22l8.5-11.5H12z" }));
+  const btn = h("button", { class: "lightshow-btn", type: "button", title: t("Light show"), "aria-label": t("Light show"),
+    hidden: true, onclick: openLightshow }, svg);
+  LIGHTSHOW.btn = btn;
+  return btn;
+}
+
+function renderLightshow() {
+  const tab = $("#tab-overview");
+  if (!tab) return;
+  const btn = lightshowButton();
+  if (btn.parentNode !== tab) tab.append(btn);
+  btn.hidden = !(lightshowPrinters().length >= LIGHTSHOW_MIN && S.access !== "read" && !S.lightshow.running);
+  btn.title = t("Light show");
+  btn.setAttribute("aria-label", t("Light show"));
+}
+
+// Confirmation, then the server starts the show
+function openLightshow() {
+  if (LIGHTSHOW.dialog) return;
+  const count = lightshowPrinters().length;
+  const dialog = h("dialog", { class: "panel-dialog lightshow-dialog" });
+  let started = false;
+  const start = h("button", { class: "primary", type: "button" }, t("Start"));
+  start.addEventListener("click", async () => {
+    if (start.disabled) return;
+    start.disabled = true;
+    try {
+      await api("/api/lightshow/start", { method: "POST", body: {} });
+      started = true;
+      dialog.close();
+    } catch (e) {
+      toast(e.message, "warn");
+    } finally {
+      start.disabled = false;
+    }
+  });
+  dialog.append(
+    h("h3", {}, t("Light show")),
+    h("p", {}, t("{count} printers take part. The countdown switches on each light once to check it – start your music when it says “Go!”.", { count })),
+    h("menu", {},
+      h("button", { class: "ghost", type: "button", onclick: () => dialog.close() }, t("Cancel")),
+      start));
+  dialog.addEventListener("close", () => {
+    if (LIGHTSHOW.dialog === dialog) LIGHTSHOW.dialog = null;
+    dialog.remove();
+    if (!started) btnFocus();
+  });
+  LIGHTSHOW.dialog = dialog;
+  document.body.append(dialog);
+  dialog.showModal();
+}
+function btnFocus() {
+  if (LIGHTSHOW.btn && LIGHTSHOW.btn.isConnected) LIGHTSHOW.btn.focus();
+}
+
+// The overlay: countdown, then the show. Every "lightshow" message rebuilds its content.
+function lightshowOverlay() {
+  if (!LIGHTSHOW.overlay) {
+    LIGHTSHOW.overlay = h("div", { class: "lightshow-overlay", role: "status", "aria-live": "polite" }, h("div", { class: "lightshow-box" }));
+  }
+  if (!LIGHTSHOW.overlay.isConnected) document.body.append(LIGHTSHOW.overlay);
+  return LIGHTSHOW.overlay;
+}
+function lightshowClose() {
+  if (LIGHTSHOW.overlay) {
+    LIGHTSHOW.overlay.remove();
+    LIGHTSHOW.overlay = null;
+  }
+}
+function lightshowStop() {
+  api("/api/lightshow/stop", { method: "POST", body: {} }).catch((e) => toast(e.message, "warn"));
+}
+const lightshowList = (names) => h("ul", { class: "lightshow-list" }, (names || []).map((n) => h("li", {}, n)));
+const lightshowStopButton = () => h("button", { class: "ghost", type: "button", onclick: lightshowStop }, t("Stop"));
+const lightshowChecked = () => h("ul", { class: "lightshow-list lightshow-checks" },
+  Object.entries(LIGHTSHOW.checks || {}).map(([name, ok]) =>
+    h("li", { class: ok ? "ok" : "bad" }, h("span", { "aria-hidden": "true" }, ok ? "✓" : "✗"), ` ${name}`)));
+
+// After a (re)connect: a show that runs gets its overlay back, one that ended meanwhile takes it away
+function lightshowResume() {
+  if (S.lightshow.running && !LIGHTSHOW.overlay) lightshowMessage({ phase: "go" });
+  else if (!S.lightshow.running && LIGHTSHOW.overlay) {
+    LIGHTSHOW.checks = null;
+    lightshowClose();
+  }
+  renderLightshow();
+}
+
+function lightshowMessage(m) {
+  if (m.phase === "countdown") {
+    S.lightshow = { running: true };
+    LIGHTSHOW.checks = LIGHTSHOW.checks || {};
+    const box = lightshowOverlay().firstChild;
+    box.replaceChildren(
+      h("div", { class: "lightshow-p", "aria-hidden": "true" }, String(m.number ?? "")),
+      h("div", { class: "lightshow-printer" }, m.printer || ""),
+      lightshowChecked(), lightshowStopButton());
+  } else if (m.phase === "check") {
+    LIGHTSHOW.checks = LIGHTSHOW.checks || {};
+    if (m.printer) LIGHTSHOW.checks[m.printer] = !!m.ok;
+    const list = lightshowOverlay().querySelector(".lightshow-checks");     // gone once the show has started
+    if (list) list.replaceWith(lightshowChecked());
+  } else if (m.phase === "go") {
+    S.lightshow = { running: true };
+    const bpm = Number(m.bpm) || 126;
+    const box = lightshowOverlay().firstChild;
+    box.replaceChildren(
+      h("div", { class: "lightshow-go" }, t("Go!")),
+      h("div", { class: "lightshow-pulse" }, h("span", { class: "lightshow-dot", style: `animation-duration:${+(60 / bpm).toFixed(4)}s` })),
+      lightshowList(m.printers),
+      lightshowStopButton());
+  } else if (m.phase === "done") {
+    S.lightshow = { running: false };
+    LIGHTSHOW.checks = null;
+    lightshowClose();
+    toast(t("Light show finished."));
+  } else if (m.phase === "aborted") {
+    S.lightshow = { running: false };
+    LIGHTSHOW.checks = null;
+    lightshowClose();
+    toast(m.message || t("Light show stopped."), "warn");
+  }
+  renderLightshow();
 }
 
 /* ---------- Device panel ----------

@@ -744,5 +744,12 @@
   "The filament library is still empty.": "Die Filamentbibliothek ist noch leer.",
   "Later": "Später",
   "Ignore": "Ignorieren",
-  "Add new spool": "Neue Spule anlegen"
+  "Add new spool": "Neue Spule anlegen",
+  "Light show": "Lichtshow",
+  "Start": "Starten",
+  "Go!": "Los!",
+  "Stop": "Stopp",
+  "Light show finished.": "Lichtshow beendet.",
+  "Light show stopped.": "Lichtshow abgebrochen.",
+  "{count} printers take part. The countdown switches on each light once to check it – start your music when it says “Go!”.": "{count} Drucker machen mit. Der Countdown schaltet jedes Licht einmal ein, um es zu prüfen – starte deine Musik, sobald „Los!“ erscheint."
 }

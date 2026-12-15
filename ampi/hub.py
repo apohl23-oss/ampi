@@ -22,6 +22,7 @@ from .config import Config
 from .db import Database
 from .gcode_check import HEAD_KINDS, analyze, summary_for_ai
 from .i18n import N_, tr, tr_marked
+from .lightshow import LightShow
 from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
@@ -139,6 +140,7 @@ class Hub:
         self.jobs = JobLog(self.db)
         self.spools = SpoolStore(self.db)
         self.spool_watch = SpoolWatch(self)             # RFID spools into the library, which spool after a swap
+        self.lightshow = LightShow(self)                # the easter egg: lights of idle printers in a show
         self.queue = PrintQueue(self.db, data_dir / "queue")
         self.plates: dict[str, bool] = {}               # print queue: plate confirmed clear since the last print
         self._dispatching: set[str] = set()
@@ -173,6 +175,10 @@ class Hub:
         self._tasks.append(asyncio.create_task(self._ticker(), name="ampi-ticker"))
 
     async def stop(self) -> None:
+        try:                                    # a running light show sets the lights back while the drivers still run
+            await asyncio.wait_for(self.lightshow.stop(), 3)
+        except Exception:
+            log.debug("light show: not stopped in time", exc_info=True)
         for task in self._tasks:
             task.cancel()
         for driver in list(self.drivers.values()):
@@ -710,6 +716,7 @@ class Hub:
         All printers at the same time, so a slow one holds up nobody; the answer comes after EMERGENCY_WAIT_S at the
         latest, printers still busy stopping carry on. Not a replacement for the printer's own emergency switch."""
         self._stop_epoch += 1
+        self.lightshow.abort()
         for printer_id in self.drivers:
             self.plates[printer_id] = False
         if self.pending:
@@ -1351,6 +1358,7 @@ class Hub:
                 "events": list(self.events)[-80:], "chat": list(self.chat_log),
                 "pending": [p.to_dict() for p in self.pending.values()], "client": self.client_config(),
                 "spool_questions": self.spool_watch.list(),
+                "lightshow": self.lightshow.status(),
                 "update": self.updater.status}
 
     async def broadcast(self, message: dict) -> None:

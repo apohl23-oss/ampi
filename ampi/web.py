@@ -246,6 +246,19 @@ async def emergency_stop(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HUB].emergency_stop(hard=bool((data or {}).get("hard"))))
 
 
+async def lightshow_start(request: web.Request) -> web.Response:
+    """The light show: optional {"bpm": number}; answers at once which printers take part."""
+    body = await request.json() if request.can_read_body else None
+    result = await request.app[HUB].lightshow.start((body or {}).get("bpm"))
+    return web.json_response({"ok": True, **result})
+
+
+async def lightshow_stop(request: web.Request) -> web.Response:
+    """Ends the light show and waits until every light is back as it was."""
+    await request.app[HUB].lightshow.stop()
+    return web.json_response({"ok": True})
+
+
 async def preheat_plan(request: web.Request) -> web.Response:
     """What a preheat with these settings would do, without heating: for the button's preview."""
     hub = request.app[HUB]
@@ -720,6 +733,8 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/printer-test", try_printer)
     r.add_post("/api/printers/{pid}/action", printer_action)
     r.add_post("/api/emergency-stop", emergency_stop)
+    r.add_post("/api/lightshow/start", lightshow_start)
+    r.add_post("/api/lightshow/stop", lightshow_stop)
     r.add_get("/api/jobs/{uid}/report", job_report)
     r.add_post("/api/printers/{pid}/send", printer_send)
     r.add_post("/api/printers/{pid}/queue", queue_add)

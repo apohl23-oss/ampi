@@ -668,5 +668,11 @@
   "{name}: the RFID tag in {slot} belongs to the spool “{spool}”.": "{name}: Das RFID-Etikett an {slot} gehört zur Spule „{spool}“.",
   "{name}: new spool “{spool}” in {slot}, added to the filament library.": "{name}: Neue Spule „{spool}“ an {slot}, in die Filamentbibliothek aufgenommen.",
   "{name}: spool “{spool}” recognised in {slot}.": "{name}: Spule „{spool}“ an {slot} erkannt.",
-  "This question has been answered already.": "Diese Frage ist schon beantwortet."
+  "This question has been answered already.": "Diese Frage ist schon beantwortet.",
+  "The light show is already running.": "Die Lichtshow läuft schon.",
+  "The light show needs at least {count} idle printers with a light.": "Die Lichtshow braucht mindestens {count} Drucker mit Licht, die gerade nichts tun.",
+  "Only {ok} of {count} lights came on – the light show needs at least {min}.": "Nur {ok} von {count} Lichtern sind angegangen – die Lichtshow braucht mindestens {min}.",
+  "{name} is busy – the light show stopped.": "{name} hat zu tun bekommen – die Lichtshow ist abgebrochen.",
+  "Light show with {count} printers.": "Lichtshow mit {count} Druckern.",
+  "Light show stopped.": "Lichtshow abgebrochen."
 }

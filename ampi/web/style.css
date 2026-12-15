@@ -714,3 +714,40 @@ main { padding-bottom: max(18px, env(safe-area-inset-bottom)); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Light show (easter egg): a small, quiet button below the cards and the full-screen overlay while it runs */
+.lightshow-btn {
+  display: grid; place-items: center; width: 28px; height: 28px; margin: 18px 0 0 auto; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line); background: var(--btn-bg); color: var(--muted, var(--text));
+  opacity: .35; cursor: pointer; transition: opacity .2s, color .2s, border-color .2s;
+}
+.lightshow-btn[hidden] { display: none; }
+.lightshow-btn .ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.lightshow-btn:hover, .lightshow-btn:focus-visible { opacity: 1; color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
+
+.lightshow-dialog p { margin: 0 0 16px; }
+
+.lightshow-overlay {
+  position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 24px;   /* under the header: the emergency stop stays reachable */
+  background: rgba(0, 0, 0, .78); color: #fff; text-align: center; backdrop-filter: blur(3px);
+}
+.lightshow-box { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 92vw; }
+.lightshow-p, .lightshow-go {
+  font-family: var(--font-display, inherit); font-size: clamp(72px, 22vw, 180px); font-weight: 800; line-height: 1;
+  letter-spacing: .02em; text-shadow: 0 0 28px color-mix(in srgb, var(--ok) 65%, transparent);
+}
+.lightshow-printer { font-size: clamp(18px, 4vw, 28px); opacity: .85; }
+.lightshow-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; font-size: 15px; opacity: .9; }
+.lightshow-list li.ok { color: var(--ok); }
+.lightshow-list li.bad { color: var(--danger, var(--warn, #f09090)); }
+.lightshow-pulse { display: grid; place-items: center; height: 64px; }
+/* The show's beat: one pulse per beat, the duration comes from the server's BPM */
+.lightshow-dot { width: 22px; height: 22px; border-radius: 50%; background: var(--ok); animation: lightshow-beat 1s ease-out infinite; }
+@keyframes lightshow-beat {
+  0% { transform: scale(.5); opacity: .45; box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 70%, transparent); }
+  25% { transform: scale(1.15); opacity: 1; box-shadow: 0 0 26px 6px color-mix(in srgb, var(--ok) 75%, transparent); }
+  100% { transform: scale(.5); opacity: .45; box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lightshow-dot { animation: none !important; opacity: 1; transform: none; box-shadow: 0 0 18px color-mix(in srgb, var(--ok) 70%, transparent); }
+}
