@@ -259,6 +259,30 @@ async def lightshow_stop(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def lightshow_settings(request: web.Request) -> web.Response:
+    """Tempo, the second of the music at which the lights start, music earlier or later, length."""
+    return web.json_response(request.app[HUB].lightshow.save_settings(await request.json()))
+
+
+async def lightshow_music(request: web.Request) -> web.StreamResponse:
+    """The user's music for the light show (with ranges, which Safari needs for audio)."""
+    found = request.app[HUB].lightshow.music_file()
+    if found is None:
+        raise web.HTTPNotFound()
+    path, kind = found
+    return web.FileResponse(path, headers={"Content-Type": kind, "Cache-Control": "private, max-age=86400"})
+
+
+async def lightshow_music_upload(request: web.Request) -> web.Response:
+    """The raw file in the body, its name as a query parameter; replaces the music there was."""
+    data = await request.read()
+    return web.json_response(request.app[HUB].lightshow.save_music(data, request.query.get("name", "")))
+
+
+async def lightshow_music_delete(request: web.Request) -> web.Response:
+    return web.json_response(request.app[HUB].lightshow.remove_music())
+
+
 async def preheat_plan(request: web.Request) -> web.Response:
     """What a preheat with these settings would do, without heating: for the button's preview."""
     hub = request.app[HUB]
@@ -735,6 +759,10 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/emergency-stop", emergency_stop)
     r.add_post("/api/lightshow/start", lightshow_start)
     r.add_post("/api/lightshow/stop", lightshow_stop)
+    r.add_post("/api/lightshow/settings", lightshow_settings)
+    r.add_get("/api/lightshow/music", lightshow_music)
+    r.add_post("/api/lightshow/music", lightshow_music_upload)
+    r.add_delete("/api/lightshow/music", lightshow_music_delete)
     r.add_get("/api/jobs/{uid}/report", job_report)
     r.add_post("/api/printers/{pid}/send", printer_send)
     r.add_post("/api/printers/{pid}/queue", queue_add)

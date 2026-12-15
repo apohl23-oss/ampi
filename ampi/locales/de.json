@@ -674,5 +674,8 @@
   "Only {ok} of {count} lights came on – the light show needs at least {min}.": "Nur {ok} von {count} Lichtern sind angegangen – die Lichtshow braucht mindestens {min}.",
   "{name} is busy – the light show stopped.": "{name} hat zu tun bekommen – die Lichtshow ist abgebrochen.",
   "Light show with {count} printers.": "Lichtshow mit {count} Druckern.",
-  "Light show stopped.": "Lichtshow abgebrochen."
+  "Light show stopped.": "Lichtshow abgebrochen.",
+  "The settings could not be read.": "Die Einstellungen ließen sich nicht lesen.",
+  "The music file is too large (at most {mb} MB).": "Die Musikdatei ist zu groß (höchstens {mb} MB).",
+  "Choose a music file (MP3, M4A, AAC, OGG, WAV or FLAC).": "Wähle eine Musikdatei (MP3, M4A, AAC, OGG, WAV oder FLAC)."
 }

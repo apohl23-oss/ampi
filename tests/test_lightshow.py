@@ -7,7 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from ampi import lightshow
 from ampi.hub import Hub
-from ampi.lightshow import IDLE, LightShow, eligible, frames
+from ampi.lightshow import IDLE, LightShow, beats_for, eligible, frames, sniff_audio
 from ampi.model import Heater, PrinterState
 from ampi.printers import PrinterError
 from ampi.printers.bambu import BambuPrinter
@@ -159,7 +159,7 @@ def test_a_whole_run_leaves_every_light_as_it_was(tmp_path):
         assert phases[-1] == "done" and "aborted" not in phases
         go = next(m for m in seen if m["phase"] == "go")
         assert go == {"type": "lightshow", "phase": "go", "printers": ["P1", "P2", "P3"], "bpm": 200.0,
-                      "beats": 64}
+                      "beats": 100, "music_in": 0.5, "first_beat": 0.5}          # 30 s at 200 BPM: 25 bars
 
         p4 = hub.drivers["p4"].lights          # off, on in its step, off again; nothing in the show, then restored
         assert [on for _, on in p4] == [False, True, False, False]
@@ -302,11 +302,12 @@ def test_stop_and_hello(tmp_path):
         for i in range(1, 4):
             printer(hub, f"p{i}", f"P{i}", light=i == 2)
         seen = await capture(hub)
-        assert hub.hello()["lightshow"] == {"running": False}
+        assert hub.hello()["lightshow"] == {"running": False, "bpm": 126.0, "intro_s": 0.0, "offset_ms": 0.0,
+                                            "length_s": 30.0, "music": None}
         show = LightShow(hub, step_s=0.01, check_s=0.02)
         hub.lightshow = show
         await show.start()
-        assert hub.hello()["lightshow"] == {"running": True}
+        assert hub.hello()["lightshow"]["running"] is True
         while not any(m["phase"] == "go" for m in seen):
             await asyncio.sleep(0.005)
         await show.stop()
@@ -343,5 +344,108 @@ def test_the_api(tmp_path):
             resp = await client.post("/api/lightshow/start", json={"bpm": "xyz"})
             assert resp.status == 200 and (await resp.json())["bpm"] == 126.0
             await client.post("/api/lightshow/stop")
+
+    asyncio.run(scenario())
+
+
+def test_longer_shows_repeat_the_round_and_end_with_the_finale():
+    assert beats_for(30, 126) == 64 and beats_for(30, 200) == 100 and beats_for(210, 126) == 440
+    assert beats_for(1, 60) == 16                                   # at least four bars
+    play = frames(4, 100)
+    assert len(play) == 100 and play[:60] == frames(4)[:60] and play[60:96] == frames(4)[:36]
+    assert play[-4:] == [frozenset(range(4))] * 4
+    assert len(frames(3, 2)) == 8                                   # never shorter than a bar and the finale
+
+
+def test_settings_are_kept_clamped_and_used(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        for i in range(1, 4):
+            printer(hub, f"p{i}", f"P{i}")
+        show = hub.lightshow = LightShow(hub, step_s=0.02, check_s=0.05, beat_s=0.01)
+        status = show.save_settings({"bpm": "140", "intro_s": 999, "offset_ms": -150, "length_s": "x", "other": 1})
+        assert show.save_settings({"bpm": 125.4549})["bpm"] == 125.45                # two decimals
+        status = show.save_settings({"bpm": "140"})
+        assert {k: status[k] for k in ("bpm", "intro_s", "offset_ms", "length_s")} == \
+            {"bpm": 140.0, "intro_s": 120.0, "offset_ms": -150.0, "length_s": 30.0}
+        assert LightShow(hub).settings()["bpm"] == 140.0               # kept on disk
+        assert "other" not in (tmp_path / "lightshow" / "settings.json").read_text(encoding="utf-8")
+        with pytest.raises(ValueError):
+            show.save_settings(["bpm"])
+        show.save_settings({"intro_s": 0.3, "length_s": 10})
+
+        seen, times = [], {}
+
+        async def broadcast(message):
+            if message.get("type") == "lightshow":
+                seen.append(message)
+                times.setdefault(message["phase"], asyncio.get_running_loop().time())
+        hub.broadcast = broadcast
+        result = await show.start()
+        assert result["bpm"] == 140.0                                  # the saved tempo
+        await asyncio.wait_for(show.task, 5)
+        go = next(m for m in seen if m["phase"] == "go")
+        assert go["bpm"] == 140.0 and go["beats"] == beats_for(10, 140) == 24
+        assert go["music_in"] == 0.5 and go["first_beat"] == 0.8
+        first = min(t for t, on in hub.drivers["p1"].lights if t > times["go"])
+        assert first - times["go"] >= 0.8 - 0.3 - 0.02               # not before the intro (minus the largest lead)
+
+    asyncio.run(scenario())
+
+
+def test_sniff_audio():
+    assert sniff_audio(b"ID3\x04\x00" + bytes(20)) == ".mp3"
+    assert sniff_audio(b"\xff\xfb\x90\x64" + bytes(20)) == ".mp3"
+    assert sniff_audio(b"\xff\xf1\x50\x80" + bytes(20), "song.aac") == ".aac"
+    assert sniff_audio(b"\x00\x00\x00\x20ftypM4A " + bytes(20)) == ".m4a"
+    assert sniff_audio(b"OggS" + bytes(20)) == ".ogg"
+    assert sniff_audio(b"RIFF\x10\x00\x00\x00WAVEfmt " + bytes(8)) == ".wav"
+    assert sniff_audio(b"fLaC" + bytes(20)) == ".flac"
+    assert sniff_audio(b"<html><script>") is None and sniff_audio(b"") is None
+
+
+def test_music_upload_serve_replace_and_remove(tmp_path, monkeypatch):
+    mp3 = b"ID3\x04\x00" + bytes(4000)
+    m4a = b"\x00\x00\x00\x20ftypM4A " + bytes(3000)
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            resp = await client.get("/api/lightshow/music")
+            assert resp.status == 404
+            resp = await client.post("/api/lightshow/music?name=../../evil/My%20Song.mp3", data=mp3)
+            assert resp.status == 200
+            status = await resp.json()
+            assert status["music"]["name"] == "My Song.mp3" and status["music"]["size"] == len(mp3)
+            assert status["music"]["type"] == "audio/mpeg" and status["running"] is False
+            assert (tmp_path / "lightshow" / "music.mp3").read_bytes() == mp3
+            assert hub.hello()["lightshow"]["music"]["name"] == "My Song.mp3"
+
+            resp = await client.get("/api/lightshow/music")
+            assert resp.status == 200 and resp.headers["Content-Type"] == "audio/mpeg" and await resp.read() == mp3
+            resp = await client.get("/api/lightshow/music", headers={"Range": "bytes=0-9"})
+            assert resp.status == 206 and await resp.read() == mp3[:10]       # Safari asks for ranges
+
+            resp = await client.post("/api/lightshow/music?name=page.html", data=b"<html>nope</html>")
+            assert resp.status == 400 and "MP3" in (await resp.json())["error"]
+            resp = await client.post("/api/lightshow/music?name=empty.mp3", data=b"")
+            assert resp.status == 400
+            monkeypatch.setattr(lightshow, "MUSIC_MAX_MB", 0.001)
+            resp = await client.post("/api/lightshow/music?name=big.mp3", data=mp3)
+            assert resp.status == 400
+            monkeypatch.setattr(lightshow, "MUSIC_MAX_MB", 40)
+            assert (tmp_path / "lightshow" / "music.mp3").read_bytes() == mp3       # the old one stays
+
+            resp = await client.post("/api/lightshow/music?name=other.m4a", data=m4a)
+            assert (await resp.json())["music"]["type"] == "audio/mp4"
+            assert sorted(f.name for f in (tmp_path / "lightshow").glob("music*")) == ["music.m4a"]
+
+            resp = await client.post("/api/lightshow/settings", json={"bpm": 150})
+            assert (await resp.json())["bpm"] == 150.0
+            resp = await client.delete("/api/lightshow/music")
+            assert (await resp.json())["music"] is None
+            assert not list((tmp_path / "lightshow").glob("music*"))
+            assert (await client.get("/api/lightshow/music")).status == 404
+            assert hub.lightshow.settings()["bpm"] == 150.0                 # the settings stay
 
     asyncio.run(scenario())

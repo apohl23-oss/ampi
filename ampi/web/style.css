@@ -728,6 +728,12 @@ main { padding-bottom: calc(max(18px, env(safe-area-inset-bottom) + 8px) + 70px)
 .lightshow-btn:hover, .lightshow-btn:focus-visible { opacity: 1; color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
 
 .lightshow-dialog p { margin: 0 0 16px; }
+.lightshow-music { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 12px; }
+.lightshow-music > span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.lightshow-settings { margin: 0 0 16px; }
+.lightshow-settings summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; }
+.lightshow-settings .fields { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.lightshow-settings p { margin: 10px 0 0; font-size: 13px; }
 
 .lightshow-overlay {
   position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 24px;   /* under the header: the emergency stop stays reachable */
@@ -739,6 +745,7 @@ main { padding-bottom: calc(max(18px, env(safe-area-inset-bottom) + 8px) + 70px)
   letter-spacing: .02em; text-shadow: 0 0 28px color-mix(in srgb, var(--ok) 65%, transparent);
 }
 .lightshow-printer { font-size: clamp(18px, 4vw, 28px); opacity: .85; }
+.lightshow-now { font-size: 15px; opacity: .8; overflow-wrap: anywhere; }
 .lightshow-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; font-size: 15px; opacity: .9; }
 .lightshow-list li.ok { color: var(--ok); }
 .lightshow-list li.bad { color: var(--danger, var(--warn, #f09090)); }

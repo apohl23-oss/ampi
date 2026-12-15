@@ -8,18 +8,26 @@ Each printer gets its switch commands only when its light has to change; every c
 printer (Klipper runs the light as G-code) does not hold up the others. A printer that started the call a little
 earlier than the clock says is switched the same amount earlier: the light comes on near the beat.
 
-The show stops when an emergency stop happens or a taking printer gets busy: printers must be idle to take part."""
+The show stops when an emergency stop happens or a taking printer gets busy: printers must be idle to take part.
+
+Music: the user may upload one music file of their own (data/lightshow/, never part of AMPI). The browser that starts
+the show plays it; "go" tells it when, so music and lights follow the same clock. The settings (tempo, the second of
+the music at which the lights start, music earlier or later, length) are kept next to it in settings.json."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .i18n import tr
 from .model import PrinterState
 from .monitor import Event
 from .printers import PrinterError
+from .storage import write_json
 
 if TYPE_CHECKING:
     from .hub import Hub
@@ -35,8 +43,33 @@ LIGHT_CHECK_S = 5.0    # how long a light may take to report "on": a Bambu print
 MAX_LEAD_S = 0.3       # a slow printer (Klipper runs the light as G-code) is switched this much earlier at most
 SWITCH_TIMEOUT_S = 5.0 # a printer that does not answer a switch command in this time is given up on for that command
 BEATS = 64
-LEAD_IN_S = 0.5        # time between "go" and the first beat
+LEAD_IN_S = 0.5        # time between "go" and the first beat (without an intro)
 POLL_S = 0.05
+
+# Settings: default, lowest, highest
+SETTINGS = {"bpm": (BPM, 60.0, 200.0), "intro_s": (0.0, 0.0, 120.0), "offset_ms": (0.0, -2000.0, 2000.0),
+            "length_s": (30.0, 10.0, 300.0)}
+MUSIC_MAX_MB = 40
+MUSIC_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg",
+               ".wav": "audio/wav", ".flac": "audio/flac"}
+
+
+def sniff_audio(data: bytes, name: str = "") -> str | None:
+    """The kind of audio file by its first bytes (the name only tells ADTS-AAC from MP3): an extension of MUSIC_TYPES."""
+    head = data[:12]
+    if head.startswith(b"ID3"):
+        return ".mp3"
+    if head.startswith(b"fLaC"):
+        return ".flac"
+    if head.startswith(b"OggS"):
+        return ".ogg"
+    if head.startswith(b"RIFF") and head[8:12] == b"WAVE":
+        return ".wav"
+    if head[4:8] == b"ftyp":
+        return ".m4a"
+    if len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0:     # an MPEG frame: MP3, or AAC in ADTS
+        return ".aac" if head[1] & 0x06 == 0 and name.lower().endswith(".aac") else ".mp3"
+    return None
 
 
 def eligible(hub: "Hub") -> list[PrinterState]:
@@ -55,10 +88,22 @@ def busy(state: PrinterState) -> bool:
     return bool(state.preheat) or any((h.target or 0) > 0 for h in state.heaters)
 
 
-def frames(n: int) -> list[frozenset[int]]:
+def frames(n: int, beats: int = BEATS) -> list[frozenset[int]]:
     """The choreography for n printers (positions 0..n-1 in card order): the positions lit on each beat.
-    64 beats: 16 chase (beat b: {b % n}), 16 bounce (ping-pong 0..n-1..1), 16 flash (even beats all, odd beats none),
-    12 alternate (even beats the even positions, odd beats the odd ones), 4 finale (all)."""
+    A round of 60 beats: 16 chase (beat b: {b % n}), 16 bounce (ping-pong 0..n-1..1), 16 flash (even beats all, odd
+    beats none), 12 alternate (even beats the even positions, odd beats the odd ones); repeated or cut to the length,
+    then 4 beats finale (all). 64 beats are one round and the finale."""
+    body = _round(n)
+    total = max(beats, 8)
+    return [body[b % len(body)] for b in range(total - 4)] + [frozenset(range(n))] * 4
+
+
+def beats_for(length_s: float, bpm: float) -> int:
+    """Beats for a show of about this length: whole bars of four, at least four bars."""
+    return max(16, round(length_s * bpm / 60 / 4) * 4)
+
+
+def _round(n: int) -> list[frozenset[int]]:
     all_on = frozenset(range(n))
     out: list[frozenset[int]] = []
     for b in range(16):                                     # chase
@@ -73,8 +118,6 @@ def frames(n: int) -> list[frozenset[int]]:
         out.append(all_on if b % 2 == 0 else frozenset())
     for b in range(12):                                     # alternate
         out.append(frozenset(p for p in range(n) if p % 2 == b % 2))
-    for _ in range(4):                                      # finale
-        out.append(all_on)
     return out
 
 
@@ -86,21 +129,99 @@ class LightShow:
         self.check_s = check_s
         self.beat_s = beat_s          # tests: a fixed beat instead of 60 / bpm
         self.task: asyncio.Task | None = None
+        self.folder = Path(hub.data_dir) / "lightshow"
+
+    def running(self) -> bool:
+        return self.task is not None and not self.task.done()
 
     def status(self) -> dict:
-        return {"running": self.task is not None and not self.task.done()}
+        """For the browser: whether it runs, the settings and the music (name, size, version) or None."""
+        return {"running": self.running(), **self.settings(), "music": self.music()}
 
-    async def start(self, bpm: float = BPM) -> dict:
-        """Starts the show at once and returns which printers take part; the run goes on in the background."""
-        if self.status()["running"]:
+    async def start(self, bpm: float | None = None) -> dict:
+        """Starts the show at once and returns which printers take part; the run goes on in the background. Without a
+        tempo (or with one that is not a number) the saved one counts."""
+        if self.running():
             raise PrinterError(tr("The light show is already running."))
         states = eligible(self.hub)
         if len(states) < MIN_PRINTERS:
             raise PrinterError(tr("The light show needs at least {count} idle printers with a light.",
                                   count=MIN_PRINTERS))
-        bpm = self._clamp(bpm)
-        self.task = asyncio.get_running_loop().create_task(self._run(states, bpm), name="ampi-lightshow")
+        settings = self.settings()
+        bpm = _number(bpm, settings["bpm"], *SETTINGS["bpm"][1:])
+        beats = beats_for(settings["length_s"], bpm)
+        self.task = asyncio.get_running_loop().create_task(self._run(states, bpm, beats, settings["intro_s"]),
+                                                           name="ampi-lightshow")
         return {"printers": [s.name for s in states], "bpm": bpm}
+
+    # --- Settings and music -----------------------------------------
+    def _saved(self) -> dict:
+        try:
+            data = json.loads((self.folder / "settings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def settings(self) -> dict:
+        saved = self._saved()
+        return {key: _number(saved.get(key), default, low, high) for key, (default, low, high) in SETTINGS.items()}
+
+    def save_settings(self, incoming: dict) -> dict:
+        """Takes the known settings that are numbers (each clamped to its range); the rest stays."""
+        if not isinstance(incoming, dict):
+            raise ValueError(tr("The settings could not be read."))
+        saved = self._saved()
+        for key, (default, low, high) in SETTINGS.items():
+            if key in incoming:
+                saved[key] = _number(incoming[key], saved.get(key, default), low, high)
+        write_json(self.folder / "settings.json", saved)
+        return self.status()
+
+    def music(self) -> dict | None:
+        found = self.music_file()
+        if found is None:
+            return None
+        path, kind = found
+        stat = path.stat()
+        return {"name": str(self._saved().get("music_name") or path.name), "size": stat.st_size, "type": kind,
+                "version": int(stat.st_mtime)}
+
+    def music_file(self) -> tuple[Path, str] | None:
+        for ext, kind in MUSIC_TYPES.items():
+            path = self.folder / f"music{ext}"
+            if path.is_file():
+                return path, kind
+        return None
+
+    def save_music(self, data: bytes, name: str = "") -> dict:
+        """Keeps one music file (a new one replaces the old one), checked by its first bytes."""
+        if not data:
+            raise ValueError(tr("No file received."))
+        if len(data) > MUSIC_MAX_MB * 1024 * 1024:
+            raise ValueError(tr("The music file is too large (at most {mb} MB).", mb=MUSIC_MAX_MB))
+        ext = sniff_audio(data, name)
+        if ext is None:
+            raise ValueError(tr("Choose a music file (MP3, M4A, AAC, OGG, WAV or FLAC)."))
+        self.folder.mkdir(parents=True, exist_ok=True)
+        tmp = self.folder / f"music{ext}.tmp"
+        tmp.write_bytes(data)
+        self._remove_music_files()
+        tmp.replace(self.folder / f"music{ext}")
+        saved = self._saved()
+        saved["music_name"] = re.sub(r"[\x00-\x1f]", "", Path(name.replace("\\", "/")).name)[:120] or f"music{ext}"
+        write_json(self.folder / "settings.json", saved)
+        return self.status()
+
+    def remove_music(self) -> dict:
+        self._remove_music_files()
+        saved = self._saved()
+        if saved.pop("music_name", None) is not None:
+            write_json(self.folder / "settings.json", saved)
+        return self.status()
+
+    def _remove_music_files(self) -> None:
+        for ext in MUSIC_TYPES:
+            (self.folder / f"music{ext}").unlink(missing_ok=True)
 
     async def stop(self) -> None:
         """Cancel and wait for the lights to be restored."""
@@ -117,16 +238,6 @@ class LightShow:
             task.cancel()
 
     # --- Inside -------------------------------------------------------
-    @staticmethod
-    def _clamp(bpm) -> float:
-        try:
-            value = float(bpm)
-        except (TypeError, ValueError):
-            return BPM
-        if value != value:                                  # NaN
-            return BPM
-        return round(min(200.0, max(60.0, value)), 1)
-
     async def _broadcast(self, **payload) -> None:
         try:
             await self.hub.broadcast({"type": "lightshow", **payload})
@@ -193,7 +304,7 @@ class LightShow:
                 lead[state.id] = min(took, MAX_LEAD_S)
         return passed, lead
 
-    async def _run(self, states: list[PrinterState], bpm: float) -> None:
+    async def _run(self, states: list[PrinterState], bpm: float, beats: int = BEATS, intro_s: float = 0.0) -> None:
         hub = self.hub
         loop = asyncio.get_running_loop()
         before = {s.id: bool(s.light) for s in states}
@@ -214,11 +325,13 @@ class LightShow:
                 return
 
             # 4. The show on a fixed clock. The loop wakes MAX_LEAD_S before each beat, so a printer with a lead can be
-            # switched that much earlier; every command is a task of its own, a slow printer holds up nobody.
-            play = frames(len(passed))
+            # switched that much earlier; every command is a task of its own, a slow printer holds up nobody. The music
+            # (in the browser) starts LEAD_IN_S after "go", the lights intro_s later: at that second of the music.
+            play = frames(len(passed), beats)
             beat = self.beat_s or 60.0 / bpm
-            start = loop.time() + LEAD_IN_S
-            await self._broadcast(phase="go", printers=[s.name for s in passed], bpm=bpm, beats=len(play))
+            start = loop.time() + LEAD_IN_S + intro_s
+            await self._broadcast(phase="go", printers=[s.name for s in passed], bpm=bpm, beats=len(play),
+                                  music_in=LEAD_IN_S, first_beat=round(LEAD_IN_S + intro_s, 3))
             previous: frozenset[int] = frozenset()
             for b, frame in enumerate(play):
                 at = start + b * beat
@@ -258,3 +371,15 @@ class LightShow:
         if wait > 0:
             await asyncio.sleep(wait)
         await self._switch(driver, on)
+
+
+def _number(value, default: float, low: float, high: float) -> float:
+    """A setting as a number in its range, to two decimals (a tempo of 125.5 instead of 125.455 drifts by 70 ms over
+    three minutes); the default for anything that is not a number."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if number != number or number in (float("inf"), float("-inf")):      # NaN, infinity
+        return default
+    return round(min(high, max(low, number)), 2)

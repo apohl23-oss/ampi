@@ -751,5 +751,16 @@
   "Stop": "Stopp",
   "Light show finished.": "Lichtshow beendet.",
   "Light show stopped.": "Lichtshow abgebrochen.",
-  "{count} printers take part. The countdown switches on each light once to check it – start your music when it says “Go!”.": "{count} Drucker machen mit. Der Countdown schaltet jedes Licht einmal ein, um es zu prüfen – starte deine Musik, sobald „Los!“ erscheint."
+  "{count} printers take part. The countdown switches on each light once to check it – start your music when it says “Go!”.": "{count} Drucker machen mit. Der Countdown schaltet jedes Licht einmal ein, um es zu prüfen – starte deine Musik, sobald „Los!“ erscheint.",
+  "{count} printers take part. The countdown switches on each light once to check it, then the music starts on this device.": "{count} Drucker machen mit. Der Countdown schaltet jedes Licht einmal ein, um es zu prüfen – dann startet die Musik auf diesem Gerät.",
+  "No music chosen": "Keine Musik gewählt",
+  "Other music…": "Andere Musik …",
+  "Choose music…": "Musik wählen …",
+  "Uploading {name}…": "Lade {name} hoch …",
+  "Tempo (BPM)": "Tempo (BPM)",
+  "Lights start after (s)": "Licht setzt ein nach (s)",
+  "Music later by (ms, negative: earlier)": "Musik später um (ms, negativ: früher)",
+  "Length (s)": "Dauer (s)",
+  "Set the tempo of your music and the second of its first beat after which the lights start. If the lights run ahead of the music, move the music earlier.": "Stell das Tempo deiner Musik ein und die Sekunde ihres ersten Schlags, ab der das Licht einsetzt. Läuft das Licht der Musik voraus, schieb die Musik früher.",
+  "The music could not start: {error}": "Die Musik ließ sich nicht starten: {error}"
 }
