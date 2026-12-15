@@ -1030,6 +1030,7 @@ class Hub:
         state = self.driver(printer_id).state
         if not state.online or state.status not in QUEUE_READY:
             raise PrinterError(tr("{name}: the plate can only be confirmed while the printer is ready.", name=state.name))
+        await self.driver(printer_id).clear_plate()        # a printer that also asks on its display (FlashForge)
         self.plates[printer_id] = True
         description = tr("{name}: build plate is clear", name=state.name)
         await self._action_event(printer_id, state.name, description, source, False)

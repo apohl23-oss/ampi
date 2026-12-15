@@ -626,7 +626,8 @@ eigene Warteschlange – für eine Serie desselben Teils oder für Aufträge, di
   gegen das dann eingelegte Filament.
 - **Platte frei:** Nach jedem Druck gilt der Drucker als belegt, bis jemand **Platte frei** drückt (Druckerkarte,
   Steuerung oder API) – AMPI nimmt nie von selbst an, dass die Platte frei ist. Diese Bestätigung startet den nächsten
-  Druck.
+  Druck. Ein FlashForge Creator 5 fragt nach einem Druck zusätzlich an seinem Display; derselbe Knopf beantwortet das
+  auch dort.
 - **Anhalten:** Startet ein Druck nicht oder wird nicht fertig (abgebrochen, Fehler, kein Druck angelaufen), hält die
   Warteschlange dieses Druckers mit Grund an, bis du den Auftrag erneut versuchst oder entfernst.
 - **Assistent und MCP:** Der KI-Assistent und MCP-Clients können die Warteschlange lesen, eine Datei vom Drucker zum

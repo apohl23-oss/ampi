@@ -193,6 +193,8 @@ class FakeCreator5:
                 self.detail["zAxisCompensation"] = 0.0 if args["zAxisCompensation"] == -100 else args["zAxisCompensation"]
         elif cmd == "delayClose_cmd":
             self.detail.update(autoShutdown=args["automaticShutdown"], autoShutdownTime=args["shutdownAfterTime"])
+        elif cmd == "stateCtrl_cmd" and args.get("action") == "setClearPlatform" and self.detail["status"] == "completed":
+            self.detail["status"] = "ready"            # the display stops asking whether the plate is clear
 
     async def upload(self, request: web.Request) -> web.Response:
         """multipart field gcodeFile, credentials and options as headers (booleans as "true"/"false")."""
@@ -386,6 +388,32 @@ def test_speed_offset_and_switch_off_send_every_field(monkeypatch):
         {"cmd": "delayClose_cmd", "args": {"automaticShutdown": "open", "shutdownAfterTime": 30}},
         {"cmd": "delayClose_cmd", "args": {"automaticShutdown": "close", "shutdownAfterTime": 0}},
     ]
+
+
+def test_a_plate_confirmed_in_ampi_answers_the_printers_question(monkeypatch):
+    monkeypatch.setattr("ampi.printers.flashforge.READBACK_S", (0, 0))
+    fake = FakeCreator5()
+
+    async def finished(p):
+        fake.detail.update(status="completed", printFileName="cube.gcode")
+        await p._refresh_detail()
+
+    async def scenario(p):
+        await p.clear_plate()                                   # idle: the printer asks nothing
+        idle = list(fake.control())
+        await finished(p)
+        await p.clear_plate()
+        after = p.state.status
+        await finished(p)
+        fake.ignored.add("stateCtrl_cmd")                       # confirmed, but the display goes on asking
+        with pytest.raises(PrinterError) as info:
+            await p.clear_plate()
+        return idle, after, str(info.value)
+    idle, after, refused = with_printer(fake, scenario)
+    assert idle == [] and after == "standby"
+    assert fake.control() == [{"cmd": "stateCtrl_cmd", "args": {"action": "setClearPlatform"}}] * 2
+    assert refused == ("Der Drucker hat die Bestätigung nicht übernommen. Bestätige die freie Platte an seinem "
+                       "Display und danach noch einmal hier.")
 
 
 def test_checks_of_offset_and_switch_off():

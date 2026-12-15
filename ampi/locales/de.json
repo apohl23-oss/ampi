@@ -467,6 +467,7 @@
   "The printer accepted the command, but still reports a speed of {value}. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, meldet aber weiter eine Geschwindigkeit von {value}. Diese Firmware unterstützt ihn vermutlich nicht.",
   "The printer accepted the command, but still reports a Z offset of {value} mm. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, meldet aber weiter einen Z-Offset von {value} mm. Diese Firmware unterstützt ihn vermutlich nicht.",
   "The printer accepted the command, but its switch-off setting did not change. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, seine Abschalt-Einstellung hat sich aber nicht geändert. Diese Firmware unterstützt ihn vermutlich nicht.",
+  "The printer did not take the confirmation. Confirm the clear plate on its display, then here again.": "Der Drucker hat die Bestätigung nicht übernommen. Bestätige die freie Platte an seinem Display und danach noch einmal hier.",
   "filament {n} → {slot}": "Filament {n} → {slot}",
   "The file uses no filament.": "Die Datei verwendet kein Filament.",
   "Choose a slot for filament {n}: no loaded slot holds {type}.": "Bitte einen Platz für Filament {n} wählen: In keinem belegten Platz liegt {type}.",

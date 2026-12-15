@@ -138,6 +138,10 @@ class PrinterDriver(ABC):
     async def set_light(self, on: bool) -> None:
         raise NotSupported(tr("This printer has no light that AMPI can switch."))
 
+    async def clear_plate(self) -> None:
+        """Somebody confirmed in AMPI that the build plate is clear. A firmware that waits for this itself after a
+        print (on its display) is told here; raises PrinterError if it does not take it. Most printers do not ask."""
+
     async def list_files(self) -> list[dict]:
         raise NotSupported(tr("This printer does not support listing files."))
 

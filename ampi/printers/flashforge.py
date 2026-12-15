@@ -446,6 +446,18 @@ class FlashForgePrinter(PrinterDriver):
     async def set_light(self, on: bool) -> None:
         await self._control("lightControl_cmd", status="open" if on else "close")
 
+    async def clear_plate(self) -> None:
+        # After a finished print the firmware asks on its display whether the plate is clear and takes no new job
+        # until somebody answers; stateCtrl_cmd setClearPlatform answers it (Parallel-7 docs). A Creator 5 Pro
+        # tester had to confirm on the display while AMPI only noted it, so only the status afterwards counts.
+        if self.state.status != "complete":
+            return
+        await self._control("stateCtrl_cmd", action="setClearPlatform")
+        await self._read_back(
+            lambda: self.state.status != "complete",
+            lambda: tr("The printer did not take the confirmation. Confirm the clear plate on its display, then "
+                       "here again."))
+
     # --- Filament of a head (msConfig_cmd) --------------------------------
     def slot_options(self) -> dict:
         return {"materials": list(SLOT_MATERIALS),

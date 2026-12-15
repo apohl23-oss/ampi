@@ -600,6 +600,7 @@ for a series of the same part, or for jobs handed in from outside.
   to decide "print anyway" when its turn comes. Before every copy AMPI checks it again against the filament loaded then.
 - **Plate clear:** after every print the printer counts as occupied until somebody presses **Plate clear** (printer
   card, control tab or API) – AMPI never assumes the plate is clear by itself. That confirmation starts the next copy.
+  A FlashForge Creator 5 also asks on its own display after a print; the same button answers it there.
 - **Stops:** when a copy does not start or does not finish (cancelled, error, no print showing up), that printer's
   queue stops with the reason until you try the entry again or remove it.
 - **Assistant and MCP:** the AI assistant and MCP clients can read the queue, propose to queue a file stored on the

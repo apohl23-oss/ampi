@@ -20,7 +20,7 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 | Bambu Lab A1 mini + AMS lite | 01.09.00.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab A1 mini, external spool | 01.08.01.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab P1S, external spool (tester's report) | 01.10.00.00 | ✅ while printing (bed levelling) | 🟡 | 🟡 | 🟡 | 🟡 HMS (the report has no detection settings) | 🟡 |
-| FlashForge Creator 5 Pro (4 heads) | 2.0.0 | ✅ at rest: 4 heads, bed, chamber, material station, light · ❔ while printing · files ⁴ | ✅ | 🟡 | 🟡 light ✅ · speed, Z offset, filament of a head ⁵ · ➖ fans | 🟡 error codes | 🟡 |
+| FlashForge Creator 5 Pro (4 heads) | 2.0.0 | ✅ at rest: 4 heads, bed, chamber, material station, light · ❔ while printing · files ⁴ | ✅ | 🟡 | 🟡 light ✅ · speed ✅ · Z offset, filament of a head, plate clear ⁵ · ➖ fans | 🟡 error codes | 🟡 |
 
 ¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Sending a
 sliced 3MF to a Bambu Lab printer with one nozzle and starting it with the chosen AMS slots (FTPS upload, then
@@ -47,9 +47,12 @@ Creator 5 has no other way to list files over the network (no TCP interface, unl
 older files are started on the printer. New files are sent from the G-code check (`/uploadGcode`, then `/printGcode`
 with the chosen head per filament of a .3mf) – implemented after the community documentation, not yet confirmed on a
 real printer.
-⁵ Implemented after the community documentation, not yet confirmed on a real printer: speed and Z offset
-(`printerCtl_cmd`), switching off after a print (`delayClose_cmd`), material and colour of a head (`msConfig_cmd`) and
-preview images (`/gcodeThumb`, `/getThum`). The printer confirms even commands it ignores, so AMPI reads every change
+⁵ Speed modes are confirmed: a Creator 5 Pro (firmware 2.0.0) took 100 % and 50 % and reported them back. Implemented
+after the community documentation, not yet confirmed on a real printer: Z offset (`printerCtl_cmd`), switching off
+after a print (`delayClose_cmd`), material and colour of a head (`msConfig_cmd`), preview images (`/gcodeThumb`,
+`/getThum`) and the answer to the printer's own question after a print whether the plate is clear (`stateCtrl_cmd`
+`setClearPlatform`, sent with *Plate clear*; up to AMPI 0.6.0 that button only told AMPI, and a tester had to confirm
+on the display). The printer confirms even commands it ignores, so AMPI reads every change
 back from `/detail` and reports when it did not happen. Fans: a Creator 5 Pro (firmware 2.0.0, idle) confirmed
 `printerCtl_cmd` with the part fan at 50 % and left the fan off, and print files set it themselves throughout (Flash
 Studio: `M106 S255` on every layer), so AMPI shows the fans only. Flash Studio also sets the speed back to 100 % after

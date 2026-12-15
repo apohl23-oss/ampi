@@ -159,6 +159,42 @@ def test_a_series_prints_one_copy_per_clear_plate(tmp_path):
     assert any("Druckplatte ist frei" in e["text"] for e in hub.events if e["kind"] == "action")
 
 
+class DialogPrinter(TestPrinter):
+    """Asks on its display after a print whether the plate is clear, like a FlashForge Creator 5."""
+
+    def __init__(self, cfg, on_update):
+        super().__init__(cfg, on_update)
+        self.answers = True
+
+    async def clear_plate(self):
+        if self.state.status != "complete":
+            return
+        if not self.answers:
+            raise PrinterError("Bestätige die freie Platte am Display.")
+        self.sent.append(("clear",))
+        self.go("standby")
+
+
+def test_a_printer_that_asks_on_its_display_gets_the_answer_first(tmp_path):
+    async def main():
+        hub = Hub(tmp_path)
+        printer = DialogPrinter({"id": "p1", "name": "P1"}, hub._on_state)
+        hub.drivers["p1"], hub.states["p1"] = printer, printer.state
+        await hub.enqueue("p1", "part.gcode", GCODE)
+        printer.go("complete")
+        await settle()
+        printer.answers = False
+        with pytest.raises(PrinterError, match="am Display"):
+            await hub.confirm_plate_clear("p1")
+        await settle()
+        assert not hub.plates.get("p1") and printer.sent == []     # nothing goes to a printer that still asks
+        printer.answers = True
+        await hub.confirm_plate_clear("p1")
+        await settle()
+        assert printer.sent[0] == ("clear",) and [s[0] for s in printer.sent[1:]] == ["upload", "start"]
+    asyncio.run(main())
+
+
 def test_a_failure_stops_the_queue_until_somebody_acts(tmp_path):
     async def scenario(hub, printer):
         first = await hub.enqueue("p1", "first.gcode", GCODE)
