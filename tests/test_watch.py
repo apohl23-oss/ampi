@@ -44,7 +44,7 @@ class Fake(PrinterDriver):
         self.state.online, self.state.status, self.state.can_upload = True, "standby", True
         self.state.can_emergency_stop = can_estop
         self.calls: list[str] = []
-        self.slow = 0.0                   # seconds a cancel takes (RRF pauses first)
+        self.cancel_gate: asyncio.Event | None = None    # a cancel waits for it (RRF pauses first)
         self.estop_fails = False
         self.upload_gate: asyncio.Event | None = None
 
@@ -58,7 +58,8 @@ class Fake(PrinterDriver):
         self.calls.append("resume")
 
     async def cancel(self):
-        await asyncio.sleep(self.slow)
+        if self.cancel_gate is not None:
+            await self.cancel_gate.wait()
         self.calls.append("cancel")
 
     async def set_temperature(self, heater_id, target): ...
@@ -160,23 +161,29 @@ def test_hard_stop_uses_m112_where_there_is_one(tmp_path):
 
 
 def test_a_slow_printer_holds_up_nobody(tmp_path, monkeypatch):
-    monkeypatch.setattr(ampi.hub, "EMERGENCY_WAIT_S", 0.1)
+    """No time limit to check: the slow printer is held until the answer is there, so a slow machine (a CI runner
+    writing the event to disk) cannot make the answer look late."""
+    monkeypatch.setattr(ampi.hub, "EMERGENCY_WAIT_S", 1.0)          # time enough for the fast printer anywhere
 
     async def scenario():
         hub = Hub(tmp_path)
         duet, fast = add(hub, "d", "Duet"), add(hub, "f", "A1")
         await printing(duet)
         await printing(fast)
-        duet.slow = 0.5                                              # pauses before it can cancel
-        started = time.monotonic()
-        result = await hub.emergency_stop()
-        answered = time.monotonic() - started
-        await asyncio.sleep(0.6)
-        return result, answered, duet, fast
-    result, answered, duet, fast = asyncio.run(scenario())
+        duet.cancel_gate = asyncio.Event()                           # pauses before it can cancel, for as long as it takes
+        result = await asyncio.wait_for(hub.emergency_stop(), 10)   # waiting for the Duet would never end
+        held = list(duet.calls)
+        duet.cancel_gate.set()
+        for _ in range(200):                                         # it carries on after the answer
+            if duet.calls == ["cancel", "heaters_off"]:
+                break
+            await asyncio.sleep(0.01)
+        return result, held, duet, fast
+    result, held, duet, fast = asyncio.run(scenario())
     status = {p["printer_id"]: p for p in result["printers"]}
-    assert answered < 0.4 and status["f"]["ok"] and status["d"]["ok"] is None and "stoppt noch" in status["d"]["text"]
-    assert duet.calls == ["cancel", "heaters_off"]                    # it carried on after the answer
+    assert status["f"]["ok"] and status["d"]["ok"] is None and "stoppt noch" in status["d"]["text"]
+    assert held == []                                                 # the answer came while the Duet was still held
+    assert duet.calls == ["cancel", "heaters_off"]
 
 
 def test_a_file_on_its_way_does_not_start_after_an_emergency_stop(tmp_path):
