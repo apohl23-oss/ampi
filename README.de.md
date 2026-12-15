@@ -347,18 +347,22 @@ an einem echten Drucker getestet. Wenn du einen hast, schick bitte eine
 
 ## Bausteine
 
-AMPI lässt sich in Teilen erweitern. Druckertreiber können als **Baustein** von außen kommen, statt in AMPI
-eingebaut zu sein: aus dem Ordner `plugins` in deinem Datenordner oder aus einem Python-Paket, das einen
-Entry-Point in der Gruppe `ampi.plugins` angibt. Den Pfad des Plugin-Ordners zeigt **Einstellungen → Bausteine**.
-Kopiere einen Plugin-Ordner dorthin, drücke **Erneut suchen** und schalte den Baustein ein. Sein Druckertyp
-erscheint dann im Druckerformular.
+AMPI lässt sich in Teilen erweitern. Ein **Baustein** bringt einen Druckertyp, einen KI-Anbieter, ein Format für
+Webhook-Benachrichtigungen, eine Sprachausgabe, eine Spracherkennung oder eine Bildprüfung mit, ohne neue
+AMPI-Version. Was AMPI selbst mitbringt, steht ebenfalls als Baustein in der Liste. Bausteine kommen aus dem
+Ordner `plugins` in deinem Datenordner oder aus einem Python-Paket, das einen Entry-Point in der Gruppe
+`ampi.plugins` angibt. Den Pfad des Plugin-Ordners zeigt **Einstellungen → Bausteine**. Kopiere einen
+Plugin-Ordner dorthin, drücke **Erneut suchen** und schalte den Baustein ein. Danach wählst du ihn dort aus, wo
+seine Art eingerichtet wird, etwa als Typ eines Druckers oder als Format eines Webhooks, und seine Felder stehen
+im Formular.
 
 Bausteine von außen sind zunächst ausgeschaltet und laufen nach dem Einschalten mit den Rechten von AMPI –
-schalte deshalb nur Bausteine ein, denen du vertraust. Fehlt der Baustein zu einem Drucker oder ist er
-ausgeschaltet, bleibt der Drucker in den Einstellungen und sagt, warum er nicht verfügbar ist.
+schalte deshalb nur Bausteine ein, denen du vertraust. Fehlt ein Baustein oder ist er ausgeschaltet, bleibt die
+Einstellung stehen: Ein Drucker sagt, warum er nicht verfügbar ist, statt zu verschwinden, und die anderen Arten
+sagen es dort, wo du hinschaust.
 
 `contrib/plugins/example-printer` ist ein kommentierter Beispieltreiber zum Kopieren. Für Plugin-Autoren stehen
-die Manifest-Felder, die API-Version und der Treiber-Vertrag in [docs/plugins.md](docs/plugins.md); eine kurze
+die Manifest-Felder, die API-Version und der Vertrag jeder Art in [docs/plugins.md](docs/plugins.md); eine kurze
 Anleitung für Nutzer gibt es in [docs/bausteine.md](docs/bausteine.md).
 
 ## G-Code prüfen

@@ -333,19 +333,21 @@ on a real printer. If you own one, please send a [printer report](docs/compatibi
 
 ## Building blocks
 
-AMPI grows in parts. Printer drivers can come from a **building block** (German: *Baustein*) instead of being
-built into AMPI: from the `plugins` folder in your data folder, or from a Python package that declares an entry
-point in the group `ampi.plugins`. The path of the plugin folder is shown in **Settings → Building blocks**.
-Copy a plugin folder there, press **Search again** and switch the building block on. Its printer type then
-appears in the printer form.
+AMPI grows in parts. A **building block** (German: *Baustein*) adds a printer type, an AI provider, a
+notification format for webhooks, speech output, speech recognition or an image check, without a new AMPI
+version. AMPI's own parts are listed as building blocks too. Building blocks come from the `plugins` folder in
+your data folder, or from a Python package that declares an entry point in the group `ampi.plugins`. The path of
+the plugin folder is shown in **Settings → Building blocks**. Copy a plugin folder there, press **Search again**
+and switch the building block on. You then choose it where its kind is set up, for example as a printer's type
+or a webhook's format, and its fields appear in the form.
 
 Building blocks from outside AMPI start switched off and run with AMPI's rights once you switch them on, so only
-enable ones you trust. A printer whose building block is missing or switched off stays in the settings and shows
-why it is unavailable instead of disappearing.
+enable ones you trust. A setting whose building block is missing or switched off stays as it is: a printer
+shows why it is unavailable instead of disappearing, and the other kinds say why where you look.
 
 `contrib/plugins/example-printer` is a commented example driver to copy. Plugin authors find the manifest fields,
-the API version and the driver contract in [docs/plugins.md](docs/plugins.md); users find a short German guide in
-[docs/bausteine.md](docs/bausteine.md).
+the API version and the contract of every kind in [docs/plugins.md](docs/plugins.md); users find a short German
+guide in [docs/bausteine.md](docs/bausteine.md).
 
 ## G-code check
 
