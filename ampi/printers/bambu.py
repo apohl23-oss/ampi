@@ -247,7 +247,41 @@ def merge_report(store: dict, message: dict) -> None:
     """Merges a (partial) message from device/<serial>/report into the overall state."""
     part = message.get("print")
     if isinstance(part, dict):
+        known = (store.get("ams") or {}).get("ams") if isinstance(store.get("ams"), dict) else None
         _merge(store, part)
+        units = (part.get("ams") or {}).get("ams") if isinstance(part.get("ams"), dict) else None
+        if isinstance(units, list) and units and isinstance(known, list):
+            store["ams"]["ams"] = _merge_units(known, units)
+
+
+def _merge_units(known: list, units: list) -> list:
+    """AMS units and their trays by id. The firmware also sends a unit or tray with only the fields that changed
+    (a tray's new flow value after extrusion_cali_sel), which must not blank its material and colour. Units not in
+    the message stay; an empty list (no AMS any more) replaces them all, see merge_report."""
+    merged = {str(u.get("id")): u for u in known if isinstance(u, dict)}
+    for unit in units:
+        if not isinstance(unit, dict):
+            continue
+        old = merged.get(str(unit.get("id")), {})
+        new = {**old, **unit}
+        if isinstance(unit.get("tray"), list) and isinstance(old.get("tray"), list):
+            new["tray"] = _merge_trays(old["tray"], unit["tray"])
+        merged[str(unit.get("id"))] = new
+    return sorted(merged.values(), key=lambda u: _num(u.get("id"), 0) or 0)
+
+
+def _merge_trays(known: list, trays: list) -> list:
+    """A tray with its filament (tray_type) replaces the old one, so nothing of the previous spool stays (its cols);
+    a bare id, or a state without the spool bit, is an emptied tray (as the A1 mini reports one); anything else only
+    updates the fields it carries."""
+    merged = {str(t.get("id")): t for t in known if isinstance(t, dict)}
+    for tray in trays:
+        if not isinstance(tray, dict):
+            continue
+        tray_id = str(tray.get("id"))
+        emptied = set(tray) <= {"id", "state"} and not int(_num(tray.get("state"), 0) or 0) & 1
+        merged[tray_id] = tray if "tray_type" in tray or emptied else {**merged.get(tray_id, {}), **tray}
+    return sorted(merged.values(), key=lambda t: _num(t.get("id"), 0) or 0)
 
 
 def _merge(target: dict, values: dict) -> None:

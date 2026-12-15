@@ -112,6 +112,38 @@ def test_bambu_merge_and_map():
     assert state.can_list_files is False
 
 
+def test_bambu_merges_ams_trays_by_id():
+    def slots(store):
+        state = PrinterState("a1", "A1 mini", "bambu")
+        map_report(state, store, "a1mini", now=1_800_000_000)
+        return [(f.slot, f.material, f.color, f.colors) for f in state.filaments]
+
+    store: dict = {}
+    merge_report(store, {"print": {"ams": {"ams": [{"id": "0", "humidity": "4", "tray": [
+        {"id": "0", "state": 3, "tray_type": "PLA", "tray_color": "AF7933FF", "k": 0.02, "cols": ["FF0000FF",
+                                                                                                   "0000FFFF"]},
+        {"id": "1", "state": 3, "tray_type": "PETG", "tray_color": "000000FF"}]}]}}})
+    # Nach extrusion_cali_sel meldet die Firmware nur den neuen Flusswert: Material und Farbe bleiben stehen
+    merge_report(store, {"print": {"ams": {"ams": [{"id": "0", "tray": [{"id": "0", "k": 0.03, "cali_idx": -1}]}]}}})
+    assert slots(store)[:2] == [("1-1", "PLA", "#AF7933", ["#FF0000", "#0000FF"]), ("1-2", "PETG", "#000000", [])]
+    assert store["ams"]["ams"][0]["humidity"] == "4" and store["ams"]["ams"][0]["tray"][0]["k"] == 0.03
+    # Nur die ID (so meldet der A1 mini ein leeres Fach) oder ein state ohne Spulen-Bit: das Fach ist leer
+    merge_report(store, {"print": {"ams": {"ams": [{"id": "0", "tray": [{"id": "1"}]}]}}})
+    assert slots(store)[1] == ("1-2", "", "", [])
+    # Eine neue Spule ersetzt das Fach ganz: die Farbliste der alten bleibt nicht hängen
+    merge_report(store, {"print": {"ams": {"ams": [{"id": "0", "tray": [
+        {"id": "0", "state": 3, "tray_type": "PETG", "tray_color": "FFFFFFFF"}]}]}}})
+    assert slots(store)[0] == ("1-1", "PETG", "#FFFFFF", [])
+    merge_report(store, {"print": {"ams": {"ams": [{"id": "0", "tray": [{"id": "0", "state": 0}]}]}}})
+    assert slots(store)[0] == ("1-1", "", "", [])
+    # Eine zweite Einheit kommt dazu, die erste bleibt; eine leere Liste (AMS abgezogen) räumt alle ab
+    merge_report(store, {"print": {"ams": {"ams": [{"id": "1", "tray": [
+        {"id": "0", "state": 3, "tray_type": "ABS", "tray_color": "FF0000FF"}]}]}}})
+    assert [s[0] for s in slots(store)] == ["1-1", "1-2", "2-1"]
+    merge_report(store, {"print": {"ams": {"ams": []}}})
+    assert slots(store) == []
+
+
 def test_bambu_failed_with_and_without_error():
     state = PrinterState("x1", "X1C", "bambu")
     map_report(state, {"gcode_state": "FAILED", "print_error": 0}, "x1")
