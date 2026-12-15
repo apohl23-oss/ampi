@@ -114,25 +114,44 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}   # links the image to this repository on GitHub
 
+  # Publishes as soon as Windows, Linux and the Python package are built: GitHub's macOS runners are sometimes not
+  # available for hours (0.4.1 and 0.6.0 waited on them). The disk image follows when its job is run again – that
+  # rerun runs this job again too, which then adds the image and a new SHA256SUMS to the existing release and leaves
+  # its title and notes alone.
   release:
     needs: [bundles, python-package]
     runs-on: ubuntu-latest
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !cancelled() && needs.python-package.result == 'success'
     steps:
-      # Only the release files: a rerun also finds the Docker action's build record (*.dockerbuild), which
+      # Only the release files, by name: a rerun also finds the Docker action's build record (*.dockerbuild), which
       # download-artifact cannot extract (v0.4.1 failed on it after the macOS bundle had to be run again)
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-          pattern: bundle-*
-          merge-multiple: true
+          name: bundle-windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          name: bundle-linux-x86_64
+      - uses: actions/download-artifact@v4
+        continue-on-error: true            # not built yet: the release goes out without the disk image
+        with:
+          path: artifacts
+          name: bundle-macos-arm64
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           name: python-package
       # The Windows update only runs an installer whose SHA-256 matches this list
       - run: cd artifacts && sha256sum * > SHA256SUMS && cat SHA256SUMS
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*
-          generate_release_notes: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" artifacts/* --verify-tag --generate-notes \
+              --title "AMPI ${GITHUB_REF_NAME#v}"
+          fi
