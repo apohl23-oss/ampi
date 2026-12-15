@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import ftplib
+import hashlib
 import itertools
 import json
 import logging
@@ -314,6 +315,23 @@ def _tray_colors(tray: dict) -> dict:
     return {"colors": colors, "color_type": color_type(kind, len(colors))}
 
 
+def _tray_rfid(tray: dict) -> dict | None:
+    """What the AMS read from a Bambu spool's RFID tag, or None for a spool without one (it reports zeros and no
+    product code). tray_uuid names the spool and is the same on both of its tags, unlike tag_uid (the chip); it leaves
+    AMPI only as a hash, the way the diagnostic report hides it."""
+    uuid_text = str(tray.get("tray_uuid") or "").strip()
+    product = str(tray.get("tray_id_name") or "").strip()
+    name = str(tray.get("tray_sub_brands") or "").strip()
+    if not uuid_text.strip("0") or not (product or name):
+        return None
+    weight, diameter = _num(tray.get("tray_weight")), _num(tray.get("tray_diameter"))
+    color = str(tray.get("tray_color") or "")
+    return {"tag": "bambu:" + hashlib.sha256(uuid_text.encode()).hexdigest()[:16], "vendor": "Bambu Lab",
+            "name": name, "product": product, "weight": weight if weight and weight > 0 else None,
+            "diameter": diameter if diameter and diameter > 0 else None,
+            "clear": len(color) == 8 and color.endswith("00")}       # alpha 0: a clear filament, not a black one
+
+
 def _packed(value) -> tuple[float | None, float | None]:
     """H2-generation firmware packs a temperature with its target: current in the low 16 bits, target above."""
     raw = _num(value)
@@ -440,7 +458,8 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
                 slot=f"{unit_id + 1}-{tray_id + 1}", label=_tray_label(unit_id, tray_id), material=material,
                 color=_color(tray.get("tray_color")), vendor=str(tray.get("tray_sub_brands") or ""),
                 present=bool(material), remaining=int(remain) if remain is not None and remain >= 0 else None,
-                loaded=head is not None, head=head or "", **_tray_colors(tray)))
+                loaded=head is not None, head=head or "", rfid=_tray_rfid(tray) if material else None,
+                **_tray_colors(tray)))
     external = store.get("vt_tray") or {}
     if external.get("tray_type"):
         head = feeds.get("ext")
@@ -484,6 +503,7 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
 class BambuPrinter(PrinterDriver):
     kind = "bambu"
     start_needs_mapping = True
+    detects_spools = True
 
     def __init__(self, cfg: dict, on_update):
         super().__init__(cfg, on_update)

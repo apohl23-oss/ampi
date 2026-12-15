@@ -478,6 +478,15 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
   mit ihrem Spulentyp zur Wahl, denn dasselbe Filament gibt es oft auf Papp- und auf Kunststoffspule. Der Browser
   verkleinert das Foto auf 1600 px. AMPI speichert es nicht, es geht aber an den KI-Anbieter – bei einem Cloud-Modell
   also in die Cloud.
+- **RFID-Spulen und Spulenwechsel (Bambu-AMS).** Eine Bambu-Spule mit RFID-Etikett kommt von selbst in die
+  Bibliothek, sobald das AMS sie liest: Name, Material, Farbe, Gewicht und Durchmesser stammen vom Etikett, der Rest
+  vom AMS, wo es ihn misst (das AMS lite meldet für jede Spule 100 % – also nur ein Startwert). Später erkennt AMPI die
+  Spule an ihrem Etikett wieder, in jedem Schacht jedes Druckers, und behält den selbst gezählten Rest; eine vorher von
+  Hand eingetragene Spule bekommt das Etikett statt eines zweiten Eintrags. Kommt eine Spule ohne Etikett in einen
+  Platz, der mindestens 15 Sekunden leer war, fragt AMPI, welche Spule aus der Bibliothek es ist: zuerst die, die gerade
+  herauskam, dann die mit gleichem Material und gleicher Farbe – oder *Neue Spule anlegen* mit vorausgefülltem
+  Material, Farbe und Platz. *Später* lässt die Frage an der Druckerkarte stehen. Die Kennung des Etiketts speichert
+  AMPI nur als Hash.
 - **Bestandsaufnahme.** *Speichern und nächste Spule* öffnet sofort das nächste leere Formular, so lässt sich ein
   Regal Spule für Spule erfassen. Über der Liste fasst AMPI Spulen und Restmenge zusammen, je Material und insgesamt,
   und zählt die fast leeren Spulen (unter 15 %); ein Tipp auf einen Chip filtert die Liste. Suche, Filter (Material,

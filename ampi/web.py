@@ -292,6 +292,14 @@ async def spool_weigh(request: web.Request) -> web.Response:
     return web.json_response(spool)
 
 
+async def spool_question(request: web.Request) -> web.Response:
+    """Answer to "which spool is it?" after a spool without an RFID tag went into a tray: spool_id, or null for none."""
+    data = await request.json()
+    await request.app[HUB].spool_watch.answer(str(data.get("printer_id") or ""), str(data.get("slot") or ""),
+                                              data.get("spool_id"))
+    return web.json_response({"ok": True})
+
+
 async def spool_archive(request: web.Request) -> web.Response:
     hub = request.app[HUB]
     hub.spools.archive(int(request.match_info["sid"]))
@@ -725,6 +733,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/spools", spools_list)
     r.add_post("/api/spools", spool_create)
     r.add_post("/api/spools/label", read_spool_label)
+    r.add_post("/api/spools/question", spool_question)
     r.add_get("/api/update", update_status)
     r.add_post("/api/update/check", update_check)
     r.add_post("/api/update/apply", update_apply)

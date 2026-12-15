@@ -155,6 +155,9 @@ class PrinterDriver(ABC):
     # Whether a file already on the printer needs the filament → slot mapping to print (Bambu: the AMS trays and the
     # plate go with the start); the hub then checks it and maps the slots chosen in the G-code check
     start_needs_mapping = False
+    # Whether the printer reports a spool going out of a slot and in again (Bambu AMS trays): the hub then takes
+    # spools with an RFID tag into the filament library and asks which spool a spool without one is
+    detects_spools = False
 
     def mapped_heads(self, mappings) -> dict[int, int] | None:
         """The head (0-based) each filament prints with under mappings, {filament index: head}, so the G-code check

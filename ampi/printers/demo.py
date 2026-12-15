@@ -167,12 +167,18 @@ def demo_card(filename: str, now: float) -> dict[str, tuple[int, float | None]]:
     }
 
 
+# RFID tags of the demo AMS (made up): the first three spools are Bambu spools, the fourth has no tag
+DEMO_TAGS = {i: {"tray_uuid": f"DE0A{i + 1:028X}", "tray_id_name": code, "tray_weight": "1000", "tray_diameter": "1.75"}
+             for i, code in enumerate(("A00-K0", "A00-W1", "G02-B0"))}
+
+
 class DemoPrinter(PrinterDriver):
     kind = "demo"
 
     def __init__(self, cfg: dict, on_update):
         super().__init__(cfg, on_update)
         self.model = cfg.get("model") or "u1"
+        self.detects_spools = self.model == "x1"         # its AMS reads RFID tags (the first three spools have one)
         self.scenario = cfg.get("scenario") or "idle"
         self.started = time.time()
         self.progress0 = {"u1": 0.62, "x1": 0.18, "a1mini": 0.41, "voron": 0.35}.get(self.model, 0.0)
@@ -311,7 +317,7 @@ class DemoPrinter(PrinterDriver):
         }
         if self.model == "x1":
             store["ams"] = {"ams": [{"id": "0", "tray": [{"id": str(i), "tray_type": t, "tray_color": c,
-                                                         "tray_sub_brands": s, "remain": r}
+                                                         "tray_sub_brands": s, "remain": r, **DEMO_TAGS.get(i, {})}
                                                         for i, (t, c, s, r) in enumerate(trays)]}]}
         else:
             store["vt_tray"] = {"tray_type": "PLA" if self.scenario == "alert" else "TPU", "tray_color": "2E8B57FF"}

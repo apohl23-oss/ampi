@@ -736,5 +736,13 @@
   "{type} (not available)": "{type} (nicht verfügbar)",
   "Add {name}": "{name} hinzufügen",
   "Switch on “{name}”? Its code then runs inside AMPI, with AMPI's rights. Only switch on building blocks you trust.": "„{name}“ einschalten? Sein Code läuft dann in AMPI, mit AMPIs Rechten. Schalte nur Bausteine ein, denen du vertraust.",
-  "Switch on": "Einschalten"
+  "Switch on": "Einschalten",
+  "Which spool?": "Welche Spule?",
+  "was in this slot before": "war vorher an diesem Platz",
+  "Spool changed: {printer} · {slot}": "Spule gewechselt: {printer} · {slot}",
+  "A spool without an RFID tag went into this slot. The printer reports {material}. Which spool from the filament library is it?": "An diesem Platz wurde eine Spule ohne RFID-Etikett eingelegt. Der Drucker meldet {material}. Welche Spule aus der Filamentbibliothek ist es?",
+  "The filament library is still empty.": "Die Filamentbibliothek ist noch leer.",
+  "Later": "Später",
+  "Ignore": "Ignorieren",
+  "Add new spool": "Neue Spule anlegen"
 }

@@ -663,5 +663,10 @@
   "Obico ML API (self-hosted)": "Obico-ML-API (selbst betrieben)",
   "No building block for the image check “{backend}”.": "Für die Bildprüfung „{backend}“ gibt es keinen Baustein.",
   "The building block “{name}” does not provide an image check.": "Der Baustein „{name}“ stellt keine Bildprüfung bereit.",
-  "The image check gave no usable result.": "Die Bildprüfung lieferte kein brauchbares Ergebnis."
+  "The image check gave no usable result.": "Die Bildprüfung lieferte kein brauchbares Ergebnis.",
+  "{name}: the spool in {slot} was changed – which one is it?": "{name}: Die Spule an {slot} wurde gewechselt – welche ist es?",
+  "{name}: the RFID tag in {slot} belongs to the spool “{spool}”.": "{name}: Das RFID-Etikett an {slot} gehört zur Spule „{spool}“.",
+  "{name}: new spool “{spool}” in {slot}, added to the filament library.": "{name}: Neue Spule „{spool}“ an {slot}, in die Filamentbibliothek aufgenommen.",
+  "{name}: spool “{spool}” recognised in {slot}.": "{name}: Spule „{spool}“ an {slot} erkannt.",
+  "This question has been answered already.": "Diese Frage ist schon beantwortet."
 }

@@ -25,7 +25,7 @@ SIZES = (250, 500, 750, 1000, 1100, 2000, 3000, 5000, 8000, 10000)
 TYPICAL_TARE = {250: (100, 120), 500: (190, 220), 750: (125, 260), 1000: (155, 190), 1100: (120, None),
                 2000: (370, 400), 3000: (425, 450), 5000: (None, 820), 8000: (None, 900), 10000: (None, 1020)}
 FIELDS = ("name", "vendor", "material", "color", "colors", "color_type", "color_name", "diameter", "density",
-          "net_weight", "spool_weight", "remaining", "printer_id", "slot", "source", "notes", "archived")
+          "net_weight", "spool_weight", "remaining", "printer_id", "slot", "source", "notes", "archived", "tag")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spools (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS spools (
 CREATE INDEX IF NOT EXISTS spools_slot ON spools(printer_id, slot);
 """
 # Columns added after the first release: name → definition (added to older databases on start)
-ADDED_COLUMNS = {"colors": "TEXT NOT NULL DEFAULT ''", "color_type": "TEXT NOT NULL DEFAULT 'single'"}
+# tag: the spool's RFID tag as the printer reports it (hashed), set by AMPI only, never from user input
+ADDED_COLUMNS = {"colors": "TEXT NOT NULL DEFAULT ''", "color_type": "TEXT NOT NULL DEFAULT 'single'",
+                 "tag": "TEXT NOT NULL DEFAULT ''"}
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$")
 
 
@@ -172,8 +174,9 @@ class SpoolStore:
     def _stored(spool: dict, key: str):
         return " ".join(spool[key]) if key == "colors" else spool[key]
 
-    def create(self, data: dict) -> dict:
+    def create(self, data: dict, tag: str = "") -> dict:
         spool = normalize(data)
+        spool["tag"] = tag
         now = time.time()
         keys = [k for k in FIELDS if k in spool]
         with self._conn() as con:
@@ -212,6 +215,28 @@ class SpoolStore:
                         (printer_id or "", str(slot or "") if printer_id else "", time.time(), int(spool_id)))
         self._refresh()
         return self.get(spool_id)
+
+    def find_tag(self, tag: str) -> dict | None:
+        """The spool with this RFID tag; one in use before an archived one."""
+        rows = self._rows("SELECT * FROM spools WHERE tag = ? ORDER BY archived, updated DESC", (tag,)) if tag else []
+        return rows[0] if rows else None
+
+    def set_tag(self, spool_id: int, tag: str) -> dict:
+        with self._conn() as con:
+            con.execute("UPDATE spools SET tag = ?, updated = ? WHERE id = ?", (tag, time.time(), int(spool_id)))
+        self._refresh()
+        return self.get(spool_id)
+
+    def take_out(self, printer_id: str, slot: str) -> dict | None:
+        """Takes the spool out of a printer slot (it stays in the library); returns it, or None if none was there."""
+        spool = self._slots.get((printer_id, str(slot)))
+        if spool is None:
+            return None
+        with self._conn() as con:
+            con.execute("UPDATE spools SET printer_id = '', slot = '', updated = ? WHERE id = ?",
+                        (time.time(), spool["id"]))
+        self._refresh()
+        return self.get(spool["id"])
 
     def archive(self, spool_id: int) -> None:
         with self._conn() as con:

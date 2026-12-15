@@ -74,6 +74,9 @@ class Filament:
     loaded: bool = False          # fed into the nozzle right now (Bambu AMS / external spool)
     head: str = ""                # with two nozzles: label of the nozzle it is fed into
     spool: dict | None = None     # the assigned spool of the filament library (set by the hub)
+    # What the spool's RFID tag says (Bambu spools in an AMS): tag (a hash of the spool's id, never the id itself),
+    # vendor, name, product code, weight and diameter. None for a spool without a tag.
+    rfid: dict | None = None
 
 
 @dataclass

@@ -39,6 +39,7 @@ QUIET_ACTIONS = ("jog", "extrude", "set_light", "set_z_offset")
 from .records import JobLog, Maintenance
 from .speech import sprechtext
 from .spoolman_db import Catalog
+from .spool_watch import SpoolWatch
 from .spools import SpoolStore, spool_material
 from .updater import Updater
 from .voice import synthesize
@@ -137,6 +138,7 @@ class Hub:
         self.events: deque[dict] = deque(self.db.recent_events(200), maxlen=200)
         self.jobs = JobLog(self.db)
         self.spools = SpoolStore(self.db)
+        self.spool_watch = SpoolWatch(self)             # RFID spools into the library, which spool after a swap
         self.queue = PrintQueue(self.db, data_dir / "queue")
         self.plates: dict[str, bool] = {}               # print queue: plate confirmed clear since the last print
         self._dispatching: set[str] = set()
@@ -218,6 +220,7 @@ class Hub:
                 now = time.time()
                 self.vision.tick(now)
                 self.watch.tick(now)
+                self.spool_watch.tick(now)
                 await self.preheater.tick(now)
                 if self.updater.due(now):
                     asyncio.get_running_loop().create_task(self.updater.check())
@@ -239,6 +242,9 @@ class Hub:
     # --- States -------------------------------------------------------
     def _on_state(self, state: PrinterState) -> None:
         self.states[state.id] = state
+        if self.spool_watch.observe(state):        # a spool came, went or moved: every printer shows the library anew
+            self.spools_changed()                  # (which runs this method again for every printer, this one too)
+            return
         for filament in state.filaments:           # the spool from the filament library, if one is assigned
             filament.spool = self.spools.summary(state.id, filament.slot)
         if state.status == "printing":
@@ -403,6 +409,7 @@ class Hub:
         """The filament library changed: show it in every printer's state."""
         for state in list(self.states.values()):
             self._on_state(state)
+        self.spool_watch.resolve()
 
     @property
     def image_dir(self) -> Path:
@@ -1343,6 +1350,7 @@ class Hub:
         return {"type": "hello", "states": [s.to_dict() for s in self.states.values()],
                 "events": list(self.events)[-80:], "chat": list(self.chat_log),
                 "pending": [p.to_dict() for p in self.pending.values()], "client": self.client_config(),
+                "spool_questions": self.spool_watch.list(),
                 "update": self.updater.status}
 
     async def broadcast(self, message: dict) -> None:

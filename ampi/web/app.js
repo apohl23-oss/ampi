@@ -78,6 +78,7 @@ const REPORT_URL = "https://github.com/apohl23-oss/ampi/issues/new?template=prin
 
 const S = {
   states: {}, events: [], chat: [], pending: [], client: {}, config: null, plugins: null, tab: "overview",
+  spoolQuestions: [],
   queue: { entries: [], plates: {} },
   sound: (localStorage.getItem("ampi-sound") ?? localStorage.getItem("dw-sound")) === "1",
   controlId: localStorage.getItem("ampi-control") || "",
@@ -224,6 +225,7 @@ function handle(m) {
       S.events = m.events;
       S.chat = m.chat;
       S.pending = m.pending;
+      S.spoolQuestions = m.spool_questions || [];
       S.client = m.client;
       if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
       reloadAfterUpdate(m.update);
@@ -232,6 +234,13 @@ function handle(m) {
       renderUpdate();
       renderFab();
       loadQueue();
+      askSpool();
+      break;
+    case "spool_questions":
+      S.spoolQuestions = m.questions;
+      if (spoolOpen && !m.questions.some((q) => questionKey(q) === spoolOpen.key)) spoolOpen.dialog.close();   // answered elsewhere
+      for (const s of Object.values(S.states)) updatePrinter(s);
+      askSpool();
       break;
     case "queue":
       S.queue = { entries: m.entries, plates: m.plates };
@@ -253,6 +262,7 @@ function handle(m) {
       S.events.push(m.event);
       if (S.events.length > 200) S.events.shift();
       renderEvents();
+      if (m.event.kind === "spool_detected") renderFilament();      // a spool with an RFID tag was taken in or moved
       if (m.event.kind !== "action") toast(m.event.text, m.event.severity === "info" ? "" : m.event.severity);
       break;
     case "say":
@@ -518,7 +528,8 @@ function buildCard(s) {
         `${f.label}: ${f.material || t("empty")}${f.remaining !== null && f.remaining !== undefined ? ` · ${f.remaining} %` : ""}`,
         // assigned spool of the filament library: rest in grams and as a bar
         f.spool ? h("b", { class: "spool-left", title: f.spool.name }, `≈ ${fmtGrams(f.spool.remaining)}`) : null,
-        f.spool ? spoolBar(f.spool.remaining, f.spool.net_weight) : null))) : null,
+        f.spool ? spoolBar(f.spool.remaining, f.spool.net_weight) : null,
+        spoolAsk(s, f)))) : null,
     lightBar(s),
     s.camera && s.online ? cameraFor(s.id) : null,
   );
@@ -1329,9 +1340,10 @@ async function shrinkPhoto(file, edge = 1600) {
   }
 }
 
-// round: spools already saved in this sitting with "Save and next spool" (taking stock of a shelf)
-function editSpool(sp, round = 0) {
-  const v = sp || { name: "", vendor: "", material: "", color: "#808080", color_name: "", diameter: 1.75, density: null, net_weight: 1000, spool_weight: null, remaining: null, printer_id: "", slot: "", notes: "", source: "" };
+// round: spools already saved in this sitting with "Save and next spool" (taking stock of a shelf);
+// preset: values a new spool starts with (material, colour and slot of a spool AMPI asks about)
+function editSpool(sp, round = 0, preset = null) {
+  const v = sp || { name: "", vendor: "", material: "", color: "#808080", color_name: "", diameter: 1.75, density: null, net_weight: 1000, spool_weight: null, remaining: null, printer_id: "", slot: "", notes: "", source: "", ...(preset || {}) };
   const input = (value, attrs = {}) => h("input", { value: value ?? "", ...attrs });
   const f = {
     name: input(v.name), vendor: input(v.vendor), material: input(v.material, { placeholder: "PLA" }),
@@ -1487,6 +1499,84 @@ function editSpool(sp, round = 0) {
   }, null, sp ? null : () => editSpool(null, round + 1));
   // Browsers only open the camera from a tap, so the next round focuses the photo button instead of opening it
   if (round) setTimeout(() => photoButton.focus(), 50);
+}
+
+/* ---------- Which spool is it? ----------
+   A spool without an RFID tag went into an AMS slot (spool_watch.py): AMPI asks which library spool it is. The spool
+   that came out of the slot comes first, then those of the same material, those not in a printer and the closest
+   colour. "Later" (or Esc) leaves the question on the printer card for this tab. */
+let spoolOpen = null;                    // { key, dialog } of the question shown right now
+const spoolLater = new Set();            // questions put off in this tab
+const questionKey = (q) => `${q.printer_id}|${q.slot}|${q.since}`;
+
+function spoolAsk(s, f) {
+  const q = S.spoolQuestions.find((x) => x.printer_id === s.id && String(x.slot) === String(f.slot));
+  return q && S.access !== "read"
+    ? h("button", { class: "pill warn", type: "button", onclick: () => spoolQuestion(q) }, t("Which spool?")) : null;
+}
+
+function askSpool() {
+  if (spoolOpen || S.access === "read") return;
+  const q = S.spoolQuestions.find((x) => !spoolLater.has(questionKey(x)));
+  if (q) spoolQuestion(q);
+}
+
+const colorGap = (a, b) => {
+  if (!a || !b || a.length !== 7 || b.length !== 7) return 999;
+  return Math.max(...[1, 3, 5].map((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16))));
+};
+
+async function spoolQuestion(q) {
+  if (spoolOpen) return;
+  const key = questionKey(q);
+  const dialog = h("dialog", { class: "panel-dialog spool-dialog" });
+  spoolOpen = { key, dialog };
+  try {
+    S.spools = (await api("/api/spools")).spools;
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  const rank = (sp) => [sp.id === q.previous ? 0 : 1, materialOf(sp) === (q.material || "").toUpperCase() ? 0 : 1,
+    sp.printer_id ? 1 : 0, colorGap(sp.color, q.color)];
+  const spools = [...(S.spools || [])].sort((a, b) => {
+    const x = rank(a), y = rank(b);
+    return x.reduce((d, value, i) => d || value - y[i], 0);
+  });
+  let answered = false;
+  const answer = async (spoolId) => {
+    try {
+      await api("/api/spools/question", { method: "POST", body: { printer_id: q.printer_id, slot: q.slot, spool_id: spoolId } });
+      answered = true;
+      dialog.close();
+      renderFilament();
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const hit = (sp) => h("button", { type: "button", class: "catalog-hit", onclick: () => answer(sp.id) },
+    h("i", { class: "swatch", style: `background:${colorFill(sp) || "transparent"}` }),
+    h("span", { class: "hit-name" }, sp.name),
+    h("small", { class: "hit-meta muted" }, [sp.id === q.previous ? t("was in this slot before") : slotName(sp) || t("not in a printer"),
+      `≈ ${fmtGrams(sp.remaining || 0)}`].join(" · ")));
+  dialog.append(h("h3", {}, t("Spool changed: {printer} · {slot}", { printer: q.printer, slot: q.label })),
+    h("p", {}, h("i", { class: "swatch", style: `background:${colorFill(q) || "transparent"}` }), " ",
+      t("A spool without an RFID tag went into this slot. The printer reports {material}. Which spool from the filament library is it?", { material: q.material || "?" })),
+    spools.length ? h("div", { class: "catalog-hits" }, spools.map(hit)) : h("p", { class: "muted" }, t("The filament library is still empty.")),
+    h("menu", {},
+      h("button", { class: "ghost", type: "button", onclick: () => dialog.close() }, t("Later")),
+      h("button", { class: "ghost", type: "button", onclick: () => answer(null) }, t("Ignore")),
+      h("button", { class: "primary", type: "button", onclick: () => {
+        dialog.close();
+        editSpool(null, 0, { material: q.material, color: q.color, colors: q.colors, color_type: q.color_type, printer_id: q.printer_id, slot: q.slot });
+      } }, t("Add new spool"))));
+  dialog.addEventListener("close", () => {
+    if (!answered) spoolLater.add(key);    // the button on the printer card stays
+    dialog.remove();
+    spoolOpen = null;
+    setTimeout(askSpool, 0);
+  });
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 /* ---------- Device panel ----------

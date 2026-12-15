@@ -457,6 +457,14 @@ head, an AMS tray, the external spool), and the overview shows the rest under th
   up in the catalogue. A clear match is taken over with its empty spool weight; otherwise the candidates are listed
   with their spool type, since the same filament often comes on a cardboard and a plastic spool. The browser shrinks
   the photo to 1600 px. AMPI does not store it, but it does go to the AI provider – to the cloud, with a cloud model.
+- **RFID spools and spool changes (Bambu AMS).** A Bambu spool with an RFID tag goes into the library on its own as
+  soon as the AMS reads it: name, material, colour, weight and diameter come from the tag, the rest from the AMS
+  where it measures it (the AMS lite reports 100 % for every spool, so that is only a start value). Later AMPI
+  recognises the spool by its tag, in any tray of any printer, and keeps the rest it counted itself; a spool entered
+  by hand before gets the tag instead of a second entry. When a spool without a tag goes into a tray that was empty
+  for at least 15 seconds, AMPI asks which library spool it is: first the one that just came out, then those of the
+  same material and colour – or *Add new spool*, with material, colour and slot filled in. *Later* leaves the
+  question on the printer card. AMPI keeps the tag's id only as a hash.
 - **Taking stock.** *Save and next spool* opens the next empty form right away, so a shelf can be recorded spool by
   spool. Above the list AMPI sums up the spools and the filament left, per material and in total, and counts the
   spools that are almost empty (under 15 %); tapping a chip filters the list. Search, filters (material, printer or
