@@ -1670,7 +1670,7 @@ function positionText(s) {
 }
 
 function filamentStrip(s) {
-  // Printers that store material and colour per slot (Creator 5): a tile opens the dialog while the printer is idle
+  // Printers that store material and colour per slot (Creator 5, Bambu AMS): a tile opens the dialog while the printer is idle
   const pick = s.can_set_slots && !motionLock(s) && PANEL.act;
   return h("div", { class: "fil-strip", id: "dev-filaments" }, s.filaments.map((f) => {
     const [material, ...rest] = (f.material || "").split(" ");
@@ -1742,7 +1742,8 @@ function buildPanel(s, act) {
     h("div", { class: "card-head" }, h("h3", {}, t("Device")), lock && s.motion ? h("span", { class: "chip off", title: lock }, t("Movement locked")) : null),
     h("div", { class: "device-grid" }, readouts, motion, extruder),
     s.filaments.length ? h("div", {}, h("h4", { class: "dev-sub" }, t("Filament")), filamentStrip(s),
-      s.can_set_slots && !lock ? h("small", { class: "muted" }, t("Tap a head to enter its filament on the printer.")) : null) : null,
+      s.can_set_slots && !lock ? h("small", { class: "muted" }, s.kind === "bambu" ? t("Tap a slot to enter its filament on the printer.")
+        : t("Tap a head to enter its filament on the printer.")) : null) : null,
     s.totals ? h("p", { class: "muted dev-totals", id: "dev-totals" }, totalsText(s)) : null,
     lock && s.can_control !== false && s.motion ? h("p", { class: "muted dev-lock" }, lock) : null);
 }
@@ -2001,7 +2002,8 @@ function storageDialog(s) {
   load();
 }
 
-// Material and colour of a head as the printer stores them: only its own materials and palette colours
+// Material and colour of a head or tray as the printer stores them: only its own materials, and its palette colours
+// unless it takes any colour (any_color: Bambu AMS)
 async function slotDialog(s, f) {
   let choices;
   try {
@@ -2017,8 +2019,14 @@ async function slotDialog(s, f) {
     h("button", { type: "button", class: "pal-swatch", role: "radio", "aria-checked": String(c.hex === color), title: c.name, "aria-label": c.name,
       style: `--sw:${c.hex}`, onclick: (e) => {
         color = c.hex;
+        if (own) own.value = c.hex.toLowerCase();
         swatches.querySelectorAll(".pal-swatch").forEach((b) => b.setAttribute("aria-checked", String(b === e.currentTarget)));
       } })));
+  const own = choices.any_color ? h("input", { type: "color", value: (color || "#ffffff").toLowerCase(), "aria-label": t("Other colour"),
+    oninput: (e) => {
+      color = e.target.value.toUpperCase();
+      swatches.querySelectorAll(".pal-swatch").forEach((b) => b.setAttribute("aria-checked", "false"));
+    } }) : null;
   const save = async () => {
     if (!material.value || !color) return toast(t("Choose a material and a colour."), "warn");
     $("#panel-dialog").close();
@@ -2030,7 +2038,10 @@ async function slotDialog(s, f) {
       : t("Proposed from what the printer shows now.")),
     h("label", {}, t("Material"), material),
     h("div", {}, h("small", {}, t("Colour")), swatches),
-    h("p", { class: "muted" }, t("The printer only stores its own materials and these {n} colours. AMPI checks afterwards whether it took them.", { n: choices.colors.length })),
+    own ? h("label", { class: "slot-own" }, t("Other colour"), own) : null,
+    h("p", { class: "muted" }, choices.any_color
+      ? t("The printer stores these materials with Bambu's generic profile and any colour, and confirms the change.")
+      : t("The printer only stores its own materials and these {n} colours. AMPI checks afterwards whether it took them.", { n: choices.colors.length })),
     h("div", { class: "row kp-actions" }, h("button", { type: "button", class: "primary", onclick: save }, t("Enter on the printer")))));
 }
 

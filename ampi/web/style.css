@@ -417,6 +417,8 @@ button.fil-tile:hover .fil-body, button.fil-tile:focus-visible .fil-body { outli
 .zoff .seg button { padding: 10px 16px; font-size: 16px; }
 .slot-form { display: flex; flex-direction: column; gap: 12px; }
 .slot-form label { display: flex; flex-direction: column; gap: 4px; }
+.slot-form label.slot-own { flex-direction: row; align-items: center; gap: 10px; }
+.slot-own input[type="color"] { width: 48px; height: 36px; padding: 0; border: 2px solid var(--line); border-radius: 8px; background: none; cursor: pointer; }
 .pal-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 8px; margin-top: 6px; }
 .chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .storage { display: flex; flex-direction: column; gap: 10px; min-width: min(560px, 86vw); }

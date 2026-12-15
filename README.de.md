@@ -273,6 +273,12 @@ Bestätigt an einem A1 mini (Firmware 01.09.00.00): Die Datei war in 1,4 s auf d
 und aus dem gewählten AMS-Platz gedruckt; ein Zweifarbdruck aus zwei AMS-Plätzen kam in den richtigen Farben heraus.
 AMPI vermisst das Bett vor jedem Druck, außer du nimmst den Haken heraus.
 
+**Filament eines AMS-Platzes (Entwicklermodus):** Unter *Steuerung → Gerät → Filament* einen Platz oder die externe
+Spule antippen, um Material und Farbe am Drucker einzutragen, etwa für eine Spule ohne RFID-Chip. AMPI schlägt die
+Spule vor, die du dem Platz in der Filament-Bibliothek zugewiesen hast, trägt das Material mit Bambus generischem
+Profil ein (etwa „Generic PETG HF“) und wählt dessen Flusswert, so wie Bambu Studio; der Drucker bestätigt die
+Änderung. Jede Farbe ist möglich. Für Drucker mit einer Düse; an einem echten Drucker noch nicht bestätigt.
+
 Modellreihen in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (auch H2D Pro), H2S, H2C und H3C. Die Reihe bestimmt den
 Bauraum für die G-Code-Prüfung und die Temperaturgrenzen beim Vorheizen. Die H2-Generation und die Werkzeugwechsler
 H3C und P3C melden Temperaturen in einem neueren Format, das AMPI ausliest; bei H2D und H2C erscheinen beide Düsen

@@ -24,8 +24,10 @@ import aiohttp
 
 from ..gcode_check import color_list, color_type, model_info, propose_slots
 from ..i18n import N_, get_language, tr, tr_marked
+from ..materials import DEFAULT_MATERIALS, find_profile
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from ..printer_files import stream_blocking
+from ..speech import farbname
 from . import bambu_files, bambu_hms
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
 
@@ -53,6 +55,25 @@ START_ACK_S = 15.0
 # Never logger, recorder, model, image or ipcam (the printer's own), never subfolders.
 STORAGE_FOLDERS = (("/", N_("Main folder")), ("/cache", N_("Cache")), ("/timelapse", N_("Timelapse videos")))
 PRINT_FOLDERS = ("/", "/cache")            # where print files lie: sent in LAN mode, sent through the cloud
+# Filament of a tray (print.ams_filament_setting, as Bambu Studio sends it): AMPI's material, the type the AMS stores
+# (tray_type) and the id of Bambu Studio's generic profile for it (tray_info_idx, from its "Generic … @base" files).
+SLOT_TYPES = {name: (tray_type, profile) for name, tray_type, profile in (
+    ("PLA", "PLA", "GFL99"), ("PLA Silk", "PLA", "GFL96"), ("PLA-CF", "PLA-CF", "GFL98"),
+    ("PETG", "PETG", "GFG99"), ("PETG HF", "PETG", "GFG96"), ("PETG-CF", "PETG-CF", "GFG98"),
+    ("ABS", "ABS", "GFB99"), ("ASA", "ASA", "GFB98"), ("PC", "PC", "GFC99"), ("PA", "PA", "GFN99"),
+    ("PA-CF", "PA-CF", "GFN98"), ("TPU", "TPU", "GFU99"), ("HIPS", "HIPS", "GFS98"), ("PVA", "PVA", "GFS99"),
+    ("PP", "PP", "GFP97"),
+)}
+# Swatches for the dialog; the AMS stores any colour, so these are only quick picks
+SLOT_COLORS = (
+    (N_("White"), "#FFFFFF"), (N_("Light gray"), "#C0C0C0"), (N_("Gray"), "#808080"), (N_("Dark gray"), "#404040"),
+    (N_("Black"), "#000000"), (N_("Red"), "#E02020"), (N_("Orange"), "#FF7F00"), (N_("Yellow"), "#FFE000"),
+    (N_("Green"), "#00AE42"), (N_("Dark green"), "#006030"), (N_("Turquoise"), "#00B0B0"),
+    (N_("Light blue"), "#80C0FF"), (N_("Blue"), "#0050D0"), (N_("Purple"), "#7030A0"), (N_("Pink"), "#FF80C0"),
+    (N_("Brown"), "#7A4A20"),
+)
+HEX_COLOR = re.compile(r"#[0-9A-F]{6}")
+SLOT_ACK_S = 8.0
 
 
 def tray_number(slot: str) -> int | None:
@@ -571,9 +592,11 @@ class BambuPrinter(PrinterDriver):
         self._track_start()
         if self.state.alerts and self._loop is not None and bambu_hms.TEXTS.wanted(prefix, lang):
             self._loop.create_task(self._load_texts(prefix, lang))
-        # Sending needs LAN control, and one nozzle: two nozzles and tool changers also map trays to a nozzle
-        self.state.can_upload = (self.state.can_control and len(self.state.heaters_of("nozzle")) == 1
-                                 and not self.model.startswith(NO_SEND_MODELS))
+        # Sending and entering a tray's filament need LAN control, and one nozzle: two nozzles and tool changers also
+        # map trays to a nozzle and address their external spools differently
+        one_nozzle = len(self.state.heaters_of("nozzle")) == 1 and not self.model.startswith(NO_SEND_MODELS)
+        self.state.can_upload = self.state.can_control and one_nozzle
+        self.state.can_set_slots = self.state.can_control and one_nozzle and bool(self.state.filaments)
         self.state.can_manage_storage = self.state.can_control       # FTPS with the LAN access code
         self.state.can_list_files = self.state.can_manage_storage
         self._map_objects()
@@ -689,6 +712,75 @@ class BambuPrinter(PrinterDriver):
         if result and result != "success":
             reason = str(reply.get("reason") or reply.get("result") or "")
             raise PrinterError(tr("The printer refused to skip the objects ({reason}).", reason=reason))
+
+    # --- Filament of a tray (ams_filament_setting) ---------------------------
+    def slot_options(self) -> dict:
+        return {"materials": list(SLOT_TYPES), "any_color": True,
+                "colors": [{"name": tr_marked(name), "hex": code} for name, code in SLOT_COLORS]}
+
+    def slot_suggestion(self, material: str, color: str) -> tuple[str, str]:
+        profile = find_profile([{"name": name} for name in SLOT_TYPES], material)   # "PLA Matte" → PLA
+        color = str(color or "").upper()
+        return (profile["name"] if profile else ""), (color if HEX_COLOR.fullmatch(color) else "")
+
+    def check_slot(self, slot: str, material: str, color: str) -> tuple[str, str, str, str]:
+        filament = next((f for f in self.state.filaments if f.slot == str(slot)), None)
+        if filament is None or (filament.slot != "ext" and tray_number(filament.slot) is None):
+            raise PrinterError(tr("{name} has no slot “{slot}”.", name=self.state.name, slot=slot))
+        if material not in SLOT_TYPES:
+            raise PrinterError(tr("The printer only knows these materials: {materials}",
+                                  materials=", ".join(SLOT_TYPES)))
+        color = str(color or "").upper()
+        if not HEX_COLOR.fullmatch(color):
+            raise PrinterError(tr("Choose a colour as #RRGGBB."))
+        return filament.label, material, color, farbname(color) or color
+
+    async def set_slot(self, slot: str, material: str, color: str) -> None:
+        """Enters material and colour of a tray as Bambu Studio does: ams_filament_setting with the generic profile
+        of the material, then extrusion_cali_sel with cali_idx -1, so the tray takes that profile's flow (K) value
+        instead of keeping the previous filament's."""
+        label, material, color, _name = self.check_slot(slot, material, color)
+        if self.state.status in ACTIVE or self.state.status == "busy":
+            raise PrinterError(tr("The printer is busy."))
+        tray_type, profile = SLOT_TYPES[material]
+        temps = find_profile(DEFAULT_MATERIALS, material) or {}
+        if slot == "ext":       # the external spool is AMS 255, tray 254 here, and tray 255 in extrusion_cali_sel
+            ams_id, tray_id, slot_id, cali_tray = 255, 254, 0, 255
+        else:                   # "1-2" = AMS 1, tray 2; an AMS HT ("129-1") is its own id with one tray
+            ams_id, slot_id = (int(n) - 1 for n in slot.split("-"))
+            tray_id, cali_tray = slot_id, tray_number(slot)
+        reply = await self._ask("ams_filament_setting", SLOT_ACK_S, ams_id=ams_id, slot_id=slot_id, tray_id=tray_id,
+                                tray_info_idx=profile, tray_color=color[1:] + "FF", tray_type=tray_type,
+                                nozzle_temp_min=int(temps.get("nozzle_min", 190)),
+                                nozzle_temp_max=int(temps.get("nozzle_max", 240)))
+        if reply is None:
+            shown = next((f for f in self.state.filaments if f.slot == slot), None)
+            if shown is None or shown.material != tray_type or shown.color != color:
+                raise PrinterError(tr("The printer has not confirmed the filament for {slot} yet. It shows the "
+                                      "change as soon as it reports it.", slot=label))
+        else:
+            log.info("%s: ams_filament_setting %s answered: %s", self.state.name, slot,
+                     {k: reply.get(k) for k in ("result", "reason", "err_code") if k in reply})
+            result = str(reply.get("result") or "").lower()
+            if result and result != "success":
+                reason = str(reply.get("reason") or reply.get("err_code") or reply.get("result") or "")
+                raise PrinterError(tr("The printer refused the filament for {slot} ({reason}).", slot=label,
+                                      reason=reason))
+        self._command("extrusion_cali_sel", ams_id=ams_id, slot_id=slot_id, tray_id=cali_tray, filament_id=profile,
+                      cali_idx=-1, nozzle_diameter=f"{self.state.nozzle_diameter or 0.4:.1f}")
+
+    async def _ask(self, command: str, seconds: float, **fields) -> dict | None:
+        """Sends a command and waits for the printer's answer to it; None when none came in time."""
+        seq = str(next(self._seq))
+        waiting = asyncio.get_running_loop().create_future()
+        self._acks[seq] = (command, waiting)
+        try:
+            self._command(command, seq=seq, **fields)
+            return await asyncio.wait_for(waiting, seconds)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            self._acks.pop(seq, None)
 
     # --- Sending and printing a file ----------------------------------------
     def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
