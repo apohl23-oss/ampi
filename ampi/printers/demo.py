@@ -20,7 +20,7 @@ from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, PrintObject
 from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
-from .moonraker import build_state, skip_lock
+from .moonraker import build_state, mmu_slots, mmu_tools, skip_lock
 
 SPEED = 6.0   # the demo runs six times faster than real time, so progress visibly moves
 SENT_JOB_S = 60.0     # a file AMPI sent to a demo Bambu printer prints for a minute, then waits for "plate clear"
@@ -32,8 +32,10 @@ DEMO_PRINTERS = [
     {"id": "demo-a1mini", "name": "A1 mini", "type": "demo", "model": "a1mini", "scenario": "alert"},
     {"id": "demo-a1mini-2", "name": "A1 mini 2", "type": "demo", "model": "a1mini", "scenario": "idle"},
     {"id": "demo-voron", "name": "Voron 2.4", "type": "demo", "model": "voron", "scenario": "printing"},
+    {"id": "demo-mmu", "name": "Voron 2.4 (Happy Hare)", "type": "demo", "model": "hh", "scenario": "printing"},
 ]
-KLIPPER_MODELS = ("u1", "voron")     # simulated through Moonraker's status objects, the others through Bambu's report
+KLIPPER_MODELS = ("u1", "voron", "hh")     # simulated through Moonraker's status objects, the others through Bambu's
+KLIPPER_WITH_MMU = ("hh",)                 # a Klipper printer with a four-gate Happy Hare multi-material unit
 
 
 CAM_W, CAM_H = 480, 270
@@ -183,18 +185,19 @@ class DemoPrinter(PrinterDriver):
         self.detects_spools = self.model == "x1"         # its AMS reads RFID tags (the first three spools have one)
         self.scenario = cfg.get("scenario") or "idle"
         self.started = time.time()
-        self.progress0 = {"u1": 0.62, "x1": 0.18, "a1mini": 0.41, "voron": 0.35}.get(self.model, 0.0)
+        self.progress0 = {"u1": 0.62, "x1": 0.18, "a1mini": 0.41, "voron": 0.35, "hh": 0.45}.get(self.model, 0.0)
         self.total_s = {"u1": 3 * 3600 + 14 * 60, "x1": 2 * 3600 + 5 * 60, "a1mini": 3600 + 50 * 60,
-                        "voron": 2 * 3600 + 30 * 60}.get(self.model, 3600)
+                        "voron": 2 * 3600 + 30 * 60, "hh": 3600 + 40 * 60}.get(self.model, 3600)
         self.paused = self.scenario == "alert"
         self.active = self.scenario in ("printing", "alert")
         self.halted = False                   # emergency stop: Klipper shuts down until a firmware restart
         self.filename = {"u1": "gearbox_housing_PETG.gcode", "x1": "Benchy_multicolor.3mf",
-                         "a1mini": "cable_clips_PLA.3mf", "voron": "bracket_set_ABS.gcode"}.get(self.model, "")
+                         "a1mini": "cable_clips_PLA.3mf", "voron": "bracket_set_ABS.gcode",
+                         "hh": "tray_organizer_multicolor.gcode"}.get(self.model, "")
         self.targets: dict[str, float] = {}
         self.fans: dict[str, float] = {}
         volume, _open = model_info(self.model)
-        if self.model == "voron":
+        if self.model in ("voron", "hh"):
             volume = (350, 350, 340)
         self.volume = list(volume or [256, 256, 256])
         self.state.model, self.state.build_volume, self.state.nozzle_diameter = self.model, list(volume or []), 0.4
@@ -308,8 +311,21 @@ class DemoPrinter(PrinterDriver):
             status["temperature_sensor chamber"] = {"temperature": self._temp(48 if self.active else 0, 25, 2)}
         for i, (name, target) in enumerate(heads.items()):
             status[name] = {"temperature": self._temp(target, phase=i), "target": target}
-        self.raw = ("moonraker", status)          # for the compatibility report
+        if self.model in KLIPPER_WITH_MMU:        # Happy Hare: four gates, T0–T3 print from gates 0–3
+            status["mmu"] = self._mmu()
+            status["idle_timeout"] = {"state": "Printing" if self.active else "Ready"}
+        self.raw = ("moonraker", status)          # for the compatibility report (and tool_slots)
         build_state(self.state, status, {"estimated_time": self.total_s})
+        if self.model in KLIPPER_WITH_MMU:        # as MoonrakerPrinter._apply: the gates replace the head sensors
+            self.state.filaments = mmu_slots(status)
+
+    def _mmu(self) -> dict:
+        """Happy Hare's "mmu" status object: T0–T3 print from gates 0–3, gate 1 is in the nozzle, gate 3 unknown."""
+        return {"num_gates": 4, "gate": 1, "tool": 1, "filament": "Loaded" if self.active else "Unloaded",
+                "ttg_map": [0, 1, 2, 3], "gate_status": [1, 1, 1, -1],
+                "gate_material": ["PLA", "PETG", "PLA", ""], "gate_color": ["dc291e", "1e5bd8", "f5f5f5", ""],
+                "gate_filament_name": ["PLA Basic", "PETG HF", "PLA Matte", ""],
+                "gate_vendor": ["Bambu", "Generic", "Prusament", ""], "gate_spool_id": [-1, -1, -1, -1]}
 
     def _bambu(self) -> None:
         progress = self._progress()
@@ -457,6 +473,13 @@ class DemoPrinter(PrinterDriver):
     async def set_light(self, on: bool) -> None:
         self.light = on
         self._changed()
+
+    def status(self) -> dict:
+        return self.raw[1] if self.raw is not None and self.raw[0] == "moonraker" else {}
+
+    def tool_slots(self) -> dict[int, str]:
+        status = self.status()
+        return mmu_tools(status) if status else super().tool_slots()
 
     # --- Sending and the AMS of a demo Bambu printer (in memory, with BambuPrinter's checks) ----------
     def slot_proposal(self, tools: list[dict]) -> dict[str, str]:

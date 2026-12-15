@@ -15,7 +15,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .. import __version__
-from ..gcode_check import COLOR_DIFFERENT, colors_of, material_key, model_info, set_distance
+from ..gcode_check import COLOR_DIFFERENT, color_list, color_type, colors_of, material_key, model_info, set_distance
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target
@@ -107,6 +107,10 @@ def detection_flags(status: dict) -> dict[str, bool]:
     return flags
 PREFIX_OBJECTS = ("temperature_sensor ", "heater_generic ", "fan_generic ",
                   "filament_switch_sensor ", "filament_motion_sensor ")
+# Multi-material units: Happy Hare's "mmu" object, and the AFC add-on's "AFC" plus one object per lane (AFC_lane lane1,
+# AFC_stepper lane1). Every gate or lane becomes a filament slot (read from the projects' status objects). Exact names
+# for the first two: "mmu_machine" or "AFC_buffer Turtle_1" are other objects.
+MMU_OBJECTS, MMU_PREFIXES = ("mmu", "AFC"), ("AFC_lane ", "AFC_stepper ")
 # Lights: LED objects, and output pins whose name says light/lamp/led (never e.g. "e0_heat_sw")
 LED_PREFIXES = ("led ", "neopixel ", "dotstar ", "pca9533 ", "pca9632 ")
 _LIGHT_PIN = re.compile(r"(^|_)(light|lights|lamp|led|leds)(_|$)", re.IGNORECASE)
@@ -122,6 +126,7 @@ def select_objects(available: list[str]) -> list[str]:
     chosen = [o for o in FIXED_OBJECTS if o in available]
     chosen += [o for o in available if _EXTRUDER.match(o)]
     chosen += [o for o in available if o.startswith(PREFIX_OBJECTS)]
+    chosen += [o for o in available if o in MMU_OBJECTS or o.startswith(MMU_PREFIXES)]
     chosen += [o for o in available if is_light(o)]
     return chosen
 
@@ -255,6 +260,114 @@ def _rgb(value) -> str:
     return f"#{text[:6].upper()}" if re.fullmatch(r"[0-9A-Fa-f]{6,8}", text) else ""
 
 
+# --- Multi-material units (Happy Hare v4 "mmu", AFC add-on) -------------------
+def _hex(value) -> str:
+    """A gate's or lane's colour as "#RRGGBB"; "" for a W3C colour name or anything that is not 6 hex digits."""
+    text = str(value or "").strip().lstrip("#")
+    return f"#{text.upper()}" if re.fullmatch(r"[0-9A-Fa-f]{6}", text) else ""
+
+
+def _entry(value, index: int) -> str:
+    items = value if isinstance(value, list) else []
+    return str(items[index]).strip() if index < len(items) and items[index] is not None else ""
+
+
+def _tool_number(command) -> int | None:
+    """The T number of a tool command such as "T3" (also "t3" or ""), None for anything else."""
+    match = re.fullmatch(r"\s*T(\d+)\s*", str(command or ""), re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def hh_slots(mmu: dict) -> list[Filament]:
+    """Happy Hare: one slot per gate. Gates are counted from 0, as Happy Hare and its screens do."""
+    try:
+        count = int(mmu.get("num_gates") or 0)
+    except (TypeError, ValueError):
+        return []
+    status = mmu.get("gate_status") or []
+    loaded_gate = mmu.get("gate")               # the gate in the nozzle; -1 unknown, -2 bypass
+    loaded = mmu.get("filament") == "Loaded"
+    slots = []
+    for i in range(max(0, count)):
+        state = status[i] if i < len(status) else -1
+        present = {0: False, 1: True, 2: True}.get(state) if isinstance(state, (int, float)) else None
+        slots.append(Filament(
+            slot=f"gate{i}", label=tr("Gate {n}", n=i), material=_entry(mmu.get("gate_material"), i),
+            color=_hex(_entry(mmu.get("gate_color"), i)), vendor=_entry(mmu.get("gate_vendor"), i),
+            present=present, loaded=loaded and loaded_gate == i))
+    return slots
+
+
+def afc_lanes(status: dict) -> dict[str, dict]:
+    """The AFC lanes of the status: name → lane status. AFC_lane and AFC_stepper report the same lane; a lane that has
+    not connected yet reports {}."""
+    lanes: dict[str, dict] = {}
+    for obj_name, obj in status.items():
+        if obj_name.startswith(("AFC_lane ", "AFC_stepper ")) and isinstance(obj, dict) and obj.get("name"):
+            lanes.setdefault(obj_name.split(" ", 1)[1], obj)       # an empty status ({}) is filled in below
+    for lane in (status.get("AFC") or {}).get("lanes") or []:       # listed, maybe not reported yet
+        lanes.setdefault(str(lane), {})
+    for name, lane in lanes.items():
+        if not lane:                    # the stepper object may still be empty while the lane object is not
+            lane = next((obj for obj in (status.get(f"AFC_lane {name}"), status.get(f"AFC_stepper {name}"))
+                         if isinstance(obj, dict) and obj), {})
+            lanes[name] = lane
+    return lanes
+
+
+def lane_tools(lane: dict) -> list[int]:
+    """The tools of a lane: its map ("T0"), else its current_map; one lane can hold several T commands."""
+    commands = lane.get("map") if isinstance(lane.get("map"), list) else [lane.get("current_map")]
+    return sorted({n for n in map(_tool_number, commands) if n is not None})
+
+
+def lane_slots(lanes: dict[str, dict], current_load) -> list[Filament]:
+    """AFC: one slot per lane."""
+    slots = []
+    for name, lane in lanes.items():
+        if not lane:                                         # not connected: empty status
+            continue
+        tools = lane_tools(lane)
+        colors = color_list(lane.get("multi_color_hexes") or [])
+        mode = str(lane.get("color_mode") or "")
+        kind = "gradient" if mode == "gradient" else "multi" if mode == "coaxial" else ""
+        single = _hex(lane.get("color"))
+        color = single or (colors[0] if colors else "")      # the lane's own colour, else the first of several
+        slots.append(Filament(
+            slot=f"lane:{name}", label=" · ".join([name] + [f"T{n}" for n in tools]),
+            material=str(lane.get("material") or ""), color=color,
+            colors=colors, color_type=color_type(kind, len(colors)) if len(colors) > 1 else "single",
+            vendor=str(lane.get("spool_vendor") or ""),
+            present=bool(lane.get("prep") or lane.get("load") or lane.get("tool_loaded")),
+            loaded=bool(lane.get("tool_loaded")) or (current_load is not None and current_load == name)))
+    return slots
+
+
+def mmu_slots(status: dict) -> list[Filament]:
+    """The slots of a Klipper multi-material unit (Happy Hare v4 or AFC), [] without one."""
+    lanes = afc_lanes(status)
+    if lanes:
+        return lane_slots(lanes, (status.get("AFC") or {}).get("current_load"))
+    mmu = status.get("mmu")
+    return hh_slots(mmu) if isinstance(mmu, dict) else []
+
+
+def mmu_tools(status: dict) -> dict[int, str]:
+    """Which slot each slicer tool prints from, {tool: slot}; {} without a multi-material unit."""
+    lanes = afc_lanes(status)
+    if lanes:
+        slots: dict[int, str] = {}
+        for name, lane in lanes.items():
+            for tool in lane_tools(lane):
+                slots[tool] = f"lane:{name}"
+        return slots
+    mmu = status.get("mmu")
+    if not isinstance(mmu, dict) or not (mmu.get("num_gates") or 0):
+        return {}
+    return {tool: f"gate{gate}" for tool, gate in enumerate(mmu.get("ttg_map") or [])
+            if isinstance(gate, int) and gate >= 0}
+
+
 def build_state(state: PrinterState, status: dict, meta: dict | None = None) -> None:
     """Maps the Moonraker object status onto the common model (labels in the current language)."""
     meta = meta or {}
@@ -348,7 +461,7 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None) -> 
     else:
         for name, obj in sensors.items():
             filaments.append(Filament(slot=name, label=_pretty(name), present=bool(obj.get("filament_detected"))))
-    state.filaments = filaments
+    state.filaments = filaments     # a Klipper MMU (Happy Hare, AFC) shows its gates or lanes instead, see _apply
 
     toolhead = status.get("toolhead") or {}
     position = toolhead.get("position") or []
@@ -538,6 +651,7 @@ class MoonrakerPrinter(PrinterDriver):
             method = data.get("method")
             if method == "notify_status_update":
                 for obj, values in (data.get("params") or [{}])[0].items():
+                    values = values if isinstance(values, dict) else {}
                     _merge(self._status.setdefault(obj, {}), values)
                 self._apply()
             elif method in ("notify_klippy_disconnected", "notify_klippy_shutdown"):
@@ -566,6 +680,10 @@ class MoonrakerPrinter(PrinterDriver):
         if self._status:
             self._apply()
 
+    def tool_slots(self) -> dict[int, str]:
+        """The slot each slicer tool prints from now: a Happy Hare gate (ttg_map) or an AFC lane (map)."""
+        return mmu_tools(self._status)
+
     def _apply(self) -> None:
         filename = (self._status.get("print_stats") or {}).get("filename") or ""
         if filename != self._meta_file:
@@ -574,6 +692,11 @@ class MoonrakerPrinter(PrinterDriver):
             if filename:
                 asyncio.get_running_loop().create_task(self._load_metadata(filename))
         build_state(self.state, self._status, self._meta)
+        # A Klipper multi-material unit (Happy Hare, AFC) has gates or lanes instead of head sensors; the U1's own
+        # filament table stays as it is.
+        slots = mmu_slots(self._status)
+        if slots and "print_task_config" not in self._status:
+            self.state.filaments = slots
         limits = self._machine.get("heater_max") or {}
         for heater in self.state.heaters:
             heater.max_temp = limits.get(heater.id)

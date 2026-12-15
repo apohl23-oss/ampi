@@ -157,6 +157,30 @@ def test_wrong_filament_on_u1_head():
     assert report["tools"][0]["type"] == "PETG"
 
 
+def test_klipper_mmu_compares_the_tool_with_its_gate():
+    target = {"name": "Voron", "kind": "moonraker", "model": "voron", "nozzles": 1, "volume": [350, 350, 340],
+              "nozzle_diameter": 0.4, "slots": None, "tool_slots": {"0": "gate2"},
+              "filaments": [{"slot": "gate0", "label": "Gate 0", "material": "PETG", "present": True},
+                            {"slot": "gate2", "label": "Gate 2", "material": "PLA", "present": False}]}
+    mmu_file = orca_file(GOOD_BODY, model="Voron 2.4", types="PLA", area="0x0,350x0,350x350,0x350")
+    assert "no_filament" in codes(analyze(mmu_file, "tray.gcode", target))      # T0 is mapped to the empty gate 2
+    filled = {**target, "filaments": [target["filaments"][0], {**target["filaments"][1], "present": True}]}
+    assert "no_filament" not in codes(analyze(mmu_file, "tray.gcode", filled))
+    wrong = {**target, "tool_slots": {"0": "gate0"}}
+    assert "wrong_filament" in codes(analyze(mmu_file, "tray.gcode", wrong))     # T0 prints from PETG now
+
+    # one nozzle, two tools from two gates: no "more filaments than heads"
+    body = GOOD_BODY.replace("G1 X60 Y60 E2.5 F3000", "T1\nG1 X60 Y60 E2.5 F3000")    # layer 2 with T1
+    two = {**filled, "tool_slots": {"0": "gate2", "1": "gate0"},
+           "filaments": [filled["filaments"][0], filled["filaments"][1]]}
+    report_two = analyze(orca_file(body, model="Voron 2.4", types="PLA;PETG", area="0x0,350x0,350x350,0x350"),
+                         "two.gcode", two)
+    assert len(report_two["tools"]) == 2 and "too_many_tools" not in codes(report_two)
+    assert "too_many_tools" in codes(analyze(orca_file(body, model="Voron 2.4", types="PLA;PETG",
+                                                       area="0x0,350x0,350x350,0x350"), "two.gcode",
+                                          {**two, "tool_slots": {}}))
+
+
 def bambu_3mf(gcode: str, with_png=True) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:

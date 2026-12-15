@@ -419,7 +419,12 @@ class Hub:
                 log.info("%s: filament use of %s unknown: %s", state.name, filename, exc)
                 return
             tools = [t for t in report.get("tools") or [] if t.get("used_g")]
-            if state.kind in HEAD_KINDS and len(state.heaters_of("nozzle")) > 1:
+            driver = self.drivers.get(printer_id)
+            tool_slots = driver.tool_slots() if driver is not None else {}
+            if tool_slots:                        # a Klipper MMU: each tool prints from the gate or lane it is mapped to
+                used = self._use_per_tool(tools, tool_slots, spools, share)
+                log.debug("%s: tools %s print from %s", state.name, [t["index"] for t in tools], tool_slots)
+            elif state.kind in HEAD_KINDS and len(state.heaters_of("nozzle")) > 1:
                 for t in tools:                   # head n prints tool n
                     if str(t["index"]) in spools:
                         sid = spools[str(t["index"])]
@@ -435,6 +440,20 @@ class Hub:
             self.spools_changed()
             await self.handle_event(Event(printer_id, state.name, "spool_used", "info",
                                           f"{state.name}: " + "; ".join(texts), job=job["uid"]))
+
+    @staticmethod
+    def _use_per_tool(tools: list[dict], tool_slots: dict[int, str], spools: dict[str, int],
+                      share: float) -> dict[int, float]:
+        """Grams per spool where each slicer tool prints from the slot tool_slots maps it to (a Klipper MMU):
+        {spool id: grams}, summed per spool because several tools can share one slot."""
+        used: dict[int, float] = {}
+        for t in tools:
+            slot = tool_slots.get(int(t["index"]))
+            if slot is None or str(slot) not in spools:
+                continue
+            sid = spools[str(slot)]
+            used[sid] = used.get(sid, 0.0) + t["used_g"] * share
+        return used
 
     def spools_changed(self) -> None:
         """The filament library changed: show it in every printer's state."""
@@ -1219,6 +1238,9 @@ class Hub:
                   "filaments": [asdict(f) for f in s.filaments]}
         if heads:
             target["head_map"] = {str(k): int(v) for k, v in sorted(heads.items())}
+        tool_slots = self.driver(printer_id).tool_slots()       # a Klipper MMU: tool n prints from this slot
+        if tool_slots:
+            target["tool_slots"] = {str(tool): slot for tool, slot in sorted(tool_slots.items())}
         return target
 
     async def analyze_gcode(self, data: bytes, filename: str, printer_id: str = "",

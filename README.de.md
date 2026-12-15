@@ -205,7 +205,8 @@ Test den passenden Typ.
 
 Adresse eintragen (Port 80 über die Weboberfläche oder 7125 direkt zu Moonraker). AMPI erkennt Köpfe, Bett, Kammer,
 Lüfter, Filamentsensoren, die Kamera und beim Snapmaker U1 das eingelegte Filament je Kopf, den Bauraum und die
-eingebaute Fehlererkennung.
+eingebaute Fehlererkennung. Eine Multi-Material-Einheit (Happy Hare v4, AFC mit BoxTurtle, NightOwl, HTLF …) erscheint
+mit jedem Gate bzw. jeder Lane als Filamentfach, dem die Filament-Bibliothek Spulen zuweisen kann.
 
 Die Kamera des U1 macht erst neue Bilder, wenn sie geweckt wurde (`camera.start_monitor`, siehe
 `Snapmaker/u1-moonraker`, `components/repeater.py`). AMPI weckt sie, solange jemand das Bild ansieht, und legt sie nach

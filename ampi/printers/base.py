@@ -172,6 +172,10 @@ class PrinterDriver(ABC):
         """Which slot each filament of a checked file would print from, {filament index: slot}; {} for none."""
         return {}
 
+    def tool_slots(self) -> dict[int, str]:
+        """The slot each slicer tool (T0, T1, …) prints from right now, {tool: slot}; {} without such a mapping."""
+        return {}
+
     def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[object, list[str]]:
         """What start_print needs to print each filament of a sliced 3MF from a slot, and the same in words for the
         event list ("filament 1 → AMS 1 slot 2"). chosen: {filament index (0-based): slot}."""

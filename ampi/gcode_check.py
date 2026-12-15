@@ -739,7 +739,8 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                 add("warnung", "flavor", tr("The file was sliced for the “{flavor}” firmware; the printer uses "
                                             "RepRapFirmware.", flavor=flavor))
         nozzles = target.get("nozzles") or 0
-        if target.get("kind") in HEAD_KINDS and nozzles and len(used) > nozzles:
+        # A Klipper MMU feeds several tools through one nozzle, so the head check does not apply there
+        if target.get("kind") in HEAD_KINDS and nozzles and len(used) > nozzles and not target.get("tool_slots"):
             add("fehler", "too_many_tools",
                 tr("The file uses {count} filaments, but {printer} only has {nozzles} print heads.",
                    count=len(used), printer=t_name, nozzles=nozzles))
@@ -906,8 +907,25 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
 
     # --- Loaded filament ------------------------------------------------
     loaded = target.get("filaments") or []
+    # A Klipper MMU (Happy Hare, AFC) maps each tool to a gate or lane: tool n prints from the filament there
+    tool_slots = (target or {}).get("tool_slots") or {}
     if loaded and tools:
-        if target.get("kind") in HEAD_KINDS and target.get("nozzles", 0) > 1:
+        if tool_slots:
+            for tool in tools:
+                slot = next((f for f in loaded if str(f.get("slot")) == str(tool_slots.get(str(tool["index"])))),
+                            None)
+                if slot is None:
+                    continue
+                have = material_key(slot.get("material", ""))
+                if slot.get("present") is False:
+                    add("fehler", "no_filament", tr("{tool} needs {type}, but there is no filament at {slot}.",
+                                                    tool=tool["label"], type=tool["type"], slot=slot.get("label")))
+                elif have and tool["material"] and have != tool["material"]:
+                    add("warnung", "wrong_filament", tr("{tool} was sliced for {type}, but {material} is loaded at "
+                                                        "{slot}. Assign the heads accordingly when starting, or "
+                                                        "slice again.", tool=tool["label"], type=tool["type"],
+                                                        material=slot.get("material"), slot=slot.get("label")))
+        elif target.get("kind") in HEAD_KINDS and target.get("nozzles", 0) > 1 and not target.get("tool_slots"):
             for tool in tools:
                 slot = next((f for f in loaded if str(f.get("slot")) == str(head_of(tool))), None)
                 if slot is None:
@@ -947,8 +965,11 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         for tool in tools:
             if not colors_of(tool):
                 continue
-            if multi:                                    # each tool has its own head
+            if multi and not tool_slots:                 # each tool has its own head
                 candidates = [f for f in coloured if str(f.get("slot")) == str(head_of(tool))]
+            elif tool_slots:                             # a Klipper MMU: the gate or lane this tool is mapped to
+                candidates = [f for f in coloured
+                              if str(f.get("slot")) == str(tool_slots.get(str(tool["index"])))]
             else:                                        # one nozzle: the filament of this material that is in it,
                 same = [f for f in coloured                # else any loaded one the printer could map to it
                         if not tool["material"] or material_key(f.get("material", "")) == tool["material"]]
@@ -986,8 +1007,11 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         for tool in tools:
             if not tool.get("used_g"):
                 continue
-            if multi:
+            if multi and not tool_slots:
                 slot = next((f for f in with_spool if str(f.get("slot")) == str(head_of(tool))), None)
+            elif tool_slots:                             # a Klipper MMU: the spool in the tool's gate or lane
+                slot = next((f for f in with_spool
+                             if str(f.get("slot")) == str(tool_slots.get(str(tool["index"])))), None)
             elif proposed is not None:
                 slot = next((f for f in with_spool if f.get("slot") == proposed.get(str(tool["index"]))), None)
             elif len(tools) == 1:

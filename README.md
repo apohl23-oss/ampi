@@ -197,7 +197,8 @@ different kind of printer (e.g. a FlashForge entered as Klipper), it names the t
 
 Enter the address (port 80 via the web UI or 7125 directly to Moonraker). AMPI detects heads, bed, chamber, fans,
 filament sensors, the camera and – on the Snapmaker U1 – the loaded filaments per head, the build volume and the
-printer's own failure detection.
+printer's own failure detection. A multi-material unit (Happy Hare v4, AFC with BoxTurtle, NightOwl, HTLF …) shows
+each gate or lane as a filament slot that spools from the filament library can be assigned to.
 
 The U1 camera only takes new pictures after it has been woken up (`camera.start_monitor`, see
 `Snapmaker/u1-moonraker`, `components/repeater.py`). AMPI wakes it while someone is watching the image, and after five

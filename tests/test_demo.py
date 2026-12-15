@@ -18,7 +18,7 @@ from ampi.printers.demo import DEMO_FILES, DEMO_PRINTERS, SENT_JOB_S, SWAP_EMPTY
 def test_seed_writes_printers_and_events(tmp_path):
     seed(tmp_path)
     printers = Config(tmp_path / "config.json").data["printers"]
-    assert [p["type"] for p in printers] == ["demo"] * 5
+    assert [p["type"] for p in printers] == ["demo"] * len(DEMO_PRINTERS)
     assert {p["scenario"] for p in printers} == {"printing", "alert", "idle"}
     events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert any(e["kind"] == "printer_alert" for e in events)
@@ -38,6 +38,9 @@ def test_demo_printers_look_like_real_ones():
     alert = states["demo-a1mini"]
     assert alert.status == "paused" and alert.alerts and alert.alerts[0].level == "critical"
     assert states["demo-a1mini-2"].status == "standby"
+    mmu = states["demo-mmu"]                     # a Voron with a four-gate Happy Hare MMU
+    assert [f.label for f in mmu.filaments] == ["Gate 0", "Gate 1", "Gate 2", "Gate 3"]
+    assert mmu.filaments[1].loaded and mmu.filaments[3].present is None
 
 
 def test_demo_files_trigger_different_findings():
