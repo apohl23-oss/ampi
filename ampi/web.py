@@ -17,7 +17,7 @@ from aiohttp import ClientSession, WSMsgType, web
 from . import __version__, i18n
 from . import label as spool_label
 from . import mcp as mcp_server
-from . import metrics
+from . import metrics, openspool
 from .assistant import AIError
 from .config import normalize_printer, restore_secrets
 from .gcode_check import MAX_BYTES
@@ -342,6 +342,19 @@ async def spool_archive(request: web.Request) -> web.Response:
     hub.spools.archive(int(request.match_info["sid"]))
     hub.spools_changed()
     return web.json_response({"ok": True})
+
+
+async def spool_openspool_read(request: web.Request) -> web.Response:
+    """The JSON object of an OpenSpool tag (read by Web NFC in the phone): the spool it describes and similar ones."""
+    hub = request.app[HUB]
+    parsed = openspool.parse(await request.json())
+    return web.json_response({**parsed, "matches": openspool.matches(hub.spools.list(), parsed)})
+
+
+async def spool_openspool_payload(request: web.Request) -> web.Response:
+    """The OpenSpool object for a library spool: what Web NFC writes onto a blank NTAG215/216 tag."""
+    hub = request.app[HUB]
+    return web.json_response(openspool.payload(hub.spools.get(int(request.match_info["sid"])), hub.materials))
 
 
 # --- Updates ----------------------------------------------------------------
@@ -777,6 +790,8 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/spools", spool_create)
     r.add_post("/api/spools/label", read_spool_label)
     r.add_post("/api/spools/question", spool_question)
+    r.add_post("/api/spools/openspool", spool_openspool_read)
+    r.add_get("/api/spools/{sid}/openspool", spool_openspool_payload)
     r.add_get("/api/update", update_status)
     r.add_post("/api/update/check", update_check)
     r.add_post("/api/update/apply", update_apply)

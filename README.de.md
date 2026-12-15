@@ -510,6 +510,13 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
   Neustart), steht im Verlauf „unbekannt“ und es wird nichts abgezogen.
 - **G-Code-Prüfung.** Hat eine zugeordnete Spule weniger übrig, als der Druck braucht, warnt die Prüfung; sonst sagt
   sie, wie viel danach übrig bleibt.
+- **OpenSpool-NFC-Tags.** Chrome unter Android kann den Tag einer [OpenSpool](https://github.com/spuder/OpenSpool)-Spule
+  mit dem NFC des Handys lesen und füllt das Spulenformular aus (*NFC-Tag lesen* im Spulendialog); passt der Tag zu
+  einer Spule der Bibliothek – gleiches Material, ähnliche Farbe und gleicher Hersteller –, bietet AMPI an, sie zu
+  öffnen. Beim Bearbeiten einer gespeicherten Spule schreibt *NFC-Tag beschreiben* sie in das OpenSpool-Format auf
+  einen leeren NTAG215- oder NTAG216-Tag (Material, Farbe, Hersteller und die Düsentemperaturen des Materialprofils).
+  Das braucht AMPI über HTTPS (oder localhost); iPhones können es nicht, weil Safari kein Web NFC hat. Die Drucker
+  selbst lesen diese Tags nicht.
 
 ## KI
 

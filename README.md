@@ -487,6 +487,13 @@ head, an AMS tray, the external spool), and the overview shows the rest under th
   "unknown" and nothing is taken off.
 - **G-code check.** If an assigned spool has less left than the print needs, the check warns; otherwise it says how
   much remains afterwards.
+- **OpenSpool NFC tags.** Chrome on Android can read the tag of an [OpenSpool](https://github.com/spuder/OpenSpool)
+  spool with the phone's NFC and fill in the spool form (*Read NFC tag* in the spool dialog); if the tag matches a
+  spool already in the library – same material, a close colour and the same brand – AMPI offers to open it. When
+  editing a saved spool, *Write NFC tag* writes it onto a blank NTAG215 or NTAG216 tag in the OpenSpool format
+  (material, colour, brand and the nozzle temperatures of the material profile). This needs AMPI over HTTPS (or
+  localhost); iPhone browsers cannot do it, because Safari has no Web NFC. The printers themselves do not read these
+  tags.
 
 ## AI
 

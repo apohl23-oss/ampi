@@ -31,6 +31,48 @@ function t(text, params) {
 }
 const locale = () => (I18N.lang === "de" ? "de-DE" : "en-GB");
 
+// Web NFC (NDEFReader) exists only in Chrome on Android, and only over HTTPS or localhost
+const nfcAvailable = () => "NDEFReader" in window && window.isSecureContext;
+const NFC_SECONDS = 30;     // a scan or write ends by itself, so a forgotten dialog leaves no reader running
+
+// One NFC attempt: it ends by itself after NFC_SECONDS and always stops the reader (a scan runs until its signal
+// aborts); errors come back as readable text
+async function nfcRun(run) {
+  const ctrl = new AbortController();
+  let expired = false;
+  const timer = setTimeout(() => { expired = true; ctrl.abort(); }, NFC_SECONDS * 1000);
+  try {
+    return await run(ctrl.signal);
+  } catch (e) {
+    if (expired || (e && e.name === "AbortError")) throw new Error(t("No tag found."));
+    if (e && e.name === "NotAllowedError") throw new Error(t("The browser does not allow NFC here: check the permission and open AMPI over HTTPS."));
+    if (e && e.name === "NotSupportedError") throw new Error(t("This phone cannot read or write NFC tags."));
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    ctrl.abort();
+  }
+}
+
+// The tag's OpenSpool object: the first JSON MIME record; other records (e.g. a writer's URL) are ignored
+function nfcOpenSpool(message) {
+  const record = [...(message.records || [])].find((r) => r.recordType === "mime"
+    && String(r.mediaType || "").toLowerCase().startsWith("application/json"));
+  if (!record) throw new Error(t("This tag holds no OpenSpool data."));
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(record.data || new Uint8Array()));
+}
+
+// Waits for the first tag held to the phone and returns its OpenSpool object
+function nfcReadTag(signal) {
+  return new Promise((resolve, reject) => {
+    const reader = new NDEFReader();
+    reader.onreading = (e) => { try { resolve(nfcOpenSpool(e.message)); } catch (err) { reject(err); } };
+    reader.onreadingerror = () => reject(new Error(t("The tag could not be read. Try again slowly and close to the tag.")));
+    signal.addEventListener("abort", () => reject(new DOMException("", "AbortError")), { once: true });
+    reader.scan({ signal }).catch(reject);
+  });
+}
+
 async function setLanguage(lang) {
   lang = lang === "de" ? "de" : "en";
   if (lang !== "en" && (I18N.lang !== lang || !Object.keys(I18N.dict).length)) {
@@ -1474,6 +1516,70 @@ function editSpool(sp, round = 0, preset = null) {
   } }, t("Download or update the catalogue"));
   search();
 
+  // OpenSpool NFC tag: read it into the form (or find the spool it belongs to), or write this spool onto a blank tag
+  const nfcStatus = h("p", { class: "muted", role: "status" });
+  let dialog = null;
+  const takeTag = (r) => {
+    const s = r.spool;
+    if (s.vendor) f.vendor.value = s.vendor;
+    if (s.material) f.material.value = s.material;
+    if (s.color) colorsEd.set(s.color);
+    f.name.value = [s.vendor, s.material, f.color_name.value].filter(Boolean).join(" ");
+    const lo = r.temps.min, hi = r.temps.max;
+    const temps = lo !== null && hi !== null ? t("nozzle {range} °C", { range: lo === hi ? `${lo}` : `${lo}–${hi}` })
+      : lo !== null ? t("nozzle from {lo} °C", { lo }) : hi !== null ? t("nozzle up to {hi} °C", { hi }) : "";
+    if (temps && !f.notes.value) f.notes.value = t("Label: {temps}", { temps });
+    source = "nfc";
+    showTare();
+    const match = r.matches[0];
+    if (!sp && match) {
+      nfcStatus.replaceChildren(t("This tag matches “{name}”.", { name: match.name }), " ",
+        h("button", { class: "ghost", type: "button", onclick: () => { const d = dialog; setTimeout(() => editSpool(match), 0); if (d) d.close(); } },
+          t("Open this spool")));
+    } else {
+      nfcStatus.textContent = t("Filled in from the NFC tag.");
+    }
+  };
+  const readButton = h("button", { class: "ghost", type: "button", onclick: async () => {
+    readButton.disabled = true;
+    nfcStatus.textContent = t("Hold the phone to the tag …");
+    try {
+      const tag = await nfcRun(nfcReadTag);
+      nfcStatus.textContent = t("Reading the tag …");
+      takeTag(await api("/api/spools/openspool", { method: "POST", body: tag }));
+    } catch (e) {
+      nfcStatus.textContent = (e && e.message) || String(e);
+    }
+    readButton.disabled = false;
+  } }, t("Read NFC tag"));
+  const writeButton = sp && nfcAvailable() ? h("button", { class: "ghost", type: "button", onclick: async () => {
+    // The tag carries the saved spool: unsaved edits would be lost on another phone
+    const unsaved = [f.name, f.vendor, f.material, f.spool_weight, f.notes];
+    const changed = unsaved.some((el, i) => String(el.value) !== String([sp.name, sp.vendor, sp.material, sp.spool_weight, sp.notes][i] ?? ""))
+      || JSON.stringify(colorsEd.value()) !== JSON.stringify({ color: sp.color, colors: sp.colors || [], color_type: sp.color_type || "single" });
+    if (changed) {
+      nfcStatus.textContent = t("Save the spool first, then write the tag.");
+      return;
+    }
+    writeButton.disabled = true;
+    nfcStatus.textContent = t("Hold the phone to the tag …");
+    try {
+      const data = await api(`/api/spools/${sp.id}/openspool`);
+      const records = [{ recordType: "mime", mediaType: "application/json", data: new TextEncoder().encode(JSON.stringify(data)) }];
+      await nfcRun((signal) => new NDEFReader().write({ records }, { signal }));
+      nfcStatus.textContent = t("Written: the tag now carries {name}.", { name: sp.name });
+    } catch (e) {
+      nfcStatus.textContent = (e && e.message) || String(e);
+    }
+    writeButton.disabled = false;
+  } }, t("Write NFC tag")) : null;
+  const nfcHint = /Android/i.test(navigator.userAgent) && !window.isSecureContext
+    ? h("small", { class: "hint muted" }, t("NFC tags need AMPI over HTTPS, for example through Tailscale.")) : null;
+  const writeHint = sp ? h("small", { class: "hint" }, t("Use a blank NTAG215 or NTAG216 tag.")) : null;
+  const nfcRow = nfcHint || (nfcAvailable()
+    ? h("div", {}, h("div", { class: "row" }, sp ? null : readButton, writeButton, writeHint), nfcStatus)
+    : null);
+
   const row = (label, el, hint) => h("label", { class: "field" }, h("span", {}, label), el, hint ? (hint instanceof Node ? hint : h("small", { class: "hint" }, hint)) : null);
   // Typical empty spool for the chosen size: only a hint, the real value comes from manufacturer, catalogue or scale
   const tareHint = h("small", { class: "hint" });
@@ -1488,7 +1594,8 @@ function editSpool(sp, round = 0, preset = null) {
     round ? h("p", { class: "notice info" }, t("Saved in this round: {count}. Next spool: photo of the label.", { count: round })) : null,
     sp ? null : h("fieldset", { class: "catalog" }, h("legend", {}, t("From a label photo or the catalogue (SpoolmanDB)")),
       h("div", { class: "row" }, photoButton, photo, h("small", { class: "hint" }, t("The photo goes to your AI provider and is not stored."))),
-      h("div", { class: "row" }, query, download), catalogInfo, hits),
+      sp ? null : nfcRow, h("div", { class: "row" }, query, download), catalogInfo, hits),
+    sp ? nfcRow : null,
     h("div", { class: "fields" },
       row(t("Name"), f.name), row(t("Manufacturer"), f.vendor), row(t("Material"), f.material),
       h("div", { class: "field" }, h("span", {}, t("Colour")), colorsEd.el), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),
@@ -1497,7 +1604,7 @@ function editSpool(sp, round = 0, preset = null) {
       row(t("Filament left (g)"), f.remaining, t("empty = full; for a started spool enter an estimate or use “Weigh the rest” later")),
       row(t("In printer"), slot), row(t("Note"), f.notes)),
     sizes);
-  spoolDialog(sp ? t("Edit spool") : t("Add spool"), form, async () => {
+  dialog = spoolDialog(sp ? t("Edit spool") : t("Add spool"), form, async () => {
     const [printer_id, slotId] = slot.value ? slot.value.split("|") : ["", ""];
     const body = { name: f.name.value, vendor: f.vendor.value, material: f.material.value, ...colorsEd.value(),
       color_name: f.color_name.value, diameter: f.diameter.value, density: f.density.value, net_weight: f.net_weight.value,
