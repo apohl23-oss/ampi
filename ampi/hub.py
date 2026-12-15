@@ -39,7 +39,7 @@ QUIET_ACTIONS = ("jog", "extrude", "set_light", "set_z_offset")
 from .records import JobLog, Maintenance
 from .speech import sprechtext
 from .spoolman_db import Catalog
-from .spools import SpoolStore
+from .spools import SpoolStore, spool_material
 from .updater import Updater
 from .voice import synthesize
 from .vision import Vision
@@ -1119,7 +1119,7 @@ class Hub:
         slots = []
         for f in driver.state.filaments:
             spool = self.spools.in_slot(printer_id, f.slot) or {}
-            material, color = driver.slot_suggestion(spool.get("material") or f.material, spool.get("color") or f.color)
+            material, color = driver.slot_suggestion(spool_material(spool) or f.material, spool.get("color") or f.color)
             slots.append({"slot": f.slot, "label": f.label, "material": material, "color": color,
                           "spool": spool.get("name") or "", "now": {"material": f.material, "color": f.color}})
         return {**options, "slots": slots}

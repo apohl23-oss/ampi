@@ -10,7 +10,7 @@ from ampi.gcode_check import analyze, propose_slots
 from ampi.hub import Hub
 from ampi.model import Filament, Heater, PrinterState
 from ampi.monitor import Event
-from ampi.spools import SpoolError, SpoolStore, from_scale, grams_to_metres, normalize
+from ampi.spools import SpoolError, SpoolStore, from_scale, grams_to_metres, normalize, spool_material
 from ampi.web import create_app
 from tests.test_server import FakeDriver
 
@@ -133,3 +133,13 @@ def test_spool_api(tmp_path):
             assert (await client.delete(f"/api/spools/{spool['id']}")).status == 200
             assert (await (await client.get("/api/spools")).json())["spools"] == []
     asyncio.run(scenario())
+
+
+def test_a_silk_pla_is_named_so_for_the_printer():
+    # Labels print Silk as the product line: it lands in the name or colour name, the material stays PLA
+    assert spool_material({"material": "PLA", "name": "X PLA Silk Rainbow"}) == "PLA Silk"
+    assert spool_material({"material": "pla", "name": "Gold", "color_name": "silk gold"}) == "PLA Silk"
+    assert spool_material({"material": "PLA", "name": "Silky Matte"}) == "PLA"         # a word of its own only
+    assert spool_material({"material": "PETG", "name": "PETG Silk"}) == "PETG"         # only PLA has a silk profile
+    assert spool_material({"material": "PLA Matte", "name": "Silk"}) == "PLA Matte"
+    assert spool_material({}) == ""

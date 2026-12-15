@@ -145,3 +145,14 @@ def test_proposals_follow_the_library_spool_else_the_printer(tmp_path):
     assert choices["slots"][2]["slot"] == "ext" and choices["slots"][2]["material"] == "TPU"
     assert text == "A1 mini: an AMS 1 · 2 ist PLA, Grau eingelegt"
     assert "AMS 1 · 2" in message
+
+
+def test_a_silk_spool_proposes_the_silk_profile(tmp_path):
+    hub = Hub(tmp_path)
+    p, _sent = printer()
+    hub.drivers["a1"], hub.states["a1"] = p, p.state
+    spool = hub.spools.create({"name": "X PLA Silk Rainbow", "vendor": "X", "material": "PLA", "color": "#E53935"})
+    hub.spools.assign(spool["id"], "a1", "1-2")
+    proposal = hub.slot_choices("a1")["slots"][1]
+    assert (proposal["material"], proposal["color"]) == ("PLA Silk", "#E53935")
+    assert bambu.SLOT_TYPES[proposal["material"]] == ("PLA", "GFL96")      # stored as PLA, with the silk profile

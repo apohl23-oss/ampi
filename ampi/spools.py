@@ -48,6 +48,16 @@ class SpoolError(ValueError):
     pass
 
 
+def spool_material(spool: dict) -> str:
+    """The spool's material as a printer's material list names it: a PLA whose name or colour name says Silk is
+    "PLA Silk" (labels print Silk as the product line, so it ends up in the name rather than in the material)."""
+    material = str(spool.get("material") or "").strip()
+    words = f"{spool.get('name') or ''} {spool.get('color_name') or ''}"
+    if material.upper() == "PLA" and re.search(r"\bsilk\b", words, re.IGNORECASE):
+        return "PLA Silk"
+    return material
+
+
 def _number(value, low: float, high: float) -> float | None:
     if value in (None, ""):
         return None
