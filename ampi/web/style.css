@@ -684,13 +684,15 @@ dialog h2 { margin-top: 0; font-family: var(--font-display); text-transform: var
 /* ---------- iPhone: keep clear of the notch and the home bar (viewport-fit=cover) ---------- */
 .top { padding-top: max(10px, env(safe-area-inset-top)); padding-left: max(18px, env(safe-area-inset-left));
   padding-right: max(18px, env(safe-area-inset-right)); }
-main { padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+/* Room at the end of every page for the floating assistant button (58 px), so the last card and the button below
+   the cards scroll clear of it instead of staying underneath */
+main { padding-bottom: calc(max(18px, env(safe-area-inset-bottom) + 8px) + 70px); }
 .toast { bottom: max(24px, calc(env(safe-area-inset-bottom) + 12px)); }
 
 @media (max-width: 640px) {
   /* Below 16 px iOS zooms in when an input is tapped */
   input, select, textarea { font-size: 16px; }
-  main { padding: 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  main { padding: 12px; padding-bottom: calc(max(18px, env(safe-area-inset-bottom) + 8px) + 70px); }
   .cards { grid-template-columns: 1fr; }
   .event-list li { grid-template-columns: 1fr; gap: 2px; }
   .top { gap: 10px; }
