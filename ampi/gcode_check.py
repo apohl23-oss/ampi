@@ -156,6 +156,27 @@ def set_distance(a: list[str], b: list[str]) -> float | None:
     return min(gaps) if gaps else None
 
 
+def propose_slots(filaments: list[dict], tools: list[dict]) -> dict[str, str]:
+    """The slot for each filament where the start chooses it (Bambu AMS), as Bambu Studio proposes it: a loaded one of
+    the same material whose colour is nearest – its own colours and those of the library spool in it –, a different
+    slot for each filament where there is one. {filament index: slot id}; filaments without such a slot are left out."""
+    trays = [f for f in filaments if f.get("present")]
+    taken: set[str] = set()
+    proposal: dict[str, str] = {}
+    for tool in tools:
+        same = [f for f in trays if not tool.get("material") or material_key(f.get("material", "")) == tool["material"]]
+        if not same:
+            continue
+
+        def rank(f: dict) -> tuple:
+            gap = set_distance(colors_of(tool), colors_of(f) + (colors_of(f["spool"]) if f.get("spool") else []))
+            return (f["slot"] in taken, f["slot"] == "ext", gap if gap is not None else 999.0)
+        best = min(same, key=rank)
+        proposal[str(tool["index"])] = best["slot"]
+        taken.add(best["slot"])
+    return proposal
+
+
 def color_words(item) -> str:
     """The colours of a filament in words: "Green", "a gradient of Red, Yellow and Blue", "multicolour Red/Black"."""
     colors = colors_of(item)
@@ -958,13 +979,17 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                                                     "{wanted} ({wanted_hex}).", tool=tool["label"],
                                                     type=tool["type"], wanted=color_words(tool),
                                                     wanted_hex=hexes(tool)))
-        # Filament library: is enough left on the assigned spools, and how much remains afterwards?
+        # Filament library: is enough left on the assigned spools, and how much remains afterwards? Where the start
+        # chooses the slot (Bambu), that is the slot the send card proposes, not whichever spool the printer holds.
         with_spool = [f for f in loaded if f.get("spool")]
+        proposed = propose_slots(loaded, tools) if target.get("kind") == "bambu" else None
         for tool in tools:
             if not tool.get("used_g"):
                 continue
             if multi:
                 slot = next((f for f in with_spool if str(f.get("slot")) == str(head_of(tool))), None)
+            elif proposed is not None:
+                slot = next((f for f in with_spool if f.get("slot") == proposed.get(str(tool["index"]))), None)
             elif len(tools) == 1:
                 slot = next((f for f in with_spool if f.get("loaded")), None) or \
                     (with_spool[0] if len(with_spool) == 1 else None)

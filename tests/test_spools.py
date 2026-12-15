@@ -6,7 +6,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from ampi.db import Database
-from ampi.gcode_check import analyze
+from ampi.gcode_check import analyze, propose_slots
 from ampi.hub import Hub
 from ampi.model import Filament, Heater, PrinterState
 from ampi.monitor import Event
@@ -94,6 +94,26 @@ def test_gcode_check_warns_when_the_spool_is_too_short():
         return {f["code"] for f in report["findings"]}
     assert "spool_short" in check(5) and "spool_left" not in check(5)
     assert "spool_left" in check(500) and "spool_short" not in check(500)
+
+
+def test_on_a_bambu_the_spool_hint_follows_the_proposed_tray():
+    """The start chooses the tray, so the hint is about the tray the send card proposes, not about whichever tray
+    happens to hold the only library spool."""
+    from tests.test_gcode import GOOD_BODY, orca_file
+    data = orca_file(GOOD_BODY.replace("E2.5", "E2500"), model="Bambu Lab A1 mini", types="PLA")
+
+    def check(spool_at):
+        trays = [{"slot": "1-1", "label": "AMS 1 · 1", "material": "PLA", "color": "#00AE42", "present": True},
+                 {"slot": "1-2", "label": "AMS 1 · 2", "material": "PLA", "color": "#AF7933", "present": True}]
+        for tray in trays:
+            if tray["slot"] == spool_at:
+                tray["spool"] = {"remaining": 500}
+        target = {"name": "A1 mini", "kind": "bambu", "model": "a1mini", "nozzles": 1, "slots": 2, "filaments": trays}
+        report = analyze(data, "part.gcode", target)
+        assert propose_slots(trays, report["tools"]) == {"0": "1-1"}
+        return [f["text"] for f in report["findings"] if f["code"] in ("spool_left", "spool_short")]
+    assert check("1-2") == []                            # the spool is in a tray this print does not use
+    assert len(check("1-1")) == 1 and "AMS 1 · 1" in check("1-1")[0]
 
 
 def test_spool_api(tmp_path):

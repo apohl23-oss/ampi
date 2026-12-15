@@ -17,12 +17,12 @@ import ssl
 import struct
 import time
 import uuid
-from dataclasses import replace
+from dataclasses import asdict, replace
 from functools import partial, reduce
 
 import aiohttp
 
-from ..gcode_check import color_list, color_type, colors_of, material_key, model_info, set_distance
+from ..gcode_check import color_list, color_type, model_info, propose_slots
 from ..i18n import N_, get_language, tr, tr_marked
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from ..printer_files import stream_blocking
@@ -692,23 +692,9 @@ class BambuPrinter(PrinterDriver):
 
     # --- Sending and printing a file ----------------------------------------
     def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
-        """The tray for each filament as Bambu Studio proposes it: a loaded one of the same material whose colour is
-        nearest, a different tray for each filament where there is one. Filaments without such a tray are left out."""
-        trays = [f for f in self.state.filaments if f.present]
-        taken: set[str] = set()
-        proposal: dict[str, str] = {}
-        for tool in tools:
-            same = [f for f in trays if not tool.get("material") or material_key(f.material) == tool["material"]]
-            if not same:
-                continue
-
-            def rank(f: Filament) -> tuple:              # the tray's colours and those of the spool in it
-                gap = set_distance(colors_of(tool), colors_of(f) + (colors_of(f.spool) if f.spool else []))
-                return (f.slot in taken, f.slot == "ext", gap if gap is not None else 999.0)
-            best = min(same, key=rank)
-            proposal[str(tool["index"])] = best.slot
-            taken.add(best.slot)
-        return proposal
+        """The tray for each filament as Bambu Studio proposes it (gcode_check.propose_slots, which the check's spool
+        hint uses too)."""
+        return propose_slots([asdict(f) for f in self.state.filaments], tools)
 
     def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[dict, list[str]]:
         """use_ams and ams_mapping for print.project_file: position = filament number − 1 of the file, value = the
