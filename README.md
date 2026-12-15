@@ -268,7 +268,7 @@ unless you untick it.
 enter material and colour on the printer, for example for a spool without an RFID tag. AMPI proposes the spool you
 assigned to that slot in the filament library, enters the material with Bambu's generic profile (such as "Generic
 PETG HF") and selects that profile's flow value, as Bambu Studio does; the printer confirms the change. Any colour
-works. For printers with one nozzle; not yet confirmed on a real printer.
+works. For printers with one nozzle; confirmed on an A1 mini with AMS lite.
 
 Model series in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (also H2D Pro), H2S, H2C and H3C. The series sets the
 build volume for the G-code check and the temperature limits for preheating. The H2 generation and the tool changers

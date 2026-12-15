@@ -30,8 +30,14 @@ a two-colour print with `ams_mapping [0, 1]` switched between both slots and cam
 channel without a TLS shutdown: the printer never answers one, and an upload waiting for it timed out.
 Entering material and colour of an AMS slot or the external spool on a Bambu Lab printer with one nozzle
 (`print.ams_filament_setting` with the material's generic profile from Bambu Studio's profiles, then
-`extrusion_cali_sel` with `cali_idx -1` for that profile's flow value, as Bambu Studio sends them): 🟡 implemented after
-Bambu Studio and ha-bambulab, not yet confirmed on a printer.
+`extrusion_cali_sel` with `cali_idx -1` for that profile's flow value, as Bambu Studio sends them): ✅ confirmed on an
+A1 mini with AMS lite (firmware 01.09.00.00, 15 Dec 2026) – `ams_filament_setting` answered with `success`, and the
+printer then reported the slot with the generic profile (`tray_info_idx` GFL99), the type and the colour AMPI sent.
+Right after the change the firmware reports the slot with only the fields that changed; AMPI merges trays by id, so
+the slot keeps its material and colour meanwhile.
+Starting a 3MF that already lies on the printer (main folder or cache, `print.project_file` with
+`file:///sdcard/cache/…`): ✅ confirmed on an A1 mini with AMS lite (firmware 01.09.00.00, 15 Dec 2026) – a 3MF
+from the cache folder printed to the end (229 layers) from the chosen slot.
 Sending a G-code file to the Snapmaker U1 and starting it with chosen heads (Moonraker upload, then `server.files.start_local_print` over the WebSocket with `MAP_TABLE` pairs and `BED_LEVEL`, as in Snapmaker's `u1-moonraker` and `u1-klipper`): ✅ confirmed on a U1 (firmware 2.0.0.205, 14 Dec 2026) – the printer received `SDCARD_PRINT_FILE_WITH_PARAMETERS` with the map table and `BED_LEVEL=1`, and a four-colour print with PLA and PETG came out with every part in the right colour.
 Sending a G-code file to any other Klipper printer (Moonraker upload, then `/printer/print/start`; tools as sliced) and to RepRapFirmware (`rr_upload` with CRC32 standalone, `PUT /machine/file/…` with SBC, then `M32`; also third-party boards such as Mellow FLY with the TeamGloomy port): 🟡 implemented after Moonraker's and Duet Web Control's sources, not yet confirmed on a printer – reports welcome.
 ² Jog, home, extrude/retract, light and speed modes – locked while a print runs.
