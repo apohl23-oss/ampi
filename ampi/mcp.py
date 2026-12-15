@@ -16,7 +16,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from . import __version__
-from .assistant import print_objects, skip_params, summarize_state
+from .assistant import print_objects, queue_entries, skip_params, summarize_state
 from .i18n import tr
 
 if TYPE_CHECKING:
@@ -79,10 +79,25 @@ TOOLS = [
           "AMPI.", {**_PRINTER, "objects": {"type": "array", "items": {"type": "string"}, "minItems": 1,
                                              "description": "Names or ids as returned by list_print_objects"}},
           ["objects"], False),
+    _tool("list_queue", "Print queue", "The open entries of the print queue (file, copies, how many are printed, "
+          "status, reference) and whether each printer's build plate is confirmed clear. Without a printer, all "
+          "printers.", {"printer": {"type": "string", "description": "Printer name or id; empty = all printers"}},
+          [], True),
+    _tool("queue_file", "Queue a print file", "Proposes to add a file stored on the printer to its print queue, to "
+          "print it several times in a row. Checked now; every copy starts only after somebody confirms the build "
+          "plate clear in AMPI (if it is confirmed already, the first copy starts at once). Needs confirmation in "
+          "AMPI.", {**_PRINTER, **_FILE,
+                    "copies": {"type": "integer", "minimum": 1, "maximum": 999, "default": 1},
+                    "reference": {"type": "string", "maxLength": 100,
+                                  "description": "Optional note such as an order number"}},
+          ["file"], False),
+    _tool("confirm_plate_clear", "Build plate clear", "Proposes to confirm that the build plate is clear, so the "
+          "next copy in the printer's queue starts. Only when the user says they have cleared it. Needs "
+          "confirmation in AMPI.", _PRINTER, [], False),
 ]
 CONTROL = {"pause_print": "pause", "resume_print": "resume", "cancel_print": "cancel", "heaters_off": "heaters_off",
            "set_temperature": "set_temperature", "start_print": "start_print", "preheat": "preheat",
-           "skip_print_objects": "skip_objects"}
+           "skip_print_objects": "skip_objects", "queue_file": "queue_file", "confirm_plate_clear": "plate_clear"}
 
 
 def _result(mid, result: dict) -> dict:
@@ -157,7 +172,11 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
         limit = max(1, min(100, int(args.get("limit") or 20)))
         return _text({"events": [{k: e.get(k) for k in ("ts", "printer_name", "kind", "severity", "text")}
                                  for e in list(hub.events)[-limit:]]})
+    if name == "list_queue" and not str(args.get("printer") or "").strip():
+        return _text(queue_entries(hub))
     state = hub.assistant._resolve(args.get("printer"))
+    if name == "list_queue":
+        return _text(queue_entries(hub, state))
     if name == "get_printer_status":
         return _text(summarize_state(state, hub.maintenance.status(state.id)))
     if name == "list_print_objects":
@@ -190,6 +209,9 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
                   "soak": args.get("soak", True) is not False}
     elif action == "skip_objects":
         params = skip_params(hub, state, args.get("objects"))
+    elif action == "queue_file":
+        params = await hub.queue_proposal(state.id, str(args.get("file") or ""), args.get("copies") or 1,
+                                          str(args.get("reference") or ""))
     pending = hub.propose(state.id, action, params, source="mcp")
     return _text({"status": "waiting for confirmation in AMPI", "action": pending.description,
                   "valid_seconds": round(pending.expires - pending.created)})

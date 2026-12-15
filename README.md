@@ -593,6 +593,10 @@ for a series of the same part, or for jobs handed in from outside.
   card, control tab or API) – AMPI never assumes the plate is clear by itself. That confirmation starts the next copy.
 - **Stops:** when a copy does not start or does not finish (cancelled, error, no print showing up), that printer's
   queue stops with the reason until you try the entry again or remove it.
+- **Assistant and MCP:** the AI assistant and MCP clients can read the queue, propose to queue a file stored on the
+  printer and report a clear plate when you say so – each takes effect only once you confirm it in AMPI, and a spoken
+  "yes" never confirms it together with other actions. The slots AMPI proposes are named in the confirmation and used
+  for every copy.
 
 A web shop, n8n or a script adds jobs over the REST API with the full access token:
 
@@ -655,8 +659,8 @@ Events of a print also carry its `job` id, those of a queued print a `queue` obj
 ### MCP server for AI clients
 
 AMPI offers its printers to AI clients such as Claude Code or Claude Desktop as an MCP server at `/mcp`. They can
-read status, files, camera images, events and the objects of a running print, check files, and propose actions
-(including skipping objects). A proposed action waits in AMPI
+read status, files, camera images, events, the objects of a running print and the print queue, check files, and
+propose actions (including skipping objects, queuing a file and confirming a clear plate). A proposed action waits in AMPI
 until you confirm it there (within 90 seconds), and the G-code check runs before every print start. A monitoring
 token only sees and uses the reading tools.
 

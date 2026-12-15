@@ -29,7 +29,7 @@ from .printers import (NotSupported, PrinterDriver, PrinterError, bambu_hms, cre
                        unavailable_reason)
 from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, file_list, normalize_settings,
                             same_print, size_text)
-from .printqueue import PrintQueue, check_copies
+from .printqueue import PrintQueue, check_copies, clean_reference
 from .printers.base import check_auto_off, check_extrude, check_jog, check_level, check_z_offset
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
@@ -566,6 +566,17 @@ class Hub:
         if action == "skip_objects":
             names = ", ".join(o.name for o in self.skip_targets(state, params))
             return tr("{name}: skip {objects} for the rest of this print", name=name, objects=names)
+        if action == "queue_file":                     # proposed by an AI or an MCP client (queue_proposal)
+            text = tr("{name}: queue “{file}”, {copies} ×", name=name, file=upload_name(params.get("file", "")),
+                      copies=check_copies(params.get("copies", 1)))
+            text += f" ({params['reference']})" if params.get("reference") else ""
+            slots = [str(w) for w in params.get("slots") or []]
+            return f"{text} – {', '.join(slots)}" if slots else text
+        if action == "plate_clear":
+            if not state.online or state.status not in QUEUE_READY:
+                raise PrinterError(tr("{name}: the plate can only be confirmed while the printer is ready.",
+                                      name=name))
+            return tr("{name}: build plate is clear", name=name)
         raise PrinterError(tr("Unknown action: {action}", action=action))
 
     def skip_targets(self, state: PrinterState, params: dict) -> list[PrintObject]:
@@ -655,6 +666,13 @@ class Hub:
             await driver.set_slot(str(params["slot"]), str(params["material"]), str(params["color"]))
         elif action == "skip_objects":
             await driver.skip_objects([o.id for o in self.skip_targets(driver.state, params)])
+        elif action == "queue_file":                   # read back from the printer and checked again on queuing
+            name = str(params["file"])
+            await self.enqueue(printer_id, name, await driver.download(name), copies=params.get("copies", 1),
+                               mapping=params.get("mapping"), leveling=bool(params.get("leveling", True)),
+                               reference=str(params.get("reference") or ""), source=source)
+        elif action == "plate_clear":                  # its own action event
+            return await self.confirm_plate_clear(printer_id, source=source)
         if action in QUIET_ACTIONS:      # jogging and the light would flood the event list
             return tr("Done: {action}.", action=description)
         await self._action_event(printer_id, driver.state.name, description, source, forced)
@@ -955,10 +973,7 @@ class Hub:
         elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
             raise PrinterError(tr("Heads can only be chosen for 3MF files: a plain G-code file prints filament 1 "
                                   "with head 1, filament 2 with head 2 and so on."))
-        if report.get("verdict") == "fehler":
-            errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
-            raise CheckBlocked(tr("{name}: not queued – the G-code check found errors: {errors}",
-                                  name=state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
+        self._refuse_queue_errors(state.name, report)
         entry = self.queue.add(printer_id, name, data, copies=copies, mapping=mapping, leveling=leveling,
                                reference=reference)
         text = tr("{name}: “{file}” queued, {copies} ×{ref}", name=state.name, file=name, copies=copies,
@@ -968,6 +983,33 @@ class Hub:
         self._queue_changed(printer_id)
         asyncio.get_running_loop().create_task(self._dispatch(printer_id))
         return entry
+
+    @staticmethod
+    def _refuse_queue_errors(name: str, report: dict) -> None:
+        if report.get("verdict") == "fehler":
+            errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
+            raise CheckBlocked(tr("{name}: not queued – the G-code check found errors: {errors}",
+                                  name=name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
+
+    async def queue_proposal(self, printer_id: str, filename: str, copies=1, reference: str = "") -> dict:
+        """What an AI or an MCP client proposes to queue: a file stored on the printer, checked now, so a file with
+        errors is refused before anybody is asked. The slots are the ones AMPI proposes, fixed in the proposal and
+        named in its description: the person who confirms sees what every copy prints from."""
+        driver = self.driver(printer_id)
+        if not driver.state.can_upload:
+            raise NotSupported(tr("{name}: AMPI cannot send files to this printer yet.", name=driver.state.name))
+        filename = str(filename or "")
+        upload_name(filename)                          # a file that cannot be sent is refused now, not on confirming
+        params = {"file": filename, "copies": check_copies(copies), "reference": clean_reference(reference),
+                  "leveling": True}                    # as over the REST API: measure the bed before every copy
+        report = await self.analyze_printer_file(printer_id, filename)
+        self._refuse_queue_errors(driver.state.name, report)
+        if filename.lower().endswith(".3mf") or driver.remaps_gcode:
+            tools = report.get("tools") or []
+            chosen = driver.slot_proposal(tools)
+            _mappings, words = driver.filament_mapping(tools, chosen)   # refuses a filament without a slot
+            params.update(mapping=chosen, slots=words)
+        return params
 
     async def confirm_plate_clear(self, printer_id: str, source: str = "user") -> str:
         """Somebody cleared the plate: the next queued copy may start."""

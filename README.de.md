@@ -619,6 +619,10 @@ eigene Warteschlange – für eine Serie desselben Teils oder für Aufträge, di
   Druck.
 - **Anhalten:** Startet ein Druck nicht oder wird nicht fertig (abgebrochen, Fehler, kein Druck angelaufen), hält die
   Warteschlange dieses Druckers mit Grund an, bis du den Auftrag erneut versuchst oder entfernst.
+- **Assistent und MCP:** Der KI-Assistent und MCP-Clients können die Warteschlange lesen, eine Datei vom Drucker zum
+  Einreihen vorschlagen und „Platte frei“ melden, wenn du es sagst – das wirkt jeweils erst, wenn du es in AMPI
+  bestätigst, und ein gesprochenes „Ja“ bestätigt es nie zusammen mit anderen Aktionen. Die Plätze, die AMPI
+  vorschlägt, stehen in der Bestätigung und gelten für jeden Druck.
 
 Ein Webshop, n8n oder ein Skript reiht Aufträge über die REST-API mit dem vollen Zugangstoken ein:
 
@@ -686,8 +690,8 @@ Ereignisse eines Drucks tragen zusätzlich seine `job`-ID, die eines eingereihte
 ### MCP-Server für KI-Clients
 
 AMPI bietet seine Drucker KI-Clients wie Claude Code oder Claude Desktop als MCP-Server unter `/mcp` an. Sie können
-Status, Dateien, Kamerabilder, Ereignisse und die Objekte eines laufenden Drucks lesen, Dateien prüfen und Aktionen
-vorschlagen (auch das Überspringen von Objekten). Eine vorgeschlagene
+Status, Dateien, Kamerabilder, Ereignisse, die Objekte eines laufenden Drucks und die Warteschlange lesen, Dateien
+prüfen und Aktionen vorschlagen (auch das Überspringen von Objekten, das Einreihen einer Datei und „Platte frei“). Eine vorgeschlagene
 Aktion wartet in AMPI, bis du sie dort bestätigst (innerhalb von 90 Sekunden), und vor jedem Druckstart läuft die
 G-Code-Prüfung. Ein Überwachungstoken sieht und nutzt nur die lesenden Werkzeuge.
 

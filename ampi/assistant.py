@@ -22,7 +22,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 PROBE_TIMEOUT_S = 10.0   # a provider that does not list its models within this counts as not reachable
-CRITICAL = ("start_print", "cancel", "skip_objects")   # never confirmed together with other actions by one "yes"
+# Never confirmed together with other actions by one "yes": they start or end a print (queuing and a clear plate can
+# start the next copy at once) or cannot be undone.
+CRITICAL = ("start_print", "cancel", "skip_objects", "queue_file", "plate_clear")
 T = TypeVar("T")
 
 
@@ -85,6 +87,19 @@ TOOLS = [
           "volume, temperatures, material, volumetric flow. Returns the verdict and the findings.",
           {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
           ["printer", "file"]),
+    _tool("get_queue", "Returns the print queue: the open entries (file, copies, how many are printed, status) and "
+          "whether the build plate has been confirmed clear. Without a printer, the queues of all printers.",
+          {"printer": {"type": "string", "description": "ID or name of the printer; empty = all printers"}}, []),
+    _tool("queue_file", "Adds a print file stored on the printer to the printer's print queue, to print it several "
+          "times in a row. Every copy starts only after the user confirms the build plate is clear; if the plate is "
+          f"confirmed clear already, the first copy starts at once. The file is checked first. {_CONFIRM}",
+          {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"},
+           "copies": {"type": "integer", "description": "How many copies, 1 to 999 (default 1)"},
+           "reference": {"type": "string", "description": "Optional note such as an order number"}},
+          ["printer", "file"]),
+    _tool("confirm_plate_clear", "Tells AMPI that the build plate of the printer is clear, so the next copy in its "
+          "print queue may start. Only when the user says they have cleared the plate; never assume it. "
+          f"{_CONFIRM}", _P, ["printer"]),
 ]
 
 REVIEW_PROMPT = N_(
@@ -154,6 +169,26 @@ def skip_params(hub: "Hub", state, objects) -> dict:
     return {"objects": names, "job": (hub.jobs.current(state.id) or {}).get("uid", ""), "file": state.filename}
 
 
+def queue_entries(hub: "Hub", state=None) -> dict:
+    """The open entries of one printer's print queue, or of all, and whose plate is confirmed clear, for the model
+    and MCP. Finished entries stay out: they are history."""
+    labels = {"waiting": tr("waiting"), "printing": tr("printing"), "failed": tr("stopped")}
+    names = {s.id: s.name for s in hub.states.values()}
+    entries = []
+    for e in hub.queue.entries(state.id if state else None):
+        if e["status"] not in labels:
+            continue
+        item = {"entry": e["id"], "printer": names.get(e["printer_id"], e["printer_id"]), "file": e["file"],
+                "copies": e["copies"], "printed": e["done"], "status": labels[e["status"]]}
+        if e.get("reference"):
+            item["reference"] = e["reference"]
+        if e["status"] == "failed" and e.get("note"):
+            item["why_stopped"] = e["note"]
+        entries.append(item)
+    printers = [state] if state else list(hub.states.values())
+    return {"entries": entries, "plate_clear": {s.name: bool(hub.plates.get(s.id)) for s in printers}}
+
+
 def summarize_state(state, maintenance: dict | None = None) -> dict:
     """Printer state for the model: English keys, values in the current language."""
     out = {"id": state.id, "name": state.name, "status": status_label(state.status)}
@@ -188,6 +223,9 @@ def summarize_state(state, maintenance: dict | None = None) -> dict:
                               "off": tr("image not usable")}.get(watch["level"], watch["level"]) +             (f" – {watch['text']}" if watch.get("text") else "") +             " " + tr("({minutes} min ago)", minutes=max(0, round((time.time() - watch["time"]) / 60)))
     if state.objects or (state.status in ACTIVE and state.skip_note):
         out.update(print_objects(state))
+    if state.queued:                                 # details with get_queue
+        out["print_queue"] = (tr("{count} open, build plate confirmed clear", count=state.queued) if state.plate_clear
+                              else tr("{count} open, build plate not confirmed clear", count=state.queued))
     if maintenance:
         due = [i["label"] for i in maintenance.get("items", []) if i.get("due")]
         if due:
@@ -316,7 +354,11 @@ class Assistant:
     async def run_tool(self, name: str, args: dict) -> dict:
         """Runs a tool call of the model. Keys are English; readable values follow the current language."""
         try:
+            if name == "get_queue" and not str(args.get("printer") or "").strip():
+                return queue_entries(self.hub)
             state = self._resolve(args.get("printer"))
+            if name == "get_queue":
+                return queue_entries(self.hub, state)
             if name == "get_printer_status":
                 return summarize_state(state, self.hub.maintenance.status(state.id))
             if name == "list_files":
@@ -354,6 +396,11 @@ class Assistant:
                                              "soak": args.get("soak", True) is not False}
             elif name == "skip_objects":
                 action, params = "skip_objects", skip_params(self.hub, state, args.get("objects"))
+            elif name == "queue_file":
+                action, params = "queue_file", await self.hub.queue_proposal(
+                    state.id, str(args.get("file") or ""), args.get("copies") or 1, str(args.get("reference") or ""))
+            elif name == "confirm_plate_clear":
+                action, params = "plate_clear", {}
             else:
                 return {"error": tr("Unknown tool {name}", name=name)}
             pending = self.hub.propose(state.id, action, params, source="ai", turn=self._turn)

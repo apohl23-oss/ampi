@@ -42,6 +42,10 @@ class TestPrinter(PrinterDriver):
         self.state.online, self.state.status, self.state.can_upload = True, "standby", True
         self.sent: list[tuple] = []
         self.refuse = ""
+        self.files: dict[str, bytes] = {}
+
+    async def download(self, filename):
+        return self.files[filename]
 
     async def run(self):
         await asyncio.sleep(3600)
@@ -240,3 +244,115 @@ def test_queue_over_the_web(tmp_path):
     assert result[7] == 200 and result[8] == 400                 # printing now: it cannot be removed
     assert result[9] == 400 and [s[0] for s in result[10]] == ["upload", "start"]
     assert result[10][1] == ("start", "part.gcode", True)       # the copy measures the bed
+
+
+# --- AI and MCP: queuing and "plate clear" only once a person confirms -----------------------------------
+class SlotPrinter(TestPrinter):
+    """A printer whose start needs filament → slot assignments, like a U1 or a Bambu."""
+    remaps_gcode = True
+
+    def __init__(self, cfg, on_update):
+        super().__init__(cfg, on_update)
+        self.chosen: list = []
+
+    def slot_proposal(self, tools):
+        return {"0": "2"}
+
+    def filament_mapping(self, tools, chosen):
+        self.chosen.append(dict(chosen or {}))
+        return [[0, 1]], ["Filament 1 → Kopf 2"]
+
+
+def test_the_ai_queues_a_stored_file_only_once_somebody_confirms(tmp_path):
+    from ampi.assistant import CRITICAL
+
+    async def scenario(hub, printer):
+        printer.files["part.gcode"] = GCODE
+        reply = await hub.assistant.run_tool("queue_file", {"printer": "P1", "file": "part.gcode", "copies": 3,
+                                                            "reference": " Order\n7 "})
+        pending = next(iter(hub.pending.values()))
+        assert reply["done"] is False and hub.queue.entries() == []           # nothing queued before a "yes"
+        assert pending.action == "queue_file" and pending.description == "P1: „part.gcode“ 3 × einreihen (Order 7)"
+        assert "Erledigt" in await hub.confirm(pending.id)
+        entry = hub.queue.entries()[0]
+        assert (entry["copies"], entry["reference"], entry["leveling"]) == (3, "Order 7", True)
+        assert printer.sent == []                                             # the plate is not confirmed yet
+        await hub.assistant.run_tool("confirm_plate_clear", {"printer": "P1"})
+        plate = next(iter(hub.pending.values()))
+        assert plate.action == "plate_clear" and plate.description == "P1: Druckplatte ist frei"
+        await hub.confirm(plate.id)
+        await settle()
+        return hub, printer
+    hub, printer = with_hub(tmp_path, scenario)
+    assert [s[0] for s in printer.sent] == ["upload", "start"]
+    actions = [e["text"] for e in hub.events if e["kind"] == "action"]
+    assert actions == ["Ausgeführt (bestätigt): P1: „part.gcode“ 3 × einreihen (Order 7)",
+                       "Ausgeführt (bestätigt): P1: Druckplatte ist frei",        # one event each, never two
+                       "Ausgeführt (Warteschlange): P1: „part.gcode“ senden und den Druck starten"]
+    assert {"queue_file", "plate_clear"} <= set(CRITICAL)      # a spoken "yes" never confirms them with others
+
+
+def test_the_ai_is_told_no_before_anybody_is_asked(tmp_path):
+    async def scenario(hub, printer):
+        printer.files.update({"cold.gcode": GCODE.replace(b"M109 S215\n", b"").replace(b"M104 S215", b"M104 S150"),
+                              "notes.txt": b"hello", "part.gcode": GCODE})
+        cold = await hub.assistant.run_tool("queue_file", {"printer": "P1", "file": "cold.gcode"})
+        text = await hub.assistant.run_tool("queue_file", {"printer": "P1", "file": "notes.txt"})
+        many = await hub.assistant.run_tool("queue_file", {"printer": "P1", "file": "part.gcode", "copies": 1000})
+        printer.state.status = "printing"
+        busy = await hub.assistant.run_tool("confirm_plate_clear", {"printer": "P1"})
+        return cold, text, many, busy, dict(hub.pending)
+    cold, text, many, busy, pending = with_hub(tmp_path, scenario)
+    assert "nicht eingereiht" in cold["error"] and ".gcode" in text["error"] and "999" in many["error"]
+    assert "bereit" in busy["error"] and pending == {}
+
+
+def test_a_yes_confirms_queuing_only_on_its_own(tmp_path):
+    async def scenario(hub, printer):
+        printer.files["part.gcode"] = GCODE
+        hub.assistant._turn = "t1"                     # one AI answer proposed two things
+        await hub.assistant.run_tool("confirm_plate_clear", {"printer": "P1"})
+        await hub.assistant.run_tool("heaters_off", {"printer": "P1"})
+        reply = await hub.assistant._confirm_last_answer()
+        return reply, len(hub.pending), hub.plates.get("p1")
+    reply, waiting, plate = with_hub(tmp_path, scenario)
+    assert "Mehrere Aktionen" in reply and waiting == 2 and not plate
+
+
+def test_the_slots_shown_are_the_slots_printed(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        printer = SlotPrinter({"id": "u1", "name": "U1"}, hub._on_state)
+        hub.drivers["u1"], hub.states["u1"] = printer, printer.state
+        printer.files["part.gcode"] = GCODE
+        await hub.assistant.run_tool("queue_file", {"printer": "U1", "file": "part.gcode", "copies": 2})
+        pending = next(iter(hub.pending.values()))
+        assert pending.description == "U1: „part.gcode“ 2 × einreihen – Filament 1 → Kopf 2"
+        await hub.confirm(pending.id)
+        return hub.queue.entries()[0], printer.chosen
+    entry, chosen = asyncio.run(scenario())
+    assert entry["mapping"] == {"0": "2"} and chosen[-1] == {"0": "2"}    # fixed when proposed, kept when queued
+
+
+def test_queue_tools_over_mcp_and_in_the_state(tmp_path):
+    from ampi import mcp
+    from ampi.assistant import summarize_state
+
+    async def scenario(hub, printer):
+        printer.files["part.gcode"] = GCODE
+        await hub.enqueue("p1", "part.gcode", GCODE, copies=2, reference="Order 9")
+        listed = (await mcp.call_tool(hub, "list_queue", {}, "read"))["structuredContent"]
+        refused = await mcp.call_tool(hub, "queue_file", {"file": "part.gcode"}, "read")
+        plate = await mcp.call_tool(hub, "confirm_plate_clear", {}, "read")
+        assert refused["isError"] and plate["isError"] and not hub.pending
+        proposed = (await mcp.call_tool(hub, "queue_file", {"file": "part.gcode", "copies": 2}, "full"))
+        mine = (await hub.assistant.run_tool("get_queue", {"printer": "P1"}))
+        await asyncio.sleep(0.5)                                       # state updates go out bundled (0.4 s)
+        return listed, proposed["structuredContent"], mine, summarize_state(printer.state), list(hub.pending.values())
+    listed, proposed, mine, state, pending = with_hub(tmp_path, scenario)
+    assert listed == {"entries": [{"entry": 1, "printer": "P1", "file": "part.gcode", "copies": 2, "printed": 0,
+                                   "status": "wartet", "reference": "Order 9"}], "plate_clear": {"P1": False}}
+    assert mine == listed and state["print_queue"] == "1 offen, Druckplatte noch nicht als frei bestätigt"
+    assert proposed["status"].startswith("waiting") and [p.action for p in pending] == ["queue_file"]
+    tools = {t["name"]: t["annotations"]["readOnlyHint"] for t in mcp.TOOLS}
+    assert tools["list_queue"] and not tools["queue_file"] and not tools["confirm_plate_clear"]
