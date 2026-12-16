@@ -87,6 +87,12 @@ class PrinterDriver(ABC):
     def refresh(self) -> None:
         """Rebuild the state from the last received data, e.g. after a language change."""
 
+    def provides(self, name: str) -> bool:
+        """Whether this driver has its own command or helper of that name, beyond what PrinterDriver answers (the hub
+        checks a file before a print start only where the driver can start one). A driver in its own process says
+        what its building block has."""
+        return getattr(type(self), name, None) is not getattr(PrinterDriver, name, None)
+
     @abstractmethod
     async def run(self) -> None:
         """Connects and keeps the state up to date; returns when the connection is lost."""
@@ -163,6 +169,10 @@ class PrinterDriver(ABC):
     # spools with an RFID tag into the filament library and asks which spool a spool without one is
     detects_spools = False
 
+    # The helpers below whose answer depends on their arguments – mapped_heads, slot_proposal, filament_mapping,
+    # slot_suggestion, check_slot and upload_path – may also return an awaitable (plugin API 1.1: a coroutine
+    # function, or a driver in its own process); the hub awaits them with plugins.settle. tool_slots, slot_options,
+    # cache_folder and storage_folders answer at once.
     def mapped_heads(self, mappings) -> dict[int, int] | None:
         """The head (0-based) each filament prints with under mappings, {filament index: head}, so the G-code check
         looks at the chosen heads; None where the check follows the file (filament_map)."""

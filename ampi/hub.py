@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import i18n, plugins
+from . import i18n, plugin_process, plugins
 from .assistant import Assistant
 from .colorimetry import ColourCatalogue
 from .config import Config
@@ -27,7 +27,7 @@ from .lightshow import LightShow
 from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .preheat import Preheater, make_plan
-from .printers import (NotSupported, PrinterDriver, PrinterError, bambu_hms, create_driver,
+from .printers import (NotSupported, PrinterDriver, PrinterError, bambu_hms, create_driver, driver_class,
                        unavailable_reason)
 from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, file_list, normalize_settings,
                             same_print, size_text)
@@ -133,6 +133,7 @@ class Hub:
         self.drivers: dict[str, PrinterDriver] = {}
         self.states: dict[str, PrinterState] = {}
         self._block_reasons: dict[str, str] = {}    # why each driver is an unavailable one, "" for a real driver
+        self._block_classes: dict[str, type | None] = {}    # the class each driver was made from, if any
         self.monitor = Monitor()
         self.db = Database(data_dir / "ampi.db")
         self.db.import_jsonl(data_dir / "events.jsonl", data_dir / "jobs.jsonl")     # files of earlier versions
@@ -172,6 +173,7 @@ class Hub:
 
     # --- Lifecycle ----------------------------------------------------
     async def start(self) -> None:
+        plugin_process.HOSTS.configure(data_dir=self.data_dir, hub=self)
         self._discover_plugins()
         await self.reload_printers()
         self._tasks.append(asyncio.create_task(self._ticker(), name="ampi-ticker"))
@@ -186,6 +188,7 @@ class Hub:
         for driver in list(self.drivers.values()):
             await driver.stop()
         self.drivers.clear()
+        await plugin_process.HOSTS.stop_all()       # building blocks in their own process end with AMPI
 
     async def reload_printers(self) -> None:
         """Brings the drivers in line with the settings. One reload at a time: the loops below wait for drivers
@@ -201,17 +204,21 @@ class Hub:
             pcfg = wanted.get(pid)
             # the driver also goes when its building block appeared, vanished or changed: the reason must update
             reason = "" if pcfg is None else unavailable_reason(pcfg)
-            if pcfg is None or self.drivers[pid].cfg != pcfg or self._block_reasons.get(pid) != reason:
+            # and when its block was found anew or moved between processes (a block in its own process: a new class)
+            if (pcfg is None or self.drivers[pid].cfg != pcfg or self._block_reasons.get(pid) != reason
+                    or self._block_classes.get(pid) is not driver_class(pcfg)):
                 await self.drivers.pop(pid).stop()
                 self.states.pop(pid, None)
                 self.monitor.forget(pid)
                 self._block_reasons.pop(pid, None)
+                self._block_classes.pop(pid, None)
         for pid, pcfg in wanted.items():
             if pid not in self.drivers:
                 driver = create_driver(copy.deepcopy(pcfg), self._on_state)
                 self.drivers[pid] = driver
                 self.states[pid] = driver.state
                 self._block_reasons[pid] = unavailable_reason(pcfg)
+                self._block_classes[pid] = driver_class(pcfg)
                 await driver.start()
         await self.broadcast({"type": "printers", "states": [s.to_dict() for s in self.states.values()]})
 
@@ -552,7 +559,7 @@ class Hub:
             raise PrinterError(tr("Printer unknown or disabled."))
         return driver
 
-    def describe(self, printer_id: str, action: str, params: dict) -> str:
+    async def describe(self, printer_id: str, action: str, params: dict) -> str:
         state = self.driver(printer_id).state
         name = state.name
         if not state.can_control:
@@ -600,8 +607,8 @@ class Hub:
             if not state.online or state.status in (*ACTIVE, "busy", "offline"):
                 raise PrinterError(tr("{name}: the filament of a slot can only be set while the printer is idle.",
                                       name=name))
-            label, material, _color, color_name = self.driver(printer_id).check_slot(
-                str(params.get("slot", "")), str(params.get("material", "")), str(params.get("color", "")))
+            label, material, _color, color_name = await plugins.settle(self.driver(printer_id).check_slot(
+                str(params.get("slot", "")), str(params.get("material", "")), str(params.get("color", ""))))
             return tr("{name}: {slot} holds {material}, {color}", name=name, slot=label, material=material,
                       color=color_name)
         if action == "start_print":
@@ -678,7 +685,7 @@ class Hub:
 
     async def perform(self, printer_id: str, action: str, params: dict, source: str = "user") -> str:
         driver = self.driver(printer_id)
-        description = self.describe(printer_id, action, params)
+        description = await self.describe(printer_id, action, params)
         forced = action == "start_print" and bool(params.get("force")) and source == "user"
         if action == "pause":
             await driver.pause()
@@ -703,7 +710,7 @@ class Hub:
                 description += f" ({', '.join(words)})" if words else ""
             else:
                 # Binding check before every print start, whoever asks for it; only a user may skip it.
-                if not forced and type(driver).start_print is not PrinterDriver.start_print:
+                if not forced and driver.provides("start_print"):
                     await self._check_before_print(driver, printer_id, params["file"])
                 await driver.start_print(params["file"])
         elif action == "jog":
@@ -845,8 +852,8 @@ class Hub:
         mappings, words = None, []
         if name.lower().endswith(".3mf") or driver.remaps_gcode:
             if start:
-                mappings, words = driver.filament_mapping(report.get("tools") or [], mapping)
-                heads = driver.mapped_heads(mappings)
+                mappings, words = await plugins.settle(driver.filament_mapping(report.get("tools") or [], mapping))
+                heads = await plugins.settle(driver.mapped_heads(mappings))
                 if heads:                  # check the heads this start uses, not those the file would use
                     report = await self.analyze_printer_file(printer_id, name, data, heads=heads)
         elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
@@ -857,7 +864,7 @@ class Hub:
             raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
                                   name=state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
         await driver.upload(name, data)
-        path = driver.upload_path(name)
+        path = await plugins.settle(driver.upload_path(name))
         if path and state.can_manage_storage:
             self.uploads.add(printer_id, path)
         if start and self._stop_epoch != epoch:
@@ -1026,8 +1033,8 @@ class Hub:
         copies = check_copies(copies)
         report = await self.analyze_printer_file(printer_id, name, data)
         if name.lower().endswith(".3mf") or driver.remaps_gcode:
-            mappings, _words = driver.filament_mapping(report.get("tools") or [], mapping)
-            heads = driver.mapped_heads(mappings)
+            mappings, _words = await plugins.settle(driver.filament_mapping(report.get("tools") or [], mapping))
+            heads = await plugins.settle(driver.mapped_heads(mappings))
             if heads:
                 report = await self.analyze_printer_file(printer_id, name, data, heads=heads)
         elif mapping and any(str(v) != str(int(k) + 1) for k, v in mapping.items() if str(k).isdigit()):
@@ -1066,8 +1073,9 @@ class Hub:
         self._refuse_queue_errors(driver.state.name, report)
         if filename.lower().endswith(".3mf") or driver.remaps_gcode:
             tools = report.get("tools") or []
-            chosen = driver.slot_proposal(tools)
-            _mappings, words = driver.filament_mapping(tools, chosen)   # refuses a filament without a slot
+            chosen = await plugins.settle(driver.slot_proposal(tools))
+            # refuses a filament without a slot
+            _mappings, words = await plugins.settle(driver.filament_mapping(tools, chosen))
             params.update(mapping=chosen, slots=words)
         return params
 
@@ -1180,8 +1188,9 @@ class Hub:
                 self._queue_changed(printer_id)
             await self._dispatch(printer_id)
 
-    def propose(self, printer_id: str, action: str, params: dict, source: str = "ai", turn: str = "") -> PendingAction:
-        description = self.describe(printer_id, action, params)
+    async def propose(self, printer_id: str, action: str, params: dict, source: str = "ai",
+                      turn: str = "") -> PendingAction:
+        description = await self.describe(printer_id, action, params)
         pending = PendingAction(uuid.uuid4().hex[:10], printer_id, self.driver(printer_id).state.name,
                                 action, params, description, source, turn=turn, expires=time.time() + PENDING_TTL)
         self.pending[pending.id] = pending
@@ -1212,7 +1221,7 @@ class Hub:
     async def list_files(self, printer_id: str) -> list[dict]:
         return await self.driver(printer_id).list_files()
 
-    def slot_choices(self, printer_id: str) -> dict:
+    async def slot_choices(self, printer_id: str) -> dict:
         """Materials and colours the printer accepts for a slot, with a proposal per slot: the spool assigned there in
         the filament library, else what the printer reports now – as the printer can store it."""
         driver = self.driver(printer_id)
@@ -1222,7 +1231,8 @@ class Hub:
         slots = []
         for f in driver.state.filaments:
             spool = self.spools.in_slot(printer_id, f.slot) or {}
-            material, color = driver.slot_suggestion(spool_material(spool) or f.material, spool.get("color") or f.color)
+            material, color = await plugins.settle(driver.slot_suggestion(spool_material(spool) or f.material,
+                                                                          spool.get("color") or f.color))
             slots.append({"slot": f.slot, "label": f.label, "material": material, "color": color,
                           "spool": spool.get("name") or "", "now": {"material": f.material, "color": f.color}})
         return {**options, "slots": slots}
@@ -1252,7 +1262,7 @@ class Hub:
         report["printer_id"] = printer_id
         driver = self.drivers.get(printer_id)
         if driver is not None and driver.state.can_upload:     # the send card starts from the driver's proposal
-            report["slot_proposal"] = driver.slot_proposal(report.get("tools") or [])
+            report["slot_proposal"] = await plugins.settle(driver.slot_proposal(report.get("tools") or []))
         return report
 
     async def analyze_printer_file(self, printer_id: str, filename: str, data: bytes | None = None,
@@ -1283,7 +1293,7 @@ class Hub:
         epoch = self._stop_epoch
         data = await driver.download(name)
         report = await self.analyze_printer_file(printer_id, name, data)
-        mappings, words = driver.filament_mapping(report.get("tools") or [], params["mapping"])
+        mappings, words = await plugins.settle(driver.filament_mapping(report.get("tools") or [], params["mapping"]))
         if not forced and report.get("verdict") == "fehler":
             errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
             raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
@@ -1348,15 +1358,28 @@ class Hub:
         """What Settings shows under "Building blocks": the plugin API of this AMPI, the folder where the
         plugins go, and every building block found – with the reason when it cannot be used."""
         return {"api": plugins.API_VERSION_TEXT, "folder": str(self.data_dir / "plugins"),
-                "plugins": plugins.REGISTRY.describe()}
+                "isolation": plugin_process.system_level(), "plugins": plugins.REGISTRY.describe()}
 
     async def set_plugin_enabled(self, plugin_id: str, enabled: bool) -> dict:
-        """Switches one building block on or off and reconnects the printers that need it. Only the web API
-        with the full access token gets here, which is what starting a building block takes."""
-        if plugins.REGISTRY.get(plugin_id) is None:
+        return await self.set_plugin(plugin_id, enabled=enabled)
+
+    async def set_plugin(self, plugin_id: str, enabled: bool | None = None, runtime: str | None = None) -> dict:
+        """Switches one building block on or off and chooses where it runs ("process" or "inprocess", only what its
+        manifest allows; built-ins always run in AMPI), then reconnects what needs it. Only the web API with the full
+        access token gets here, which is what starting a building block takes."""
+        plugin = plugins.REGISTRY.get(plugin_id)
+        if plugin is None:
             raise ValueError(tr("Unknown building block: {id}.", id=plugin_id))
         settings = copy.deepcopy(self.config.get("plugins") or {})
-        settings[plugin_id] = {"enabled": bool(enabled)}
+        current = dict(settings.get(plugin_id) or {}) if isinstance(settings.get(plugin_id), dict) else {}
+        if enabled is not None:
+            current["enabled"] = bool(enabled)
+        if runtime is not None:
+            if plugin.source == "builtin" or runtime not in plugin.manifest.runtime:
+                name = tr_marked(plugin.manifest.name) if plugin.source == "builtin" else plugin.manifest.name
+                raise ValueError(tr("The building block “{name}” cannot run there.", name=name))
+            current["runtime"] = runtime
+        settings[plugin_id] = current
         self.config.update({"plugins": settings})
         await self._plugins_changed()
         return next(item for item in plugins.REGISTRY.describe() if item["id"] == plugin_id)
@@ -1371,8 +1394,10 @@ class Hub:
     async def _plugins_changed(self) -> None:
         """Everything that uses a building block follows a switch or a rescan: the printers are rebuilt (which
         configures the registry), AI providers built from the old state are forgotten, and the browsers get a fresh
-        client message, so none keeps using a voice building block that was just switched off."""
+        client message, so none keeps using a voice building block that was just switched off. Processes of blocks
+        that were switched off, moved into AMPI's process or found anew (a search reloads their code) are stopped."""
         await self.reload_printers()
+        await plugin_process.HOSTS.reconcile(plugins.REGISTRY)
         self.assistant.reset()
         await self.broadcast({"type": "client", "client": self.client_config()})
         asyncio.get_running_loop().create_task(self.probe_ai())     # an AI building block came or went

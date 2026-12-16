@@ -1,6 +1,6 @@
 # ADR 0003: Building blocks in their own process (stage 2)
 
-- Status: accepted, deferred – built when the first building block from outside AMPI exists
+- Status: accepted; built in full on 2026-12-16, every kind (see "Decided on 2026-12-16")
 - Date: 2026-12-15
 
 ## Context
@@ -94,6 +94,49 @@ Facts that shape stage 2:
    out blocks that need in-process access).
 3. **Docker.** No container per building block: it would need the Docker socket inside AMPI's container, a larger
    risk than the block itself. Docker installs use level B like every Linux.
+
+## Decided on 2026-12-16
+
+1. **Built now, in full.** The maintainer lifted the deferral of 2026-12-15 (decision 1 above): stage 2 is built
+   before a block from outside exists – level A on every system, level B on Linux – so the first one finds it ready.
+2. **Foundation first, kinds after it.** `ampi/plugin_process/` holds the protocol, the host (`ampi plugin-host`),
+   the process handling and both levels; `notify` is the first kind and the pattern for the others, which follow in
+   the order of decision 9.
+3. **Details settled while building the foundation:**
+   - The block gets its own settings only. For `notify` that is its fields and the webhook's id, name, format,
+     events and secret – never the URL, because the URLs of Discord and Slack webhooks carry their token.
+   - On Windows the host joins its Job Object itself (by a random name AMPI passes in `init`): the process AMPI
+     starts may be a launcher (a venv's `python.exe` starts the real one), which an assignment by AMPI would miss.
+   - Level B rules leave out every folder that holds the data folder (the repository of an editable install does)
+     and every other block's folder; the block's own folder may lie inside the data folder.
+   - A block that cannot be imported stays failed until it is switched off and on or searched again, as a broken
+     block in AMPI's process does; a crash waits 1 s, doubling to 60 s, and starts from 1 s again after 60 s of
+     running. A block that misses its time limit is stopped, since it is stuck.
+   - On POSIX, stopping a host also kills its process group, so what the block started does not outlive it.
+   - Requests back into AMPI (`vision.ask_image`, `run_tool`) are offered only while a call that needs them runs;
+     `run_tool` carries a token of its chat, so a block can reach only the tool runner of its own chat.
+   - A block that allows its own process gets the narrow `vision` context inside AMPI too, so its code does not
+     depend on where it runs. In its own process its `ready()` cannot be asked (vision asks it without waiting);
+     there it counts as ready, one with the permission `ai` while the assistant is.
+   - `ai`: the time limit of `chat` is four times `timeout_s`, since a chat is a tool loop of several requests that
+     the provider limits one by one; `list_models` and `resolve_model` keep `timeout_s`. Errors keep their meaning
+     for the fallback chain: a `ProviderError` of the block arrives with its status, and a process that cannot
+     serve raises `ProviderError` too.
+   - `printer`, the last kind: AMPI's side is a `PrinterDriver` subclass per block. Its `run()` makes the block's
+     driver in the host and waits until the process ends; the host runs the driver's own `run()` loop and sends each
+     `publish()` as a notification. The proxy chooses a `ref` before `create`, and the first state is sent after the
+     answer, so a state can never get lost or overtake the answer that names its handle. A driver made while its
+     printer was stopped is closed when its first state arrives, so it does not stay connected next to its
+     successor.
+   - What the hub asks a driver without waiting (`tool_slots`, `slot_options`, `cache_folder`, `storage_folders`,
+     the class attributes) travels with the state when it changed. The six helpers whose answer depends on their
+     arguments may return an awaitable for every driver (plugin API 1.1); the hub awaits them, so `describe`,
+     `propose` and `slot_choices` became coroutines. Rejected: blocking a synchronous call on an answer from the
+     process, which would stop the event loop that reads it.
+   - A command the block's class does not override never crosses: the proxy answers as `PrinterDriver` does, in
+     AMPI's language. Files travel in pieces of 1 MiB (`$put`, `$take`, `$next`), up to 512 MiB.
+   - A block found anew or moved between processes gets a new proxy class, so AMPI also compares the driver's class
+     before keeping a driver across a reload; otherwise the old proxy would start the retired process again.
 
 ## Consequences
 

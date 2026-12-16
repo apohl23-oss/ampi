@@ -2,8 +2,9 @@
 
 AMPI can grow in parts. A **building block** (German: *Baustein*) is a piece of AMPI that can also come from
 outside the app: a printer driver, an AI provider, a notification format, speech output or recognition, or an image
-check. This page is for people who write one. It describes plugin API 1.0, which runs the plugin's code inside
-AMPI.
+check. This page is for people who write one. It describes plugin API 1.1: a building block runs inside AMPI or,
+where its kind and its manifest allow it, in a process of its own (see
+[A building block in its own process](#a-building-block-in-its-own-process)).
 
 If you only want to install a building block, read [Bausteine](bausteine.md) (German) or the "Building blocks"
 section of the README.
@@ -18,7 +19,8 @@ AMPI looks for building blocks in three places:
    `printer.bambu` or `notify.ntfy`.
 2. **The plugin folder** – `<data folder>/plugins/<folder>/plugin.json`, next to the folder's own Python package.
    The settings page shows the exact path. This source also works in the frozen Windows, macOS and Linux builds,
-   which cannot install Python packages. This is what the example in `contrib/plugins/example-printer` uses.
+   which cannot install Python packages. This is what the examples in `contrib/plugins/` use: `example-printer`,
+   `example-notify`, `example-chime`, `example-question` and `example-offline`.
 3. **A Python package** – an installed distribution that declares an entry point in the group `ampi.plugins` and
    ships a `plugin.json` inside the package. AMPI reads the manifest from the distribution's files (it never
    imports the package to find it). The package's location is shown as `<distribution> <version>`.
@@ -41,8 +43,9 @@ The manifest is the only thing AMPI reads before the user switches a building bl
   "key": "example-virtual",
   "name": "Example: virtual printer",
   "version": "0.1.0",
-  "api": ">=1.0,<2",
+  "api": ">=1.1,<2",
   "entry": "ampi_example_printer.driver:VirtualPrinter",
+  "runtime": ["process", "inprocess"],
   "description": "A printer that exists only in AMPI.",
   "author": "AMPI contributors",
   "homepage": "",
@@ -70,13 +73,15 @@ The manifest is the only thing AMPI reads before the user switches a building bl
 | `homepage` | no | A string. |
 | `permissions` | no | A list of at most 10 short names matching `^[a-z][a-z0-9_-]{0,31}$` (e.g. `network`). |
 | `fields` | no | At most 20 extra settings for the form of the building block (see below). |
+| `runtime` | no | Where it may run: a non-empty list of `"process"` and `"inprocess"`, no value twice. Default `["inprocess"]`. Needs API 1.1 (see [A building block in its own process](#a-building-block-in-its-own-process)). |
 
 An invalid manifest stays listed when AMPI can read its id, with the reason, and is never loaded. A manifest whose
 `key` is already used by an earlier building block of the same kind (built-ins come first, then folders, then
 packages) is listed with that reason and never loaded either.
 
-In stage 1 `permissions` is a declaration shown to the user, not a sandbox: a switched-on building block can do
-more than it lists. Say honestly what your plugin needs, so the person switching it on can judge it.
+Inside AMPI `permissions` is a declaration shown to the user, not a sandbox: a switched-on building block can do
+more than it lists. In its own process under Landlock `network` is enforced: without it the block opens no TCP
+connections. Say honestly what your plugin needs, so the person switching it on can judge it.
 
 ### Which setting chooses a building block
 
@@ -127,7 +132,8 @@ and at most 30 of them; the building block reads them as the section for its kin
 
 ## The plugin API and version ranges
 
-AMPI's plugin API has a version: `API_VERSION = (1, 0)`, shown as `1.0`. The interfaces on this page are API 1.0.
+AMPI's plugin API has a version: `API_VERSION = (1, 1)`, shown as `1.1`. API 1.1 added the manifest field
+`runtime` and lets a notification format's `build` be a coroutine function; everything written for 1.0 still works.
 
 `api` is a comma-separated range. Every clause must hold; a clause is an operator (`>=`, `>`, `<=`, `<`, `==`)
 followed by `MAJOR` or `MAJOR.MINOR`, where `2` means `(2, 0)`:
@@ -136,7 +142,9 @@ followed by `MAJOR` or `MAJOR.MINOR`, where `2` means `(2, 0)`:
 "api": ">=1.0,<2"
 ```
 
-That is the usual choice: it works with API 1.0 and later 1.x releases, but not with a future API 2.0. An empty or
+That is the usual choice: it works with API 1.0 and later 1.x releases, but not with a future API 2.0. A block
+with `runtime` asks for `">=1.1,<2"`: an AMPI with API 1.0 does not know the field and would load it into its own
+process. An empty or
 unparsable range fits no AMPI. A building block whose range does not include this AMPI's API stays listed with the
 reason and is never loaded.
 
@@ -241,6 +249,38 @@ class MyPrinter(PrinterDriver):
 `contrib/plugins/example-printer` is a complete, commented version of this skeleton, with a simulated nozzle and
 bed. Copy it as the starting point for your own driver.
 
+### Helpers that may wait (API 1.1)
+
+The helpers whose answer depends on their arguments – `mapped_heads`, `slot_proposal`, `filament_mapping`,
+`slot_suggestion`, `check_slot` and `upload_path` – may be coroutine functions: AMPI awaits their answer. The other
+helpers (`tool_slots`, `slot_options`, `cache_folder`, `storage_folders`) and the class attributes `remaps_gcode`,
+`start_needs_mapping` and `detects_spools` must answer at once.
+
+### In its own process
+
+The driver is the same class. The host makes it with the printer's settings and calls its `start()`; from then on it
+runs its own `run()` loop as it would inside AMPI, and AMPI's side mirrors it:
+
+- **The state.** Every `publish()` reaches AMPI; several in one turn of the event loop arrive as one. AMPI keeps
+  `id` and `name` from the settings and the fields it sets itself (`plate_clear`, `queued`, `preheat`, `job`,
+  `watch`, the `spool` of a slot). A field whose value does not fit its type keeps its last value, and AMPI logs that
+  once; texts are cut at 4,000 characters, lists at 2,000 entries, and `NaN` or `Infinity` arrives as `None`.
+- **What AMPI asks at once** – `tool_slots`, `slot_options`, `cache_folder`, `storage_folders` and the three class
+  attributes – the host reads after every `publish()` and sends along when it changed. Their values, like every
+  answer, must be JSON values (tuples become lists; the whole-number keys of `tool_slots` and `mapped_heads` are
+  fine).
+- **The helpers that may wait** are asked in the block's process; the first value of `filament_mapping` returns to
+  `start_print` as JSON.
+- **Commands your class does not have** never leave AMPI: it answers them as `PrinterDriver` does, in the user's
+  language. `NotSupported` from your driver stays `NotSupported`; any other exception reaches AMPI as a
+  `PrinterError` with its text.
+- **Files** – `upload`, `download`, `snapshot`, `thumbnail` and `read_storage` – move in pieces of 1 MiB, up to
+  512 MiB per file. `stale_image_time` comes along with each camera image.
+- **A new language** calls `refresh()` in the block's process.
+- **A crash or a hang** takes the printer offline with the reason on its card. When the process is back, AMPI makes
+  the driver anew – constructor, `start()`, `run()` – so keep nothing you need across that in memory alone.
+- **Under Landlock** the driver reaches the printer only with the permission `network`, and it cannot write files.
+
 ## The AI provider contract
 
 An `ai` building block supplies the model behind one entry of `ai.providers`. The entry object is a class; AMPI
@@ -268,6 +308,20 @@ kept as it is (plain values only, see `fields`). `model`, `base_url` or `effort`
 rules AMPI applies to them for its own providers do not apply to a building block. The settings page offers the
 block in the provider's kind select and with an **Add <name>** button of its own.
 
+In its own process the contract stays the same, with three differences:
+
+- `settings` is the `ai` section without `providers`: a block never sees the other providers and their keys.
+- Tools need the permission `tools`. With it `run_tool` reaches AMPI's tool runner during a `chat` – a tool that
+  would change something only prepares the action, and the user confirms it. Without it `tools` is `None` and
+  `run_tool` returns `{"error": …}`.
+- AMPI makes a new object for every call. A `ProviderError` (one from the constructor included) arrives as a
+  `ProviderError` with its status, and so does every reason the process cannot serve – it cannot start, stopped,
+  did not answer in time – so the fallback chain asks the next provider. Any other exception reaches the user with
+  its text.
+
+`contrib/plugins/example-offline` is a complete example: a provider without a language model that answers status
+questions through `run_tool`.
+
 ## The notification format contract
 
 A `notify` building block builds the request one webhook sends. The entry object is a callable:
@@ -276,7 +330,11 @@ A `notify` building block builds the request one webhook sends. The entry object
 def build(hook: dict, record: dict, state: dict | None = None) -> tuple[bytes, dict]
 ```
 
-- `hook` is the webhook entry, with your fields and the webhook's `secret`.
+Since API 1.1 `build` may also be an `async def`; AMPI waits for it at most 12 seconds.
+
+- `hook` is the webhook entry, with your fields and the webhook's `secret`. In its own process the block gets only
+  the webhook's `id`, `name`, `format`, `events`, `enabled` and `secret` and its own fields – never the `url`,
+  because the addresses of Discord and Slack webhooks carry their token.
 - `record` is the event: `printer_id`, `printer_name`, `kind`, `severity`, `text`, `action`, `ts`, `image`, and
   `job` and `queue` when the event belongs to a print or a queue entry.
 - `state` is a short snapshot of the printer (`status`, `filename`, `progress`, `remaining_s`, `elapsed_s`) or
@@ -340,19 +398,111 @@ def ready(self) -> bool          # optional, default True
 The printer card shows every failed check. When the chosen check cannot run at all – no building block, switched
 off, broken – the card of a printing printer says so, and **Check now** gives the same reason.
 
+### The narrow context (API 1.1)
+
+A block whose `runtime` lists `"process"` is created as `cls(ctx)` instead of `cls(vision)` – in its own process and
+inside AMPI alike, so its code does not depend on where it runs. `ctx` holds only:
+
+- `ctx.cfg` – the general settings of the image check (`enabled`, `backend`, `interval_s`, `sensitivity`, `action`)
+  and the block's own section under its key. Never the Obico token or another block's fields.
+- `ctx.language` – AMPI's language, e.g. `"de"`.
+- `await ctx.ask_image(prompt, data, mime)` – one question about one image to AMPI's active AI providers, in their
+  order (with image input, at most 400 tokens); it returns the answer's text. It needs the permission `ai`;
+  without it AMPI refuses, and the check fails with that reason. AMPI makes the image smaller first, as for its own
+  AI check.
+
+There is no `ctx.hub`. Inside AMPI such a block's `ready()` is asked as before. In its own process it cannot be,
+because AMPI asks it every few seconds without waiting: there the block counts as ready – one with the permission
+`ai` while the assistant is, like the built-in AI check. `contrib/plugins/example-question` is a complete example.
+
 ## No code runs before the user switches it on
 
 Discovery reads `plugin.json` only. AMPI does not import a plugin module, run its code or put its folder on
 `sys.path` before the user switches the building block on in **Settings → Building blocks**. Building blocks that
 are not built in start switched off, and switching one on needs the full access token.
 
-## Switched-on building blocks run with AMPI's rights
+## A building block in its own process
 
-Stage 1 building blocks run **inside** the AMPI process. A switched-on plugin can do anything AMPI can do: read
-the settings and its tokens, open network connections, write files. There is no sandbox. That is acceptable for
-drivers a user installs on purpose – and it is why they start switched off and why AMPI asks before switching one
-on. Only install and switch on building blocks you trust; code you do not trust has to wait for stage 2, where
-building blocks run in their own process and talk to AMPI over a narrow JSON-RPC API.
+Inside AMPI a switched-on building block can do anything AMPI can do: read the settings and their access codes,
+open network connections, write files. That is acceptable for blocks a user installs on purpose – and it is why
+they start switched off and why AMPI asks before switching one on.
+
+In its own process the block runs as a separate program, `ampi plugin-host --id <id>`, and talks to AMPI over a
+narrow JSON-RPC API. A crash, a hang or a memory leak then ends that process, not AMPI. On Linux with Landlock the
+process is also kept away from AMPI's data folder, which holds the settings, access codes and tokens.
+
+### Which kinds can run in their own process
+
+Every kind: `printer`, `ai`, `notify`, `tts`, `stt` and `vision`
+([ADR 0003](adr/0003-building-blocks-in-their-own-process.md)).
+
+### Where a building block runs
+
+- Built-in building blocks always run inside AMPI.
+- A building block from outside runs in its own process when its `runtime` lists `"process"` and its kind can run
+  there, otherwise inside AMPI.
+- When `runtime` lists both, the user chooses under **Settings → Building blocks**. AMPI stores the choice next to
+  the switch: `"plugins": {"<id>": {"enabled": true, "runtime": "process"}}`.
+
+Under its name the settings page says where a block runs, whether it is contained, its process id and memory
+limit while it runs, and why it stopped when it did.
+
+### What the block gets
+
+- **Its own settings only.** For `printer` that is the printer's `id`, `name`, `type`, `enabled`, `host` and
+  `camera_url` and the block's own fields; for `notify` the webhook's `id`, `name`, `format`, `events`, `enabled`
+  and `secret` and the block's own fields, never the `url`; for `tts` and `stt` its section `tts.<key>` or
+  `stt.<key>`; for `vision` the narrow context described in [the image check contract](#the-image-check-contract);
+  for `ai` its provider entry and the shared `ai` settings without the provider list, which holds the other
+  providers' keys.
+- **A minimal environment:** `PATH`, the temporary folder, the language and on Windows the system variables. None
+  of AMPI's own variables, and no `HOME`.
+- **Its own folder** as the working folder, put on `sys.path` like inside AMPI.
+- **Its output goes to AMPI's log.** Records of the `logging` module and lines on stderr appear under the logger
+  `ampi.plugin.<id>`; `print()` goes there too and cannot disturb the protocol.
+- **Values as JSON, plus bytes.** Arguments and answers are JSON values; `bytes` travel too. A message is at most
+  8 MiB: a call whose arguments or answer would be larger fails.
+
+### Limits
+
+- **Time.** Each call has a limit for its kind: 10 seconds for `notify`, 60 seconds for `tts`, `stt` and
+  `vision`, 30 seconds for a printer command and to make a printer driver, 10 minutes for a printer's file (each
+  piece of it) or file list; for `ai` the shared `timeout_s` for `list_models` and `resolve_model` and four times that for `chat`,
+  which is a tool loop of several requests. A block that misses it is stuck and is stopped; the next use starts it
+  again.
+- **Memory.** On Windows the process may commit at most 2 GiB (a Job Object); on Linux and macOS its address space
+  is limited to 4 GiB (macOS does not always enforce it).
+- **Crashes.** After a crash AMPI waits 1 second before the next start, doubling up to 60 seconds; after 60 seconds
+  of running the wait starts at 1 second again. A block that cannot be loaded at all (its module fails to import,
+  or the entry is not what its kind needs) stays stopped until it is switched off and on or found again with
+  **Search again**.
+- **It ends with AMPI.** On Windows the Job Object ends the process when AMPI ends, even when AMPI is killed; on
+  Linux the kernel does; everywhere a block ends when its input from AMPI closes. When AMPI stops a block on Linux
+  or macOS, it also ends what the block started.
+
+### Containment: level A and level B
+
+| | Level A: Windows, macOS, Linux without Landlock | Level B: Linux with Landlock (kernel 5.13 or newer) |
+|---|---|---|
+| A crash, a hang, a memory leak | hits only the block's process | hits only the block's process |
+| AMPI's data folder (settings, access codes, tokens) | **readable** | not readable |
+| Other files | like any program of the same user | read: its own folder, Python and the system libraries; write: nothing |
+| Network | open | TCP only with the permission `network` (kernel 6.7 or newer); otherwise open |
+| The settings page says | "not contained" | "contained (Landlock)" |
+
+Level A is no sandbox: a block that wants to read AMPI's access codes can, like any program of the same user. Only
+level B keeps them from it. So whatever the level, only switch on building blocks you trust.
+
+Under level B a block cannot write files, not even temporary ones; keep what you need in memory. Everything it
+needs to know comes with its settings and its calls.
+
+### The protocol
+
+You never write it yourself: the host imports your module and turns AMPI's calls into calls of your object. For
+debugging: `ampi plugin-host --id <id>` reads JSON-RPC 2.0 messages, one per line, on stdin and answers on stdout.
+AMPI sends `init` (id, kind, entry, location, permissions and the limits), then `create`, `call` and `close` for the objects
+of its kind, and `shutdown` at the end; the block sends `log`. Bytes travel as `{"$b64": "…"}`. The protocol is
+internal and may change with the API's minor version.
 
 ## Test a plugin locally
 
@@ -363,10 +513,12 @@ building blocks run in their own process and talk to AMPI over a narrow JSON-RPC
 3. Switch it on, then choose it where its kind is set up: a printer of its type under **Settings → Printers**, an
    AI provider, a webhook format, a voice provider or the image check engine. The fields from `plugin.json` appear
    in that form.
-4. To try a changed version, replace the folder, press **Search again** and restart AMPI: Python imports a module
-   only once per process, so changed code is not picked up while AMPI is running. Switching a building block off
-   and on again re-checks the manifest and the switch, not the module. A module that failed to load is tried again
-   after **Search again**.
+4. To try a changed version, replace the folder and press **Search again**. A block in its own process then starts
+   a new process with the new code the next time it is used; switching it off and on does the same. Inside AMPI a
+   changed module needs a restart of AMPI: Python imports a module only once per process, and switching off and on
+   re-checks the manifest and the switch, not the module. A module that failed to load is tried again after
+   **Search again**.
 
-A small automated test is a good idea too: `tests/test_plugin_example.py` copies the example into a temporary
-data folder, discovers it, switches it on and runs a driver against it. The same pattern works for your plugin.
+A small automated test is a good idea too: `tests/test_plugin_example.py` copies the examples into a temporary
+data folder, discovers them, switches them on and runs a driver, a notification, an announcement, an image check
+and a chat against them – the format in its own process and inside AMPI. The same pattern works for your plugin.

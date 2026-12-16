@@ -1,0 +1,27 @@
+{
+  "id": "example.plain-text",
+  "kind": "notify",
+  "key": "example-text",
+  "name": "Example: plain text",
+  "version": "0.1.0",
+  "api": ">=1.1,<2",
+  "entry": "ampi_example_notify.text:build",
+  "runtime": ["process", "inprocess"],
+  "description": "Sends each event as one line of plain text, for a receiver that takes any HTTP POST. Copy it as a starting point for your own notification format.",
+  "author": "AMPI contributors",
+  "permissions": [],
+  "fields": [
+    {
+      "key": "prefix",
+      "label": "Prefix",
+      "type": "text",
+      "default": "AMPI"
+    },
+    {
+      "key": "with_progress",
+      "label": "Add the progress of the print",
+      "type": "bool",
+      "default": true
+    }
+  ]
+}

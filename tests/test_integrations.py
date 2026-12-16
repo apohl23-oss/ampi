@@ -21,7 +21,7 @@ from ampi.metrics import render
 from ampi.monitor import Event
 from ampi.vision import WARM_UP_S, parse_answer
 from ampi.web import create_app
-from ampi.webhooks import build, wants
+from ampi.webhooks import build as build_async, wants
 from tests.test_server import add_fake_printer
 from tests.test_plugin_vision import install_fake_vision
 
@@ -68,6 +68,11 @@ def test_database_imports_jsonl_and_keeps_history(tmp_path):
 # --- Webhooks -------------------------------------------------------------------
 RECORD = {"printer_id": "u1", "printer_name": "U1", "kind": "print_finished", "severity": "info",
           "text": "U1: Druck fertig – Würfel.", "action": "none", "ts": 1797000000.0, "image": ""}
+
+
+def build(hook, record, state=None):
+    """webhooks.build is a coroutine since plugin API 1.1."""
+    return asyncio.run(build_async(hook, record, state))
 
 
 def test_webhook_formats_and_presets():

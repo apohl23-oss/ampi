@@ -1,7 +1,7 @@
 """A printer driver that talks to no printer at all: the template for AMPI building blocks.
 
 This module is what a printer plugin's manifest points at (``entry`` in ``plugin.json``). It shows the whole
-contract of a printer driver in stage 1 of AMPI's plugin API:
+contract of a printer driver; the same class runs inside AMPI or in a process of its own (the manifest allows both):
 
 * subclass :class:`ampi.printers.base.PrinterDriver`;
 * set ``kind`` to the printer type from the manifest (the ``key`` of the building block);

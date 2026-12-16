@@ -61,6 +61,12 @@ def _driver_type(cfg: dict) -> tuple[type | None, str]:
     return driver_type, ""
 
 
+def driver_class(cfg: dict) -> type | None:
+    """The class create_driver would make the printer's driver of now, or None. A block in its own process gets a new
+    class whenever it is found anew or moves between processes, so AMPI compares this too before reusing a driver."""
+    return _driver_type(cfg)[0]
+
+
 def unavailable_reason(cfg: dict) -> str:
     """Why a printer has no driver, or an empty string when it has one. AMPI compares this before reusing a
     driver, so a new reason – a building block found, switched off or broken – reaches the printer."""
@@ -85,7 +91,7 @@ def create_driver(cfg: dict, on_update) -> PrinterDriver:
     return UnavailablePrinter(cfg, on_update, reason)
 
 
-__all__ = ["PrinterDriver", "PrinterError", "NotSupported", "create_driver"]
+__all__ = ["PrinterDriver", "PrinterError", "NotSupported", "create_driver", "driver_class", "unavailable_reason"]
 
 
 

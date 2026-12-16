@@ -8,6 +8,8 @@
 import sys
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_submodules
+
 ROOT = Path(SPECPATH).parent
 ICONS = ROOT / "packaging" / "icons"
 datas = [
@@ -19,7 +21,9 @@ a = Analysis(
     [str(ROOT / "packaging" / "entry.py")],
     pathex=[str(ROOT)],
     datas=datas,
-    hiddenimports=["ampi.installer", "paho.mqtt.client"],
+    # ampi.plugin_process: the host of a building block in its own process ("ampi plugin-host") and its kinds,
+    # imported by name at run time
+    hiddenimports=["ampi.installer", "paho.mqtt.client", *collect_submodules("ampi.plugin_process")],
     excludes=["tkinter", "pytest"],
     noarchive=False,
 )

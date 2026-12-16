@@ -146,6 +146,11 @@ class Vision:
         if not (isinstance(entry, type) and callable(getattr(entry, "check", None))):
             raise ValueError(tr("The building block “{name}” does not provide an image check.",
                                 name=_display_name(plugins.REGISTRY.find("vision", backend))))
+        plugin = plugins.REGISTRY.find("vision", backend)
+        if plugin is not None and plugin.runtime == "inprocess" and "process" in plugin.manifest.runtime:
+            from .plugin_process.kinds.vision import inprocess     # the narrow context, wherever it runs
+
+            return inprocess(plugin, entry)
         return entry
 
     def problem(self) -> str:

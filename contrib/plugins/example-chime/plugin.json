@@ -1,0 +1,21 @@
+{
+  "id": "example.chime",
+  "kind": "tts",
+  "key": "example-chime",
+  "name": "Example: chime",
+  "version": "0.1.0",
+  "api": ">=1.1,<2",
+  "entry": "ampi_example_chime.voice:Chime",
+  "runtime": ["process", "inprocess"],
+  "description": "Answers every announcement with a two-tone chime instead of a voice. Copy it as a starting point for your own speech output.",
+  "author": "AMPI contributors",
+  "permissions": [],
+  "fields": [
+    {
+      "key": "pitch",
+      "label": "Pitch of the first tone (Hz)",
+      "type": "num",
+      "default": 880
+    }
+  ]
+}

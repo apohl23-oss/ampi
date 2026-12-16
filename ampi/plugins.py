@@ -3,13 +3,18 @@ speech output and recognition, and image checks.
 
 A building block comes built in, from a folder in the data directory or from an installed Python package, and
 describes itself in a manifest (plugin.json). Discovery reads manifests only: no code of a building block runs before
-the user switches it on, because a building block runs with AMPI's rights.
+the user switches it on, because a building block in AMPI's process runs with AMPI's rights.
+
+Where a switched-on block runs is its runtime: "inprocess" (imported into AMPI, stage 1) or "process" (its own
+process, stage 2, see ampi/plugin_process and docs/adr/0003). Built-ins always run in AMPI's process; a block from
+outside runs in its own process whenever its manifest allows it, unless the user chose otherwise.
 """
 
 from __future__ import annotations
 
 import importlib
 import importlib.metadata
+import inspect
 import json
 import logging
 import re
@@ -22,9 +27,10 @@ from .i18n import tr, tr_marked
 
 log = logging.getLogger(__name__)
 
-API_VERSION = (1, 0)
-API_VERSION_TEXT = "1.0"
+API_VERSION = (1, 1)
+API_VERSION_TEXT = "1.1"
 KINDS = ("printer", "ai", "notify", "tts", "stt", "vision")
+RUNTIMES = ("inprocess", "process")
 PLUGIN_FILE = "plugin.json"
 ENTRY_POINT_GROUP = "ampi.plugins"
 ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{1,63}$"
@@ -66,6 +72,14 @@ _IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 class PluginError(Exception):
     """A manifest is invalid, or a building block cannot be loaded."""
+
+
+async def settle(value: Any) -> Any:
+    """What a building block answered. Since plugin API 1.1 an answer may be an awaitable (a coroutine function, or
+    a block in its own process), so a caller that may get one awaits this."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
 
 
 @dataclass(frozen=True)
@@ -187,6 +201,7 @@ class Manifest:
     permissions: tuple[str, ...] = ()
     fields: tuple[Field, ...] = ()
     builtin: bool = False
+    runtime: tuple[str, ...] = ("inprocess",)
 
     @classmethod
     def from_dict(cls, data: dict, builtin: bool = False) -> Manifest:
@@ -247,9 +262,17 @@ class Manifest:
                 raise PluginError(f"field 'fields' lists the key {current.key!r} twice")
             seen.add(current.key)
             fields.append(current)
+        raw_runtime = data.get("runtime", ["inprocess"])
+        if raw_runtime is None:
+            raw_runtime = ["inprocess"]
+        if (not isinstance(raw_runtime, (list, tuple)) or not raw_runtime
+                or not all(isinstance(item, str) and item in RUNTIMES for item in raw_runtime)
+                or len(set(raw_runtime)) != len(raw_runtime)):
+            raise PluginError(f"field 'runtime' must list {' and/or '.join(repr(r) for r in RUNTIMES)}, each once")
         return cls(id=plugin_id, kind=kind, key=key, name=name, version=version, api=api, entry=entry,
                    description=description, author=author, homepage=homepage,
-                   permissions=tuple(permissions), fields=tuple(fields), builtin=builtin)
+                   permissions=tuple(permissions), fields=tuple(fields), builtin=builtin,
+                   runtime=tuple(raw_runtime))
 
     def to_dict(self) -> dict[str, Any]:
         """Plain JSON types, the same keys as plugin.json."""
@@ -267,6 +290,7 @@ class Manifest:
             "permissions": list(self.permissions),
             "fields": [item.to_dict() for item in self.fields],
             "builtin": self.builtin,
+            "runtime": list(self.runtime),
         }
 
 
@@ -324,9 +348,11 @@ class Plugin:
     location: str = ""
     enabled: bool = False
     problem: str = ""
+    runtime: str = "inprocess"
     _object: Any = field(default=None, init=False, repr=False, compare=False)
     _loaded: bool = field(default=False, init=False, repr=False, compare=False)
     _failure: str = field(default="", init=False, repr=False, compare=False)
+    _proxy: Any = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def usable(self) -> bool:
@@ -337,13 +363,21 @@ class Plugin:
         """The plugin's entry point object, imported once. PluginError while it is off, blocked or broken – also
         after an earlier load, so switching a building block off always takes effect. A failed import is not tried
         again until the next search (a rescan makes new Plugin objects): parts of AMPI ask often, e.g. the printer
-        card for its image check, and a broken module's code must not run on every question."""
+        card for its image check, and a broken module's code must not run on every question.
+
+        A block that runs in its own process is never imported here: the answer is a proxy with the same contract,
+        which starts the process on its first call."""
         name = _display_name(self)
         if self.problem:
             raise PluginError(tr("The building block “{name}” cannot be used: {problem}",
                                  name=name, problem=self.problem))
         if not self.enabled:
             raise PluginError(tr("The building block “{name}” is switched off.", name=name))
+        if self.runtime == "process":
+            if self._proxy is None:
+                from .plugin_process import make_proxy
+                self._proxy = make_proxy(self)
+            return self._proxy
         if self._loaded:
             return self._object
         if self._failure:
@@ -368,6 +402,26 @@ class Plugin:
 def _display_name(plugin: Plugin) -> str:
     """The name a person sees: a built-in's name is a marked source string and translated when shown."""
     return tr_marked(plugin.manifest.name) if plugin.source == "builtin" else plugin.manifest.name
+
+
+def _choose_runtime(plugin: Plugin, choice: Any) -> tuple[str, str]:
+    """Where a block runs, and a problem when it cannot run anywhere. Built-ins run in AMPI's process. A block from
+    outside runs where the user chose, if its manifest allows that; otherwise in its own process whenever the manifest
+    allows it (docs/adr/0003). A kind that cannot run in its own process yet leaves only AMPI's process."""
+    if plugin.source == "builtin":
+        return "inprocess", ""
+    from .plugin_process.kinds import SUPPORTED
+
+    possible = [runtime for runtime in plugin.manifest.runtime
+                if runtime != "process" or plugin.manifest.kind in SUPPORTED]
+    wanted = choice.get("runtime") if isinstance(choice, dict) else None
+    if wanted in possible:
+        return wanted, ""
+    for runtime in ("process", "inprocess"):
+        if runtime in possible:
+            return runtime, ""
+    return "process", tr("The building block “{name}” cannot run in its own process yet.",
+                         name=_display_name(plugin))
 
 
 def _declares_plugins(distribution: Any) -> bool:
@@ -433,12 +487,17 @@ class Registry:
         return plugin.load()
 
     def describe(self) -> list[dict]:
-        """The web API's view: the manifest plus source, location, switch state and what blocks it."""
+        """The web API's view: the manifest plus source, location, switch state, what blocks it, where it runs
+        ("mode") and, for one in its own process, how that process is doing."""
         described: list[dict] = []
         for plugin in self.plugins():
             entry = plugin.manifest.to_dict()
             entry.update(source=plugin.source, location=plugin.location, enabled=plugin.enabled,
-                         usable=plugin.usable, problem=plugin.problem)
+                         usable=plugin.usable, problem=plugin.problem, mode=plugin.runtime, process=None)
+            if plugin.runtime == "process":
+                from .plugin_process import HOSTS
+
+                entry["process"] = HOSTS.status(plugin.manifest.id)
             if plugin.source == "builtin":
                 entry["name"] = tr_marked(plugin.manifest.name)
             described.append(entry)
@@ -457,8 +516,8 @@ class Registry:
             self._discover_packages()
 
     def configure(self, settings: dict | None) -> None:
-        """Apply {"<id>": {"enabled": bool}} and work out what blocks each plugin. Being switched off is no
-        problem by itself."""
+        """Apply {"<id>": {"enabled": bool, "runtime": "process" | "inprocess"}} and work out what blocks each
+        plugin. Being switched off is no problem by itself."""
         settings = settings if isinstance(settings, dict) else {}
         owners: dict[tuple[str, str], Plugin] = {}
         self._key_conflicts = set()
@@ -469,12 +528,18 @@ class Registry:
             if isinstance(choice, dict) and isinstance(choice.get("enabled"), bool):
                 enabled = choice["enabled"]
             plugin.enabled = enabled
+            runtime, runtime_problem = _choose_runtime(plugin, choice)
+            if runtime != plugin.runtime:
+                plugin._proxy = None
+            plugin.runtime = runtime
             broken = manifest.id in self._manifest_errors
             problem = (tr("The manifest is invalid: {reason}", reason=self._manifest_errors[manifest.id])
                        if broken else "")
             if not broken and not api_compatible(manifest.api):
                 problem = tr("Written for AMPI plugin API {api}; this AMPI has {version}.",
                              api=manifest.api, version=API_VERSION_TEXT)
+            if not problem:
+                problem = runtime_problem
             if not broken and manifest.key:
                 owner = owners.get((manifest.kind, manifest.key))
                 if owner is None:

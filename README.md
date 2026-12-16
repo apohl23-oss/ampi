@@ -349,11 +349,15 @@ the plugin folder is shown in **Settings → Building blocks**. Copy a plugin fo
 and switch the building block on. You then choose it where its kind is set up, for example as a printer's type
 or a webhook's format, and its fields appear in the form.
 
-Building blocks from outside AMPI start switched off and run with AMPI's rights once you switch them on, so only
-enable ones you trust. A setting whose building block is missing or switched off stays as it is: a printer
+Building blocks from outside AMPI start switched off. Once switched on, one runs in its own process when it allows
+that: a crash, a hang or a memory leak then hits only its process, and on Linux with Landlock it cannot read AMPI's
+data folder with your access codes. Otherwise – and on Windows and macOS, where AMPI cannot contain it – it can
+still read them, so only enable building blocks you trust. A setting whose building block is missing or switched off stays as it is: a printer
 shows why it is unavailable instead of disappearing, and the other kinds say why where you look.
 
-`contrib/plugins/example-printer` is a commented example driver to copy. Plugin authors find the manifest fields,
+`contrib/plugins/example-printer` is a commented example driver to copy; like `example-notify` (a notification
+format), `example-chime` (a speech output), `example-question` (an image check) and `example-offline` (an AI
+provider) next to it, it runs in its own process. Plugin authors find the manifest fields,
 the API version and the contract of every kind in [docs/plugins.md](docs/plugins.md); users find a short German
 guide in [docs/bausteine.md](docs/bausteine.md).
 

@@ -212,6 +212,6 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
     elif action == "queue_file":
         params = await hub.queue_proposal(state.id, str(args.get("file") or ""), args.get("copies") or 1,
                                           str(args.get("reference") or ""))
-    pending = hub.propose(state.id, action, params, source="mcp")
+    pending = await hub.propose(state.id, action, params, source="mcp")
     return _text({"status": "waiting for confirmation in AMPI", "action": pending.description,
                   "valid_seconds": round(pending.expires - pending.created)})

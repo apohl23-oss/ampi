@@ -19,7 +19,7 @@ import webbrowser
 
 from . import __version__
 
-COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token", "mcp")
+COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token", "mcp", "plugin-host")
 
 
 def _is_loopback(host: str) -> bool:
@@ -85,6 +85,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     uninstall = sub.add_parser("uninstall", help="remove autostart and shortcuts (keeps your data)")
     uninstall.add_argument("--dry-run", action="store_true")
+
+    # Started by AMPI itself for a building block in its own process; talks JSON-RPC on stdin/stdout
+    host = sub.add_parser("plugin-host", help=argparse.SUPPRESS)
+    host.add_argument("--id", required=True, help="id of the building block (for the log)")
     return parser
 
 
@@ -270,6 +274,9 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(show_token(args))
     if args.command == "mcp":
         sys.exit(mcp_bridge(args))
+    if args.command == "plugin-host":
+        from .plugin_process.host import main as host_main
+        sys.exit(host_main(args.id))
     from . import installer
 
     if args.command == "open":

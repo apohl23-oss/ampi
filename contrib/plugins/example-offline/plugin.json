@@ -1,0 +1,14 @@
+{
+  "id": "example.offline-status",
+  "kind": "ai",
+  "key": "example-offline",
+  "name": "Example: offline status",
+  "version": "0.1.0",
+  "api": ">=1.1,<2",
+  "entry": "ampi_example_offline.provider:OfflineStatus",
+  "runtime": ["process", "inprocess"],
+  "description": "Answers questions about a printer without a language model: it looks the printer up with AMPI's tools. Put it last in the list as a fallback, or copy it as a starting point for your own AI provider.",
+  "author": "AMPI contributors",
+  "permissions": ["tools"],
+  "fields": []
+}

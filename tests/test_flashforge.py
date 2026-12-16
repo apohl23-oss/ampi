@@ -478,14 +478,14 @@ def test_slot_choices_propose_the_assigned_spool(tmp_path, monkeypatch):
     async def scenario(hub, printer):
         spool = hub.spools.create({"name": "Rot", "vendor": "X", "material": "PETG HF", "color": "#E01010"})
         hub.spools.assign(spool["id"], "c5", "1")
-        choices = hub.slot_choices("c5")
-        text = hub.describe("c5", "set_slot", {"slot": "1", "material": "PETG", "color": "#F82D29"})
+        choices = await hub.slot_choices("c5")
+        text = await hub.describe("c5", "set_slot", {"slot": "1", "material": "PETG", "color": "#F82D29"})
         message = await hub.perform("c5", "set_slot", {"slot": "1", "material": "PETG", "color": "#F82D29"})
         fake.detail.update(status="printing", printFileName="a.3mf", printDuration=5)
         printer._detail = (await printer.call("/detail"))["detail"]
         printer.refresh()
         with pytest.raises(PrinterError, match="solange der Drucker nichts tut"):
-            hub.describe("c5", "set_slot", {"slot": "1", "material": "PETG", "color": "#F82D29"})
+            await hub.describe("c5", "set_slot", {"slot": "1", "material": "PETG", "color": "#F82D29"})
         return choices, text, message
     choices, text, message = with_hub(fake, tmp_path, scenario)
     assert len(choices["materials"]) == 21 and choices["colors"][8] == {"name": "Blau", "hex": "#4CAAF8"}

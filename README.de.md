@@ -364,12 +364,17 @@ Plugin-Ordner dorthin, drücke **Erneut suchen** und schalte den Baustein ein. D
 seine Art eingerichtet wird, etwa als Typ eines Druckers oder als Format eines Webhooks, und seine Felder stehen
 im Formular.
 
-Bausteine von außen sind zunächst ausgeschaltet und laufen nach dem Einschalten mit den Rechten von AMPI –
-schalte deshalb nur Bausteine ein, denen du vertraust. Fehlt ein Baustein oder ist er ausgeschaltet, bleibt die
+Bausteine von außen sind zunächst ausgeschaltet. Eingeschaltet läuft ein Baustein in einem eigenen Prozess, wenn
+er das erlaubt: Ein Absturz, ein Hänger oder Speicherhunger trifft dann nur seinen Prozess, und unter Linux mit
+Landlock kann er AMPIs Datenordner mit deinen Zugangscodes nicht lesen. Sonst – und unter Windows und macOS, wo
+AMPI ihn nicht eingrenzen kann – kann er sie weiterhin lesen; schalte deshalb nur Bausteine ein, denen du
+vertraust. Fehlt ein Baustein oder ist er ausgeschaltet, bleibt die
 Einstellung stehen: Ein Drucker sagt, warum er nicht verfügbar ist, statt zu verschwinden, und die anderen Arten
 sagen es dort, wo du hinschaust.
 
-`contrib/plugins/example-printer` ist ein kommentierter Beispieltreiber zum Kopieren. Für Plugin-Autoren stehen
+`contrib/plugins/example-printer` ist ein kommentierter Beispieltreiber zum Kopieren; wie `example-notify` (ein
+Benachrichtigungsformat), `example-chime` (eine Sprachausgabe), `example-question` (eine Bildprüfung) und
+`example-offline` (ein KI-Anbieter) daneben läuft er im eigenen Prozess. Für Plugin-Autoren stehen
 die Manifest-Felder, die API-Version und der Vertrag jeder Art in [docs/plugins.md](docs/plugins.md); eine kurze
 Anleitung für Nutzer gibt es in [docs/bausteine.md](docs/bausteine.md).
 
