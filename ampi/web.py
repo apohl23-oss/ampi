@@ -277,11 +277,11 @@ async def lightshow_music(request: web.Request) -> web.StreamResponse:
 async def lightshow_music_upload(request: web.Request) -> web.Response:
     """The raw file in the body, its name as a query parameter; replaces the music there was."""
     data = await request.read()
-    return web.json_response(request.app[HUB].lightshow.save_music(data, request.query.get("name", "")))
+    return web.json_response(await request.app[HUB].lightshow.save_music(data, request.query.get("name", "")))
 
 
 async def lightshow_music_delete(request: web.Request) -> web.Response:
-    return web.json_response(request.app[HUB].lightshow.remove_music())
+    return web.json_response(await request.app[HUB].lightshow.remove_music())
 
 
 async def preheat_plan(request: web.Request) -> web.Response:

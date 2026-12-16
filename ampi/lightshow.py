@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -50,6 +51,7 @@ POLL_S = 0.05
 SETTINGS = {"bpm": (BPM, 60.0, 200.0), "intro_s": (0.0, 0.0, 120.0), "offset_ms": (0.0, -2000.0, 2000.0),
             "length_s": (30.0, 10.0, 300.0)}
 MUSIC_MAX_MB = 40
+MUSIC_BUSY_S = 2.0     # Windows keeps a file locked until the reply that served it has closed it
 MUSIC_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".ogg": "audio/ogg",
                ".wav": "audio/wav", ".flac": "audio/flac"}
 
@@ -193,7 +195,7 @@ class LightShow:
                 return path, kind
         return None
 
-    def save_music(self, data: bytes, name: str = "") -> dict:
+    async def save_music(self, data: bytes, name: str = "") -> dict:
         """Keeps one music file (a new one replaces the old one), checked by its first bytes."""
         if not data:
             raise ValueError(tr("No file received."))
@@ -205,23 +207,37 @@ class LightShow:
         self.folder.mkdir(parents=True, exist_ok=True)
         tmp = self.folder / f"music{ext}.tmp"
         tmp.write_bytes(data)
-        self._remove_music_files()
+        try:
+            await self._remove_music_files()
+        except ValueError:
+            tmp.unlink(missing_ok=True)
+            raise
         tmp.replace(self.folder / f"music{ext}")
         saved = self._saved()
         saved["music_name"] = re.sub(r"[\x00-\x1f]", "", Path(name.replace("\\", "/")).name)[:120] or f"music{ext}"
         write_json(self.folder / "settings.json", saved)
         return self.status()
 
-    def remove_music(self) -> dict:
-        self._remove_music_files()
+    async def remove_music(self) -> dict:
+        await self._remove_music_files()
         saved = self._saved()
         if saved.pop("music_name", None) is not None:
             write_json(self.folder / "settings.json", saved)
         return self.status()
 
-    def _remove_music_files(self) -> None:
+    async def _remove_music_files(self) -> None:
+        """Windows refuses to delete a file a reply is still closing (WinError 32): waits for that, briefly."""
+        deadline = time.monotonic() + MUSIC_BUSY_S
         for ext in MUSIC_TYPES:
-            (self.folder / f"music{ext}").unlink(missing_ok=True)
+            path = self.folder / f"music{ext}"
+            while True:
+                try:
+                    path.unlink(missing_ok=True)
+                    break
+                except PermissionError as exc:
+                    if time.monotonic() >= deadline:
+                        raise ValueError(tr("The old music file is still in use: try again in a moment.")) from exc
+                    await asyncio.sleep(POLL_S)
 
     async def stop(self) -> None:
         """Cancel and wait for the lights to be restored."""

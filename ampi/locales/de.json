@@ -685,6 +685,7 @@
   "The settings could not be read.": "Die Einstellungen ließen sich nicht lesen.",
   "The music file is too large (at most {mb} MB).": "Die Musikdatei ist zu groß (höchstens {mb} MB).",
   "Choose a music file (MP3, M4A, AAC, OGG, WAV or FLAC).": "Wähle eine Musikdatei (MP3, M4A, AAC, OGG, WAV oder FLAC).",
+  "The old music file is still in use: try again in a moment.": "Die alte Musikdatei wird gerade noch benutzt: Versuch es gleich noch einmal.",
   "“{color}” is not a colour in the form #RRGGBB.": "„{color}“ ist keine Farbe der Form #RRGGBB.",
   "Measuring colours needs Pillow: install it with “pip install pillow”.": "Zum Farbmessen braucht AMPI Pillow: installiere es mit „pip install pillow“.",
   "AMPI cannot read this image.": "AMPI kann dieses Bild nicht lesen.",

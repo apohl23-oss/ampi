@@ -1,12 +1,14 @@
 """Light show: the choreography, who may take part, a whole run with a dead lamp, an emergency stop and the API."""
 
 import asyncio
+from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from ampi import lightshow
 from ampi.hub import Hub
+from ampi.i18n import tr
 from ampi.lightshow import IDLE, LightShow, beats_for, eligible, frames, sniff_audio
 from ampi.model import Heater, PrinterState
 from ampi.printers import PrinterError
@@ -447,5 +449,47 @@ def test_music_upload_serve_replace_and_remove(tmp_path, monkeypatch):
             assert not list((tmp_path / "lightshow").glob("music*"))
             assert (await client.get("/api/lightshow/music")).status == 404
             assert hub.lightshow.settings()["bpm"] == 150.0                 # the settings stay
+
+    asyncio.run(scenario())
+
+
+def test_music_waits_for_a_reply_that_still_holds_the_old_file(tmp_path, monkeypatch):
+    """Windows cannot delete a file that a reply which served it has not closed yet (WinError 32)."""
+    mp3 = b"ID3\x04\x00" + bytes(4000)
+    m4a = b"\x00\x00\x00\x20ftypM4A " + bytes(3000)
+    unlink = Path.unlink
+    held = {}                                          # file name: how many more deletes it refuses
+
+    def busy_unlink(self, missing_ok=False):
+        if held.get(self.name, 0) > 0:
+            held[self.name] -= 1
+            raise PermissionError(13, "in use", str(self))
+        return unlink(self, missing_ok=missing_ok)
+
+    def music_files():
+        return sorted(f.name for f in (tmp_path / "lightshow").iterdir() if f.name.startswith("music"))
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            assert (await client.post("/api/lightshow/music?name=a.mp3", data=mp3)).status == 200
+            monkeypatch.setattr(Path, "unlink", busy_unlink)
+            held["music.mp3"] = 3                      # closed a moment later: the new file simply waits
+            resp = await client.post("/api/lightshow/music?name=b.m4a", data=m4a)
+            assert resp.status == 200 and held["music.mp3"] == 0
+            assert music_files() == ["music.m4a"]
+
+            monkeypatch.setattr(lightshow, "MUSIC_BUSY_S", 0.2)
+            held["music.m4a"] = 10 ** 6                # held for good: a clear answer, and nothing is lost
+            resp = await client.post("/api/lightshow/music?name=c.mp3", data=mp3)
+            assert resp.status == 400
+            assert (await resp.json())["error"] == tr("The old music file is still in use: try again in a moment.")
+            assert music_files() == ["music.m4a"]      # no music.mp3.tmp left behind
+            assert hub.lightshow.music()["name"] == "b.m4a"
+            assert (await client.delete("/api/lightshow/music")).status == 400
+
+            held.clear()
+            assert (await (await client.delete("/api/lightshow/music")).json())["music"] is None
+            assert music_files() == []
 
     asyncio.run(scenario())
