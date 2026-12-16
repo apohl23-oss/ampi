@@ -229,6 +229,95 @@ M84
     assert [t["type"] for t in report["tools"]] == ["ABS", "PLA"]
 
 
+def test_purges_and_prime_tower_are_counted_as_waste():
+    """Bambu Studio marks purges with FLUSH_START/FLUSH_END and the tower with WIPE_TOWER_START/END and its feature.
+    The slicer's grams include both; the check shows their share per filament and a hint when they outweigh the
+    parts. The markers quoted inside a setting do not count, and a layer change ends the tower."""
+    gcode = r"""; HEADER_BLOCK_START
+; BambuStudio 02.03.00.70
+; total layer number: 2
+; total filament weight [g] : 2.00,4.00
+; HEADER_BLOCK_END
+; CONFIG_BLOCK_START
+; printer_model = Bambu Lab A1 mini
+; filament_type = PLA;PLA
+; nozzle_diameter = 0.4
+; printable_area = 0x0,180x0,180x180,0x180
+; enable_prime_tower = 1
+; change_filament_gcode = M620 S[next_extruder]A\n; FLUSH_START\nG1 E50\n; FLUSH_END
+; CONFIG_BLOCK_END
+M140 S60
+M104 S220
+G90
+M83
+; CHANGE_LAYER
+; Z_HEIGHT: 0.2
+G1 Z0.2
+; FEATURE: Outer wall
+G1 X20 Y20 F6000
+G1 X80 Y20 E10 F3000
+M106 S255
+; WIPE_TOWER_START
+; FEATURE: Prime tower
+G1 X150 Y150 F6000
+G1 X160 Y150 E5 F3000
+M620 S1A
+T1
+; FLUSH_START
+G1 E30 F300
+; FLUSH_END
+M621 S1A
+G1 X150 Y160 E5 F3000
+; WIPE_TOWER_END
+; FEATURE: Outer wall
+G1 X80 Y80 E5 F3000
+; CHANGE_LAYER
+; Z_HEIGHT: 0.4
+G1 X80 Y20 E5 F3000
+M84
+"""
+    a1 = {"name": "A1 mini", "kind": "bambu", "model": "a1mini", "slots": 4, "nozzle_diameter": 0.4}
+    report = analyze(bambu_3mf(gcode), "platte.3mf", a1)
+    green, silk = report["tools"]
+    assert (green["used_g"], green["waste_g"]) == (2.0, 0.7)       # 5 of 15 mm on the tower
+    assert (silk["used_g"], silk["waste_g"]) == (4.0, 3.1)         # 30 mm purge + 5 mm tower of 45 mm
+    assert report["waste_g"] == 3.8 and "purge_waste" in codes(report)
+    hint = next(f["text"] for f in report["findings"] if f["code"] == "purge_waste")
+    assert "3.8" in hint and "6.0" in hint and "2.2" in hint
+
+    # One filament without purges: no waste, no hint
+    single = analyze(orca_file(GOOD_BODY, types="PLA"), "box.gcode", U1)
+    assert single["tools"][0]["waste_g"] == 0.0 and single["waste_g"] == 0.0
+    assert "purge_waste" not in codes(single)
+
+
+def test_wipe_tower_of_the_orca_family_and_prusaslicer_is_waste():
+    body = """M104 T0 S215
+M104 T1 S240
+M83
+T0
+;LAYER_CHANGE
+;Z:0.2
+G1 Z0.2
+;TYPE:Outer wall
+G1 X10 Y10 F6000
+G1 X60 Y10 E800 F3000
+M106 S255
+;TYPE:Wipe tower
+G1 X100 Y100 F6000
+G1 X110 Y100 E200 F3000
+T1
+G1 X110 Y110 E400 F3000
+;TYPE:Outer wall
+G1 X60 Y60 E400 F3000
+"""
+    report = analyze(orca_file(body), "two.gcode", U1)
+    first, second = report["tools"]
+    assert first["waste_g"] / first["used_g"] == pytest.approx(0.2, abs=0.05)
+    assert second["waste_g"] / second["used_g"] == pytest.approx(0.5, abs=0.05)
+    assert "purge_waste" not in codes(report)                       # less waste than parts
+
+
 def test_bambu_nozzle_load_line_is_no_cold_extrusion_on_a_bambu():
     """Bambu Studio's A1 mini start sequence pushes 1.2 mm at 140 °C (nozzle load line); its firmware allows that,
     Klipper would not – so the finding stays for Klipper printers only."""

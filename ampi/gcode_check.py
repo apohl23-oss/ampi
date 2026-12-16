@@ -66,6 +66,9 @@ KLIPPER_KINDS = ("moonraker", "flashforge")            # FlashForge runs Klipper
 HEAD_KINDS = ("moonraker", "flashforge", "reprap")      # one heater per print head, filament per head
 RRF_FLAVORS = ("reprapfirmware", "reprap")
 BAMBU_ONLY = ("M620", "M621", "M1002", "G29.2", "M622", "M623")
+# Filament that never reaches a part: Bambu Studio marks each purge after a filament change with FLUSH_START/FLUSH_END
+# and its prime tower with WIPE_TOWER_START/WIPE_TOWER_END; the Orca family and PrusaSlicer name the tower's feature
+TOWER_FEATURES = ("prime tower", "wipe tower")
 
 # Settings that are of interest for an AI review
 REVIEW_KEYS = (
@@ -299,6 +302,8 @@ class _Scan:
         self.bambu_cmds: set[str] = set()
         self.m73_total: float | None = None
         self.filament_changes = 0
+        self.feature = ""
+        self.flushing = self.on_tower = False
         # Movement
         self.abs_xyz, self.rel_e = True, False
         self.x = self.y = self.z = self.e = 0.0
@@ -321,8 +326,9 @@ class _Scan:
         t = self.tools.get(index)
         if t is None:
             d = _pick(self.diameters, index, 1.75) or 1.75
-            t = self.tools[index] = {"e": 0.0, "temps": set(), "flow_max": 0.0, "time": 0.0, "over": 0.0,
-                                     "flow_limit": _pick(self.limits, index), "area": math.pi * (d / 2) ** 2}
+            t = self.tools[index] = {"e": 0.0, "waste": 0.0, "temps": set(), "flow_max": 0.0, "time": 0.0,
+                                     "over": 0.0, "flow_limit": _pick(self.limits, index),
+                                     "area": math.pi * (d / 2) ** 2}
         return t
 
     def _set_nozzle(self, words: list[str], default_tool: int | None = None) -> None:
@@ -363,9 +369,17 @@ class _Scan:
             return
         if body in ("LAYER_CHANGE", "CHANGE_LAYER") or body.startswith("LAYER:"):
             self.layers += 1
+            self.feature = ""
             return
         if body.startswith(("TYPE:", "FEATURE:")):
-            self.features.add(body.split(":", 1)[1].strip().lower())
+            self.feature = body.split(":", 1)[1].strip().lower()
+            self.features.add(self.feature)
+            return
+        if first in "FW" and body in ("FLUSH_START", "FLUSH_END", "WIPE_TOWER_START", "WIPE_TOWER_END"):
+            if body.startswith("FLUSH"):         # a whole line only: the settings quote these markers inside text
+                self.flushing = body == "FLUSH_START"
+            else:
+                self.on_tower = body == "WIPE_TOWER_START"
             return
         if body.startswith(("HEIGHT:", "LAYER_HEIGHT:")):
             try:
@@ -534,6 +548,8 @@ class _Scan:
             return
         tool = self._tool(self.tool)
         tool["e"] += de
+        if self.flushing or self.on_tower or self.feature in TOWER_FEATURES:
+            tool["waste"] += de                 # retractions count too, so they cancel out as in "e"
         if de <= 0:
             return
         target = self.nozzle.get(self.tool)
@@ -667,6 +683,8 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         length_m = t["e"] / 1000
         density = _pick(densities, i, 1.24) or 1.24
         grams = _pick(used_g_header, i) if len(used_g_header) > i else length_m * 1000 * area / 1000 * density
+        # The slicer's grams include the purges and the prime tower; their share of this filament's extrusion
+        waste = grams * min(1.0, max(0.0, t["waste"] / t["e"])) if grams is not None else None
         temps = sorted(t["temps"])
         several = color_list(_pick(multi_colors, i, "") or "")
         several = several if len(several) > 1 else []
@@ -677,12 +695,15 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
             "colors": several, "color_type": color_type(kind, len(several)),
             "profile": _pick(profiles, i, "") or "", "used_m": round(length_m, 2),
             "used_g": round(grams, 1) if grams is not None else None,
+            "waste_g": round(waste, 1) if waste is not None else None,
             "temp_min": temps[0] if temps else None, "temp_max": temps[-1] if temps else None,
             "flow_max": round(t["flow_max"], 1), "flow_limit": t["flow_limit"],
             "flow_over_share": round(t["over"] / t["time"], 3) if t["time"] else 0.0,
             "nozzle": _pick(nozzle_d, i),
             "head": head_map[i] if i < len(head_map) else None,     # 0-based, from the slicer's filament_map
         })
+    grams_total = sum(t["used_g"] or 0.0 for t in tools)
+    waste_total = sum(t["waste_g"] or 0.0 for t in tools)
 
     # --- Completeness ---------------------------------------------------
     if s.exec_start and not s.exec_end:
@@ -902,6 +923,13 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
             else:
                 add("hinweis", "no_tower", tr("Several heads without a prime tower: oozing material can end up on "
                                               "the part."))
+        # Purges are per filament change, not per part: on a small multicolour part they can outweigh it
+        if waste_total >= 1.0 and waste_total > grams_total - waste_total:
+            add("hinweis", "purge_waste",
+                tr("About {waste:.1f} g of the {total:.1f} g of filament go to purging and the prime tower, more than "
+                   "into the parts ({parts:.1f} g). Several copies on one plate share the same filament changes; "
+                   "fewer colour changes or purging into the infill also help.",
+                   waste=waste_total, total=grams_total, parts=grams_total - waste_total))
     if "TPU" in keys and target.get("kind") == "bambu" and (target.get("slots") or 0) > 1:
         add("hinweis", "tpu_ams", tr("Do not feed TPU through the AMS; print it from the external spool."))
 
@@ -1071,6 +1099,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         "walls": cfg.get("wall_loops", ""),
         "objects": s.objects,
         "filament_changes": s.filament_changes,
+        "waste_g": round(waste_total, 1),
         "bbox": {"x": [round(bbox[0], 1), round(bbox[2], 1)], "y": [round(bbox[1], 1), round(bbox[3], 1)]} if bbox else None,
         "settings": {k: cfg[k] for k in REVIEW_KEYS if k in cfg},
         "target": target.get("name") if target else None,
@@ -1084,5 +1113,6 @@ def summary_for_ai(report: dict) -> dict:
     """Compact version without thumbnail for AI reviews and speech output."""
     keep = ("file", "verdict", "findings", "slicer", "printer_model", "print_profile", "layers", "layer_height",
             "first_layer_height", "max_z", "time_s", "tools", "bed_temp", "bed_type", "support", "support_type",
-            "infill", "walls", "filament_changes", "settings", "target")
-    return {k: report.get(k) for k in keep if report.get(k) not in (None, "", [], {})}
+            "infill", "walls", "filament_changes", "waste_g", "settings", "target")
+    return {k: report.get(k) for k in keep
+            if report.get(k) not in (None, "", [], {}) and not (k == "waste_g" and not report[k])}

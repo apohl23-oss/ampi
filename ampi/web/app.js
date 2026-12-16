@@ -2778,6 +2778,7 @@ function renderGcodeReport() {
     [t("Supports"), r.support === null || r.support === undefined ? "" : r.support ? t("yes ({type})", { type: r.support_type || "?" }) : t("no")],
     [t("Infill, walls"), [r.infill, r.walls ? t("{count} walls", { count: r.walls }) : ""].filter(Boolean).join(" · ")],
     [t("Objects"), r.objects.length || ""], [t("Filament changes"), r.filament_changes || ""],
+    [t("Purging and prime tower"), r.waste_g ? t("{waste} g of {total} g", { waste: r.waste_g, total: Math.round(r.tools.reduce((sum, x) => sum + (x.used_g || 0), 0) * 10) / 10 }) : ""],
     [t("Checked for"), r.target || t("no specific printer")],
     [t("Analysis"), t("{seconds} s, {lines} lines", { seconds: r.seconds, lines: r.lines.toLocaleString(locale()) })],
   ].filter(([, v]) => v !== "" && v !== null && v !== undefined);
@@ -2787,6 +2788,7 @@ function renderGcodeReport() {
     h("b", {}, `${x.label}: ${x.type || "?"}`),
     h("span", { class: "muted" }, [x.vendor, x.profile].filter(Boolean).join(" · ")),
     h("span", {}, `${x.used_m} m · ${x.used_g ?? "?"} g`),
+    x.waste_g ? h("span", { class: "muted" }, t("of which {grams} g purging and prime tower", { grams: x.waste_g })) : null,
     h("span", {}, x.temp_max !== null ? `${Math.round(x.temp_min)}${x.temp_min !== x.temp_max ? "–" + Math.round(x.temp_max) : ""} °C` : t("no temperature")),
     h("span", {}, x.flow_limit ? t("up to {flow} mm³/s (limit {limit})", { flow: x.flow_max, limit: x.flow_limit }) : t("up to {flow} mm³/s", { flow: x.flow_max }))));
 

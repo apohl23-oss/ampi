@@ -199,6 +199,7 @@
   "PLA is printed without the part cooling fan. Overhangs and bridges will be messy.": "PLA wird ohne Bauteillüfter gedruckt. Überhänge und Brücken werden unsauber.",
   "Multicolor without a prime tower: with a single nozzle the colors smear.": "Mehrfarbig ohne Reinigungsturm: Bei einer Düse verschmieren die Farben.",
   "Several heads without a prime tower: oozing material can end up on the part.": "Mehrere Köpfe ohne Reinigungsturm: Nachlaufendes Material kann am Teil landen.",
+  "About {waste:.1f} g of the {total:.1f} g of filament go to purging and the prime tower, more than into the parts ({parts:.1f} g). Several copies on one plate share the same filament changes; fewer colour changes or purging into the infill also help.": "Etwa {waste:.1f} g der {total:.1f} g Filament gehen ins Spülen und in den Reinigungsturm, mehr als in die Teile ({parts:.1f} g). Mehrere Kopien auf einer Platte teilen sich dieselben Filamentwechsel; weniger Farbwechsel oder Spülen in die Füllung helfen ebenfalls.",
   "Do not feed TPU through the AMS; print it from the external spool.": "TPU nicht über das AMS führen, sondern von der externen Spule drucken.",
   "{tool} needs {type}, but there is no filament at {slot}.": "{tool} braucht {type}, an {slot} ist kein Filament.",
   "{tool} was sliced for {type}, but {material} is loaded at {slot}. Assign the heads accordingly when starting, or slice again.": "{tool} ist für {type} geslict, an {slot} ist {material} eingelegt. Beim Start die Köpfe passend zuordnen oder neu slicen.",

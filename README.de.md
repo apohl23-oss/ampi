@@ -391,6 +391,11 @@ kann (FlashForge), ist diese Entscheidung für Dateien nötig, die schon auf dem
 besser aus **G-Code prüfen**, wo die Prüfung gleich mit erledigt ist. Dieselbe
 Datei für denselben Druckerzustand wird nur einmal ausgewertet, auch eine große.
 
+**Mehrfarbig:** Die Gramm des Slicers enthalten, was bei jedem Filamentwechsel gespült und auf den Reinigungsturm
+gedruckt wird. Die Prüfung zeigt diesen Anteil je Filament und insgesamt (Spülblöcke von Bambu Studio, der
+Reinigungsturm der Orca-Familie und von PrusaSlicer) und gibt einen Hinweis, wenn er die Teile übersteigt – mehrere
+Kopien auf einer Platte teilen sich dieselben Wechsel.
+
 ![G-Code-Prüfung mit zwei Warnungen](docs/images/gcode-check.jpg)
 
 ## Objekte überspringen

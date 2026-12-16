@@ -373,6 +373,11 @@ event list records it; the assistant never can. Printers whose files AMPI cannot
 choice for files already on the printer – send new files from **G-code check** instead, where the check is done. A check of the same file for the same printer state
 is reused, so a large file is only analysed once.
 
+**Multicolour:** the slicer's grams include what is purged at every filament change and printed on the prime
+tower. The check shows that share per filament and in total (purge blocks of Bambu Studio, the prime or wipe tower
+of the Orca family and PrusaSlicer) and gives a hint when it outweighs the parts – several copies on one plate share
+the same changes.
+
 ![G-code check with two warnings](docs/images/gcode-check.jpg)
 
 ## Skipping objects
