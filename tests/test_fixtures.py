@@ -58,6 +58,12 @@ def test_known_details_of_the_maintainers_printers():
     p1s = by_name["bambu-p1s-external-spool"]
     assert p1s["model"] == "p1" and p1s["status"] == "printing" and p1s["light"] is True
     assert [h[0] for h in p1s["heaters"]] == ["nozzle", "bed"]
+    # The same P1S after a print of 1050 layers: FINISH with an empty gcode_file, print_type idle and stg_cur 255
+    done = by_name["bambu-p1s-finished"]
+    assert done["status"] == "complete" and done["light"] is True and done["alerts"] == []
+    assert [h[0] for h in done["heaters"]] == ["nozzle", "bed"] and done["filaments"] == [["ext", "PLA", "#FFFFFF"]]
+    state = diagnose.replay(load(next(p for p in FIXTURES if p.stem == "bambu-p1s-finished")))
+    assert state.progress == 1.0 and state.layer == state.total_layers == 1050 and state.filename == "print-job"
     assert [f[0] for f in p1s["fans"]] == ["part", "aux", "chamber"]
     assert p1s["filaments"] == [["ext", "PLA", "#FFFFFF"]]
     p1s_state = diagnose.replay(load(next(p for p in FIXTURES if p.stem == "bambu-p1s-external-spool")))

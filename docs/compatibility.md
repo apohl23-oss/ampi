@@ -19,7 +19,7 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 | Bambu Lab X1C + AMS | 01.12.01.00 | ✅ incl. chamber | ✅ RTSPS (needs ffmpeg) | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab A1 mini + AMS lite | 01.09.00.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab A1 mini, external spool | 01.08.01.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
-| Bambu Lab P1S, external spool (tester's report) | 01.10.00.00 | ✅ while printing (bed levelling) | 🟡 | 🟡 | 🟡 | 🟡 HMS (the report has no detection settings) | 🟡 |
+| Bambu Lab P1S, external spool (a tester's two reports) | 01.10.00.00 | ✅ while printing (bed levelling) and after a print of 1050 layers | 🟡 | 🟡 | 🟡 | 🟡 HMS (the report has no detection settings) | 🟡 |
 | FlashForge Creator 5 Pro (4 heads) | 2.0.0 | ✅ at rest: 4 heads, bed, chamber, material station, light · ❔ while printing · files ⁴ | ✅ | 🟡 | 🟡 light ✅ · speed ✅ · Z offset, filament of a head, plate clear ⁵ · ➖ fans | 🟡 error codes | 🟡 |
 
 ¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Sending a
