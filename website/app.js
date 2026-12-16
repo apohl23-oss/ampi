@@ -1,6 +1,6 @@
 'use strict';
 const q=(s,root=document)=>root.querySelector(s), qa=(s,root=document)=>Array.from(root.querySelectorAll(s));
-let lang='de';try{const remembered=localStorage.getItem('ampi-site-language');if(remembered==='en'||remembered==='de')lang=remembered}catch{}
+let lang=String(navigator.language||'de').toLowerCase().startsWith('de')?'de':'en';try{const remembered=localStorage.getItem('ampi-site-language');if(remembered==='en'||remembered==='de')lang=remembered}catch{}{const asked=new URLSearchParams(location.search).get('lang');if(asked==='en'||asked==='de')lang=asked}
 const views={
  overview:{file:'dashboard.jpg',de:['Alle Drucker im Blick.','Status, Fortschritt und wichtige Meldungen deiner gesamten Druckerflotte.'],en:['All your printers at a glance.','Status, progress and important alerts across your printer fleet.']},
  device:{file:'device-panel.jpg',de:['Direkt am virtuellen Bedienpanel.','Temperaturen, Lüfter, Bewegung und Filamentsteuerung – entsprechend den Fähigkeiten des Druckers.'],en:['A virtual device panel.','Temperatures, fans, movement and filament controls according to the printer’s capabilities.']},

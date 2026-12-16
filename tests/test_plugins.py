@@ -164,8 +164,9 @@ def test_manifest_rejects_a_non_object():
 def test_api_ranges():
     assert parse_api(">=1.0,<2") == [(">=", (1, 0)), ("<", (2, 0))]
     assert parse_api(" == 2 ") == [("==", (2, 0))]
-    assert api_compatible(">=1.0,<2") and api_compatible("==1.0") and api_compatible("<=1")
-    assert not api_compatible(">=2") and not api_compatible(">1.0") and not api_compatible("garbage")
+    assert api_compatible(">=1.0,<2") and api_compatible("==1.1") and api_compatible(">1.0")
+    assert api_compatible("<=1.1") and not api_compatible("==1.0") and not api_compatible("<=1")  # 1.1 > 1.0
+    assert not api_compatible(">=2") and not api_compatible(">1.1") and not api_compatible("garbage")
     assert not api_compatible("") and not api_compatible(">=1.0,")
     assert api_compatible(">=1.0", (1, 3)) and not api_compatible(">=1.3", (1, 1))
     for bad in ("", "garbage", "1.0", ">=1.0.2", ">=1.0,", "~1.0", ">=x"):
@@ -177,7 +178,7 @@ def test_patterns_are_the_contract():
     assert re.fullmatch(ID_PATTERN, "printer.moonraker") and not re.fullmatch(ID_PATTERN, "Printer.Moonraker")
     assert re.fullmatch(KEY_PATTERN, "moonraker") and not re.fullmatch(KEY_PATTERN, "Moonraker")
     assert re.fullmatch(FIELD_KEY_PATTERN, "access_code") and not re.fullmatch(FIELD_KEY_PATTERN, "Access-Code")
-    assert API_VERSION == (1, 0)
+    assert API_VERSION == (1, 1)
 
 
 def builtin_manifest(**changes) -> Manifest:
@@ -263,7 +264,7 @@ def test_incompatible_api_range_is_a_problem_and_blocks_load(tmp_path, imported_
     registry.discover(folder, packages=False)
     registry.configure({"printer.beispiel": {"enabled": True}})
     plugin = registry.get("printer.beispiel")
-    assert plugin.problem == "Geschrieben für die AMPI-Plugin-API >=2; dieses AMPI hat 1.0."
+    assert plugin.problem == "Geschrieben für die AMPI-Plugin-API >=2; dieses AMPI hat 1.1."
     assert plugin.usable is False
     with pytest.raises(PluginError, match="kann nicht verwendet werden"):
         plugin.load()

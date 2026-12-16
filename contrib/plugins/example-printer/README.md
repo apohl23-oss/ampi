@@ -9,7 +9,8 @@ be copied as the starting point for a real driver.
    the path is shown in **Settings → Building blocks**. If `plugins` does not exist yet, create it.
 2. In AMPI, open **Settings → Building blocks** and press **Search again**. "Example: virtual printer" appears,
    switched off.
-3. Switch it on. AMPI stores that choice and loads the driver.
+3. Switch it on. AMPI stores that choice and starts the driver in a process of its own the first time a printer
+   needs it (see below).
 4. Open **Settings → Printers**, press **Add Example: virtual printer**. Set
    "Nozzle temperature" and "Status message" as you like, then save.
 
@@ -27,6 +28,14 @@ temperature you entered. The status message is the greeting from the printer set
 When AMPI loads the building block, it adds this folder (the one holding `plugin.json` and the package) to
 `sys.path`. The package name `ampi_example_printer` must therefore be unique; give your own building block its own
 name.
+
+## Where it runs
+
+`plugin.json` allows both places (`"runtime": ["process", "inprocess"]`, which needs plugin API 1.1). AMPI starts it
+in a process of its own; under **Settings → Building blocks** you can choose **inside AMPI** instead. The driver is
+the same in both places: AMPI's side of the process receives every state the driver publishes and forwards every
+command. On Linux with Landlock the process cannot reach the network unless the manifest asks for the permission
+`network` – this example needs none, a driver that talks to a real printer does.
 
 ## Turn it off or remove it
 

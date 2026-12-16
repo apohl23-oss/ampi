@@ -129,7 +129,7 @@ def test_emergency_stop_cancels_prints_and_switches_every_heater_off(tmp_path):
         await printing(klipper)
         gone.state.online, gone.state.status = False, "offline"
         hub.plates.update(k=True, i=True)
-        hub.propose("i", "heaters_off", {})
+        await hub.propose("i", "heaters_off", {})
         result = await hub.emergency_stop()
         await settle()
         return hub, klipper, idle, gone, result

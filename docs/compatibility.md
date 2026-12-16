@@ -38,6 +38,10 @@ the slot keeps its material and colour meanwhile.
 Starting a 3MF that already lies on the printer (main folder or cache, `print.project_file` with
 `file:///sdcard/cache/…`): ✅ confirmed on an A1 mini with AMS lite (firmware 01.09.00.00, 15 Dec 2026) – a 3MF
 from the cache folder printed to the end (229 layers) from the chosen slot.
+Taking each filament's grams off the spool in its AMS tray after a print (the grams from the plate in the print's
+file, the trays from the printer's report): ✅ confirmed on an A1 mini with AMS lite (firmware 01.09.00.00,
+16 Dec 2026) – a two-colour print (`ams_mapping [0, 1]`, 2.97 g and 6.16 g) took exactly that off the spools in
+trays 1 and 2 and left the other two alone.
 Sending a G-code file to the Snapmaker U1 and starting it with chosen heads (Moonraker upload, then `server.files.start_local_print` over the WebSocket with `MAP_TABLE` pairs and `BED_LEVEL`, as in Snapmaker's `u1-moonraker` and `u1-klipper`): ✅ confirmed on a U1 (firmware 2.0.0.205, 14 Dec 2026) – the printer received `SDCARD_PRINT_FILE_WITH_PARAMETERS` with the map table and `BED_LEVEL=1`, and a four-colour print with PLA and PETG came out with every part in the right colour.
 Sending a G-code file to any other Klipper printer (Moonraker upload, then `/printer/print/start`; tools as sliced) and to RepRapFirmware (`rr_upload` with CRC32 standalone, `PUT /machine/file/…` with SBC, then `M32`; also third-party boards such as Mellow FLY with the TeamGloomy port): 🟡 implemented after Moonraker's and Duet Web Control's sources, not yet confirmed on a printer – reports welcome.
 ² Jog, home, extrude/retract, light and speed modes – locked while a print runs.

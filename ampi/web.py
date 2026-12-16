@@ -18,7 +18,7 @@ from . import __version__, i18n
 from . import colorimetry
 from . import label as spool_label
 from . import mcp as mcp_server
-from . import metrics, openspool
+from . import metrics, openspool, plugins
 from .assistant import AIError
 from .config import normalize_printer, restore_secrets
 from .gcode_check import MAX_BYTES
@@ -168,11 +168,13 @@ async def put_plugin(request: web.Request) -> web.Response:
         data = await request.json()
     except ValueError:
         raise ValueError(tr("Invalid plugin setting")) from None
-    if (not isinstance(data, dict) or set(data) != {"enabled"}
-            or not isinstance(data["enabled"], bool)):
+    # {"enabled": bool} and/or {"runtime": "process" | "inprocess"}
+    if (not isinstance(data, dict) or not data or not set(data) <= {"enabled", "runtime"}
+            or ("enabled" in data and not isinstance(data["enabled"], bool))
+            or ("runtime" in data and data["runtime"] not in plugins.RUNTIMES)):
         raise ValueError(tr("Invalid plugin setting"))
-    return web.json_response(await request.app[HUB].set_plugin_enabled(
-        request.match_info["id"], data["enabled"]))
+    return web.json_response(await request.app[HUB].set_plugin(
+        request.match_info["id"], enabled=data.get("enabled"), runtime=data.get("runtime")))
 
 
 async def rescan_plugins(request: web.Request) -> web.Response:
@@ -505,7 +507,7 @@ async def printer_thumbnail(request: web.Request) -> web.Response:
 
 
 async def printer_slots(request: web.Request) -> web.Response:
-    return web.json_response(request.app[HUB].slot_choices(request.match_info["pid"]))
+    return web.json_response(await request.app[HUB].slot_choices(request.match_info["pid"]))
 
 
 async def storage_list(request: web.Request) -> web.Response:

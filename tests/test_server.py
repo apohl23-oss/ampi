@@ -131,7 +131,7 @@ def test_assistant_rejects(tmp_path):
     async def scenario():
         hub = Hub(tmp_path)
         driver = add_fake_printer(hub)
-        hub.propose("u1", "cancel", {}, source="ai")
+        await hub.propose("u1", "cancel", {}, source="ai")
         answer = await hub.chat("nein", speak=False)
         assert "nichts" in answer["text"] and not hub.pending and driver.calls == []
 
@@ -183,7 +183,7 @@ def test_bambu_in_cloud_mode_is_monitor_only(tmp_path):
         hub.drivers["a1"], hub.states["a1"] = driver, driver.state
         assert driver.state.can_control is False and driver.state.build_volume == [180, 180, 180]
         try:
-            hub.propose("a1", "pause", {}, source="ai")
+            await hub.propose("a1", "pause", {}, source="ai")
             raise AssertionError("Vorschlag hätte abgelehnt werden müssen")
         except PrinterError as exc:
             assert "Cloud-Modus" in str(exc)

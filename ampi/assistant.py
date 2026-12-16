@@ -403,7 +403,7 @@ class Assistant:
                 action, params = "plate_clear", {}
             else:
                 return {"error": tr("Unknown tool {name}", name=name)}
-            pending = self.hub.propose(state.id, action, params, source="ai", turn=self._turn)
+            pending = await self.hub.propose(state.id, action, params, source="ai", turn=self._turn)
             return {"status": tr("waiting for the user to confirm"), "action": pending.description, "done": False,
                     "note": tr("Nothing has happened yet. Tell the user what you have prepared and that it takes "
                                "effect only once they confirm; do not say it is done.")}

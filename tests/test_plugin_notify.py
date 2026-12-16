@@ -26,6 +26,11 @@ BUILT_INS = (("json", "build_json"), ("ntfy", "build_ntfy"), ("discord", "build_
              ("slack", "build_slack"))
 
 
+def build_now(hook, record, state=None):
+    """webhooks.build is a coroutine since plugin API 1.1 (a format may answer with an awaitable)."""
+    return asyncio.run(webhooks.build(hook, record, state))
+
+
 @pytest.fixture
 def registry(monkeypatch):
     """A registry of its own with only the notify built-ins, so tests cannot leak into one another."""
@@ -100,7 +105,7 @@ def test_a_field_named_secret_is_refused_because_the_signature_uses_it(registry,
 
 def test_the_json_format_keeps_its_exact_body_and_signature(registry):
     hook = {"format": "json", "secret": "geheim"}
-    body, headers = webhooks.build(hook, RECORD, STATE)
+    body, headers = build_now(hook, RECORD, STATE)
     expected = ('{"source": "ampi", "version": "' + __version__ + '", "event": "print_finished", '
                 '"severity": "info", "printer_id": "u1", "printer": "U1", "text": "U1: Druck fertig – Würfel.", '
                 '"time": "2026-12-11T14:40:00+00:00", "ts": 1797000000.0, '
@@ -114,27 +119,27 @@ def test_the_json_format_keeps_its_exact_body_and_signature(registry):
 
 def test_job_and_queue_reach_the_json_body(registry):
     queued = {"entry": 3, "file": "clip.3mf", "reference": "Order 17", "copy": 2, "copies": 5, "status": "waiting"}
-    payload = json.loads(webhooks.build({"format": "json"}, {**RECORD, "job": "4f2a9c", "queue": queued})[0])
+    payload = json.loads(build_now({"format": "json"}, {**RECORD, "job": "4f2a9c", "queue": queued})[0])
     assert payload["job"] == "4f2a9c" and payload["queue"] == queued
 
 
 def test_the_other_three_formats_keep_their_exact_bytes(registry):
     hook = {"format": "ntfy"}
-    body, headers = webhooks.build(hook, {**RECORD, "severity": "critical"})
+    body, headers = build_now(hook, {**RECORD, "severity": "critical"})
     assert body == b"U1: Druck fertig \xe2\x80\x93 W\xc3\xbcrfel."
     assert headers == {"Content-Type": "text/plain; charset=utf-8", "Title": "AMPI – U1", "Priority": "urgent",
                        "Tags": "printer"}
-    body, headers = webhooks.build({"format": "discord"}, RECORD)
+    body, headers = build_now({"format": "discord"}, RECORD)
     assert body == '{"content": "U1: Druck fertig – Würfel."}'.encode("utf-8")
     assert headers == {"Content-Type": "application/json"}
-    body, headers = webhooks.build({"format": "slack"}, RECORD)
+    body, headers = build_now({"format": "slack"}, RECORD)
     assert body == '{"text": "U1: Druck fertig – Würfel."}'.encode("utf-8")
     assert headers == {"Content-Type": "application/json"}
 
 
 def test_an_empty_format_still_means_json(registry):
-    assert json.loads(webhooks.build({}, RECORD)[0])["event"] == "print_finished"
-    assert json.loads(webhooks.build({"format": ""}, RECORD)[0])["event"] == "print_finished"
+    assert json.loads(build_now({}, RECORD)[0])["event"] == "print_finished"
+    assert json.loads(build_now({"format": ""}, RECORD)[0])["event"] == "print_finished"
 
 
 def test_a_folder_building_block_is_used_as_the_format(registry, plugin_imports, tmp_path):
@@ -143,7 +148,7 @@ def test_a_folder_building_block_is_used_as_the_format(registry, plugin_imports,
         "    body = ('kanal=' + str(hook.get('kanal')) + ';' + str(record.get('text'))).encode('utf-8')\n"
         "    return body, {'Content-Type': 'text/plain'}\n"))
     discover(tmp_path / "plugins", {"notify.beispiel": {"enabled": True}})
-    body, headers = webhooks.build({"format": "beispiel", "kanal": "werkstatt"}, RECORD)
+    body, headers = build_now({"format": "beispiel", "kanal": "werkstatt"}, RECORD)
     assert body == "kanal=werkstatt;U1: Druck fertig – Würfel.".encode("utf-8")
     assert headers == {"Content-Type": "text/plain"}
 
@@ -155,7 +160,7 @@ def test_a_missing_format_is_reported_without_a_request(registry):
     assert service.status["x"]["ok"] is False
     assert service.status["x"]["error"] == "Für das Benachrichtigungsformat „gibtsnicht“ gibt es keinen Baustein."
     with pytest.raises(plugins.PluginError, match="gibtsnicht"):
-        webhooks.build(hook, RECORD)
+        build_now(hook, RECORD)
 
 
 def test_a_switched_off_format_is_reported_without_a_request(registry, plugin_imports, tmp_path):

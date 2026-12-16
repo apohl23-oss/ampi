@@ -10,7 +10,7 @@ from typing import Any
 
 from .i18n import N_, tr, tr_marked
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
-from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN, RESERVED_FIELD_KEYS, RESERVED_KEYS
+from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN, RESERVED_FIELD_KEYS, RESERVED_KEYS, RUNTIMES
 from .printer_files import normalize_settings as normalize_storage
 from .printers import BUILT_IN as BUILT_IN_DRIVERS
 from .storage import read_json, restrict, slugify, write_json
@@ -245,7 +245,8 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
 
 
 def normalize_plugins(raw: Any) -> dict:
-    """The building block switches as they are stored: {"<id>": {"enabled": bool}}, everything else dropped.
+    """The building block settings as they are stored: {"<id>": {"enabled": bool, "runtime": "process" |
+    "inprocess"}}, each part optional, everything else dropped.
 
     Only the plugin endpoints write this section, never the settings page (like storage). A building block
     from outside AMPI stays switched off until a user turns it on."""
@@ -253,9 +254,15 @@ def normalize_plugins(raw: Any) -> dict:
     if not isinstance(raw, dict):
         return out
     for plugin_id, choice in raw.items():
-        enabled = choice.get("enabled") if isinstance(choice, dict) else None
-        if isinstance(enabled, bool) and _PLUGIN_ID_RE.fullmatch(str(plugin_id)):
-            out[str(plugin_id)] = {"enabled": enabled}
+        if not isinstance(choice, dict) or not _PLUGIN_ID_RE.fullmatch(str(plugin_id)):
+            continue
+        kept: dict = {}
+        if isinstance(choice.get("enabled"), bool):
+            kept["enabled"] = choice["enabled"]
+        if choice.get("runtime") in RUNTIMES:
+            kept["runtime"] = choice["runtime"]
+        if kept:
+            out[str(plugin_id)] = kept
     return out
 
 

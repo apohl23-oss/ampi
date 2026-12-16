@@ -48,9 +48,9 @@ def test_yes_confirms_only_the_last_answer(tmp_path):
     async def scenario():
         hub = Hub(tmp_path)
         driver = add_fake_printer(hub)
-        old = hub.propose("u1", "pause", {}, source="ai", turn="t1")      # from an earlier answer
+        old = await hub.propose("u1", "pause", {}, source="ai", turn="t1")      # from an earlier answer
         hub.assistant._turn = "t2"
-        hub.propose("u1", "heaters_off", {}, source="ai", turn="t2")
+        await hub.propose("u1", "heaters_off", {}, source="ai", turn="t2")
         answer = await hub.chat("ja", speak=False)
         assert driver.calls == ["heaters_off"] and list(hub.pending) == [old.id]
         assert "Heizungen" in answer["text"] or "heizungen" in answer["text"]
@@ -66,7 +66,7 @@ def test_expired_actions_are_not_confirmed(tmp_path):
         hub = Hub(tmp_path)
         driver = add_fake_printer(hub)
         hub.assistant._turn = "t1"
-        pending = hub.propose("u1", "pause", {}, source="ai", turn="t1")
+        pending = await hub.propose("u1", "pause", {}, source="ai", turn="t1")
         pending.expires = time.time() - 1
         answer = await hub.chat("ja, bitte", speak=False)
         assert driver.calls == [] and answer["text"].startswith("Aus meiner letzten Antwort")
@@ -81,16 +81,16 @@ def test_several_actions_with_a_cancel_need_their_buttons(tmp_path):
         hub = Hub(tmp_path)
         driver = add_fake_printer(hub)
         hub.assistant._turn = "t1"
-        hub.propose("u1", "set_temperature", {"heater": "Kopf 1", "target": 0}, source="ai", turn="t1")
-        cancel = hub.propose("u1", "cancel", {}, source="ai", turn="t1")
+        await hub.propose("u1", "set_temperature", {"heater": "Kopf 1", "target": 0}, source="ai", turn="t1")
+        cancel = await hub.propose("u1", "cancel", {}, source="ai", turn="t1")
         answer = await hub.chat("ja", speak=False)
         assert driver.calls == [] and "einzeln" in answer["text"] and cancel.description in answer["text"]
         assert len(hub.pending) == 2
         # Several harmless actions of one answer may be confirmed together
         hub.pending.clear()
         hub.assistant._turn = "t2"
-        hub.propose("u1", "set_temperature", {"heater": "Kopf 1", "target": 200}, source="ai", turn="t2")
-        hub.propose("u1", "heaters_off", {}, source="ai", turn="t2")
+        await hub.propose("u1", "set_temperature", {"heater": "Kopf 1", "target": 200}, source="ai", turn="t2")
+        await hub.propose("u1", "heaters_off", {}, source="ai", turn="t2")
         await hub.chat("ja", speak=False)
         assert driver.calls == [("temp", "Kopf 1", 200.0), "heaters_off"] and not hub.pending
 

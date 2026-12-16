@@ -1,0 +1,21 @@
+{
+  "id": "example.question",
+  "kind": "vision",
+  "key": "example-question",
+  "name": "Example: your own question",
+  "version": "0.1.0",
+  "api": ">=1.1,<2",
+  "entry": "ampi_example_question.check:Question",
+  "runtime": ["process", "inprocess"],
+  "description": "Asks AMPI's AI your own question about the camera image of a running print. Copy it as a starting point for your own image check.",
+  "author": "AMPI contributors",
+  "permissions": ["ai"],
+  "fields": [
+    {
+      "key": "question",
+      "label": "Question about the image",
+      "type": "text",
+      "default": "Has the print come loose from the bed, or is filament piling up like spaghetti?"
+    }
+  ]
+}

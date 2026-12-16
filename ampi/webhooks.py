@@ -12,6 +12,7 @@ only when a format is used.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from typing import TYPE_CHECKING
@@ -35,6 +36,7 @@ BUILT_IN = (
     ("notify.slack", "slack", N_("Slack"), "build_slack"),
 )
 BUILT_IN_API = ">=1.0,<2"
+BUILD_TIMEOUT_S = 12.0          # a format in its own process gets 10 s (plugin_process/kinds/notify.py) and stops
 FORMATS = tuple(key for _plugin_id, key, _name, _function in BUILT_IN)
 PRESETS = {
     "important": {"print_started", "print_finished", "print_cancelled", "print_error", "printer_alert",
@@ -73,8 +75,9 @@ def wants(hook: dict, kind: str) -> bool:
     return preset is None or kind in preset
 
 
-def build(hook: dict, record: dict, state: dict | None = None) -> tuple[bytes, dict]:
-    """Body and headers of one delivery in the webhook's format, built by its building block."""
+async def build(hook: dict, record: dict, state: dict | None = None) -> tuple[bytes, dict]:
+    """Body and headers of one delivery in the webhook's format, built by its building block. Since plugin API 1.1
+    a format may be a coroutine function, and a format in its own process always answers with an awaitable."""
     fmt = str(hook.get("format") or "json")          # no format at all still means JSON
     target = plugins.REGISTRY.resolve(
         "notify", fmt, missing=tr("No building block for the notification format “{format}”.", format=fmt))
@@ -82,6 +85,13 @@ def build(hook: dict, record: dict, state: dict | None = None) -> tuple[bytes, d
         raise plugins.PluginError(tr("The building block “{name}” does not provide a notification format.",
                                      name=_display_name(fmt)))
     result = target(hook, record, state)
+    if inspect.isawaitable(result):
+        try:
+            # A process block stops itself after its own limit; this one catches a coroutine in AMPI's process
+            result = await asyncio.wait_for(result, BUILD_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            raise plugins.PluginError(tr("The building block “{name}” did not answer within {seconds} s.",
+                                         name=_display_name(fmt), seconds=round(BUILD_TIMEOUT_S))) from None
     if not (isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], bytes)
             and isinstance(result[1], dict)):
         raise plugins.PluginError(tr("The building block “{name}” does not provide a notification format.",
@@ -105,7 +115,7 @@ class Webhooks:
     async def send(self, hook: dict, record: dict, state: dict | None = None) -> bool:
         error = ""
         try:
-            body, headers = build(hook, record, state)
+            body, headers = await build(hook, record, state)
         except Exception as exc:            # a format that cannot be resolved or chokes: report, never send
             error = str(exc) or type(exc).__name__
         if not error:

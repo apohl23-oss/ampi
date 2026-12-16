@@ -27,10 +27,39 @@ Wo dein Datenordner liegt, hängt von der Installation ab. Den genauen Pfad zeig
 
 ## Was Einschalten bedeutet
 
-Ein eingeschalteter Baustein läuft mit denselben Rechten wie AMPI selbst: Er kann deine Einstellungen und Tokens
-lesen, Verbindungen ins Netz öffnen und Dateien schreiben. Es gibt keine Sandbox. Schalte deshalb nur Bausteine
-ein, denen du vertraust – am besten solche, die du selbst geschrieben hast oder deren Quelle du kennst. Bausteine
-von außen sind aus genau diesem Grund zunächst ausgeschaltet.
+Ein eingeschalteter Baustein läuft entweder **in AMPI** oder **in einem eigenen Prozess**. Unter
+**Einstellungen → Bausteine** steht unter jedem Baustein, wo er läuft.
+
+- **In AMPI** läuft ein Baustein mit denselben Rechten wie AMPI selbst: Er kann deine Einstellungen und
+  Zugangscodes lesen, Verbindungen ins Netz öffnen und Dateien schreiben. Die eingebauten Bausteine laufen immer
+  so, ebenso Bausteine von außen, die keinen eigenen Prozess erlauben.
+- **Im eigenen Prozess** läuft ein Baustein von außen, wenn er das erlaubt. Stürzt er ab, hängt er oder braucht er
+  zu viel Speicher, trifft das nur seinen Prozess: AMPI läuft weiter und startet ihn nach einer Pause neu. Er
+  bekommt nur seine eigenen Einstellungen – bei einem Webhook zum Beispiel nie dessen Adresse, bei einem Drucker
+  nur dessen eigene Einträge.
+
+Wie weit AMPI einen Baustein im eigenen Prozess eingrenzen kann, hängt vom System ab:
+
+- **Linux mit Landlock** (Kernel 5.13 oder neuer, bei aktuellen Distributionen üblich): Der Baustein kann AMPIs
+  Datenordner mit Einstellungen, Zugangscodes und Tokens nicht lesen und nirgends schreiben; ab Kernel 6.7 öffnet
+  er ohne die Berechtigung `network` auch keine Verbindungen. Die Seite zeigt „eingegrenzt (Landlock)“.
+- **Windows, macOS und Linux ohne Landlock:** AMPI schützt sich vor Abstürzen, Hängern und Speicherhunger, aber
+  nicht deine Daten – ohne Landlock kann ein Baustein deine Einstellungen und Zugangscodes weiterhin lesen. Die
+  Seite zeigt „nicht eingegrenzt“.
+
+Schalte deshalb nur Bausteine ein, denen du vertraust – am besten solche, die du selbst geschrieben hast oder deren
+Quelle du kennst. Bausteine von außen sind aus genau diesem Grund zunächst ausgeschaltet.
+
+Erlaubt ein Baustein beides, wählst du unter **Läuft**, ob er im eigenen Prozess oder in AMPI läuft.
+
+## Wenn ein Baustein im eigenen Prozess stehen bleibt
+
+Unter seinem Namen steht dann, warum, und wann AMPI ihn neu startet. Ist es ein Druckertreiber, zeigt die
+Druckerkarte so lange „nicht erreichbar“ mit demselben Grund; läuft der Baustein wieder, verbindet sich der Drucker
+von selbst neu. Nach einem Absturz wartet AMPI zuerst eine
+Sekunde und verdoppelt die Pause bei jedem weiteren Absturz bis auf eine Minute. Lässt sich ein Baustein gar nicht
+laden, bleibt er angehalten, bis du ihn aus- und wieder einschaltest oder **Erneut suchen** drückst – etwa nachdem
+du eine neue Fassung in den Ordner kopiert hast.
 
 ## Wenn ein Drucker nicht verfügbar ist
 

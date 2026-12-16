@@ -3616,11 +3616,59 @@ async function renderSettings(reload = true) {
     ["bambu", "Bambu Lab (LAN)"], ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"],
     ...(current === "demo" ? [["demo", t("Demo (simulated)")]] : [])], current);
   const newPluginPrinter = (p) => ({ name: p.name, type: p.key, host: "", enabled: true, ...pluginDefaults(p) });
+  // Stage 2 (docs/adr/0003): level B = Landlock holds a block in its own process away from the data folder
+  const isolation = (S.plugins && S.plugins.isolation) || { level: "A" };
+  const contained = isolation.level === "B";
+  const switchOnQuestion = (p) => (p.mode !== "process"
+    ? t("Switch on “{name}”? Its code then runs inside AMPI, with AMPI's rights. Only switch on building blocks you trust.", { name: p.name })
+    : contained
+      ? t("Switch on “{name}”? It runs in its own process, and Landlock keeps it away from AMPI's data folder. Only switch on building blocks you trust.", { name: p.name })
+      : t("Switch on “{name}”? It runs in its own process, but this system cannot contain it: it can still read AMPI's settings and access codes. Only switch on building blocks you trust.", { name: p.name }));
+  // Where a block runs and how far it is held in, as one line under its name
+  const runtimeLine = (p) => {
+    if (p.source === "builtin") return null;
+    if (p.mode !== "process") return h("p", { class: "hint" }, t("Runs inside AMPI, with AMPI's rights."));
+    const proc = p.process;
+    const c = (proc && proc.state === "running" && proc.containment) || null;
+    const held = c ? !!c.landlock : contained;
+    const parts = [held
+      ? t("Runs in its own process, contained (Landlock): no access to AMPI's data folder.")
+      : t("Runs in its own process, not contained: it can still read AMPI's settings and access codes.")];
+    if (held && (c ? c.network_limited : isolation.network) && !(p.permissions || []).includes("network")) {
+      parts.push(t("No network connections."));
+    }
+    if (c && c.memory_mb) parts.push(t("Memory limit {mb} MB.", { mb: c.memory_mb }));
+    if (proc && proc.state === "running" && proc.pid) parts.push(t("Process {pid}.", { pid: proc.pid }));
+    else if (p.usable) parts.push(t("Starts on first use."));
+    return h("p", { class: "hint" }, parts.join(" "));
+  };
+  const runtimeChoice = (p) => {
+    if (p.source === "builtin" || !(p.runtime || []).includes("process") || !(p.runtime || []).includes("inprocess")) return null;
+    const sel = h("select", { "aria-label": t("Where it runs"), disabled: S.access === "read", onchange: async (ev) => {
+      const wanted = ev.target.value;
+      if (wanted === "inprocess" && p.enabled
+        && !(await confirmBox(t("Run “{name}” inside AMPI? Its code then runs with AMPI's rights.", { name: p.name }), t("Run inside AMPI")))) {
+        ev.target.value = p.mode;
+        return;
+      }
+      ev.target.disabled = true;
+      try {
+        await api(`/api/plugins/${encodeURIComponent(p.id)}`, { method: "PUT", body: { runtime: wanted } });
+        renderSettings(true);
+      } catch (e) {
+        ev.target.value = p.mode;
+        ev.target.disabled = false;
+        toast(e.message, "warn");
+      }
+    } }, [["process", t("in its own process")], ["inprocess", t("inside AMPI")]].map(([value, label]) =>
+      h("option", { value, selected: p.mode === value }, label)));
+    return h("label", { class: "field" }, h("span", {}, t("Where it runs")), sel);
+  };
   const togglePlugin = (p) => async (ev) => {
     const input = ev.target;
     const wanted = input.checked;
     if (wanted && p.source !== "builtin") {
-      const sure = await confirmBox(t("Switch on “{name}”? Its code then runs inside AMPI, with AMPI's rights. Only switch on building blocks you trust.", { name: p.name }), t("Switch on"));
+      const sure = await confirmBox(switchOnQuestion(p), t("Switch on"));
       if (!sure) {
         input.checked = false;
         return;
@@ -3703,24 +3751,31 @@ async function renderSettings(reload = true) {
     h("p", { class: "hint" }, t("RepRapFirmware (Duet): AMPI connects like Duet Web Control, directly to the board or to the Raspberry Pi in SBC mode. Enter the camera URL from the Duet Web Control settings if there is a camera.")));
 
   const blocks = S.plugins ? h("fieldset", {}, h("legend", {}, t("Building blocks")),
+    h("p", { class: "hint" }, contained
+      ? t("This system can contain building blocks in their own process (Landlock): they cannot read AMPI's data folder and need the permission “network” for connections.")
+      : t("This system cannot contain building blocks: one in its own process is protected against crashes, hangs and running out of memory, but it can still read AMPI's settings and access codes.")),
     pluginList.length ? null : h("p", { class: "muted" }, t("No building blocks found.")),
     pluginList.map((p) => h("div", { class: "printer-box" },
       h("div", { class: "row", style: "justify-content:space-between;align-items:flex-start" },
-        h("div", {},
+        h("div", { class: "plugin-info" },
           h("b", {}, p.name), " ", h("span", { class: "muted" }, p.version), " ",
           h("span", { class: "badge" }, sourceLabel(p.source)),
           p.description ? h("p", { class: "hint" }, p.description) : null,
           p.permissions && p.permissions.length
             ? h("p", { class: "hint" }, t("Permissions: {permissions}", { permissions: p.permissions.join(", ") })) : null,
-          p.problem ? h("p", { class: "notice" }, p.problem) : null),
-        h("label", { class: "field check" },
-          h("input", { type: "checkbox", checked: !!p.enabled, disabled: S.access === "read",
-            onchange: togglePlugin(p) }),
-          h("span", {}, t("Enabled")))))),
+          runtimeLine(p),
+          p.problem ? h("p", { class: "notice" }, p.problem) : null,
+          !p.problem && p.process && p.process.error ? h("p", { class: "notice" }, p.process.error) : null),
+        h("div", { class: "plugin-switches" },
+          runtimeChoice(p),
+          h("label", { class: "field check" },
+            h("input", { type: "checkbox", checked: !!p.enabled, disabled: S.access === "read",
+              onchange: togglePlugin(p) }),
+            h("span", {}, t("Enabled"))))))),
     h("p", { class: "hint" }, t("Plugin folder: {folder}", { folder: S.plugins.folder || "" })),
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: rescanPlugins }, t("Search again"))),
-    h("p", { class: "hint" }, t("New building blocks start switched off. Once switched on, they run inside AMPI with its rights – only switch on building blocks you trust."))) : null;
+    h("p", { class: "hint" }, t("New building blocks start switched off. One from outside runs in its own process when it allows that, otherwise inside AMPI with its rights – only switch on building blocks you trust."))) : null;
 
   const providers = c.ai.providers || [];
   const builtInKinds = [["openai", t("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)")],

@@ -590,6 +590,9 @@ legend {
 .field.wide { grid-column: 1 / -1; }
 .hint { font-size: 12px; color: var(--muted); }
 .printer-box { border: 1px dashed var(--line-strong, var(--line)); border-radius: var(--radius-sm); padding: 12px; margin-bottom: 12px; }
+.plugin-info { flex: 1 1 18em; min-width: 0; }
+.plugin-switches { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; }
+.plugin-switches select { min-width: 11em; }
 .savebar { position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--bg) 35%); display: flex; gap: 10px; justify-content: flex-end; }
 
 /* ---------- G-code check ---------- */

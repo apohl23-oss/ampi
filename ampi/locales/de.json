@@ -707,5 +707,18 @@
   "The colour catalogue must be UTF-8 text.": "Der Farbkatalog muss UTF-8-Text sein.",
   "Tap the photo for {what} again.": "Tippe {what} auf dem Foto noch einmal an.",
   "the grey card": "die Graukarte",
-  "the filament": "das Filament"
+  "the filament": "das Filament",
+  "The building block “{name}” cannot run in its own process yet.": "Der Baustein „{name}“ kann noch nicht in einem eigenen Prozess laufen.",
+  "The building block “{name}” cannot run there.": "Der Baustein „{name}“ kann dort nicht laufen.",
+  "The building block “{name}” cannot take this: {error}": "Der Baustein „{name}“ kann das nicht annehmen: {error}",
+  "The building block “{name}” did not answer within {seconds} s.": "Der Baustein „{name}“ hat nicht innerhalb von {seconds} s geantwortet.",
+  "The building block “{name}” stopped: {error}": "Der Baustein „{name}“ wurde beendet: {error}",
+  "The building block “{name}” stopped: {error} AMPI starts it again in {seconds} s.": "Der Baustein „{name}“ wurde beendet: {error} AMPI startet ihn in {seconds} s neu.",
+  "exit code {code}": "Exit-Code {code}",
+  "it broke the protocol: {error}": "er hat das Protokoll verletzt: {error}",
+  "it sent a message larger than 8 MiB": "er hat eine Nachricht über 8 MiB geschickt",
+  "not running": "läuft nicht",
+  "unknown error": "unbekannter Fehler",
+  "The building block “{name}” may not ask the AI: it lacks the permission “ai”.": "Der Baustein „{name}“ darf die KI nicht fragen: Ihm fehlt die Berechtigung „ai“.",
+  "The building block “{name}” may not use AMPI's tools: it lacks the permission “tools”.": "Der Baustein „{name}“ darf AMPIs Werkzeuge nicht verwenden: Ihm fehlt die Berechtigung „tools“."
 }
