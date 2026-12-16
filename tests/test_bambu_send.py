@@ -126,6 +126,46 @@ def test_upload_never_waits_for_a_tls_shutdown(monkeypatch):
     assert steps == ["TYPE I", "STOR plate.gcode.3mf", ("data", 8192), ("data", 8192), ("data", 3616), "close", "226"]
 
 
+class _StoringFTP:
+    """The control connection of a printer whose upload ends with an error; size is what SIZE answers."""
+
+    def __init__(self, error, size):
+        self.error, self.stored_size, self.commands = error, size, []
+
+    def storbinary(self, cmd, fp):
+        self.commands.append(cmd)
+        raise self.error
+
+    def size(self, name):
+        self.commands.append("SIZE " + name)
+        if isinstance(self.stored_size, Exception):
+            raise self.stored_size
+        return self.stored_size
+
+    def quit(self):
+        self.commands.append("QUIT")
+
+
+@pytest.mark.parametrize("error, size, whole", [
+    # X1C, firmware 01.12.01.00: the file arrived whole although the printer answered 426
+    (bambu_files.ftplib.error_temp("426 Failure reading network stream."), 5, True),
+    (bambu_files.ftplib.error_temp("426 Failure reading network stream."), 3, False),       # cut short
+    (bambu_files.ftplib.error_temp("426 Failure reading network stream."),
+     bambu_files.ftplib.error_perm("550 Could not get file size."), False),                   # not there
+    (bambu_files.ftplib.error_temp("451 Local error"), 5, False),                            # another error
+])
+def test_upload_counts_a_426_as_success_only_for_a_whole_file(monkeypatch, error, size, whole):
+    ftp = _StoringFTP(error, size)
+    monkeypatch.setattr(bambu_files, "_session", lambda host, code, timeout: ftp)
+    if whole:
+        bambu_files.upload_file("192.168.1.50", "12345678", "plate.gcode.3mf", b"12345")
+    else:
+        with pytest.raises(bambu_files.ftplib.error_temp):
+            bambu_files.upload_file("192.168.1.50", "12345678", "plate.gcode.3mf", b"12345")
+    asked = ["SIZE plate.gcode.3mf"] if str(error).startswith("426") else []
+    assert ftp.commands == ["STOR plate.gcode.3mf", *asked, "QUIT"]
+
+
 def test_tray_numbers():
     assert [tray_number(s) for s in ("1-1", "1-4", "2-1", "4-4", "129-1")] == [0, 3, 4, 15, 128]
     assert [tray_number(s) for s in ("ext", "0-1", "1-5", "", "x")] == [None] * 5

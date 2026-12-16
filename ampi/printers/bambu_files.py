@@ -316,12 +316,30 @@ def fetch_file(host: str, access_code: str, path: str, timeout: float = 30.0) ->
 def upload_file(host: str, access_code: str, name: str, data: bytes, timeout: float = 30.0) -> None:
     """Stores a file in the root of the printer's storage, where Bambu Studio puts the files it sends in LAN mode.
 
+    The X1 series answers the upload with "426 Failure reading network stream.", because the data channel closes
+    without the TLS shutdown the A1 mini never answers (see _ImplicitFTPS.storbinary). The file is complete all the
+    same (seen on an X1C, firmware 01.12.01.00: 64886 of 64886 bytes), so a 426 counts as success when the printer
+    then reports the file at its full size, as ha-bambulab does.
+
     Blocking (FTPS): run it in a thread. name is a plain file name without folders (checked by the caller)."""
     ftp = _session(host, access_code, timeout)
     try:
-        ftp.storbinary("STOR " + name, io.BytesIO(data))
+        try:
+            ftp.storbinary("STOR " + name, io.BytesIO(data))
+        except ftplib.error_temp as exc:
+            if not str(exc).startswith("426") or _stored_size(ftp, name) != len(data):
+                raise
+            log.info("Bambu: the printer answered the upload of %s with %s, but the file arrived whole", name, exc)
     finally:
         _close(ftp)
+
+
+def _stored_size(ftp: ftplib.FTP, name: str) -> int | None:
+    """The size of a file on the printer, None if it is not there or the printer does not say."""
+    try:
+        return ftp.size(name)
+    except (ftplib.Error, ValueError, OSError):
+        return None
 
 
 # --- Reading the file ---------------------------------------------------------------------------------------------
