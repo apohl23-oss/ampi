@@ -48,9 +48,11 @@ Sending a G-code file to any other Klipper printer (Moonraker upload, then `/pri
 ³ "Settings" means AMPI reads which detections are switched on; "alerts" means a real alert was announced.
 ⁴ Creator 5 Pro, firmware 2.0.0: the file list (`/gcodeList`) shows only the 10 most recently used files. The
 Creator 5 has no other way to list files over the network (no TCP interface, unlike older FlashForge models), so
-older files are started on the printer. New files are sent from the G-code check (`/uploadGcode`, then `/printGcode`
-with the chosen head per filament of a .3mf) – implemented after the community documentation, not yet confirmed on a
-real printer.
+older files are started on the printer. Sending new files (`/uploadGcode`, then `/printGcode` with the chosen head
+per filament of a .3mf, implemented after the community documentation of firmware 1.9.2–1.9.8) is **switched off**
+since 16 Dec 2026: after AMPI sent a file, a tester's Creator 5 Pro with firmware 2.0.0 started no print, reported the
+status `downloading`, stopped answering on port 8898 and offered the file as a firmware update on its display. Until
+that is understood AMPI sends nothing to FlashForge printers; starting files that are on the printer is not affected.
 ⁵ Speed modes are confirmed: a Creator 5 Pro (firmware 2.0.0) took 100 % and 50 % and reported them back. Implemented
 after the community documentation, not yet confirmed on a real printer: Z offset (`printerCtl_cmd`), switching off
 after a print (`delayClose_cmd`), material and colour of a head (`msConfig_cmd`), preview images (`/gcodeThumb`,

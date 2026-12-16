@@ -50,7 +50,7 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   auf die Frage, wie ein Druck aussieht, das Kamerabild an und ist auf jeder Seite einen Tipp entfernt.
 - **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware);
   geprüfte Dateien senden und drucken (Klipper, RepRapFirmware), mit gewählten Köpfen bzw. AMS-Plätzen
-  (Snapmaker U1, FlashForge, Bambu Lab).
+  (Snapmaker U1, Bambu Lab; FlashForge vorerst abgeschaltet, siehe unten).
 - **Warteschlange** – je Drucker eine Warteschlange für Serien desselben Teils oder Aufträge aus einem Webshop: nach
   jedem Druck bestätigst du, dass die Platte frei ist, dann startet der nächste; Webhooks melden jeden Druck mit seiner
   Bestellreferenz.
@@ -301,10 +301,13 @@ Gesamtzähler des Druckers für Filament und Druckzeit, Vorschaubilder seiner Da
 Kamera. Es kann pausieren, fortsetzen, abbrechen, Temperaturen, Geschwindigkeit und Z-Offset setzen (in kleinen
 Schritten, auch während die erste Schicht druckt), das Licht schalten, den Drucker nach dem Druck ausschalten
 und Dateien starten, die auf dem Drucker liegen – der Drucker nennt über das Netz nur seine zuletzt verwendeten Dateien
-(10 beim Creator 5 Pro), ältere startest du am Drucker selbst. **Eine neue Datei prüfst du unter G-Code prüfen für
-diesen Drucker und drückst *Senden und drucken***: AMPI schickt sie an den Drucker und startet sie mit dem Kopf, den du
-für jedes Filament einer .3mf gewählt hast (eine reine G-Code-Datei druckt Filament 1 mit Kopf 1, Filament 2 mit Kopf 2
-und so weiter).
+(10 beim Creator 5 Pro), ältere startest du am Drucker selbst.
+
+> **Das Senden von Dateien ist vorerst abgeschaltet.** Nachdem AMPI eine Datei gesendet hatte, bot ein Creator 5 Pro
+> mit Firmware 2.0.0 sie auf seinem Display als Firmware-Update an. Bis das geklärt ist, sendet AMPI keine Dateien an
+> FlashForge-Drucker – installiere ein solches „Update“ nicht, falls dein Drucker eines anbietet. Dateien bitte mit
+> Flash Studio oder per USB-Stick übertragen; Dateien auf dem Drucker lassen sich weiter aus AMPI starten. Die
+> G-Code-Prüfung prüft Dateien für diese Drucker weiterhin.
 
 **Filament eines Kopfs:** Unter *Steuerung → Gerät → Filament* einen Kopf antippen, um Material und Farbe am Drucker
 einzutragen. Der Drucker speichert nur seine eigenen 21 Materialien und 24 Farben; AMPI schlägt deshalb die nächsten
@@ -644,7 +647,8 @@ schaut es mit einem Modell mit Bildeingabe an und zeigt das Bild mit seiner Antw
 
 ### Warteschlange
 
-Jeder Drucker, an den AMPI Dateien schicken kann (FlashForge Creator 5, Bambu-Lab-Drucker mit einer Düse), hat seine
+Jeder Drucker, an den AMPI Dateien schicken kann (Bambu-Lab-Drucker mit einer Düse; der FlashForge Creator 5 wieder,
+sobald das Senden an ihn wieder eingeschaltet ist), hat seine
 eigene Warteschlange – für eine Serie desselben Teils oder für Aufträge, die von außen kommen.
 
 - **Einreihen:** unter **G-Code prüfen** den Drucker wählen, dann *In Warteschlange* mit Anzahl und optionaler

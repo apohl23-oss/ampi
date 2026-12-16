@@ -2827,7 +2827,9 @@ function renderGcodeReport() {
 // card for a stored file (its start needs the AMS slots); the others print stored files with "Print" in the controls.
 function sendCard(r, file) {
   const s = S.states[r.printer_id];
-  if (!s || !s.can_upload || !file || (file.stored && s.kind !== "bambu")) return null;
+  if (!s || !file || (file.stored && s.kind !== "bambu")) return null;
+  // Sending switched off on purpose (e.g. FlashForge until a firmware question is settled): say why instead
+  if (!s.can_upload) return s.upload_note ? h("div", { class: "notice" }, s.upload_note) : null;
   const stored = !!file.stored;
   const is3mf = /\.3mf$/i.test(file.name);
   // FlashForge and Snapmaker U1: heads 1–4 (sent as numbers); Bambu: AMS trays and the external spool (slot ids).

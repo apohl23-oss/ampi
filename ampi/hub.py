@@ -125,6 +125,12 @@ def in_quiet_hours(quiet: dict, now: datetime | None = None) -> bool:
     return start <= t < end if start <= end else (t >= start or t < end)
 
 
+def no_upload(state: PrinterState) -> NotSupported:
+    """The refusal to send a file to a printer that cannot take one, with the reason when sending is switched off."""
+    text = tr("{name}: AMPI cannot send files to this printer yet.", name=state.name)
+    return NotSupported(f"{text} {state.upload_note}" if state.upload_note else text)
+
+
 class Hub:
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
@@ -841,7 +847,7 @@ class Hub:
         state = driver.state
         epoch = self._stop_epoch
         if not state.can_upload:
-            raise NotSupported(tr("{name}: AMPI cannot send files to this printer yet.", name=state.name))
+            raise no_upload(state)
         name = upload_name(filename)
         if not data:
             raise ValueError(tr("No file received."))
@@ -1026,7 +1032,7 @@ class Hub:
         driver = self.driver(printer_id)
         state = driver.state
         if not state.can_upload:
-            raise NotSupported(tr("{name}: AMPI cannot send files to this printer yet.", name=state.name))
+            raise no_upload(state)
         name = upload_name(filename)
         if not data:
             raise ValueError(tr("No file received."))
@@ -1064,7 +1070,7 @@ class Hub:
         named in its description: the person who confirms sees what every copy prints from."""
         driver = self.driver(printer_id)
         if not driver.state.can_upload:
-            raise NotSupported(tr("{name}: AMPI cannot send files to this printer yet.", name=driver.state.name))
+            raise no_upload(driver.state)
         filename = str(filename or "")
         upload_name(filename)                          # a file that cannot be sent is refused now, not on confirming
         params = {"file": filename, "copies": check_copies(copies), "reference": clean_reference(reference),

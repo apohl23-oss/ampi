@@ -46,6 +46,13 @@ STATUS = {"ready": "standby", "completed": "complete", "cancel": "cancelled", "e
           "printing": "printing", "pause": "paused", "pausing": "printing", "canceling": "printing"}
 NO_SENSOR = -100.0   # the Creator 5 without "Pro" reports -108 °C for its missing chamber sensor
 UPLOAD_TIMEOUT_S = 600   # a large file over the printer's Wi-Fi
+# Sending files is switched off until it is understood why a Creator 5 Pro with firmware 2.0.0 offered a file sent
+# through /uploadGcode as a firmware update on its display, reporting the status "downloading" (a tester's report,
+# 16 Dec 2026). Monitoring, control and starting files that are already on the printer stay.
+UPLOAD_LOCKED = True
+UPLOAD_LOCK_NOTE = N_("AMPI does not send files to FlashForge printers for now: after a file was sent, a Creator 5 Pro "
+                      "with firmware 2.0.0 offered it as a firmware update. Send files with Flash Studio or on a USB "
+                      "stick; files that are on the printer can still be started under Control.")
 MAX_THUMB = 4_000_000
 THUMB_CACHE = 30
 
@@ -263,7 +270,8 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
     state.build_volume = list(volume) if volume else None
     state.nozzle_diameter = _diameter(detail.get("nozzleModel"))
     state.can_list_files = True
-    state.can_upload = True
+    state.can_upload = not UPLOAD_LOCKED
+    state.upload_note = tr_marked(UPLOAD_LOCK_NOTE) if UPLOAD_LOCKED else ""
     state.can_thumbnail = True
     state.can_set_slots = True
 
@@ -527,6 +535,8 @@ class FlashForgePrinter(PrinterDriver):
 
         Never sends a tool mapping here: the printer keeps one from an upload until the next print ends, so it could
         reach an unrelated print. The mapping goes with /printGcode instead (start_print)."""
+        if UPLOAD_LOCKED:                        # whoever calls: nothing goes out while sending is switched off
+            raise NotSupported(tr_marked(UPLOAD_LOCK_NOTE))
         if self.state.status in ACTIVE or self.state.status == "busy":
             raise PrinterError(tr("The printer is busy; nothing was sent."))
         form = aiohttp.FormData()

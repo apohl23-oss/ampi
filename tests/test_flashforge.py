@@ -17,7 +17,7 @@ from ampi.config import normalize_printer
 from ampi.diagnose import capture_flashforge, dumps, replay, report_from_flashforge, summarize
 from ampi.gcode_check import analyze, model_info, model_key
 from ampi.model import PrinterState
-from ampi.printers import create_driver
+from ampi.printers import create_driver, flashforge
 from ampi.printers.base import NotSupported, PrinterError
 from ampi.printers.flashforge import FlashForgePrinter, first_jpeg, map_detail, model_from_pid
 
@@ -667,7 +667,35 @@ def with_hub(fake: FakeCreator5, tmp_path, scenario):
     return with_printer(fake, inner)
 
 
-def test_upload_never_sends_a_mapping_and_the_start_carries_it():
+@pytest.fixture
+def unlocked(monkeypatch):
+    """Sending is switched off for FlashForge printers for now (flashforge.UPLOAD_LOCKED); the tests that take this
+    keep the way it works checked for when it is switched on again."""
+    monkeypatch.setattr(flashforge, "UPLOAD_LOCKED", False)
+
+
+def test_sending_is_switched_off_and_says_why(tmp_path):
+    """A Creator 5 Pro with firmware 2.0.0 offered a file sent through /uploadGcode as a firmware update: nothing goes
+    out by any way (send card, queue, the driver itself), the reason is shown, and files on the printer still start."""
+    fake = FakeCreator5()
+
+    async def scenario(hub, printer):
+        assert not printer.state.can_upload and printer.state.upload_note
+        with pytest.raises(NotSupported) as refused:
+            await hub.send_file("c5", "plate.3mf", c5_3mf())
+        with pytest.raises(NotSupported):
+            await hub.enqueue("c5", "plate.3mf", c5_3mf(), copies=2)
+        with pytest.raises(NotSupported):
+            await printer.upload("plate.3mf", b"PK-data")
+        await printer.start_print("cube.gcode")
+        return str(refused.value), printer.state.upload_note
+    message, note = with_hub(fake, tmp_path, scenario)
+    assert fake.uploads == [] and not any(path == "/uploadGcode" for path, _ in fake.requests)
+    assert message.startswith("C5: ") and note in message and "Firmware 2.0.0" in note
+    assert [body["fileName"] for path, body in fake.requests if path == "/printGcode"] == ["cube.gcode"]
+
+
+def test_upload_never_sends_a_mapping_and_the_start_carries_it(unlocked):
     fake = FakeCreator5()
     mapping = [{"toolId": 0, "slotId": 4, "materialName": "PLA", "toolMaterialColor": "#4CAAF8",
                 "slotMaterialColor": "#000000"}]
@@ -686,7 +714,7 @@ def test_upload_never_sends_a_mapping_and_the_start_carries_it():
     assert started["materialMappings"] == mapping
 
 
-def test_send_file_checks_uploads_and_starts_with_the_chosen_heads(tmp_path):
+def test_send_file_checks_uploads_and_starts_with_the_chosen_heads(tmp_path, unlocked):
     fake = FakeCreator5()
     data = c5_3mf()
 
@@ -706,7 +734,7 @@ def test_send_file_checks_uploads_and_starts_with_the_chosen_heads(tmp_path):
          "slotMaterialColor": "#FFFFFF"}]
 
 
-def test_send_file_without_a_choice_uses_the_printers_own_order(tmp_path):
+def test_send_file_without_a_choice_uses_the_printers_own_order(tmp_path, unlocked):
     fake = FakeCreator5()
 
     async def scenario(hub, printer):
@@ -720,7 +748,7 @@ def test_send_file_without_a_choice_uses_the_printers_own_order(tmp_path):
     assert len(starts) == 2 and [u["filename"] for u in fake.uploads] == ["plate.3mf", "cube.gcode", "later.3mf"]
 
 
-def test_send_file_refuses_what_does_not_fit(tmp_path):
+def test_send_file_refuses_what_does_not_fit(tmp_path, unlocked):
     import pytest
 
     from ampi.hub import CheckBlocked
@@ -762,7 +790,7 @@ def test_send_file_refuses_what_does_not_fit(tmp_path):
     assert [u["filename"] for u in fake.uploads] == ["cold.3mf"]
 
 
-def test_sending_over_the_web_needs_full_access(tmp_path):
+def test_sending_over_the_web_needs_full_access(tmp_path, unlocked):
     from aiohttp.test_utils import TestClient
 
     from ampi.web import create_app
@@ -866,7 +894,7 @@ def test_two_filaments_on_one_head_are_reported():
     assert [t["head"] for t in analyze(broken.encode(), "plate.gcode", C5_TARGET)["tools"]] == [None, None]
 
 
-def test_sending_follows_the_slicers_heads(tmp_path):
+def test_sending_follows_the_slicers_heads(tmp_path, unlocked):
     fake = FakeCreator5()
 
     async def scenario(hub, printer):

@@ -48,7 +48,7 @@ send, print queues and the filament of an AMS tray.
   image when you ask how a print looks, and is one tap away on every tab.
 - **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware); send checked
   files and print them (Klipper, RepRapFirmware), with the chosen heads or AMS slots (Snapmaker U1,
-  FlashForge, Bambu Lab).
+  Bambu Lab; FlashForge switched off for now, see below).
 - **Print queue** – one queue per printer for series of the same part or jobs from a web shop: after each print you
   confirm the plate is clear, and the next copy starts; webhooks report each copy with its order reference.
 - **Storage on the printer** – see what fills the card of a Bambu Lab printer, download files and delete them, and
@@ -292,9 +292,12 @@ the printer's own totals of filament and print time, preview images of its files
 camera. It can pause, resume, cancel, set temperatures, the speed and the Z offset (in small steps, also while the
 first layer prints), switch the light, switch the printer off after a print and start files stored on the
 printer – the printer only lists its most recently used files over the network (10 on a Creator 5 Pro), older ones are
-started on the printer itself. **To print a new file, check it under G-code check for this printer and press *Send
-and print***: AMPI sends it to the printer and starts it with the head you chose for each filament of a .3mf (a plain
-G-code file prints filament 1 with head 1, filament 2 with head 2 and so on).
+started on the printer itself.
+
+> **Sending files is switched off for now.** After AMPI sent a file, a Creator 5 Pro with firmware 2.0.0 offered it
+> as a firmware update on its display. Until that is understood, AMPI sends no files to FlashForge printers – do not
+> install such an "update" if your printer offers one. Send files with Flash Studio or on a USB stick; files on the
+> printer can still be started from AMPI. The G-code check still checks files for these printers.
 
 **Filament of a head:** under *Control → Device → Filament*, tap a head to enter its material and colour on the printer.
 The printer only stores its own 21 materials and 24 colours, so AMPI proposes the nearest ones for the spool you
@@ -618,7 +621,8 @@ looks at it with a vision-capable model and shows the image with its answer.
 
 ### Print queue
 
-Every printer AMPI can send files to (FlashForge Creator 5, Bambu Lab printers with one nozzle) has its own queue –
+Every printer AMPI can send files to (Bambu Lab printers with one nozzle; the FlashForge Creator 5 again once sending
+to it is switched back on) has its own queue –
 for a series of the same part, or for jobs handed in from outside.
 
 - **Add:** under **G-code check**, choose the printer, then *Add to queue* with the number of copies and an optional

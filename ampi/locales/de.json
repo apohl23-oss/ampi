@@ -8,6 +8,7 @@
   "cancelled": "abgebrochen",
   "error": "Fehler",
   "This printer does not support listing files.": "Dieser Drucker unterstützt keine Dateiliste.",
+  "AMPI does not send files to FlashForge printers for now: after a file was sent, a Creator 5 Pro with firmware 2.0.0 offered it as a firmware update. Send files with Flash Studio or on a USB stick; files that are on the printer can still be started under Control.": "AMPI sendet vorerst keine Dateien an FlashForge-Drucker: Ein Creator 5 Pro mit Firmware 2.0.0 bot eine gesendete Datei danach als Firmware-Update an. Dateien bitte mit Flash Studio oder per USB-Stick übertragen; Dateien, die schon auf dem Drucker liegen, lassen sich weiter unter Steuerung starten.",
   "This printer does not support starting prints remotely.": "Dieser Drucker unterstützt keinen Druckstart aus der Ferne.",
   "Files cannot be downloaded from this printer. Please upload the file.": "Dateien dieses Druckers lassen sich nicht herunterladen. Bitte die Datei hochladen.",
   "Unknown or non-adjustable heater: {heater}": "Unbekannte oder nicht einstellbare Heizung: {heater}",
