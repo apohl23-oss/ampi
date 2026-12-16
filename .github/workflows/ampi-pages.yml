@@ -1,0 +1,84 @@
+name: AMPI Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - ".github/workflows/ampi-pages.yml"
+      - ".github/scripts/ampi_pages_release.py"
+  workflow_dispatch:
+  release:
+    types: [published]
+  # Release publishes via GITHUB_TOKEN: such releases do not necessarily
+  # trigger a release-event workflow. Observe the existing Release workflow.
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  # Fallback for an out-of-band release or a subsequently uploaded asset.
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ampi-github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Only the official repository can deploy this site. Always use trusted
+    # website source from main, never artifacts or code from a PR/release run.
+    if: github.repository == 'apohl23-oss/ampi' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - name: Checkout trusted website source
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Assemble static site
+        run: |
+          mkdir -p _site
+          cp -a website/. _site/
+          test -f _site/index.html
+          test -f _site/app.js
+          test -f _site/style.css
+
+      - name: Generate latest stable release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/ampi_pages_release.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --output _site/release.json
+
+      - name: Upload website only
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: "_site"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish project website
+        id: deployment
+        uses: actions/deploy-pages@v4
