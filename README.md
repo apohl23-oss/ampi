@@ -765,6 +765,13 @@ nozzle laying a glowing layer) and `design/ampi-banner.vectorcraft`. Export the 
 addresses, Tailscale machine names, values from your own AMPI configuration and the terms you list in
 `.private-words` (see [Keep your data private](docs/setup.md#8-keep-your-data-private)). The tests run it too.
 
+## Support
+
+AMPI is free and stays free. If you would like to help cover the costs that come with it, you can buy me a coffee –
+entirely voluntary.
+
+<a href="https://buymeacoffee.com/andreas.pohl"><img src="docs/images/bmc-button.png" alt="Buy me a coffee" width="170" height="50"></a>
+
 ## License and trademarks
 
 MIT – see [LICENSE](LICENSE). AMPI is an independent project and not affiliated with Bambu Lab, Snapmaker, FlashForge, Duet3D, Klipper,

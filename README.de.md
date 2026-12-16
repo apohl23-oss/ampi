@@ -788,6 +788,13 @@ privaten Netzwerkadressen, Tailscale-Rechnernamen, Werten aus deiner eigenen AMP
 `.private-words` (siehe [Deine Daten privat halten](docs/einrichtung.md#8-deine-daten-privat-halten)). Die Tests führen
 es ebenfalls aus.
 
+## Unterstützen
+
+AMPI ist und bleibt kostenlos. Wer möchte, kann mit einem Kaffee helfen, die anfallenden Kosten zu tragen – ganz
+freiwillig.
+
+<a href="https://buymeacoffee.com/andreas.pohl"><img src="docs/images/bmc-button.png" alt="Buy me a coffee" width="170" height="50"></a>
+
 ## Lizenz und Marken
 
 MIT – siehe [LICENSE](LICENSE). AMPI ist ein unabhängiges Projekt und nicht mit Bambu Lab, Snapmaker, FlashForge, Duet3D, Klipper,
