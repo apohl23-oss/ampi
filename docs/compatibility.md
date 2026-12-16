@@ -37,7 +37,12 @@ Right after the change the firmware reports the slot with only the fields that c
 the slot keeps its material and colour meanwhile.
 Starting a 3MF that already lies on the printer (main folder or cache, `print.project_file` with
 `file:///sdcard/cache/…`): ✅ confirmed on an A1 mini with AMS lite (firmware 01.09.00.00, 15 Dec 2026) – a 3MF
-from the cache folder printed to the end (229 layers) from the chosen slot.
+from the cache folder printed to the end (229 layers) from the chosen slot; and on an X1C with AMS (firmware
+01.12.01.00, 16 Dec 2026) – a 3MF from the main folder started from AMS slot 4 (`file:///sdcard/…`, answered with
+`SUCCESS`). The X1C reports the print's file as `/data/Metadata/plate_1.gcode`, so AMPI finds it by the job name.
+An X1C answers an upload with `426 Failure reading network stream` although the file arrived whole (64886 of 64886
+bytes on the printer): it misses the TLS shutdown the A1 mini never answers. AMPI counts that answer as success only
+when the printer then reports the file at its full size (`SIZE`), as ha-bambulab does.
 Taking each filament's grams off the spool in its AMS tray after a print (the grams from the plate in the print's
 file, the trays from the printer's report): ✅ confirmed on an A1 mini with AMS lite (firmware 01.09.00.00,
 16 Dec 2026) – a two-colour print (`ams_mapping [0, 1]`, 2.97 g and 6.16 g) took exactly that off the spools in
@@ -75,7 +80,8 @@ confirmed yet.
 | Klipper with `[exclude_object]` | 🟡 implemented (objects, outlines, skipping); not yet confirmed during a real print |
 | Snapmaker U1 | ➖ locked: [u1-klipper #22](https://github.com/Snapmaker/u1-klipper/issues/22) – after a skip, the next pause or tool change can move the head to a wrong position (firmware 1.6.0 to 2.1.0). Objects are shown, skipping is unlocked once a fixed firmware is out. |
 | Bambu Lab A1 mini (LAN-only mode with developer mode) | ✅ confirmed during a real print (firmware 01.09.00.00, 13 Dec 2026): AMPI read the three objects and their outlines from the print's file on the printer (FTPS), the printer answered `skip_objects` with success, reported the object in `s_obj` and left it out while the others went on. |
-| Other Bambu Lab printers | 🟡 same code; reading the print file and `s_obj` confirmed on an X1C, a skip there not yet tried |
+| Bambu Lab X1C + AMS (LAN-only mode with developer mode) | ✅ confirmed during a real print (firmware 01.12.01.00, 16 Dec 2026): AMPI read the four objects from the print's file, the printer answered `skip_objects` for two of them with success (without a `reason`), reported both in `s_obj` and printed only the other two. Its `xcam.allow_skip_parts: false` does not block it. |
+| Other Bambu Lab printers | 🟡 same code |
 | RepRapFirmware, FlashForge | ❔ planned |
 
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)

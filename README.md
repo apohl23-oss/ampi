@@ -397,7 +397,7 @@ hatched; the one being printed is highlighted.
   tool change and ruin the print ([u1-klipper #22](https://github.com/Snapmaker/u1-klipper/issues/22), firmware
   1.6.0 to 2.1.0). AMPI shows the objects but unlocks skipping only once a firmware with the fix is out – an AMPI
   update then brings that.
-- **Bambu Lab** (confirmed on an A1 mini): needs LAN-only mode with developer mode (like every control command) and
+- **Bambu Lab** (confirmed on an A1 mini and an X1C): needs LAN-only mode with developer mode (like every control command) and
   a file sliced with object labels. AMPI reads the objects from the print's file on the printer (FTPS, read only); prints started from
   the cloud or Bambu Handy are often not reachable there, and AMPI then says so.
 - RepRapFirmware and FlashForge follow later.
