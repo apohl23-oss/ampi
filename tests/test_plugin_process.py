@@ -89,7 +89,10 @@ def alive(pid: int) -> bool:
         return True
     stat = Path(f"/proc/{pid}/stat")
     if stat.exists():                                              # a zombie is gone, only not reaped yet
-        return stat.read_text().split(")")[-1].split()[0] != "Z"
+        try:
+            return stat.read_text().split(")")[-1].split()[0] != "Z"
+        except (FileNotFoundError, ProcessLookupError):            # reaped between exists() and read_text()
+            return False
     return True
 
 
