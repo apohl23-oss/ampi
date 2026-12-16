@@ -10,7 +10,7 @@ run after you confirm them.
 Runs on Windows, macOS, Linux and in Docker (e.g. on a Synology NAS). The web UI works on desktop and phone
 and can be installed as an app on iPhone and Android. English and German, nine designs.
 
-*Deutsch: [README.de.md](README.de.md)*
+**Website:** [apohl23-oss.github.io/ampi](https://apohl23-oss.github.io/ampi/?lang=en) · *Deutsch: [README.de.md](README.de.md)*
 
 <p align="center">
   <a href="https://youtu.be/RVM1ihFxMTY"><img src="docs/images/video-en.jpg" alt="Watch the 90-second AMPI tour on YouTube" width="720"></a><br>

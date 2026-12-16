@@ -10,7 +10,7 @@ Bestätigung.
 Läuft unter Windows, macOS, Linux und in Docker (z. B. auf einer Synology-NAS). Die Weboberfläche funktioniert am
 PC und auf dem Handy und lässt sich auf iPhone und Android als App installieren. Deutsch und Englisch, neun Designs.
 
-*English: [README.md](README.md)*
+**Website:** [apohl23-oss.github.io/ampi](https://apohl23-oss.github.io/ampi/?lang=de) · *English: [README.md](README.md)*
 
 <p align="center">
   <a href="https://youtu.be/Yuraj-hM5Hw"><img src="docs/images/video-de.jpg" alt="Die 90-Sekunden-Tour durch AMPI auf YouTube ansehen" width="720"></a><br>
