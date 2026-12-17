@@ -308,6 +308,7 @@
   "Sorry, I can't say anything about that.": "Dazu kann ich leider nichts sagen.",
   "Login required": "Anmeldung erforderlich",
   "Internal error: {error}": "Interner Fehler: {error}",
+  "The printer did not answer in time. The command may still be running – check the printer.": "Der Drucker hat nicht rechtzeitig geantwortet. Der Befehl läuft möglicherweise noch – bitte am Drucker nachsehen.",
   "Wrong access token": "Falsches Zugangstoken",
   "Invalid configuration": "Ungültige Konfiguration",
   "Unknown language: {language}": "Unbekannte Sprache: {language}",

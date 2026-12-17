@@ -94,6 +94,22 @@ def test_manual_action_and_validation(tmp_path):
     asyncio.run(scenario())
 
 
+def test_a_printer_that_answers_too_late_gets_a_message_not_an_empty_internal_error(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            driver = add_fake_printer(hub)
+
+            async def resume():
+                raise TimeoutError()             # what aiohttp raises when the printer does not answer in time
+            driver.resume = resume
+            resp = await client.post("/api/printers/u1/action", json={"action": "resume"})
+            body = await resp.json()
+        assert resp.status == 504 and "nicht rechtzeitig geantwortet" in body["error"]
+
+    asyncio.run(scenario())
+
+
 def test_assistant_proposes_then_confirms(tmp_path, monkeypatch):
     from ampi.llm.openai_compat import OpenAICompatProvider
 

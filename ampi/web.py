@@ -99,6 +99,10 @@ async def error_middleware(request: web.Request, handler):
         return web.json_response({"error": str(exc)}, status=400)
     except AIError as exc:
         return web.json_response({"error": str(exc)}, status=502)
+    except TimeoutError:                 # a printer that answered too slowly; its message would be empty
+        log.warning("Timeout at %s", request.path)
+        return web.json_response({"error": tr("The printer did not answer in time. The command may still be "
+                                              "running – check the printer.")}, status=504)
     except Exception as exc:
         log.exception("Unexpected error at %s", request.path)
         return web.json_response({"error": tr("Internal error: {error}", error=exc)}, status=500)

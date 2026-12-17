@@ -49,6 +49,9 @@ U1_HEADS = 4
 U1_START_TIMEOUT_S = 120.0    # the printer may still be reading the metadata of a large upload
 GCODE_TIMEOUT_S = 60
 HOME_TIMEOUT_S = 300          # the U1 homes four heads; that can take well over a minute
+# Moonraker answers pause, resume and cancel only when the printer's PAUSE, RESUME or CANCEL_PRINT macro has run: the
+# U1's RESUME heats the head up again and moves back, which took longer than the 15 s of other requests
+PRINT_CONTROL_TIMEOUT_S = 300
 
 # Snapmaker U1: its camera service only renews camera/monitor.jpg after camera.start_monitor
 # (u1-moonraker components/repeater.py, WebSocket only). Once woken it runs for about ten minutes
@@ -824,13 +827,17 @@ class MoonrakerPrinter(PrinterDriver):
                             timeout=aiohttp.ClientTimeout(total=timeout))
 
     async def pause(self) -> None:
-        await self._request("POST", "/printer/print/pause")
+        await self._print_control("pause")
 
     async def resume(self) -> None:
-        await self._request("POST", "/printer/print/resume")
+        await self._print_control("resume")
 
     async def cancel(self) -> None:
-        await self._request("POST", "/printer/print/cancel")
+        await self._print_control("cancel")
+
+    async def _print_control(self, what: str) -> None:
+        await self._request("POST", f"/printer/print/{what}",
+                            timeout=aiohttp.ClientTimeout(total=PRINT_CONTROL_TIMEOUT_S))
 
     async def emergency_stop(self) -> None:
         await self._request("POST", "/printer/emergency_stop")

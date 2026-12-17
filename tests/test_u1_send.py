@@ -202,3 +202,23 @@ def test_sending_checks_the_heads_it_will_use(tmp_path):
     assert sent == ["zwei.gcode"] and "Filament 2 → Kopf 4" in message
     assert calls[0][1]["options"] == {"map_table": "[[0,0],[1,3]]", "bed_level": 1}
     assert blocked and "Kopf 2" in blocked and len(calls) == 1            # the empty head is refused, nothing starts
+
+
+# --- Pause, resume and cancel ----------------------------------------------------------
+def test_pause_resume_and_cancel_wait_for_the_printers_macro():
+    # Moonraker answers only when PAUSE, RESUME or CANCEL_PRINT has run; the U1's RESUME took longer than the 15 s
+    # of other requests, and AMPI reported an internal error for a print that went on
+    driver = u1()
+    seen = []
+
+    async def request(method, path, **kwargs):
+        seen.append((method, path, kwargs["timeout"].total))
+        return {"result": "ok"}
+    driver._request = request
+
+    async def scenario():
+        await driver.pause()
+        await driver.resume()
+        await driver.cancel()
+    asyncio.run(scenario())
+    assert seen == [("POST", f"/printer/print/{what}", 300) for what in ("pause", "resume", "cancel")]
