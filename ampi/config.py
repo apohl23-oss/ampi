@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import costs
 from .i18n import N_, tr, tr_marked
@@ -412,10 +414,16 @@ def restore_secrets(new: Any, old: Any) -> Any:
     return new
 
 
+# Sections with routes of their own: PUT /api/config drops them (a settings page opened earlier holds old values), so
+# they are not part of the revision either – changing one never makes a settings page's save stale.
+OWN_ROUTE_SECTIONS = ("storage", "plugins")
+
+
 class Config:
     def __init__(self, path: Path):
         self.path = path
         self.data = self._normalize(read_json(path, {}))
+        self.listeners: list[Callable[[], None]] = []    # called after every update, e.g. to tell the open pages
         if not path.exists():
             write_json(path, self.data, private=True)
         elif restrict(path):             # older AMPI versions saved it readable for everyone on the machine
@@ -474,7 +482,17 @@ class Config:
     def public(self) -> dict:
         return mask_secrets(self.data)
 
+    @property
+    def revision(self) -> str:
+        """A fingerprint of the saved settings. A settings page sends back the one it loaded, so the server can
+        refuse a save that would overwrite what somebody else saved in the meantime. Taken from the content, it
+        stays the same across restarts and does not change when nothing did."""
+        page = {k: v for k, v in self.data.items() if k not in OWN_ROUTE_SECTIONS}
+        text = json.dumps(page, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
     def update(self, incoming: dict) -> dict:
+        before = self.revision
         merged = restore_secrets(incoming, self.data)
         # Replace whole sections so that deleted printers really disappear.
         new = copy.deepcopy(self.data)
@@ -486,6 +504,11 @@ class Config:
             new["costs"] = costs.normalize(merged["costs"], self.data.get("costs"))
         self.data = self._normalize(new)
         write_json(self.path, self.data, private=True)
+        for listener in list(self.listeners) if self.revision != before else []:   # only news is news
+            try:
+                listener()
+            except Exception:            # telling others may not undo a save that worked
+                log.exception("Settings listener failed")
         return self.data
 
     def printer(self, printer_id: str) -> dict | None:

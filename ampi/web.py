@@ -20,7 +20,7 @@ from . import label as spool_label
 from . import mcp as mcp_server
 from . import metrics, openspool, plugins
 from .assistant import AIError
-from .config import normalize_printer, restore_secrets
+from .config import OWN_ROUTE_SECTIONS, normalize_printer, restore_secrets
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
@@ -160,8 +160,13 @@ async def get_state(request: web.Request) -> web.Response:
     return web.json_response([s.to_dict() for s in request.app[HUB].states.values()])
 
 
+def config_answer(hub) -> dict:
+    """The settings as the page gets them: secrets masked, plus the revision it sends back when it saves."""
+    return {**hub.config.public(), "_revision": hub.config.revision}
+
+
 async def get_config(request: web.Request) -> web.Response:
-    return web.json_response(request.app[HUB].config.public())
+    return web.json_response(config_answer(request.app[HUB]))
 
 
 async def get_plugins(request: web.Request) -> web.Response:
@@ -191,8 +196,13 @@ async def put_config(request: web.Request) -> web.Response:
     data = await request.json()
     if not isinstance(data, dict):
         raise ValueError(tr("Invalid configuration"))
-    data.pop("storage", None)           # changed only by its own route: a settings page opened earlier holds old values
-    data.pop("plugins", None)           # same for building blocks: only PUT /api/plugins/{id} changes them
+    revision = data.pop("_revision", None)          # a script that sends none saves as before
+    if revision is not None and revision != hub.config.revision:
+        return web.json_response({"error": tr(
+            "The settings were changed elsewhere in the meantime (another browser, a voice command or a script). "
+            "Load them again before saving, so nothing is overwritten."), "code": "config_changed"}, status=409)
+    for section in OWN_ROUTE_SECTIONS:  # storage and building blocks change only through their own routes
+        data.pop(section, None)
     server = data.get("server") if isinstance(data.get("server"), dict) else None
     if server is not None:
         token, read = server.get("access_token", ""), server.get("read_token", "")
@@ -206,7 +216,7 @@ async def put_config(request: web.Request) -> web.Response:
     await hub.reload_printers()
     await hub.broadcast({"type": "client", "client": hub.client_config()})
     asyncio.get_running_loop().create_task(hub.probe_ai())     # AI switched on or off: check it answers
-    return web.json_response(hub.config.public())
+    return web.json_response(config_answer(hub))
 
 
 async def try_printer(request: web.Request) -> web.Response:

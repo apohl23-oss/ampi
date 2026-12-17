@@ -904,5 +904,8 @@
   "eleven_multilingual_v2 sounds best, eleven_flash_v2_5 answers fastest and costs fewer credits.": "eleven_multilingual_v2 klingt am besten, eleven_flash_v2_5 antwortet am schnellsten und kostet weniger Credits.",
   "E.g. voice_settings with stability and speed. Every announcement uses credits of your ElevenLabs plan.": "Z. B. voice_settings mit stability und speed. Jede Ansage verbraucht Credits deines ElevenLabs-Tarifs.",
   "Load voices": "Stimmen laden",
-  "{count} voices – pick one in the “Voice” field.": "{count} Stimmen – wähle eine im Feld „Stimme“."
+  "{count} voices – pick one in the “Voice” field.": "{count} Stimmen – wähle eine im Feld „Stimme“.",
+  "The settings were changed elsewhere and have been loaded again.": "Die Einstellungen wurden anderswo geändert und neu geladen.",
+  "These settings were changed elsewhere (another browser, a voice command or a script). Saving here would overwrite that, so it waits until you load them again – your unsaved changes on this page are then lost.": "Diese Einstellungen wurden inzwischen anderswo geändert (in einem anderen Browser, per Sprachbefehl oder Skript). Damit diese Änderungen nicht überschrieben werden, speichert AMPI erst wieder, wenn du die Einstellungen neu lädst. Was du hier noch nicht gespeichert hast, geht dabei verloren.",
+  "Load settings again": "Einstellungen neu laden"
 }

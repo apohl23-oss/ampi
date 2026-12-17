@@ -341,6 +341,9 @@ function handle(m) {
       renderFab();
       if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
       break;
+    case "config":
+      configChanged(m.revision);
+      break;
   }
 }
 
@@ -3673,6 +3676,7 @@ async function renderSettings(reload = true) {
   if (reload || !S.config) {
     try {
       S.config = await api("/api/config");
+      S.configFresh = true;               // the form below is the saved state: its baseline is taken at the end
     } catch (e) {
       box.replaceChildren(h("p", { class: "muted" }, e.message));
       return;
@@ -4322,6 +4326,53 @@ async function renderSettings(reload = true) {
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
   box.replaceChildren(h("div", { class: "settings" }, look, printers, blocks, ai, tts, stt, announce, rules, materials, costs, vision, webhooks, updates, server, save));
+  if (S.configFresh) takeConfigBaseline();
+}
+
+/* ---------- Settings changed elsewhere ----------
+   The server sends {type: "config", revision} after every save. A settings page left open would otherwise save its
+   old copy over what another browser, a voice command or a script saved meanwhile. The page sends back the revision
+   it loaded; the server refuses a stale one (409, code "config_changed"). */
+const configSnapshot = (cfg) => JSON.stringify({ ...cfg, _revision: undefined });
+
+// What the untouched form yields, taken whenever the settings came from the server
+function takeConfigBaseline() {
+  S.configFresh = false;
+  try {
+    S.configBaseline = configSnapshot(collectConfig());
+  } catch {
+    S.configBaseline = null;
+  }
+}
+
+function settingsDirty() {
+  if (S.configBaseline == null) return true;          // unknown: better ask than lose edits
+  try {
+    return configSnapshot(collectConfig()) !== S.configBaseline;
+  } catch {
+    return true;                                       // a field that does not parse is an edit
+  }
+}
+
+async function configChanged(revision) {
+  if (S.tab !== "settings" || !S.config || S.savingConfig || S.config._revision === revision) return;
+  if (settingsDirty()) {
+    showConfigConflict();
+    return;
+  }
+  const y = window.scrollY;
+  await renderSettings(true);                          // nothing typed here: just show what is saved now
+  window.scrollTo(0, y);
+  toast(t("The settings were changed elsewhere and have been loaded again."));
+}
+
+function showConfigConflict() {
+  const box = $("#settings");
+  if (!box || $("#config-conflict")) return;
+  box.prepend(h("div", { class: "notice bad", id: "config-conflict" },
+    t("These settings were changed elsewhere (another browser, a voice command or a script). Saving here would overwrite that, so it waits until you load them again – your unsaved changes on this page are then lost."),
+    " ",
+    h("button", { class: "plain", type: "button", onclick: () => renderSettings(true) }, t("Load settings again"))));
 }
 
 async function saveSettings(quiet = false) {
@@ -4332,17 +4383,24 @@ async function saveSettings(quiet = false) {
     toast(e.message, "warn");
     return false;
   }
+  S.savingConfig = true;                 // the server's notice about this very save is no news
   try {
     S.config = await api("/api/config", { method: "PUT", body: cfg });
     S.materials = (S.config.materials && S.config.materials.profiles) || S.materials;
     if (!quiet) {
       toast(t("Settings saved."));
+      S.configFresh = true;
       renderSettings(false);
+    } else {
+      takeConfigBaseline();                // the form shows what was just saved
     }
     return true;
   } catch (e) {
     toast(e.message, "warn");
+    if (e.code === "config_changed") showConfigConflict();
     return false;
+  } finally {
+    S.savingConfig = false;
   }
 }
 

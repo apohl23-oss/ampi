@@ -737,5 +737,6 @@
   "API key is missing.": "Der API-Schlüssel fehlt.",
   "ElevenLabs returned {status}: {detail}": "ElevenLabs meldet {status}: {detail}",
   "No voice is chosen yet: “Load voices” lists the voices of your account.": "Noch keine Stimme gewählt: „Stimmen laden“ listet die Stimmen deines Kontos.",
-  "{name}: {percent} % done.": "{name}: {percent} % geschafft."
+  "{name}: {percent} % done.": "{name}: {percent} % geschafft.",
+  "The settings were changed elsewhere in the meantime (another browser, a voice command or a script). Load them again before saving, so nothing is overwritten.": "Die Einstellungen wurden inzwischen anderswo geändert (in einem anderen Browser, per Sprachbefehl oder Skript). Lade sie neu, bevor du speicherst, damit nichts überschrieben wird."
 }

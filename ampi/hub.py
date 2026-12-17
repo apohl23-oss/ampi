@@ -136,6 +136,7 @@ class Hub:
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
         self.config = Config(data_dir / "config.json")
+        self.config.listeners.append(self._config_written)
         i18n.set_language(self.config.get("general", "language"))
         self.drivers: dict[str, PrinterDriver] = {}
         self.states: dict[str, PrinterState] = {}
@@ -1655,6 +1656,14 @@ class Hub:
         return client
 
     # --- Browser connections ------------------------------------------
+    def _config_written(self) -> None:
+        """Tells the open pages that the settings changed: a settings page loads them again before it saves."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:            # written before the server runs, e.g. the first access token
+            return
+        loop.create_task(self.broadcast({"type": "config", "revision": self.config.revision}))
+
     def client_config(self) -> dict:
         tts, stt = self.config.get("tts"), self.config.get("stt")
         return {"tts_provider": tts.get("provider"), "browser_voice": tts.get("browser_voice", ""),
