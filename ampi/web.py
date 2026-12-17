@@ -12,15 +12,16 @@ import re
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
-from aiohttp import ClientSession, WSMsgType, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-from . import __version__, i18n
+from . import __version__, costs, i18n
 from . import colorimetry
 from . import label as spool_label
 from . import mcp as mcp_server
 from . import metrics, openspool, plugins
 from .assistant import AIError
 from .config import normalize_printer, restore_secrets
+from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
 from .i18n import tr
@@ -312,14 +313,14 @@ async def spools_list(request: web.Request) -> web.Response:
 
 async def spool_create(request: web.Request) -> web.Response:
     hub = request.app[HUB]
-    spool = hub.spools.create(await request.json())
+    spool = hub.spools.create(hub.priced_spool(await request.json()))
     hub.spools_changed()
     return web.json_response(spool)
 
 
 async def spool_update(request: web.Request) -> web.Response:
     hub = request.app[HUB]
-    spool = hub.spools.update(int(request.match_info["sid"]), await request.json())
+    spool = hub.spools.update(int(request.match_info["sid"]), hub.priced_spool(await request.json()))
     hub.spools_changed()
     return web.json_response(spool)
 
@@ -689,9 +690,9 @@ async def gcode_analyze(request: web.Request) -> web.Response:
     data = await request.read()
     if not data:
         raise ValueError(tr("No file received."))
-    report = await request.app[HUB].analyze_gcode(data, request.query.get("name", "upload.gcode"),
-                                                  request.query.get("printer", ""))
-    return web.json_response(report)
+    hub = request.app[HUB]
+    report = await hub.analyze_gcode(data, request.query.get("name", "upload.gcode"), request.query.get("printer", ""))
+    return web.json_response(hub.with_cost(report))
 
 
 async def printer_send(request: web.Request) -> web.Response:
@@ -761,8 +762,44 @@ async def plate_clear(request: web.Request) -> web.Response:
 
 async def printer_file_analyze(request: web.Request) -> web.Response:
     data = await request.json()
-    report = await request.app[HUB].analyze_printer_file(request.match_info["pid"], str(data.get("file", "")))
-    return web.json_response(report)
+    hub = request.app[HUB]
+    report = await hub.analyze_printer_file(request.match_info["pid"], str(data.get("file", "")))
+    return web.json_response(hub.with_cost(report))
+
+
+async def costs_info(request: web.Request) -> web.Response:
+    return web.json_response(request.app[HUB].cost_info())
+
+
+async def costs_demo(request: web.Request) -> web.Response:
+    """The demo prices of a currency (?currency=USD), for the settings page to load; nothing is saved."""
+    return web.json_response(costs.demo_settings(request.query.get("currency", "EUR")))
+
+
+async def costs_rates(request: web.Request) -> web.Response:
+    """Today's euro reference rates of the European Central Bank, only when the user asks; nothing is saved."""
+    try:
+        async with ClientSession(headers={"User-Agent": f"AMPI/{__version__}"},
+                                 timeout=ClientTimeout(total=20)) as session:
+            async with session.get(ECB_URL) as resp:
+                resp.raise_for_status()
+                text = await resp.text()
+    except (ClientError, asyncio.TimeoutError) as exc:
+        raise PrinterError(tr("The exchange rates could not be loaded: {error}", error=str(exc) or type(exc).__name__)) \
+            from exc
+    return web.json_response(costs.parse_ecb(text))
+
+
+async def costs_estimate(request: web.Request) -> web.Response:
+    """Print costs of a checked report again, with another quantity, currency or markup ({report, quantity,
+    currency, overrides})."""
+    data = await request.json()
+    report = data.get("report") if isinstance(data, dict) else None
+    if not isinstance(report, dict) or not isinstance(report.get("tools") or [], list):
+        raise ValueError(tr("A check report is expected."))
+    currency = data.get("currency")
+    return web.json_response(request.app[HUB].cost_estimate(
+        report, data.get("quantity", 1), currency if isinstance(currency, str) else None, data.get("overrides")))
 
 
 async def gcode_review(request: web.Request) -> web.Response:
@@ -909,6 +946,10 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/gcode/analyze", gcode_analyze)
     r.add_post("/api/printers/{pid}/files/analyze", printer_file_analyze)
     r.add_post("/api/gcode/review", gcode_review)
+    r.add_get("/api/costs", costs_info)
+    r.add_get("/api/costs/demo", costs_demo)
+    r.add_post("/api/costs/rates", costs_rates)
+    r.add_post("/api/costs/estimate", costs_estimate)
     r.add_get("/api/images/{name}", image)
     r.add_get("/metrics", metrics_endpoint)
     r.add_route("*", "/mcp", mcp_endpoint)

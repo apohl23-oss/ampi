@@ -143,3 +143,14 @@ def test_a_silk_pla_is_named_so_for_the_printer():
     assert spool_material({"material": "PETG", "name": "PETG Silk"}) == "PETG"         # only PLA has a silk profile
     assert spool_material({"material": "PLA Matte", "name": "Silk"}) == "PLA Matte"
     assert spool_material({}) == ""
+
+
+def test_a_spool_keeps_what_it_cost(tmp_path):
+    store = SpoolStore(Database(tmp_path / "ampi.db"))
+    spool = store.create({"name": "A", "price": "19,99"})          # a comma as the decimal sign
+    assert spool["price"] == 19.99
+    assert store.update(spool["id"], {"name": "B"})["price"] == 19.99   # other changes keep it
+    assert store.update(spool["id"], {"price": ""})["price"] is None    # emptied: unknown again
+    assert store.create({"name": "C"})["price"] is None
+    with pytest.raises(SpoolError):
+        normalize({"price": "a lot"})

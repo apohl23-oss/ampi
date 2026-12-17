@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import costs
 from .i18n import N_, tr, tr_marked
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
 from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN, RESERVED_FIELD_KEYS, RESERVED_KEYS, RUNTIMES
@@ -142,6 +143,8 @@ DEFAULTS: dict[str, Any] = {
     # Printer building blocks by plugin id: {"<id>": {"enabled": bool}}; one from outside starts switched off.
     # Changed only through /api/plugins/{id}, never by saving the settings page (like storage).
     "plugins": {},
+    # Print costs of the G-code check (costs.py): prices, currency, VAT and values per printer; empty = demo prices
+    "costs": {},
 }
 
 
@@ -453,6 +456,7 @@ class Config:
         storage = data.get("storage") if isinstance(data.get("storage"), dict) else {}
         data["storage"] = {pid: normalize_storage(v) for pid, v in storage.items() if pid in seen}
         data["plugins"] = normalize_plugins(data.get("plugins"))   # building block switches, see plugins.py
+        data["costs"] = costs.normalize(data.get("costs"))
         return data
 
     def get(self, *keys: str, default: Any = None) -> Any:
@@ -473,6 +477,9 @@ class Config:
         for key, value in merged.items():
             if key in DEFAULTS:
                 new[key] = value
+        if isinstance(merged.get("costs"), dict):
+            # Print costs: a section with only some keys (a script, an older page) changes only those keys
+            new["costs"] = costs.normalize(merged["costs"], self.data.get("costs"))
         self.data = self._normalize(new)
         write_json(self.path, self.data, private=True)
         return self.data

@@ -722,5 +722,10 @@
   "not running": "läuft nicht",
   "unknown error": "unbekannter Fehler",
   "The building block “{name}” may not ask the AI: it lacks the permission “ai”.": "Der Baustein „{name}“ darf die KI nicht fragen: Ihm fehlt die Berechtigung „ai“.",
-  "The building block “{name}” may not use AMPI's tools: it lacks the permission “tools”.": "Der Baustein „{name}“ darf AMPIs Werkzeuge nicht verwenden: Ihm fehlt die Berechtigung „tools“."
+  "The building block “{name}” may not use AMPI's tools: it lacks the permission “tools”.": "Der Baustein „{name}“ darf AMPIs Werkzeuge nicht verwenden: Ihm fehlt die Berechtigung „tools“.",
+  "The file gives no print time: electricity, machine and wear are missing.": "Die Datei nennt keine Druckzeit: Strom, Maschine und Verschleiß fehlen.",
+  "Filament {n} gives no weight.": "Filament {n} nennt kein Gewicht.",
+  "No price for {material}: the default price per kg is used.": "Kein Preis für {material}: Es gilt der Standardpreis pro kg.",
+  "The exchange rates could not be read.": "Die Wechselkurse konnten nicht gelesen werden.",
+  "The exchange rates could not be loaded: {error}": "Die Wechselkurse konnten nicht geladen werden: {error}"
 }

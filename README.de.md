@@ -45,6 +45,9 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 - **G-Code-Prüfung** – vor dem Druck liest AMPI `.gcode` und geslicte `.3mf` und meldet falsches Druckerprofil, Druck
   außerhalb des Bauraums, Temperaturen außerhalb des Materialbereichs, kalte Extrusion, zu hohen Volumenstrom,
   fehlendes Filament, fehlende Deck-/Bodenschichten, abgeschnittene Dateien und mehr. Auf Wunsch mit KI-Gutachten.
+- **Druckkosten** – dieselbe Prüfung rechnet aus, was ein Druck kostet: Filament je Material, Strom, Maschine,
+  Verschleißteile, KI-Überwachung, Fehldruck-Zuschlag, Arbeit, Verpackung und Versand, Aufschlag, Netto- und
+  Bruttopreis, in 13 Währungen. Mit eigenen Preisen; recherchierte Demo-Preise zum Start sind dabei.
 - **KI-Chat und Sprachsteuerung** – jeder OpenAI-kompatible Server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …)
   oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker, schaut sich
   auf die Frage, wie ein Druck aussieht, das Kamerabild an und ist auf jeder Seite einen Tipp entfernt.
@@ -398,6 +401,15 @@ Datei für denselben Druckerzustand wird nur einmal ausgewertet, auch eine groß
 gedruckt wird. Die Prüfung zeigt diesen Anteil je Filament und insgesamt (Spülblöcke von Bambu Studio, der
 Reinigungsturm der Orca-Familie und von PrusaSlicer) und gibt einen Hinweis, wenn er die Teile übersteigt – mehrere
 Kopien auf einer Platte teilen sich dieselben Wechsel.
+
+**Druckkosten:** Unter den Befunden zeigt die Prüfung, was der Druck kostet, Posten für Posten: Filament (nach
+Material oder nach dem Preis der Spule, von der gedruckt wird), Strom, Abschreibung der Maschine, Verschleißteile,
+KI-Überwachung, Fehldruck-Zuschlag, Arbeit, Verpackung und Versand, dann Selbstkosten, Aufschlag, Netto, MwSt. und
+Brutto. Stückzahl, Aufschlag und Währung lassen sich direkt dort ändern; die Preise stehen unter **Einstellungen →
+Druckkosten**. Eine Datei, die schon auf dem Drucker liegt, lässt sich mit „Prüfen“ jederzeit neu berechnen. AMPI
+bringt Demo-Preise (recherchiert im Dezember 2026) und die Wechselkurse der Europäischen Zentralbank mit; neue Kurse
+holt es nur auf Knopfdruck. Was jeder Posten zählt und woher die Demo-Preise stammen: [docs/costs.md](docs/costs.md)
+(englisch).
 
 ![G-Code-Prüfung mit zwei Warnungen](docs/images/gcode-check.jpg)
 

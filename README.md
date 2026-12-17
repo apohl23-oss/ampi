@@ -43,6 +43,9 @@ send, print queues and the filament of an AMS tray.
 - **G-code check** – before printing, AMPI reads `.gcode` and sliced `.3mf` files and reports a wrong printer
   profile, prints outside the build volume, temperatures outside the material range, cold extrusion, too much
   volumetric flow, missing filament, missing top/bottom layers, truncated files and more. Optional AI review.
+- **Print costs** – the same check works out what a print costs: filament per material, electricity, machine,
+  wear parts, AI monitoring, misprint allowance, labour, packaging and shipping, markup, net and gross price, in
+  13 currencies. Your own prices, with researched demo prices to start from.
 - **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
   Claude. Several providers form a fallback chain. The AI sees the live state of all printers, can look at a camera
   image when you ask how a print looks, and is one tap away on every tab.
@@ -380,6 +383,14 @@ is reused, so a large file is only analysed once.
 tower. The check shows that share per filament and in total (purge blocks of Bambu Studio, the prime or wipe tower
 of the Orca family and PrusaSlicer) and gives a hint when it outweighs the parts – several copies on one plate share
 the same changes.
+
+**Print costs:** below the findings the check shows what the print costs, position by position: filament (by
+material, or by the price of the spool it prints from), electricity, machine depreciation, wear parts, AI monitoring,
+misprint allowance, labour, packaging and shipping, then cost price, markup, net, VAT and gross. Quantity, markup and
+currency can be changed right there; the prices live under **Settings → Print costs**. A file already on the printer
+can be priced again any time with "Check". AMPI ships demo prices researched in December 2026 and the exchange rates
+of the European Central Bank, which it fetches only when you press the button. What each position counts and where
+the demo prices come from: [docs/costs.md](docs/costs.md).
 
 ![G-code check with two warnings](docs/images/gcode-check.jpg)
 

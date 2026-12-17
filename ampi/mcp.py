@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from . import __version__
 from .assistant import print_objects, queue_entries, skip_params, summarize_state
+from .gcode_check import cost_for_ai
 from .i18n import tr
 
 if TYPE_CHECKING:
@@ -47,7 +48,8 @@ TOOLS = [
           "maintenance.", _PRINTER, [], True),
     _tool("list_files", "List print files", "Print files stored on the printer, newest first.", _PRINTER, [], True),
     _tool("check_file", "Check a print file", "Runs AMPI's G-code check on a file on the printer: printer "
-          "profile, build volume, temperatures, material, flow.", {**_PRINTER, **_FILE}, ["file"], True),
+          "profile, build volume, temperatures, material, flow; with what printing it costs.", {**_PRINTER, **_FILE},
+          ["file"], True),
     _tool("get_camera_image", "Camera image", "The current camera image of the printer.", _PRINTER, [], True),
     _tool("get_events", "Recent events", "The newest events: print starts and ends, alerts, executed actions.",
           {"limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}, [], True),
@@ -187,7 +189,8 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
     if name == "check_file":
         report = await hub.analyze_printer_file(state.id, str(args.get("file") or ""))
         return _text({"verdict": report["verdict"],
-                      "findings": [{"level": f["level"], "text": f["text"]} for f in report["findings"]]})
+                      "findings": [{"level": f["level"], "text": f["text"]} for f in report["findings"]],
+                      "cost": cost_for_ai(hub.with_cost(report).get("cost"))})
     if name == "get_camera_image":
         driver = hub.driver(state.id)
         shot = await driver.snapshot() if state.camera else None

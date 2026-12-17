@@ -1585,6 +1585,9 @@ function editSpool(sp, round = 0, preset = null) {
     net_weight: input(v.net_weight, { type: "number", step: "1", min: "1", list: "spool-sizes" }),
     spool_weight: input(v.spool_weight, { type: "number", step: "1", min: "0" }),
     remaining: input(sp ? v.remaining : "", { type: "number", step: "1", min: "0", placeholder: t("full") }),
+    price: input(v.price, { type: "number", step: "0.01", min: "0" }),
+    price_currency: h("select", {}, h("option", { value: "" }, t("currency of the print costs")),
+      CURRENCY_CODES.map((x) => h("option", { value: x, selected: x === v.price_currency }, x))),
     notes: input(v.notes),
   };
   const colorsEd = colorEditor(v);
@@ -1791,6 +1794,7 @@ function editSpool(sp, round = 0, preset = null) {
       row(t("Density (g/cm³)"), f.density), row(t("Spool size: filament when full (g)"), f.net_weight, t("250 g to 10 kg, or any value")),
       row(t("Empty spool (g)"), f.spool_weight, tareHint),
       row(t("Filament left (g)"), f.remaining, t("empty = full; for a started spool enter an estimate or use “Weigh the rest” later")),
+      row(t("Price of the spool"), h("div", { class: "row price-row" }, f.price, f.price_currency), t("what you paid; empty = the price list")),
       row(t("In printer"), slot), row(t("Note"), f.notes)),
     sizes);
   dialog = spoolDialog(sp ? t("Edit spool") : t("Add spool"), form, async () => {
@@ -1798,7 +1802,7 @@ function editSpool(sp, round = 0, preset = null) {
     const body = { name: f.name.value, vendor: f.vendor.value, material: f.material.value, ...colorsEd.value(),
       color_name: f.color_name.value, diameter: f.diameter.value, density: f.density.value, net_weight: f.net_weight.value,
       spool_weight: f.spool_weight.value, remaining: f.remaining.value === "" ? (sp ? sp.remaining : "") : f.remaining.value,
-      printer_id, slot: slotId, notes: f.notes.value, source };
+      printer_id, slot: slotId, notes: f.notes.value, price: f.price.value, price_currency: f.price_currency.value, source };
     return !!(await spoolCall(sp ? `/api/spools/${sp.id}` : "/api/spools", sp ? "PUT" : "POST", body));
   }, null, sp ? null : () => editSpool(null, round + 1));
   // Browsers only open the camera from a tap, so the next round focuses the photo button instead of opening it
@@ -2713,6 +2717,112 @@ async function slotDialog(s, f) {
 const G = { file: null, report: null, busy: false, reportFile: null };   // reportFile: the local file the report is of
 const VERDICT = { ok: ["No issues found", "ok"], warnung: ["Printable – review the warnings", "warn"], fehler: ["Do not print like this", "bad"] };
 const LEVEL = { fehler: "Error", warnung: "Warning", hinweis: "Note" };
+const COST_LABELS = { filament: "Filament", electricity: "Electricity", machine: "Machine (depreciation)", wear: "Wear parts", ai: "AI monitoring", failure: "Misprint allowance", labour: "Labour", packaging: "Packaging", shipping: "Shipping", setup: "Setup fee" };
+const COST_SOURCES = { spool: "Spool price", list: "Price list", default: "Default price" };
+const CURRENCY_CODES = ["EUR", "USD", "GBP", "CHF", "PLN", "CZK", "DKK", "SEK", "NOK", "JPY", "CAD", "AUD", "CNY"];   // = cost_presets.CURRENCIES
+const PER_PIECE = ["filament", "electricity", "machine", "wear", "ai", "failure"];                                // = costs.PER_PIECE
+const ROUND_STEPS = [0, 0.01, 0.05, 0.1, 0.5, 1, 5, 10];                                                             // = costs.ROUNDING_STEPS
+
+// An amount in a currency, as the browser's language writes it (JPY without decimals); digits for small rates
+function fmtMoney(amount, currency, digits) {
+  const opts = { style: "currency", currency };
+  if (digits !== undefined) Object.assign(opts, { minimumFractionDigits: 2, maximumFractionDigits: digits });
+  try {
+    return new Intl.NumberFormat(locale(), opts).format(amount ?? 0);
+  } catch {
+    return `${(amount ?? 0).toFixed(2)} ${currency}`;
+  }
+}
+
+// A day such as "2026-12-16" as the browser's language writes it
+const fmtDay = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString(locale()) : "?");
+
+// How a cost position came about, from the numbers the server sends with it; a per-piece position of several
+// pieces ends with "× 3 pieces"
+function costDetail(p, c) {
+  const detail = costDetailOne(p, c.currency, c.positions.some((x) => x.key === "ai"));
+  return c.quantity > 1 && PER_PIECE.includes(p.key) && detail ? `${detail} × ${t("{count} pieces", { count: c.quantity })}` : detail;
+}
+
+function costDetailOne(p, cur, withAi) {
+  const num = (n) => (n ?? 0).toLocaleString(locale());
+  switch (p.key) {
+    case "filament": return t("{grams} g", { grams: num(p.grams) });
+    case "electricity": return t("{watts} W × {hours} h × {rate}/kWh", { watts: num(p.watts), hours: num(p.hours), rate: fmtMoney(p.rate, cur, 4) });
+    case "machine": return t("{hours} h × {rate}/h", { hours: num(p.hours), rate: fmtMoney(p.rate, cur, 4) });
+    case "wear": return p.factor > 1
+      ? t("{hours} h × {rate}/h × {factor} (abrasive filament)", { hours: num(p.hours), rate: fmtMoney(p.rate, cur, 4), factor: num(p.factor) })
+      : t("{hours} h × {rate}/h", { hours: num(p.hours), rate: fmtMoney(p.rate, cur, 4) });
+    case "ai": return t("{checks} checks × {rate}", { checks: num(p.checks), rate: fmtMoney(p.rate, cur, 4) });
+    case "failure": return withAi
+      ? t("{pct} % of filament, energy, machine, wear and AI", { pct: num(p.pct) })
+      : t("{pct} % of filament, energy, machine and wear", { pct: num(p.pct) });
+    case "labour": return t("{minutes} min × {rate}/h", { minutes: num(p.minutes), rate: fmtMoney(p.rate, cur) });
+    default: return "";
+  }
+}
+
+// Print costs of the checked file (server: ampi/costs.py). Quantity, markup and the shown currency ask the server
+// again with the same report; every price comes from Settings → Print costs.
+function costCard(r) {
+  if (!r.cost) return null;
+  const c = r.cost;
+  const cur = c.currency;
+  const box = h("div", { class: "card cost-card" });
+  const quantity = h("input", { type: "number", min: "1", step: "1", value: c.quantity });
+  const markup = h("input", { type: "number", min: "0", step: "1", value: c.markup_pct });
+  const currencies = (c.currencies || [c.settings_currency, cur]).filter((x, i, a) => x && a.indexOf(x) === i);
+  const currency = h("select", {}, currencies.map((x) => h("option", { value: x, selected: x === cur }, x)));
+  const again = async () => {
+    try {
+      r.cost = await api("/api/costs/estimate", { method: "POST", body: {
+        report: { ...r, thumbnail: null, findings: [], settings: {} },
+        quantity: Math.max(1, Number(quantity.value) || 1), currency: currency.value,
+        overrides: { markup_pct: Math.max(0, Number(markup.value) || 0) } } });
+      box.replaceWith(costCard(r));
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  for (const el of [quantity, markup, currency]) el.addEventListener("change", again);
+
+  const line = (label, detail, amount, cls = "") => h("tr", { class: cls },
+    h("td", {}, label), h("td", { class: "muted" }, detail || ""), h("td", { class: "num" }, fmtMoney(amount, cur)));
+  const rows = [
+    ...c.positions.map((p) => line(t(COST_LABELS[p.key] || p.key), costDetail(p, c), p.amount)),
+    line(t("Cost price"), "", c.cost, "sum"),
+    line(t("Markup"), `${c.markup_pct.toLocaleString(locale())} %`, c.markup),
+    c.minimum_applied ? line(t("Minimum price"), t("net, per order"), c.minimum) : null,
+    line(t("Net"), "", c.net, "sum"),
+    c.small_business ? null : line(t("VAT"), `${c.vat_pct.toLocaleString(locale())} %`, c.vat),
+    line(t("Gross"), c.quantity > 1 ? t("{count} pieces", { count: c.quantity }) : "", c.gross, "total"),
+    c.quantity > 1 ? line(t("per piece"), "", c.per_piece) : null,
+  ].filter(Boolean);
+  const filaments = c.filaments.map((f) => h("li", {},
+    t("Filament {n}: {type} · {grams} g × {price}/kg ({source})", { n: f.index + 1, type: f.type || "?", grams: f.grams.toLocaleString(locale()), price: fmtMoney(f.per_kg, cur), source: t(COST_SOURCES[f.source] || f.source) })));
+  box.replaceChildren(...[                 // replaceChildren would write a null as the text "null"
+    h("div", { class: "card-head" }, h("h3", {}, t("Print costs")), h("span", { class: "cost-total" }, fmtMoney(c.gross, cur))),
+    h("div", { class: "row cost-controls" },
+      h("label", {}, h("span", {}, t("Quantity")), quantity),
+      h("label", {}, h("span", {}, t("Markup (%)")), markup),
+      h("label", {}, h("span", {}, t("Currency")), currency)),
+    h("table", { class: "cost-table" }, h("tbody", {}, rows)),
+    c.small_business ? h("p", { class: "hint" }, t("No VAT shown: small business (e.g. § 19 UStG).")) : null,
+    filaments.length ? h("ul", { class: "cost-filaments hint" }, filaments) : null,
+    c.slicer_cost ? h("p", { class: "hint" }, t("The slicer puts the filament at {amount} (in the currency of its filament profiles).", { amount: c.slicer_cost.toLocaleString(locale(), { minimumFractionDigits: 2 }) })) : null,
+    cur !== c.settings_currency ? h("p", { class: "hint" }, t("Converted from {from} with the rates of {date}.", { from: c.settings_currency, date: fmtDay(c.rates_date) })) : null,
+    c.notes.length ? h("ul", { class: "findings" }, c.notes.map((n) => h("li", { class: "hinweis" }, n))) : null,
+    h("div", { class: "row" },
+      h("small", { class: "hint" }, c.printer.custom ? t("Printer values: your own.") : t("Printer values: researched for {model}.", { model: c.printer.name || t("an unknown printer") })),
+      h("button", { class: "plain", type: "button", onclick: () => openCostSettings() }, t("Edit prices")))].filter(Boolean));
+  return box;
+}
+
+// Settings → Print costs, scrolled into view
+function openCostSettings() {
+  switchTab("settings");
+  setTimeout(() => { const el = $("#settings-costs"); if (el) el.scrollIntoView({ behavior: "smooth" }); }, 300);
+}
 
 function renderGcodeInput() {
   const sel = $("#gcode-printer");
@@ -2818,7 +2928,7 @@ function renderGcodeReport() {
       : h("p", {}, t("None – the file looks good.")),
     h("h4", {}, t("Filaments")),
     tools.length ? tools : h("p", { class: "muted" }, t("No extrusion found.")),
-    h("div", { class: "row" }, reviewBtn), review), sendCard(r, G.reportFile)].filter(Boolean));   // never pass null
+    h("div", { class: "row" }, reviewBtn), review), costCard(r), sendCard(r, G.reportFile)].filter(Boolean));   // never pass null
 }
 
 // Sends the checked file to the printer it was checked for and, if wanted, prints it. On a material station each
@@ -3435,8 +3545,8 @@ function field(label, path, type = "text", opts = {}) {
   } else if (type === "list") {
     input = h("input", { value: (value || []).join(", "), placeholder: opts.placeholder || "" });
   } else {
-    const inputType = { num: "number", secret: "password" }[type] || type;
-    input = h("input", { type: inputType, value: value ?? "", step: type === "num" ? opts.step || "any" : null,
+    const inputType = { num: "number", optnum: "number", secret: "password" }[type] || type;
+    input = h("input", { type: inputType, value: value ?? "", step: type === "num" || type === "optnum" ? opts.step || "any" : null,
       placeholder: opts.placeholder || "", list: opts.list || null, autocomplete: type === "secret" ? "new-password" : "off" });
   }
   if (opts.onchange) input.addEventListener("change", opts.onchange);
@@ -3450,6 +3560,7 @@ function readField(f) {
   switch (f.type) {
     case "bool": return el.checked;
     case "num": return el.value === "" ? 0 : Number(el.value);
+    case "optnum": return el.value === "" ? null : Number(el.value);      // empty: the default applies
     case "json":
       try {
         return JSON.parse(el.value || "{}");
@@ -3570,6 +3681,11 @@ async function renderSettings(reload = true) {
       S.plugins = await api("/api/plugins");
     } catch {
       S.plugins = null;                 // the settings page still works without the building blocks section
+    }
+    try {
+      S.costMeta = await api("/api/costs");   // currencies and the researched values per printer
+    } catch {
+      S.costMeta = null;
     }
   }
   fields = [];
@@ -4083,11 +4199,116 @@ async function renderSettings(reload = true) {
     h("div", { class: "fields" },
       field(t("Keep warm after preheating (min)"), "materials.hold_min", "num", { hint: t("Then AMPI switches the heaters off, unless a print has started.") })));
 
+  // Print costs (ampi/costs.py): kept as config.costs and saved with everything else; the server checks every value
+  const k = c.costs || {};
+  const kcur = k.currency || "EUR";
+  const meta = S.costMeta || {};
+  const curOptions = (meta.currencies || [kcur]).map((x) => [x, x]);
+  const inCur = (label) => `${label} (${(meta.symbols || {})[kcur] || kcur})`;
+  const moneyField = (label, path, step = "0.01") => field(inCur(label), path, "num", { step });
+  const roundOptions = ROUND_STEPS.map((x) => [x, x ? fmtMoney(x, kcur) : t("no rounding")]);
+  // Another currency for the prices: every amount is converted with the rates, so nothing entered is lost
+  const changeCurrency = (ev) => {
+    const to = ev.target.value;
+    try {
+      S.config = collectConfig();              // the form as it is now, rates typed in included
+    } catch (e) {
+      ev.target.value = kcur;
+      return toast(e.message, "warn");
+    }
+    const kc = S.config.costs;
+    const rates = kc.rates || {};
+    const conv = (v, digits = 2) => (typeof v === "number" ? Math.round((v / (rates[kcur] || 1)) * (rates[to] || 1) * 10 ** digits) / 10 ** digits : v);
+    for (const key of ["electricity_per_kwh", "ai_per_check"]) kc[key] = conv(kc[key], 4);
+    for (const key of ["labour_per_h", "packaging", "shipping", "setup_fee", "minimum", "filament_default_per_kg"]) kc[key] = conv(kc[key]);
+    for (const key of Object.keys(kc.filament_per_kg || {})) kc.filament_per_kg[key] = conv(kc.filament_per_kg[key]);
+    for (const p of Object.values(kc.printers || {})) for (const key of ["machine_per_h", "wear_per_h"]) p[key] = conv(p[key], 4);
+    const step = conv(Number(kc.rounding) || 0, 4);   // the nearest step the list offers
+    kc.rounding = step ? ROUND_STEPS.filter((x) => x).reduce((a, b) => (Math.abs(b - step) < Math.abs(a - step) ? b : a)) : 0;
+    renderSettings(false);
+    toast(t("Prices converted from {from} to {to}. Save to keep them, or load the demo prices of {to}.", { from: kcur, to }));
+  };
+  const loadDemo = async () => {
+    try {
+      S.config = collectConfig();
+      const demo = await api(`/api/costs/demo?currency=${encodeURIComponent(S.config.costs.currency || "EUR")}`);
+      S.config.costs = { ...demo, printers: S.config.costs.printers || {}, rates: S.config.costs.rates || demo.rates };
+      renderSettings(false);
+      toast(t("Demo prices loaded. Save to keep them."));
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const fetchRates = async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const rates = await api("/api/costs/rates", { method: "POST" });
+      S.config = collectConfig();
+      S.config.costs.rates = rates;
+      renderSettings(false);
+      toast(t("Exchange rates of {date} loaded. Save to keep them.", { date: fmtDay(rates.date) }));
+    } catch (e) {
+      toast(e.message, "warn");
+      ev.target.disabled = false;
+    }
+  };
+  const printerCosts = (c.printers || []).filter((p) => p.id).map((p) => {
+    const prof = (meta.printers || {})[p.id] || {};
+    // The researched values come in the saved currency; after a change of currency not yet saved, convert them
+    const from = (meta.settings || {}).currency || kcur;
+    const shown = (key) => {
+      const v = prof[key];
+      if (typeof v !== "number" || from === kcur || !key.endsWith("_per_h")) return v ?? "";
+      const rates = k.rates || {};
+      return Math.round((v / (rates[from] || 1)) * (rates[kcur] || 1) * 10000) / 10000;
+    };
+    const opt = (label, key, step) => field(label, `costs.printers.${p.id}.${key}`, "optnum", { step, placeholder: shown(key) });
+    return h("div", { class: "fields cost-printer" },
+      h("b", { class: "wide" }, p.name || p.id, prof.name && prof.name !== p.name ? h("small", { class: "hint" }, ` · ${t("researched as {model}", { model: prof.name })}`) : null),
+      opt(t("Power while printing (W)"), "power_w", "1"), opt(t("Power with a hot bed (W)"), "power_w_hot", "1"),
+      opt(inCur(t("Depreciation per hour")), "machine_per_h", "0.001"), opt(inCur(t("Wear per hour")), "wear_per_h", "0.001"));
+  });
+  const costs = h("fieldset", { id: "settings-costs" }, h("legend", {}, t("Print costs")),
+    h("p", { class: "hint" }, t("The G-code check works out what a print costs. AMPI comes with demo prices researched in December 2026: replace them with your own.")),
+    h("div", { class: "fields" },
+      field(t("Currency of the prices"), "costs.currency", "select", { options: curOptions, onchange: changeCurrency }),
+      field(t("Show prices in"), "costs.display_currency", "select", { options: [["", t("the same currency")], ...curOptions] }),
+      moneyField(t("Electricity per kWh"), "costs.electricity_per_kwh", "0.0001"),
+      moneyField(t("Labour per hour"), "costs.labour_per_h"),
+      field(t("Preparation per order (min)"), "costs.prep_min", "num", { step: "1" }),
+      field(t("Finishing per piece (min)"), "costs.post_min", "num", { step: "1" }),
+      field(t("Misprint allowance (%)"), "costs.failure_pct", "num", { step: "1" }),
+      moneyField(t("Packaging per order"), "costs.packaging"),
+      moneyField(t("Shipping per order"), "costs.shipping"),
+      moneyField(t("Setup fee per order"), "costs.setup_fee"),
+      moneyField(t("AI per image check"), "costs.ai_per_check", "0.0001"),
+      field(t("Wear factor for abrasive filament"), "costs.abrasive_factor", "num", { step: "0.1" }),
+      field(t("Markup (%)"), "costs.markup_pct", "num", { step: "1" }),
+      field(t("VAT (%)"), "costs.vat_pct", "num", { step: "0.1" }),
+      field(t("Round the gross price up to"), "costs.rounding", "select", { options: roundOptions }),
+      moneyField(t("Minimum net price per order"), "costs.minimum"),
+      field(t("Small business: no VAT (e.g. § 19 UStG)"), "costs.small_business", "bool"),
+      field(t("Use the spool's price when it is known"), "costs.use_spool_prices", "bool")),
+    h("p", { class: "hint" }, t("AI checks count only for printers with image recognition, one per check interval. A cloud model costs about 0.0002 to 0.02 US dollars per check, a local model only electricity.")),
+    h("h4", {}, inCur(t("Filament per kg"))),
+    h("div", { class: "fields" }, Object.keys(k.filament_per_kg || {}).map((key) => field(key, `costs.filament_per_kg.${key}`, "num", { step: "0.01" })),
+      field(t("Other materials"), "costs.filament_default_per_kg", "num", { step: "0.01" })),
+    h("h4", {}, t("Printers")),
+    h("p", { class: "hint" }, t("Empty fields use the values researched for the model, shown in grey.")),
+    ...printerCosts,
+    h("h4", {}, t("Exchange rates")),
+    h("p", { class: "hint" }, t("One euro in each currency, as of {date}.", { date: fmtDay((k.rates || {}).date) })),
+    h("div", { class: "fields" }, (meta.currencies || []).filter((x) => x !== "EUR").map((x) => field(`EUR → ${x}`, `costs.rates.${x}`, "num", { step: "0.0001" }))),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: fetchRates }, t("Fetch the ECB's current rates")),
+      h("button", { class: "plain", type: "button", onclick: loadDemo }, t("Load the demo prices"))),
+    h("p", { class: "hint" }, t("AMPI fetches the rates from the European Central Bank only when you press the button. The demo prices replace every value above except the printers and the exchange rates.")));
+
   const save = h("div", { class: "savebar" },
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
-  box.replaceChildren(h("div", { class: "settings" }, look, printers, blocks, ai, tts, stt, announce, rules, materials, vision, webhooks, updates, server, save));
+  box.replaceChildren(h("div", { class: "settings" }, look, printers, blocks, ai, tts, stt, announce, rules, materials, costs, vision, webhooks, updates, server, save));
 }
 
 async function saveSettings(quiet = false) {

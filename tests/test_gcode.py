@@ -367,3 +367,14 @@ def test_helpers():
     assert model_key("Bambu Lab A1 mini") == "a1mini" and model_key("Bambu Lab A1") == "a1"
     assert model_key("Bambu Lab X1 Carbon") == "x1" and model_key("Snapmaker U1") == "u1"
     assert parse_duration("1d 2h 3m 4s") == 93784 and parse_duration("") is None
+
+
+@pytest.mark.parametrize("lines, expected", [
+    ("; total filament cost = 0.62\n; filament cost = 0.50,0.12\n", 0.62),   # the total wins
+    ("; filament cost = 0.50,0.12\n", 0.62),                                 # else the sum per filament
+    ("; total filament cost = 0.00\n", None),                                # profiles without a price
+    ("", None),
+])
+def test_the_slicers_own_filament_cost_is_read(lines, expected):
+    data = orca_file(GOOD_BODY).decode().replace("; HEADER_BLOCK_END", lines + "; HEADER_BLOCK_END").encode()
+    assert analyze(data, "box.gcode", U1)["slicer_cost"] == expected

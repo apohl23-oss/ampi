@@ -1065,6 +1065,10 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         or parse_duration(s.header.get("model printing time", "")) or s.m73_total
     header_layers = _floats(s.header.get("total layer number", "") or s.header.get("total layers count", ""))
     layers = int(header_layers[0]) if header_layers else s.layers
+    # The slicer's own filament cost, in the currency of its filament profiles: "; total filament cost = 0.62", else
+    # one value per filament ("; filament cost = 0.62,0.10"). 0 means the profiles carry no price.
+    slicer_costs = _floats(s.header.get("total filament cost", ""))[:1] or _floats(s.header.get("filament cost", ""))
+    slicer_cost = round(sum(slicer_costs), 2) or None
     thumb = extra.get("thumbnail")
     if not thumb and s.thumbs:
         best = max((t for t in s.thumbs if t[1]), key=lambda t: t[0], default=None)
@@ -1100,6 +1104,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         "objects": s.objects,
         "filament_changes": s.filament_changes,
         "waste_g": round(waste_total, 1),
+        "slicer_cost": slicer_cost,
         "bbox": {"x": [round(bbox[0], 1), round(bbox[2], 1)], "y": [round(bbox[1], 1), round(bbox[3], 1)]} if bbox else None,
         "settings": {k: cfg[k] for k in REVIEW_KEYS if k in cfg},
         "target": target.get("name") if target else None,
@@ -1114,5 +1119,20 @@ def summary_for_ai(report: dict) -> dict:
     keep = ("file", "verdict", "findings", "slicer", "printer_model", "print_profile", "layers", "layer_height",
             "first_layer_height", "max_z", "time_s", "tools", "bed_temp", "bed_type", "support", "support_type",
             "infill", "walls", "filament_changes", "waste_g", "settings", "target")
-    return {k: report.get(k) for k in keep
-            if report.get(k) not in (None, "", [], {}) and not (k == "waste_g" and not report[k])}
+    out = {k: report.get(k) for k in keep
+           if report.get(k) not in (None, "", [], {}) and not (k == "waste_g" and not report[k])}
+    cost = cost_for_ai(report.get("cost"))
+    if cost:
+        out["cost"] = cost
+    return out
+
+
+def cost_for_ai(cost: dict | None) -> dict | None:
+    """The print costs of a report (costs.estimate) in short, for the AI and the MCP server: the totals and the
+    amount of each position, in the shown currency."""
+    if not isinstance(cost, dict):
+        return None
+    out = {k: cost.get(k) for k in ("currency", "quantity", "cost", "markup", "net", "vat_pct", "vat", "gross",
+                                    "per_piece")}
+    out["positions"] = {p.get("key"): p.get("amount") for p in cost.get("positions") or [] if isinstance(p, dict)}
+    return out

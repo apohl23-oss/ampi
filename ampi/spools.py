@@ -12,6 +12,7 @@ import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from .cost_presets import CURRENCIES
 from .gcode_check import color_list, color_type
 from .i18n import tr
 
@@ -25,7 +26,8 @@ SIZES = (250, 500, 750, 1000, 1100, 2000, 3000, 5000, 8000, 10000)
 TYPICAL_TARE = {250: (100, 120), 500: (190, 220), 750: (125, 260), 1000: (155, 190), 1100: (120, None),
                 2000: (370, 400), 3000: (425, 450), 5000: (None, 820), 8000: (None, 900), 10000: (None, 1020)}
 FIELDS = ("name", "vendor", "material", "color", "colors", "color_type", "color_name", "diameter", "density",
-          "net_weight", "spool_weight", "remaining", "printer_id", "slot", "source", "notes", "archived", "tag")
+          "net_weight", "spool_weight", "remaining", "printer_id", "slot", "source", "notes", "archived", "tag",
+          "price", "price_currency")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spools (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -41,8 +43,10 @@ CREATE INDEX IF NOT EXISTS spools_slot ON spools(printer_id, slot);
 """
 # Columns added after the first release: name → definition (added to older databases on start)
 # tag: the spool's RFID tag as the printer reports it (hashed), set by AMPI only, never from user input
+# price: what the spool cost, empty when unknown; price_currency: its currency (the print costs' currency when the
+# price was entered, so a later change of that currency does not change what the spool cost)
 ADDED_COLUMNS = {"colors": "TEXT NOT NULL DEFAULT ''", "color_type": "TEXT NOT NULL DEFAULT 'single'",
-                 "tag": "TEXT NOT NULL DEFAULT ''"}
+                 "tag": "TEXT NOT NULL DEFAULT ''", "price": "REAL", "price_currency": "TEXT NOT NULL DEFAULT ''"}
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$")
 
 
@@ -100,6 +104,11 @@ def normalize(data: dict, current: dict | None = None) -> dict:
         out["spool_weight"] = _number(data["spool_weight"], 0, 5000)
     if "remaining" in data:
         out["remaining"] = _number(data["remaining"], 0, 50000)
+    if "price" in data:
+        out["price"] = _number(str(data["price"]).replace(",", ".") if data["price"] is not None else None, 0, 100000)
+    if "price_currency" in data:
+        code = str(data["price_currency"] or "").strip().upper()
+        out["price_currency"] = code if code in CURRENCIES else ""
     if "archived" in data:
         out["archived"] = 1 if data.get("archived") else 0
     out.setdefault("net_weight", 1000.0)

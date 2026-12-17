@@ -979,6 +979,10 @@ class MoonrakerPrinter(PrinterDriver):
             taken.add(best)
         return proposal
 
+    def proposal_slot(self, value: str) -> str:
+        """slot_proposal names the U1's heads 1–4; their slots are "0"–"3"."""
+        return str(int(value) - 1) if self.is_u1 and str(value).isdigit() else value
+
     def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[list[list[int]], list[str]]:
         """MAP_TABLE pairs [tool, head] for start_print, one per filament of the file, and the same in words.
         chosen: {filament index (0-based): head number (1–4)}; filaments left out follow slot_proposal."""

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Callable, TypeVar
 from .i18n import N_, tr, tr_marked
 from .llm import ChatProvider, Image, ProviderError, create_provider
 from .model import ACTIVE, status_label
-from .gcode_check import color_words, colors_of
+from .gcode_check import color_words, colors_of, cost_for_ai
 from .speech import dauer_kurz, farbname
 
 if TYPE_CHECKING:
@@ -84,7 +84,8 @@ TOOLS = [
                                                                "empty = a general look"}},
           ["printer"]),
     _tool("check_file", "Checks a print file on the printer before printing: matching printer profile, build "
-          "volume, temperatures, material, volumetric flow. Returns the verdict and the findings.",
+          "volume, temperatures, material, volumetric flow. Returns the verdict, the findings and what printing "
+          "it costs with the prices under Settings → Print costs.",
           {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
           ["printer", "file"]),
     _tool("get_queue", "Returns the print queue: the open entries (file, copies, how many are printed, status) and "
@@ -377,7 +378,8 @@ class Assistant:
                                      for f in report["findings"]] or [tr("none")],
                         "duration": dauer_kurz(report["time_s"]) if report.get("time_s") else tr("unknown"),
                         "filaments": [f"{t['type']} {farbname(t['color'])}, {t['used_g']} g".strip()
-                                      for t in report["tools"]]}
+                                      for t in report["tools"]],
+                        "print_cost": cost_for_ai(self.hub.with_cost(report).get("cost"))}
             simple = {"pause_print": "pause", "resume_print": "resume", "cancel_print": "cancel",
                       "heaters_off": "heaters_off"}
             if name in simple:
