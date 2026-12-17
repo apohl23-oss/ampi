@@ -409,7 +409,8 @@ Brutto. Stückzahl, Aufschlag und Währung lassen sich direkt dort ändern; die 
 Druckkosten**. Eine Datei, die schon auf dem Drucker liegt, lässt sich mit „Prüfen“ jederzeit neu berechnen. AMPI
 bringt Demo-Preise (recherchiert im Dezember 2026) und die Wechselkurse der Europäischen Zentralbank mit; neue Kurse
 holt es nur auf Knopfdruck. Was jeder Posten zählt und woher die Demo-Preise stammen: [docs/costs.md](docs/costs.md)
-(englisch).
+(englisch). Ausprobieren ohne Installation: Die [Projektseite](https://apohl23-oss.github.io/ampi/#price) hat
+denselben Rechner mit den Demo-Preisen.
 
 ![G-Code-Prüfung mit zwei Warnungen](docs/images/gcode-check.jpg)
 

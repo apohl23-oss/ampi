@@ -9,6 +9,7 @@
   <link rel="icon" href="assets/ampi-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
+  <script src="costs.js" defer></script>
 </head>
 <body>
   <header class="site-header" id="top">
@@ -17,6 +18,7 @@
       <button class="mobile-menu" type="button" aria-expanded="false" aria-controls="primary-nav" data-de="Menü" data-en="Menu">Menü</button>
       <nav id="primary-nav" aria-label="Navigation">
         <a href="#features" data-de="Funktionen" data-en="Features">Funktionen</a>
+        <a href="#price" data-de="Druckpreis" data-en="Print price">Druckpreis</a>
         <a href="#experience" data-de="Vorschau" data-en="Preview">Vorschau</a>
         <a href="#compatibility" data-de="Kompatibilität" data-en="Compatibility">Kompatibilität</a>
         <a href="#download" data-de="Download" data-en="Download">Download</a>
@@ -75,6 +77,44 @@
         <article class="feature-card"><div class="feature-icon"><span class="glyph queue" aria-hidden="true"></span></div><h3 data-de="Druckaufträge organisieren" data-en="Organize print jobs">Druckaufträge organisieren</h3><p data-de="Druckwarteschlangen für unterstützte Drucker, Serienaufträge und ein bestätigter Druckbettwechsel statt unkontrollierter Neustarts." data-en="Queues for supported printers, repeat jobs and confirmed plate clearing rather than uncontrolled restarts.">Druckwarteschlangen für unterstützte Drucker, Serienaufträge und ein bestätigter Druckbettwechsel statt unkontrollierter Neustarts.</p></article>
         <article class="feature-card"><div class="feature-icon"><span class="glyph connect" aria-hidden="true">⌘</span></div><h3 data-de="Dein System, deine Erweiterungen" data-en="Your system, your extensions">Dein System, deine Erweiterungen</h3><p data-de="Bausteine für Drucker, KI, Sprache und Meldungen – auf Wunsch im eigenen Prozess, damit ein Absturz AMPI nicht mitreißt. Dazu REST, MCP, Webhooks und Prometheus-Metriken für deinen Workflow." data-en="Building blocks for printers, AI, voice and notifications – optionally in their own process, so a crash cannot take AMPI down. Plus REST, MCP, webhooks and Prometheus metrics for your workflow.">Bausteine für Drucker, KI, Sprache und Meldungen – auf Wunsch im eigenen Prozess, damit ein Absturz AMPI nicht mitreißt. Dazu REST, MCP, Webhooks und Prometheus-Metriken für deinen Workflow.</p></article>
       </div>
+    </section>
+    <section class="section wrap price-calc" id="price">
+      <div class="section-heading split-heading"><div><p class="eyebrow" data-de="DRUCKPREIS" data-en="PRINT PRICE">DRUCKPREIS</p><h2 data-de="Was kostet ein Druck?" data-en="What does a print cost?">Was kostet ein Druck?</h2></div><p data-de="Rechne hier mit den Demo-Preisen von AMPI. In AMPI selbst liest die G-Code-Prüfung Druckzeit, Gewicht und Material aus der Datei und rechnet mit deinen eigenen Preisen." data-en="Try it here with AMPI's demo prices. In AMPI itself, the G-code check reads print time, weight and material from the file and uses your own prices.">Rechne hier mit den Demo-Preisen von AMPI. In AMPI selbst liest die G-Code-Prüfung Druckzeit, Gewicht und Material aus der Datei und rechnet mit deinen eigenen Preisen.</p></div>
+      <div class="calc">
+        <form class="calc-form" id="calc-form" autocomplete="off">
+          <div class="calc-row calc-row-head">
+            <label><span data-de="Drucker" data-en="Printer">Drucker</span><select id="calc-printer"></select></label>
+            <label><span data-de="Währung" data-en="Currency">Währung</span><select id="calc-currency"></select></label>
+          </div>
+          <div class="calc-row">
+            <label><span data-de="Material" data-en="Material">Material</span><select id="calc-material"></select></label>
+            <label><span data-de="Gewicht (g)" data-en="Weight (g)">Gewicht (g)</span><input id="calc-grams" type="number" min="0" step="1" value="85" inputmode="decimal"></label>
+            <label><span data-de="Stückzahl" data-en="Quantity">Stückzahl</span><input id="calc-quantity" type="number" min="1" max="10000" step="1" value="1" inputmode="numeric"></label>
+          </div>
+          <div class="calc-row">
+            <label><span data-de="Druckzeit (h)" data-en="Print time (h)">Druckzeit (h)</span><input id="calc-hours" type="number" min="0" step="1" value="3" inputmode="numeric"></label>
+            <label><span data-de="Minuten" data-en="Minutes">Minuten</span><input id="calc-minutes" type="number" min="0" max="59" step="1" value="20" inputmode="numeric"></label>
+            <label><span data-de="Aufschlag (%)" data-en="Markup (%)">Aufschlag (%)</span><input id="calc-markup" type="number" min="0" max="1000" step="1" value="30" inputmode="decimal"></label>
+          </div>
+          <div class="calc-checks">
+            <label><input id="calc-hot" type="checkbox"><span data-de="Heizbett ab 80 °C" data-en="Bed at 80 °C or more">Heizbett ab 80 °C</span></label>
+            <label><input id="calc-ai" type="checkbox"><span data-de="KI-Überwachung alle 2 min" data-en="AI monitoring every 2 min">KI-Überwachung alle 2 min</span></label>
+            <label><input id="calc-small" type="checkbox"><span data-de="Kleinunternehmer (ohne MwSt.)" data-en="Small business (no VAT)">Kleinunternehmer (ohne MwSt.)</span></label>
+          </div>
+          <details class="calc-prices">
+            <summary><span data-de="Preise anpassen" data-en="Adjust prices">Preise anpassen</span></summary>
+            <div class="calc-row">
+              <label><span data-de="Filament" data-en="Filament">Filament</span> <small data-unit="kg"></small><input id="calc-filament-price" type="number" min="0" step="0.01" inputmode="decimal"></label>
+              <label><span data-de="Strom" data-en="Electricity">Strom</span> <small data-unit="kWh"></small><input id="calc-electricity" type="number" min="0" step="0.0001" inputmode="decimal"></label>
+              <label><span data-de="Arbeit" data-en="Labour">Arbeit</span> <small data-unit="h"></small><input id="calc-labour" type="number" min="0" step="0.01" inputmode="decimal"></label>
+            </div>
+            <button class="calc-reset" id="calc-reset" type="button" data-de="Demo-Preise wiederherstellen" data-en="Restore the demo prices">Demo-Preise wiederherstellen</button>
+          </details>
+        </form>
+        <div class="calc-result" id="calc-result" aria-live="polite"><p data-de="Der Rechner braucht JavaScript." data-en="The calculator needs JavaScript.">Der Rechner braucht JavaScript.</p></div>
+      </div>
+      <p class="calc-note" data-de="Demo-Preise recherchiert im Dezember 2026, Wechselkurse der EZB vom 16.12.2026. Gerechnet wird in deinem Browser; es wird nichts gesendet oder gespeichert." data-en="Demo prices researched in December 2026, ECB exchange rates of 16 Dec 2026. Everything is computed in your browser; nothing is sent or stored.">Demo-Preise recherchiert im Dezember 2026, Wechselkurse der EZB vom 16.12.2026. Gerechnet wird in deinem Browser; es wird nichts gesendet oder gespeichert.</p>
+      <a class="text-link" href="https://github.com/apohl23-oss/ampi/blob/main/docs/costs.md" target="_blank" rel="noopener" data-de="Alle Positionen und Quellen der Preise" data-en="Every position and the sources of the prices">Alle Positionen und Quellen der Preise</a>
     </section>
     <section id="experience" class="experience-section">
       <div class="wrap">

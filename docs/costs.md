@@ -6,7 +6,9 @@ upload and for a file that is already on a printer (*Check* in the printer's fil
 priced again at any time.
 
 AMPI comes with demo prices researched in December 2026. They are a starting point, not a quote: replace them with
-what you pay.
+what you pay. The [project site](https://apohl23-oss.github.io/ampi/#price) has the same calculator with these demo
+prices, to try without installing AMPI (`website/costs.js`, data from `contrib/build_site_costs.py`; a test makes
+sure it prices exactly like AMPI).
 
 ## What is counted
 

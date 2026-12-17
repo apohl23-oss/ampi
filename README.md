@@ -390,7 +390,8 @@ misprint allowance, labour, packaging and shipping, then cost price, markup, net
 currency can be changed right there; the prices live under **Settings → Print costs**. A file already on the printer
 can be priced again any time with "Check". AMPI ships demo prices researched in December 2026 and the exchange rates
 of the European Central Bank, which it fetches only when you press the button. What each position counts and where
-the demo prices come from: [docs/costs.md](docs/costs.md).
+the demo prices come from: [docs/costs.md](docs/costs.md). To try it without installing anything, the
+[project site](https://apohl23-oss.github.io/ampi/#price) has the same calculator with the demo prices.
 
 ![G-code check with two warnings](docs/images/gcode-check.jpg)
 
