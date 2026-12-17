@@ -157,6 +157,9 @@ _EINHEITEN = [
     (re.compile(r"(?<=\d)\s*g\b"), " Gramm"),
     (re.compile(r"\s*->\s*|\s*→\s*"), " zu "),
     (re.compile(r"\s*&\s*"), " und "),
+    (re.compile(r"\s*×\s*"), " mal "),
+    (re.compile(r"\s*·\s*"), ", "),
+    (re.compile(r"\b(Stunden?) (?=\d+ Minuten?\b)"), r"\1 und "),       # "1 Stunde und 20 Minuten"
 ]
 
 _UNITS_EN = [
@@ -170,7 +173,30 @@ _UNITS_EN = [
     (re.compile(r"(?<=\d)\s*g\b"), " grams"),
     (re.compile(r"\s*->\s*|\s*→\s*"), " to "),
     (re.compile(r"\s*&\s*"), " and "),
+    (re.compile(r"\s*×\s*"), " times "),
+    (re.compile(r"\s*·\s*"), ", "),
 ]
+
+# Read out, a file name ends at its name and an error code is digit noise: the text on the screen keeps both.
+_ENDUNG = re.compile(r"(?<=\w)\.(?:gcode\.3mf|gcode|bgcode|3mf|gco)\b", re.I)
+_CODE = r"\b[0-9A-Fa-f]{4}(?:_[0-9A-Fa-f]{4})+\b"            # HMS 0300_0D00_0002_0001, print error 0300_400C
+_CODES = {
+    True: [(re.compile(r"\bHMS\s+" + _CODE), "einen Fehler"),
+           (re.compile(r"[,;:]?\s*\bFehlercode\s+" + _CODE, re.I), ""),
+           (re.compile(r"\s*" + _CODE), "")],
+    False: [(re.compile(r"\bHMS\s+" + _CODE), "an error"),
+            (re.compile(r"[,;:]?\s*\berror code\s+" + _CODE, re.I), ""),
+            (re.compile(r"\s*" + _CODE), "")],
+}
+
+_MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+           "November", "Dezember"]
+_DATUM = re.compile(r"(?<![\d.])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?![\d])")
+_DATIV = re.compile(r"\b(?:am|vom|zum|seit dem|bis zum|ab dem)\s*$", re.I)
+# The "1" in front of these words is an article in German: "eine Minute", "ein Grad" – never "eins Minute"
+_EINE = {"Minute", "Stunde", "Sekunde", "Schicht", "Kopie", "Datei", "Spule", "Platte", "Woche"}
+_EIN = {"Uhr", "Grad", "Gramm", "Millimeter", "Zentimeter", "Meter", "Kilogramm", "Prozent", "Mal", "Objekt", "Teil",
+        "Druck", "Kopf", "Fehler", "Tag"}
 
 _UHRZEIT = re.compile(r"(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])")
 _ZAHL = re.compile(r"(?<![\w.,])(-?\d{1,6})(?:[.,](\d{1,3}))?(?![\w]|[.,]\d)")
@@ -181,29 +207,64 @@ def _uhrzeit(m: re.Match) -> str:
     return f"{h} Uhr" if mi == 0 else f"{h} Uhr {mi}"
 
 
+def _ordinal(n: int, dativ: bool) -> str:
+    """A day of the month as a German ordinal: "siebzehnter" (Dezember), after "am" "siebzehnten"."""
+    stamm = {1: "erst", 3: "dritt", 7: "siebt", 8: "acht"}.get(n) or zahl_wort(n) + ("t" if n < 20 else "st")
+    return stamm + ("en" if dativ else "er")
+
+
+def _datum(spell: bool):
+    def replace(m: re.Match) -> str:
+        day, month = int(m.group(1)), int(m.group(2))
+        if not (1 <= day <= 31 and 1 <= month <= 12):
+            return m.group(0)
+        year = m.group(3) or ""
+        if len(year) == 2:
+            year = "20" + year
+        if spell:
+            text = f"{_ordinal(day, bool(_DATIV.search(m.string[:m.start()])))} {_MONATE[month - 1]}"
+            return text + (f" {zahl_wort(int(year))}" if year else "")
+        return f"{day}. {_MONATE[month - 1]}" + (f" {year}" if year else "")
+    return replace
+
+
 def _zahl(m: re.Match) -> str:
     ganz = zahl_wort(int(m.group(1)))
     if m.group(2):
         nach = " ".join(_EINER[int(c)] for c in m.group(2))
         return f"{ganz} Komma {nach}"
+    if m.group(1) == "1":
+        after = re.match(r"\s+(\w+)", m.string[m.end():])
+        word = after.group(1) if after else ""
+        if word in _EINE:
+            return "eine"
+        if word in _EIN:
+            return "ein"
     return ganz
 
 
 def sprechtext(text: str, spell_numbers: bool = False) -> str:
     """Prepares text for speech output in the current language.
 
-    German also reads clock times ("14 Uhr 5") and can spell out numbers; English keeps both as they are.
+    German also reads clock times ("14 Uhr 5") and dates ("17. Dezember") and can spell out numbers; English keeps
+    them as they are. File endings and error codes (HMS, print errors) are left out in both: the screen shows them.
     """
     german = get_language() == "de"
     text = re.sub(r"<think>.*?</think>", " ", text or "", flags=re.S)
     for pattern, repl in _MARKDOWN:
         text = pattern.sub(repl, text)
+    text = _ENDUNG.sub("", text)
+    for pattern, repl in _CODES[german]:
+        text = pattern.sub(repl, text)
     if german:
+        text = _DATUM.sub(_datum(spell_numbers), text)
         text = _UHRZEIT.sub(_uhrzeit, text)
     for pattern, repl in (_EINHEITEN if german else _UNITS_EN):
         text = pattern.sub(repl, text)
     if german and spell_numbers:
         text = _ZAHL.sub(_zahl, text)
     text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r" +([.,;:!?)])", r"\1", text)          # where a code or an ending was taken out
+    text = re.sub(r"\.{2,}", ".", text)
     text = re.sub(r"\s*\n\s*", "\n", text)
     return text.strip()

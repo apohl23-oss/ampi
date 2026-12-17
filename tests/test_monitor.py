@@ -96,3 +96,23 @@ def test_printer_alert_once_and_not_at_startup():
     assert m.evaluate(make("paused", progress=0.1, alerts=[old, new]), RULES, 20) == []
     m.evaluate(make("paused", progress=0.1, alerts=[]), RULES, 30)
     assert kinds(m.evaluate(make("paused", progress=0.1, alerts=[new]), RULES, 40)) == ["printer_alert"]
+
+
+def test_a_printer_message_with_its_own_full_stop_gets_no_second_one():
+    from ampi.model import Alert
+    m = Monitor()
+    m.evaluate(make("printing", progress=0.1, alerts=[]), RULES, 0)
+    events = m.evaluate(make("printing", progress=0.1, alerts=[Alert("hms-1", "warn", "Die Tür scheint offen zu sein.")]),
+                        RULES, 10)
+    assert events[0].text == "U1: Die Tür scheint offen zu sein."
+
+
+def test_a_milestone_without_time_left_names_no_time():
+    m = Monitor()
+    m.evaluate(make("printing", progress=0.0, remaining_s=900), RULES, 0)
+    events = m.evaluate(make("printing", progress=0.9, remaining_s=0), RULES, 10)
+    assert kinds(events) == ["milestone"] and events[0].text == "U1: 90 % geschafft."
+    m = Monitor()
+    m.evaluate(make("printing", progress=0.0, remaining_s=900), RULES, 0)
+    events = m.evaluate(make("printing", progress=0.5, remaining_s=480), RULES, 10)
+    assert events[0].text == "U1: 50 % geschafft, noch etwa 8 Minuten."

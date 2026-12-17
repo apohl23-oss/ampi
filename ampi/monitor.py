@@ -97,7 +97,9 @@ class Monitor:
         if mem.alerts is not None:
             for alert in state.alerts:
                 if alert.key not in mem.alerts:
-                    emit("printer_alert", alert.level, f"{name}: {alert.text}.")
+                    said = alert.text.rstrip()
+                    emit("printer_alert", alert.level,
+                         f"{name}: {said}" + ("" if said.endswith((".", "!", "?")) else "."))
         mem.alerts = keys
 
         # --- Status changes -------------------------------------------------
@@ -152,9 +154,11 @@ class Monitor:
                        if m not in mem.milestones and 0 < m < 100 and state.progress * 100 >= m]
             if crossed:
                 mem.milestones.update(crossed)
-                if not first:
+                if not first and (state.remaining_s or 0) >= 60:
                     emit("milestone", "info", tr("{name}: {percent} % done, about {duration} to go.",
                                                  name=name, percent=crossed[-1], duration=dauer(state.remaining_s)))
+                elif not first:                 # no time left to name: not "about 0 minutes to go"
+                    emit("milestone", "info", tr("{name}: {percent} % done.", name=name, percent=crossed[-1]))
 
         # --- Temperature limits (always active) -----------------------------
         limit = rules.get("temp_limit") or {}

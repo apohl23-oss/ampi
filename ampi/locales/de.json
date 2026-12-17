@@ -736,5 +736,6 @@
   "The speech output “{name}” offers no list of voices.": "Die Sprachausgabe „{name}“ bietet keine Liste der Stimmen.",
   "API key is missing.": "Der API-Schlüssel fehlt.",
   "ElevenLabs returned {status}: {detail}": "ElevenLabs meldet {status}: {detail}",
-  "No voice is chosen yet: “Load voices” lists the voices of your account.": "Noch keine Stimme gewählt: „Stimmen laden“ listet die Stimmen deines Kontos."
+  "No voice is chosen yet: “Load voices” lists the voices of your account.": "Noch keine Stimme gewählt: „Stimmen laden“ listet die Stimmen deines Kontos.",
+  "{name}: {percent} % done.": "{name}: {percent} % geschafft."
 }

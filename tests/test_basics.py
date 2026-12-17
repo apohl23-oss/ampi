@@ -59,6 +59,40 @@ def test_sprechtext():
     assert sprechtext("<think>intern</think>Hallo") == "Hallo"
 
 
+def test_sprechtext_reads_announcements_as_a_person_would_say_them():
+    # Sentences AMPI announced on 2026-12-17, as the speech output got them
+    said = {
+        "A1 mini 1: 90 % geschafft, noch etwa 1 Minute.": "A1 mini eins: neunzig Prozent geschafft, noch etwa eine Minute.",
+        "X1C: Druck gestartet – Box. Geschätzte Dauer: 1 Stunde 20 Minuten.":
+            "X1C: Druck gestartet – Box. Geschätzte Dauer: eine Stunde und zwanzig Minuten.",
+        "X1C: „Serie.gcode.3mf“ eingereiht, 2 × (Testserie 17.12.)":
+            "X1C: „Serie“ eingereiht, zwei mal (Testserie siebzehnter Dezember)",
+        "X1C: Bewegungssteuerung meldet HMS 0300_0D00_0002_0001 (ernst).": "X1C: Bewegungssteuerung meldet einen Fehler (ernst).",
+        "A1 mini 2: Fehler während des Drucks. Fehlercode 0300_400C": "A1 mini zwei: Fehler während des Drucks.",
+        "A1 mini 2: Druckfehler 0300_400C.": "A1 mini zwei: Druckfehler.",
+        "Am 3.1.2027 um 1:00 kommt 1 Datei.": "Am dritten Januar zweitausendsiebenundzwanzig um ein Uhr kommt eine Datei.",
+        "Druck 1 von 2 · Kopf 1 ist 1 Grad zu kalt": "Druck eins von zwei, Kopf eins ist ein Grad zu kalt",
+        "Die Tür scheint offen zu sein..": "Die Tür scheint offen zu sein.",
+    }
+    for text, spoken in said.items():
+        assert sprechtext(text, spell_numbers=True) == spoken
+    # Without spelling a date still is a date, and digits that are no date stay digits
+    assert sprechtext("Serie vom 17.12.") == "Serie vom 17. Dezember"
+    assert sprechtext("Adresse 192.168.1.50, Firmware 1.2.3, Version v0.7.1", spell_numbers=True) == \
+        "Adresse 192.168.1.50, Firmware 1.2.3, Version v0.7.1"
+
+
+def test_sprechtext_leaves_codes_and_file_endings_out_in_english_too():
+    from ampi import i18n
+    i18n.set_language("en")
+    try:
+        spoken = sprechtext("X1C: Motion control reports HMS 0300_0D00_0002_0001 (serious). Queued box.gcode.3mf.")
+        assert spoken == "X1C: Motion control reports an error (serious). Queued box."
+        assert sprechtext("Print error, error code 0300_400C.") == "Print error."
+    finally:
+        i18n.set_language("de")
+
+
 def test_farbname():
     from ampi.speech import farbname
     assert farbname("#FFFFFF") == "Weiß" and farbname("#000000") == "Schwarz"
