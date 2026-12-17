@@ -26,6 +26,7 @@ from .i18n import N_, tr, tr_marked
 from .lightshow import LightShow
 from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
+from .object_use import ObjectUse
 from .preheat import Preheater, make_plan
 from .printers import (NotSupported, PrinterDriver, PrinterError, bambu_hms, create_driver, driver_class,
                        unavailable_reason)
@@ -159,9 +160,12 @@ class Hub:
         self._print_slots: dict[str, set[str]] = {}     # slots loaded while a print ran (single nozzle)
         # Objects the running print left out → the layer at which AMPI first saw each skipped (None: unknown)
         self._skips: dict[str, dict[str, int | None]] = {}
-        # The last progress of the running print: the drivers report none once a print is cancelled, but the share
-        # of a cancelled print that is charged to its spools is this
+        # The last progress of the running print: the drivers report none once a print is cancelled; a cancelled print
+        # whose file does not tell what each layer took is charged by it
         self._progress: dict[str, float] = {}
+        # The file AMPI last started on a printer with a map table → the head (0-based) of each filament (Snapmaker
+        # U1): its spools are charged by these, not by filament n → head n
+        self._start_heads: dict[str, tuple[str, dict[int, int]]] = {}
         self._ending: set[str] = set()                   # printers whose job end event is on its way
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
@@ -359,13 +363,15 @@ class Hub:
     async def handle_event(self, event: Event, state: PrinterState | None = None) -> None:
         # The job bookkeeping comes first, before anything waits (camera, automatic reaction): a print that starts
         # meanwhile must not be taken for the one that just ended
-        job, slots, skipped, progress = None, set(), {}, None
+        job, slots, skipped, progress, heads, queued = None, set(), {}, None, None, None
         try:
             if state is not None and event.kind in JOB_EVENTS:
                 job = self.jobs.on_event(event, state, self.spools.assigned(event.printer_id))
                 slots = self._print_slots.pop(event.printer_id, set())     # loaded during the print that ended
                 skipped = self._skips.pop(event.printer_id, {})            # and the objects it left out
                 progress = self._progress.pop(event.printer_id, None)      # and how far it got
+                if event.kind in END_EVENTS:
+                    heads = self._started_heads(event.printer_id, job)     # and the heads AMPI started it on
         finally:
             if event.kind in END_EVENTS:
                 self._ending.discard(event.printer_id)
@@ -380,10 +386,14 @@ class Hub:
             if entry is not None and not entry["job"] and event.job:
                 entry = self.queue.note_job(entry["id"], event.job)
                 event.queue = self._queue_info(entry, entry["done"] + 1)
-        elif event.kind in END_EVENTS and not event.queue:    # the end of a queued copy names its entry too
-            entry = self.queue.printing(event.printer_id)
-            if entry is not None and (not entry["job"] or not event.job or entry["job"] == event.job):
-                event.queue = self._queue_info(entry, entry["done"] + 1)
+        elif event.kind in END_EVENTS:
+            if not event.queue:                                 # the end of a queued copy names its entry too
+                entry = self.queue.printing(event.printer_id)
+                if entry is not None and (not entry["job"] or not event.job or entry["job"] == event.job):
+                    event.queue = self._queue_info(entry, entry["done"] + 1)
+            # Counted before anything below waits (the announcement takes seconds): meanwhile the queue's tick would
+            # see a ready printer without a job and stop the queue as if the copy had never shown up
+            queued = self._queue_count(event)
         if event.kind in IMAGE_EVENTS and not event.image and not event.catch_up:    # no picture of the past
             event.image = await self.capture(event.printer_id)
         if event.action in PRINTER_ACTIONS:
@@ -399,14 +409,16 @@ class Hub:
                 finished = event.kind == "print_finished"
                 share = 1.0 if finished else (state.progress if state.progress is not None else progress) or 0.0
                 asyncio.get_running_loop().create_task(self._use_filament(
-                    job, share, slots, skipped, None if finished else state.layer))
+                    job, share, slots, skipped, None if finished else state.layer, heads))
         await self.broadcast({"type": "event", "event": record})
         if self.should_announce(event):
             await self.say(event.text, severity=event.severity)
         if event.kind == "print_finished" and event.job:
             asyncio.get_running_loop().create_task(self._delete_own_upload(event.printer_id, event.job))
         if event.kind in END_EVENTS:
-            await self._queue_after(event)
+            if queued is not None:              # what the end meant for the queue, after the end itself
+                await self.handle_event(queued)
+                self._queue_changed(event.printer_id)
             if not event.catch_up:              # the AI watcher's report on the print that just ended
                 asyncio.get_running_loop().create_task(self._report(event, job, state))
 
@@ -417,17 +429,21 @@ class Hub:
             log.exception("Report on the print failed")
 
     async def _use_filament(self, job: dict, share: float, slots: set[str] = frozenset(),
-                            skipped: dict[str, int | None] | None = None, end_layer: int | None = None) -> None:
+                            skipped: dict[str, int | None] | None = None, end_layer: int | None = None,
+                            heads: dict[int, int] | None = None) -> None:
         """After a print: takes what it used off the spools of this job – those that were loaded when it ran, not
         those in the slots now – and only once per job. What it used comes from the driver when it reports it (Bambu:
         the tray per filament and the grams from the print's file), else from the G-code analysis. slots: the slots
         seen loaded during the print (cross-checks Bambu's trays, picks the spool of a single-nozzle printer).
         skipped: the objects the print left out → the layer at which each was seen skipped; what they did not use
-        after it is not charged (see object_use). end_layer: the last layer of a print that was cancelled."""
+        after it is not charged (see object_use). end_layer: the last layer of a print that was cancelled: it is
+        charged by what the file's layers up to there take (see printed_share), the share being the fallback where
+        that is unknown – a progress counts the start sequence's time and is far ahead of the filament early on.
+        heads: filament index → head (0-based) of a print AMPI started with a map table (Snapmaker U1)."""
         printer_id, filename = job["printer_id"], job["file"]
         state = self.states.get(printer_id)
         spools = {str(slot): sid for slot, sid in (job.get("spools") or {}).items()}
-        if not filename or share <= 0 or state is None or not spools:
+        if not filename or (share <= 0 and end_layer is None) or state is None or not spools:
             return
         try:
             driver = self.driver(printer_id)              # PrinterError when it was removed meanwhile
@@ -437,9 +453,12 @@ class Hub:
             return
         used: dict[int, float] = {}
         left: dict[int, float] = {}               # filament index → share its skipped objects did not use
+        printed: dict[int, float] = {}            # filament index → share a cancelled print used
         if usage is not None:
             if skipped:
                 left = await self._left_out_reported(driver, state, filename, skipped, end_layer)
+            if end_layer is not None:
+                printed = await self._printed_reported(driver, state, filename, end_layer)
             tools = [t for t in usage if t.get("used_g") and t["used_g"] > 0]
             # Every filament's tray must be known and seen loaded during the print (a stale mapping fails that);
             # then each tray's spool is charged, and a tray without a library spool is simply left out
@@ -447,11 +466,11 @@ class Hub:
                 for t in tools:
                     if t["slot"] in spools:
                         sid = spools[t["slot"]]
-                        used[sid] = used.get(sid, 0.0) + self._charged(t, share, left)
+                        used[sid] = used.get(sid, 0.0) + self._charged(t, share, left, printed)
             elif len(tools) == 1:
                 candidates = slots & set(spools) if slots else set(spools)
                 if len(candidates) == 1:
-                    used = {spools[candidates.pop()]: self._charged(tools[0], share, left)}
+                    used = {spools[candidates.pop()]: self._charged(tools[0], share, left, printed)}
                 else:
                     log.info("%s: %s: no single spool for its filament use, nothing charged", state.name, filename)
             elif tools:
@@ -459,29 +478,34 @@ class Hub:
                          [t.get("index", 0) + 1 for t in tools])
         else:
             try:
-                if skipped:                       # the file is read once more for its objects: download it once
-                    data = await driver.download(filename)
-                    report = await self.analyze_printer_file(printer_id, filename, data)
-                    left = await self._left_out_file(state, data, filename, skipped, end_layer)
-                else:
-                    report = await self.analyze_printer_file(printer_id, filename)
+                # The file is read once more for its objects and layers: download it once
+                data = await driver.download(filename) if skipped or end_layer is not None else None
+                report = await (self.analyze_printer_file(printer_id, filename) if data is None
+                                else self.analyze_printer_file(printer_id, filename, data))
             except Exception as exc:              # e.g. Bambu: the file cannot be downloaded
                 log.info("%s: filament use of %s unknown: %s", state.name, filename, exc)
                 return
+            if data is not None:
+                use = await self._file_use(state, data, filename)
+                if use is not None and skipped:
+                    left = self._log_left_out(state, filename, skipped, use.left_out(skipped, end_layer))
+                if use is not None and end_layer is not None:
+                    printed = self._log_printed(state, filename, end_layer, use.printed_share(end_layer))
             tools = [t for t in report.get("tools") or [] if t.get("used_g")]
             tool_slots = driver.tool_slots()
             if tool_slots:                        # a Klipper MMU: each tool prints from the gate or lane it is mapped to
-                used = self._use_per_tool(tools, tool_slots, spools, share, left)
+                used = self._use_per_tool(tools, tool_slots, spools, share, left, printed)
                 log.debug("%s: tools %s print from %s", state.name, [t["index"] for t in tools], tool_slots)
             elif state.kind in HEAD_KINDS and len(state.heaters_of("nozzle")) > 1:
-                for t in tools:                   # head n prints tool n
-                    if str(t["index"]) in spools:
-                        sid = spools[str(t["index"])]
-                        used[sid] = used.get(sid, 0.0) + self._charged(t, share, left)
+                for t in tools:                   # head n prints tool n, unless the start mapped it to another head
+                    head = str((heads or {}).get(int(t["index"]), t["index"]))
+                    if head in spools:
+                        sid = spools[head]
+                        used[sid] = used.get(sid, 0.0) + self._charged(t, share, left, printed)
             elif len(tools) == 1:
                 candidates = slots & set(spools) if slots else set(spools)
                 if len(candidates) == 1:
-                    used = {spools[candidates.pop()]: self._charged(tools[0], share, left)}
+                    used = {spools[candidates.pop()]: self._charged(tools[0], share, left, printed)}
         used = {sid: grams for sid, grams in used.items() if grams > 0}
         changed = self.spools.charge_job(job["uid"], used)
         if changed:
@@ -494,9 +518,12 @@ class Hub:
                                           f"{state.name}: " + "; ".join(texts), job=job["uid"]))
 
     @staticmethod
-    def _charged(tool: dict, share: float, left: dict[int, float]) -> float:
-        """The grams of one filament to charge: its share of the print, less what its skipped objects did not use."""
-        return tool["used_g"] * max(0.0, share - left.get(int(tool.get("index") or 0), 0.0))
+    def _charged(tool: dict, share: float, left: dict[int, float], printed: dict[int, float] | None = None) -> float:
+        """The grams of one filament to charge: its share of the print (of a cancelled print: what its layers up to
+        the last one took, where the file tells, else the share), less what its skipped objects did not use."""
+        index = int(tool.get("index") or 0)
+        part = printed.get(index, share) if printed else share
+        return tool["used_g"] * max(0.0, part - left.get(index, 0.0))
 
     async def _left_out_reported(self, driver: PrinterDriver, state: PrinterState, filename: str,
                                  skipped: dict[str, int | None], end_layer: int | None) -> dict[int, float]:
@@ -510,16 +537,26 @@ class Hub:
             return {}
         return self._log_left_out(state, filename, skipped, left)
 
-    async def _left_out_file(self, state: PrinterState, data: bytes, filename: str,
-                             skipped: dict[str, int | None], end_layer: int | None) -> dict[int, float]:
-        """What the skipped objects did not use, from the print's file (a second pass, only after a skip)."""
+    async def _printed_reported(self, driver: PrinterDriver, state: PrinterState, filename: str,
+                                end_layer: int) -> dict[int, float]:
+        """What a cancelled print used up to its last layer, from a driver that reports the grams itself (Bambu)."""
         try:
-            use = await asyncio.to_thread(gcode_check.object_use, data, filename)
+            found = await driver.printed_share(filename, end_layer) or {}
+            printed = {int(index): min(1.0, max(0.0, float(part))) for index, part in found.items()}
         except Exception as exc:
-            log.info("%s: %s: the objects of the file are unknown, the skipped ones are charged: %s",
-                     state.name, filename, exc)
+            log.info("%s: %s: what the layers up to %s took is unknown, charged by progress: %s",
+                     state.name, filename, end_layer, exc)
             return {}
-        return self._log_left_out(state, filename, skipped, use.left_out(skipped, end_layer))
+        return self._log_printed(state, filename, end_layer, printed)
+
+    @staticmethod
+    async def _file_use(state: PrinterState, data: bytes, filename: str) -> ObjectUse | None:
+        """What each object and layer of the print's file takes (a second pass, only after a skip or a cancel)."""
+        try:
+            return await asyncio.to_thread(gcode_check.object_use, data, filename)
+        except Exception as exc:
+            log.info("%s: %s: the objects and layers of the file are unknown: %s", state.name, filename, exc)
+            return None
 
     @staticmethod
     def _log_left_out(state: PrinterState, filename: str, skipped: dict[str, int | None],
@@ -529,8 +566,16 @@ class Hub:
         return left
 
     @staticmethod
+    def _log_printed(state: PrinterState, filename: str, end_layer: int,
+                     printed: dict[int, float]) -> dict[int, float]:
+        log.info("%s: %s: stopped at layer %s, share used per filament %s", state.name, filename, end_layer,
+                 {index + 1: round(part, 3) for index, part in sorted(printed.items())})
+        return printed
+
+    @staticmethod
     def _use_per_tool(tools: list[dict], tool_slots: dict[int, str], spools: dict[str, int],
-                      share: float, left: dict[int, float] | None = None) -> dict[int, float]:
+                      share: float, left: dict[int, float] | None = None,
+                      printed: dict[int, float] | None = None) -> dict[int, float]:
         """Grams per spool where each slicer tool prints from the slot tool_slots maps it to (a Klipper MMU):
         {spool id: grams}, summed per spool because several tools can share one slot."""
         used: dict[int, float] = {}
@@ -539,7 +584,7 @@ class Hub:
             if slot is None or str(slot) not in spools:
                 continue
             sid = spools[str(slot)]
-            used[sid] = used.get(sid, 0.0) + Hub._charged(t, share, left or {})
+            used[sid] = used.get(sid, 0.0) + Hub._charged(t, share, left or {}, printed)
         return used
 
     def spools_changed(self) -> None:
@@ -927,7 +972,7 @@ class Hub:
             raise PrinterError(tr("{name}: the printer is busy; nothing was sent.", name=state.name))
         forced = bool(force) and source == "user"
         report = await self.analyze_printer_file(printer_id, name, data)
-        mappings, words = None, []
+        mappings, words, heads = None, [], None
         if name.lower().endswith(".3mf") or driver.remaps_gcode:
             if start:
                 mappings, words = await plugins.settle(driver.filament_mapping(report.get("tools") or [], mapping))
@@ -955,6 +1000,7 @@ class Hub:
                                   name=state.name))
         if start:
             await driver.start_print(name, mappings=mappings, leveling=leveling, plate=plate)
+            self._note_heads(printer_id, name, heads)
             description = tr("{name}: send “{file}” and start the print", name=state.name, file=name)
             if words:
                 description += " (" + ", ".join(words) + ")"
@@ -1228,11 +1274,13 @@ class Hub:
             self._dispatching.discard(printer_id)
             self._queue_changed(printer_id)
 
-    async def _queue_after(self, event: Event) -> None:
-        """A print ended: count the copy of its queue entry, or stop the queue if it did not finish."""
+    def _queue_count(self, event: Event) -> Event | None:
+        """A print ended: counts the copy of its queue entry, or stops the queue if it did not finish, and returns the
+        event that says so (None: not a queued print). It waits for nothing, so handle_event books the copy in the same
+        step as the job: the queue's tick never sees a copy whose print has ended but that is not counted yet."""
         entry = self.queue.printing(event.printer_id)
         if entry is None or (entry["job"] and event.job and entry["job"] != event.job):
-            return                                     # not a queued print
+            return None                                # not a queued print
         copy_no, name = entry["done"] + 1, event.printer_name
         info = {"file": entry["file"], "copy": copy_no, "copies": entry["copies"]}
         if event.kind == "print_finished":
@@ -1250,9 +1298,7 @@ class Hub:
             kind, severity = "queue_failed", "warn"
             text = tr("{name}: queue stopped – copy {copy} of {copies} of “{file}” did not finish. Check the printer, "
                       "then try the entry again or remove it.", name=name, **info)
-        await self.handle_event(Event(event.printer_id, name, kind, severity, text, job=event.job,
-                                      queue=self._queue_info(entry, copy_no)))
-        self._queue_changed(event.printer_id)
+        return Event(event.printer_id, name, kind, severity, text, job=event.job, queue=self._queue_info(entry, copy_no))
 
     async def _queue_tick(self, now: float) -> None:
         """Every few seconds: start what may start, and stop a queue whose copy never showed up as a print."""
@@ -1372,6 +1418,7 @@ class Hub:
         name = str(params.get("file") or "")
         if not isinstance(params.get("mapping"), dict):
             await driver.start_print(name)               # explains where such prints are started
+            self._note_heads(printer_id, name, None)
             return []
         epoch = self._stop_epoch
         data = await driver.download(name)
@@ -1386,7 +1433,25 @@ class Hub:
                                   name=driver.state.name))
         await driver.start_print(name, mappings=mappings, leveling=bool(params.get("leveling")),
                                  plate=report.get("plate"))
+        self._note_heads(printer_id, name, await plugins.settle(driver.mapped_heads(mappings)))
         return words
+
+    def _note_heads(self, printer_id: str, filename: str, heads: dict[int, int] | None) -> None:
+        """Remembers the heads a start put the file's filaments on (a map table), for the spools charged when the
+        print ends; a start without a map table forgets them."""
+        if heads:
+            self._start_heads[printer_id] = (filename, dict(heads))
+        else:
+            self._start_heads.pop(printer_id, None)
+
+    def _started_heads(self, printer_id: str, job: dict | None) -> dict[int, int] | None:
+        """The heads of the print that just ended, if AMPI started its file with a map table (None: filament n
+        printed with head n, as the printer does without one)."""
+        started = self._start_heads.pop(printer_id, None)
+        if started is None or job is None:
+            return None
+        names = [str(name or "").replace("\\", "/").rsplit("/", 1)[-1] for name in (started[0], job.get("file"))]
+        return started[1] if names[0] == names[1] else None
 
     async def _check_before_print(self, driver: PrinterDriver, printer_id: str, filename: str) -> None:
         """Refuses a print start when the G-code check finds errors or cannot read the file."""

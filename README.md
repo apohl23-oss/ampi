@@ -509,8 +509,10 @@ head, an AMS tray, the external spool), and the overview shows the rest under th
   values as a hint (e.g. 1 kg: cardboard ≈ 155 g, plastic ≈ 190 g). Cardboard spools can weigh a few grams more when
   damp.
 - **After a print** AMPI takes what the G-code analysis says the print used off the assigned spools (a cancelled
-  print by its progress) and notes it in the event list. This works where AMPI can download the file (Klipper,
-  RepRapFirmware); on printers with several heads, tool *n* is head *n*. On Bambu Lab printers in LAN mode AMPI
+  print by what the file's layers up to the one it stopped on take, start sequence included – the printer's progress
+  counts the start sequence's time and runs far ahead early on) and notes it in the event list. This works where AMPI
+  can download the file (Klipper, RepRapFirmware); on printers with several heads, tool *n* is head *n*, unless AMPI
+  started the print with other heads (Snapmaker U1). On Bambu Lab printers in LAN mode AMPI
   takes each filament's grams from the print file off the spool in its AMS tray (several filaments too, and the
   external spool); for FlashForge, weigh or correct the rest by hand. Each print is recorded from its start with the
   spools loaded then: a spool swapped during the print does not get its consumption, and no print is charged twice.

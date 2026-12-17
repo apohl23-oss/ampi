@@ -215,6 +215,12 @@ class PrinterDriver(ABC):
         are charged in full. Printers the G-code check reads need none: the hub reads their file itself."""
         return None
 
+    async def printed_share(self, filename: str, end_layer: int) -> dict[int, float] | None:
+        """For printers whose grams come from print_usage: the share (0–1) of each filament (0-based index) that a
+        print which stopped at end_layer used, as ObjectUse.printed_share counts it. None: unknown, the print is
+        charged by its last progress. Printers the G-code check reads need none: the hub reads their file itself."""
+        return None
+
     async def skip_objects(self, ids: list[str]) -> None:
         """Leaves objects of the running print out (ids of state.objects, checked by the hub)."""
         raise NotSupported(tr("This printer cannot skip objects."))

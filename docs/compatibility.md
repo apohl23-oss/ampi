@@ -25,8 +25,9 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 ¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Confirmed
 on all four printers above in one hardware test (17 Dec 2026), with the device panel² while idle and printing. A
 Bambu Lab printer ends a cancelled print as `FAILED` with print error 0300_400C ("The task was canceled", X1C 01.12
-and A1 mini 01.08): AMPI counts it as cancelled, not as a fault, and charges the spools with the progress the print
-last reported. Moonraker answers pause, resume and cancel only when the printer's macro has run (the U1's resume
+and A1 mini 01.08): AMPI counts it as cancelled, not as a fault, and charges the spools with what the file's layers
+up to the one it stopped on take (the printer's progress counts the start sequence's time: an X1C reported 60 % on
+layer 3 of 33, the layers took 23 %). Moonraker answers pause, resume and cancel only when the printer's macro has run (the U1's resume
 heats the head up again first), so AMPI waits up to 5 minutes for them. A Bambu Lab printer runs commands sent
 during homing after it. Sending a
 sliced 3MF to a Bambu Lab printer with one nozzle and starting it with the chosen AMS slots (FTPS upload, then

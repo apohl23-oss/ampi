@@ -253,6 +253,38 @@ def test_a_copy_that_never_shows_up_stops_the_queue(tmp_path, monkeypatch):
     assert entry["status"] == "failed" and seen[-1] == "queue_failed"
 
 
+
+@pytest.mark.parametrize("end", ["complete", "cancelled"])
+def test_the_queue_counts_a_copy_before_its_end_is_announced(tmp_path, monkeypatch, end):
+    # The end of a print is announced aloud, which takes seconds; the queue's tick ran meanwhile, saw a ready printer
+    # without a job and stopped the series as if the copy had never shown up (an X1C, 2026-12-17)
+    monkeypatch.setattr("ampi.hub.QUEUE_START_GRACE_S", 0.0)
+
+    async def scenario(hub, printer):
+        entry = await hub.enqueue("p1", "part.gcode", GCODE, copies=2)
+        await hub.confirm_plate_clear("p1")
+        await settle()
+        printer.go("printing")
+        await settle()
+        broadcast = hub.broadcast
+
+        async def slow(message):
+            if message.get("type") == "event" and message["event"]["kind"] in ("print_finished", "print_cancelled"):
+                await hub._queue_tick(10 ** 10)                        # the tick comes while the end goes out
+            await broadcast(message)
+        hub.broadcast = slow
+        printer.go(end)
+        await settle()
+        return hub.queue.get(entry["id"]), kinds(hub), hub.events
+    entry, seen, events = with_hub(tmp_path, scenario)
+    if end == "complete":
+        assert entry["done"] == 1 and entry["status"] == "waiting"
+        assert seen == ["queue_added", "queue_started", "queue_next"]
+    else:                                                              # stopped, and for the right reason
+        assert entry["done"] == 0 and entry["status"] == "failed"
+        assert seen == ["queue_added", "queue_started", "queue_failed"]
+        assert entry["note"] == [e["text"] for e in events if e["kind"] == "print_cancelled"][0]
+
 def test_queue_over_the_web(tmp_path):
     async def scenario(hub, printer):
         hub.config.data["server"].update(access_token="full-token", read_token="read-token")

@@ -912,6 +912,13 @@ class BambuPrinter(PrinterDriver):
             return None
         return self._usage_use.left_out(skipped, end_layer)
 
+    async def printed_share(self, filename: str, end_layer: int) -> dict[int, float] | None:
+        """The share of each filament that a cancelled print used up to its last layer, from the same plate pass."""
+        found = self._print_named(filename)
+        if found is None or found[0] != self._plate_for or self._usage_use is None:
+            return None
+        return self._usage_use.printed_share(end_layer)
+
     def _print_named(self, filename: str) -> tuple[tuple, dict[int, str]] | None:
         """The running print or the one that ended last, if the job's file names it: (its key, its trays)."""
         name = str(filename or "").strip()

@@ -532,9 +532,11 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
   Spule ab. Deren Gewicht kommt vom Hersteller, aus dem Katalog oder von einer leeren Spule derselben Art; der Editor
   zeigt typische Werte als Hinweis (z. B. 1 kg: Pappe ≈ 155 g, Kunststoff ≈ 190 g). Pappspulen können feucht ein paar
   Gramm mehr wiegen.
-- **Nach einem Druck** zieht AMPI ab, was der Druck laut G-Code-Analyse verbraucht hat (ein abgebrochener Druck
-  anteilig nach Fortschritt), und vermerkt das in den Ereignissen. Das geht, wo AMPI die Datei herunterladen kann
-  (Klipper, RepRapFirmware); bei mehreren Köpfen druckt Werkzeug *n* mit Kopf *n*. Bei Bambu-Lab-Druckern im
+- **Nach einem Druck** zieht AMPI ab, was der Druck laut G-Code-Analyse verbraucht hat (ein abgebrochener Druck so
+  viel, wie die Schichten der Datei bis zur letzten gedruckten samt Startsequenz brauchen – der Fortschritt des
+  Druckers zählt die Zeit der Startsequenz mit und eilt anfangs weit voraus), und vermerkt das in den Ereignissen. Das
+  geht, wo AMPI die Datei herunterladen kann (Klipper, RepRapFirmware); bei mehreren Köpfen druckt Werkzeug *n* mit
+  Kopf *n*, außer AMPI hat den Druck mit anderen Köpfen gestartet (Snapmaker U1). Bei Bambu-Lab-Druckern im
   LAN-Modus nimmt AMPI je Filament die Gramm aus der Druckdatei von der Spule im zugehörigen AMS-Fach (auch bei
   mehreren Filamenten und bei der externen Spule); beim FlashForge den Rest von Hand wiegen oder korrigieren. Jeder
   Druck wird ab seinem Start mit den dann eingelegten Spulen festgehalten: Eine während des Drucks getauschte Spule

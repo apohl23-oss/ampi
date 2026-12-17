@@ -46,6 +46,18 @@ def test_a_cancelled_print_ends_at_its_last_layer():
     assert use.left_out({"B": 2}, end_layer=2) == {}
 
 
+
+def test_a_cancelled_print_used_its_layers_up_to_the_last():
+    use = use_of_two_cubes()
+    assert use.printed_share(0) == {0: 4 / 64}                  # stopped in the start sequence: the purge line
+    assert use.printed_share(1) == {0: 24 / 64}                 # the layer it stopped on counts in full
+    assert use.printed_share(3) == {0: 1.0} and use.printed_share(9) == {0: 1.0}
+    two = ObjectUse()
+    two.add(None, 0, 0, 2.0)
+    two.add("A", 0, 1, 8.0)
+    two.add("B", 1, 2, 5.0)
+    assert two.printed_share(1) == {0: 1.0, 1: 0.0}             # filament 2 had not started yet
+
 def test_unknown_layers_and_objects_are_charged():
     use = use_of_two_cubes()
     assert use.left_out({"B": None}) == {}                      # when it was skipped is unknown
@@ -285,7 +297,7 @@ def test_the_end_of_a_print_hands_over_its_skips(tmp_path):
         job = started(hub)
         calls = []
 
-        async def use_filament(job, share, slots=frozenset(), skipped=None, end_layer=None):
+        async def use_filament(job, share, slots=frozenset(), skipped=None, end_layer=None, heads=None):
             calls.append((job["uid"], share, skipped, end_layer))
         hub._use_filament = use_filament
         hub._skips["x1"] = {"47": 4}
@@ -299,14 +311,14 @@ def test_the_end_of_a_print_hands_over_its_skips(tmp_path):
 
 def test_a_cancelled_print_is_charged_by_the_progress_it_last_reported(tmp_path):
     # Both drivers report no progress once a print is cancelled (seen on the X1C, the A1 mini and the U1), so the
-    # share of a cancelled print is the last one seen while it ran
+    # share handed on is the last one seen while it ran: the fallback where the file's layers are unknown
     async def scenario():
         hub = bambu_hub(tmp_path)
         state = hub.states["x1"]
         state.filename = "two"
         calls = []
 
-        async def use_filament(job, share, slots=frozenset(), skipped=None, end_layer=None):
+        async def use_filament(job, share, slots=frozenset(), skipped=None, end_layer=None, heads=None):
             calls.append((job["file"], share, end_layer))
         hub._use_filament = use_filament
         state.status, state.progress, state.layer = "printing", 0.5, 20
@@ -319,3 +331,97 @@ def test_a_cancelled_print_is_charged_by_the_progress_it_last_reported(tmp_path)
         await asyncio.sleep(0.05)
         assert calls == [("two", 0.93, 32)] and "x1" not in hub._progress
     asyncio.run(scenario())
+
+
+
+def test_a_cancelled_print_is_charged_by_the_layers_of_its_file(tmp_path):
+    # A cancel on the X1C at layer 3 of 33 reported 60 % (the slicer's M73 counts the start sequence's time) and
+    # charged 4 g of 6.1 g; the layers up to the last one took a tenth of that
+    async def scenario():
+        hub = bambu_hub(tmp_path)
+        driver = hub.drivers["x1"]
+        hub.states["x1"].kind = "moonraker"
+        hub.states["x1"].filaments = [Filament(slot="0", label="T0", material="PLA", present=True)]
+        hub.spools.create({"name": "A", "net_weight": 1000, "printer_id": "x1", "slot": "0"})
+        job = started(hub, "cubes.gcode")
+        downloads, checked = [], []
+
+        async def download(filename):
+            downloads.append(filename)
+            return KLIPPER.encode()
+
+        async def analyze(printer_id, filename, data=None):
+            checked.append(data is not None)
+            return {"tools": [{"index": 0, "used_g": 40.0}]}
+        driver.download, hub.analyze_printer_file = download, analyze
+        await hub._use_filament(job, 0.9, {"0"}, None, 1)      # 2 mm before layer 1, 20 mm on it, of 40 mm
+        assert downloads == ["cubes.gcode"] and checked == [True]
+        assert round(hub.spools.list()[0]["remaining"], 1) == 978.0            # 55 %, not the 90 % reported
+    asyncio.run(scenario())
+
+
+def test_a_cancelled_bambu_print_is_charged_by_the_layers_of_its_plate(tmp_path):
+    async def scenario():
+        hub = bambu_hub(tmp_path)
+        driver = hub.drivers["x1"]
+        hub.spools.create({"name": "A", "net_weight": 1000, "printer_id": "x1", "slot": "1-2"})
+        driver.print_usage_result = [{"index": 0, "used_g": 10.0, "slot": "1-2"}]
+        asked, answers = [], [{0: 0.1}, None, {0: 0.5}]
+
+        async def printed_share(filename, end_layer):
+            asked.append((filename, end_layer))
+            return answers.pop(0)
+
+        async def skipped_share(filename, skipped, end_layer=None):
+            return {0: 0.2}
+        driver.printed_share, driver.skipped_share = printed_share, skipped_share
+        remaining = []
+        for skipped in (None, None, {"47": 1}):
+            job = started(hub)
+            await hub._use_filament(job, 0.6, {"1-2"}, skipped, 3)
+            remaining.append(round(hub.spools.list()[0]["remaining"], 1))
+        assert asked == [("two", 3)] * 3
+        # 10 % of 10 g; unknown layers: the 60 % progress; half the plate less the fifth a skipped object left
+        assert remaining == [999.0, 993.0, 990.0]
+    asyncio.run(scenario())
+
+
+def test_a_bambu_printer_names_what_a_cancelled_print_used(monkeypatch):
+    use = ObjectUse()
+    use.add("47", 0, 1, 6.0)
+    use.add("47", 0, 2, 6.0)
+    use.add(None, 0, 1, 8.0)
+    plate = PlateObjects(objects=[PrintObject(id="47", name="Cube")], filaments={0: 2.0}, use=use)
+    monkeypatch.setattr(bambu_files, "load_plate", lambda *args: plate)
+
+    async def scenario():
+        printer = x1c()
+        printer._loop = asyncio.get_running_loop()
+        assert await printer.printed_share("two", 1) is None                   # no print of that name yet
+        printer._apply({"print": RUNNING})
+        await printer._objects_task
+        printer._apply({"print": {"gcode_state": "FAILED"}})
+        assert await printer.printed_share("two", 1) == {0: 0.7}
+        assert await printer.printed_share("other", 1) is None
+    asyncio.run(scenario())
+
+
+def test_the_end_of_a_print_hands_over_the_heads_it_was_started_on(tmp_path):
+    async def scenario():
+        hub = bambu_hub(tmp_path)
+        state = hub.states["x1"]
+        calls = []
+
+        async def use_filament(job, share, slots=frozenset(), skipped=None, end_layer=None, heads=None):
+            calls.append(heads)
+        hub._use_filament = use_filament
+        for stored in ("cache/two", "other"):
+            started(hub)
+            hub._note_heads("x1", stored, {0: 2, 1: 3})
+            state.status = "complete"
+            await hub.handle_event(Event("x1", "X1C", "print_finished", "info", "done"), state)
+            await asyncio.sleep(0.05)
+            assert "x1" not in hub._start_heads                 # used once, by the print that ended
+        return calls
+    # The file the heads were noted for must be the one that ended: one started on the display knows none
+    assert asyncio.run(scenario()) == [{0: 2, 1: 3}, None]

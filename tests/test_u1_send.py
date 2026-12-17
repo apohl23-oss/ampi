@@ -15,6 +15,7 @@ from aiohttp.test_utils import TestServer
 
 from ampi.gcode_check import analyze
 from ampi.hub import CheckBlocked, Hub
+from ampi.monitor import Event
 from ampi.printers.base import NotSupported, PrinterError
 from ampi.printers.moonraker import MoonrakerPrinter
 from tests.test_gcode import GOOD_BODY, coloured, orca_file
@@ -223,6 +224,40 @@ def test_pause_resume_and_cancel_wait_for_the_printers_macro():
     asyncio.run(scenario())
     assert seen == [("POST", f"/printer/print/{what}", 300) for what in ("pause", "resume", "cancel")]
 
+
+def test_a_print_is_charged_to_the_heads_it_was_started_on(tmp_path):
+    # Filament 1 printed with head 3 and filament 2 with head 4: their spools pay, not those of heads 1 and 2 (filament
+    # n → head n holds only for a print started without a map table)
+    async def scenario():
+        hub = Hub(tmp_path)
+        driver = u1(hub._on_state)
+        hub.drivers["u1"], hub.states["u1"] = driver, driver.state
+        for slot in ("0", "1", "2", "3"):
+            hub.spools.create({"name": f"Head {int(slot) + 1}", "net_weight": 1000, "printer_id": "u1", "slot": slot})
+
+        async def upload(name, data): ...
+
+        async def download(name):
+            return FILE
+        driver.upload, driver.download = upload, download
+        await hub.send_file("u1", "zwei.gcode", FILE, start=True, mapping={"0": 3, "1": 4})
+        assert hub._start_heads["u1"] == ("zwei.gcode", {0: 2, 1: 3})
+
+        async def analyze(printer_id, filename, data=None):         # the test file's grams round to nothing
+            return {"tools": [{"index": 0, "used_g": 4.0}, {"index": 1, "used_g": 2.0}]}
+        hub.analyze_printer_file = analyze
+        state = driver.state
+        state.status, state.filename = "printing", "zwei.gcode"
+        hub.jobs.on_event(Event("u1", "U1", "print_started", "info", "started"), state, hub.spools.assigned("u1"))
+        state.status = "complete"
+        await hub.handle_event(Event("u1", "U1", "print_finished", "info", "done"), state)
+        for _ in range(20):
+            await asyncio.sleep(0.05)
+            if any(e["kind"] == "spool_used" for e in hub.events):
+                break
+        return {s["name"]: s["remaining"] for s in hub.spools.list()}
+    left = asyncio.run(scenario())
+    assert left == {"Head 1": 1000, "Head 2": 1000, "Head 3": 996, "Head 4": 998}
 
 # --- Fans ----------------------------------------------------------------------------
 def test_the_u1_part_fan_follows_the_active_head():
