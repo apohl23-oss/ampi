@@ -233,6 +233,8 @@
   "Error {code}": "Fehler {code}",
   "Tangling": "Verheddern",
   "Part fan head {n}": "Bauteillüfter Kopf {n}",
+  "Part fan head {n} (active)": "Bauteillüfter Kopf {n} (aktiv)",
+  "Part fan of the active head": "Bauteillüfter des aktiven Kopfes",
   "Part fan": "Bauteillüfter",
   "Chamber fan": "Kammerlüfter",
   "Aux fan": "Zusatzlüfter",

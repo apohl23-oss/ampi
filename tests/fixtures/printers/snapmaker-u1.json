@@ -3544,28 +3544,32 @@
    "min_temp": 0.0,
    "max_temp": 300.0,
    "min_extrude_temp": 170.0,
-   "max_extrude_only_distance": 200.0
+   "max_extrude_only_distance": 200.0,
+   "fan": "fan"
   },
   "extruder1": {
    "nozzle_diameter": 0.4,
    "min_temp": 0.0,
    "max_temp": 300.0,
    "min_extrude_temp": 170.0,
-   "max_extrude_only_distance": 200.0
+   "max_extrude_only_distance": 200.0,
+   "fan": "fan_generic e1_fan"
   },
   "extruder2": {
    "nozzle_diameter": 0.4,
    "min_temp": 0.0,
    "max_temp": 300.0,
    "min_extrude_temp": 170.0,
-   "max_extrude_only_distance": 200.0
+   "max_extrude_only_distance": 200.0,
+   "fan": "fan_generic e2_fan"
   },
   "extruder3": {
    "nozzle_diameter": 0.4,
    "min_temp": 0.0,
    "max_temp": 300.0,
    "min_extrude_temp": 170.0,
-   "max_extrude_only_distance": 200.0
+   "max_extrude_only_distance": 200.0,
+   "fan": "fan_generic e3_fan"
   }
  },
  "webcams": [],
@@ -3610,10 +3614,6 @@
     true
    ],
    [
-    "fan_generic cavity_fan",
-    true
-   ],
-   [
     "fan_generic e1_fan",
     true
    ],
@@ -3623,6 +3623,10 @@
    ],
    [
     "fan_generic e3_fan",
+    true
+   ],
+   [
+    "fan_generic cavity_fan",
     true
    ]
   ],

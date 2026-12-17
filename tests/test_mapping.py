@@ -2,7 +2,7 @@
 
 from ampi.model import PrinterState
 from ampi.printers.bambu import map_report, merge_report
-from ampi.printers.moonraker import build_state, estimate_remaining, select_objects
+from ampi.printers.moonraker import build_state, estimate_remaining, fan_binding, select_objects
 
 
 def u1_status(**overrides):
@@ -63,6 +63,51 @@ def test_moonraker_standby_u1():
     assert state.filaments[3].color == "#D81B60"
     assert state.filaments[3].present is False   # Sensor meldet leer, obwohl die Tabelle "vorhanden" sagt
     assert state.progress is None and state.remaining_s is None
+
+
+# The fans of each head as the U1's printer.cfg binds them (configfile settings, firmware 2.0.0.205)
+U1_SETTINGS = {"extruder": {"fan": "fan", "nozzle_diameter": 0.4}, "extruder1": {"fan": "fan_generic e1_fan"},
+               "extruder2": {"fan": "fan_generic e2_fan"}, "extruder3": {"fan": "fan_generic e3_fan"},
+               "heater_bed": {"max_temp": 100}}
+
+
+def test_u1_fan_binding_comes_from_the_extruder_sections():
+    assert fan_binding(U1_SETTINGS) == {"extruder": "fan", "extruder1": "fan_generic e1_fan",
+                                        "extruder2": "fan_generic e2_fan", "extruder3": "fan_generic e3_fan"}
+    # plain Klipper: no extruder binds [fan], so nothing is bound
+    assert fan_binding({"extruder": {"nozzle_diameter": 0.4}, "extruder1": {"fan": "fan_generic t1"}}) == {}
+    assert fan_binding({}) == {}
+
+
+def test_u1_part_fan_is_the_active_heads():
+    # On the U1 [fan] is the part fan of the active head (ACTIVATE_EXTRUDER binds it). With head 3 active, AMPI
+    # showed it as "part fan head 1" and head 3's own fan beside it: one fan under two names at the same speed.
+    binding = fan_binding(U1_SETTINGS)
+    state = PrinterState("u1", "U1", "moonraker")
+    status = u1_status(toolhead={"extruder": "extruder2"}, fan={"speed": 0.5},
+                       **{"fan_generic e2_fan": {"speed": 0.5}, "fan_generic e3_fan": {"speed": 0.0}})
+    build_state(state, status, binding=binding)
+    assert [(f.id, f.label, f.speed) for f in state.fans] == [
+        ("fan_generic e1_fan", "Bauteillüfter Kopf 2", 0.5),
+        ("fan", "Bauteillüfter Kopf 3 (aktiv)", 0.5),
+        ("fan_generic e3_fan", "Bauteillüfter Kopf 4", 0.0),
+        ("fan_generic cavity_fan", "Kammerlüfter", 0.0)]            # head 1's fan cannot be reached meanwhile
+
+    build_state(state, u1_status(toolhead={"extruder": "extruder"}, **{"fan_generic e2_fan": {"speed": 0.0},
+                                                                     "fan_generic e3_fan": {"speed": 0.0}}),
+                binding=binding)
+    assert [f.label for f in state.fans] == ["Bauteillüfter Kopf 1 (aktiv)", "Bauteillüfter Kopf 2",
+                                             "Bauteillüfter Kopf 3", "Bauteillüfter Kopf 4", "Kammerlüfter"]
+
+    build_state(state, u1_status(toolhead={"extruder": ""}), binding=binding)     # no head reported yet
+    assert state.fans[0].label == "Bauteillüfter des aktiven Kopfes"
+
+
+def test_a_single_head_ignores_a_fan_binding():
+    state = PrinterState("k", "Klipper", "moonraker")
+    build_state(state, {"extruder": {"temperature": 20.0, "target": 0.0}, "fan": {"speed": 0.2},
+                        "toolhead": {"extruder": "extruder"}}, binding={"extruder": "fan"})
+    assert [(f.id, f.label) for f in state.fans] == [("fan", "Bauteillüfter")]
 
 
 def test_moonraker_printing_and_paused():

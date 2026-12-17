@@ -114,12 +114,12 @@ def replay(report: dict) -> PrinterState:
     """Feeds a report through the mapping functions AMPI uses at runtime."""
     from .printers.bambu import map_report
     from .printers.flashforge import map_detail
-    from .printers.moonraker import build_state
+    from .printers.moonraker import build_state, fan_binding
     from .printers.reprap import map_model
 
     state = PrinterState(id="report", name=report.get("printer", "Printer"), kind=report["kind"])
     if report["kind"] == "moonraker":
-        build_state(state, report["status"])
+        build_state(state, report["status"], binding=fan_binding(report.get("settings") or {}))
         state.model = report.get("model", "")
     elif report["kind"] == "bambu":
         map_report(state, report["report"], report.get("model") or "p1")
@@ -146,7 +146,8 @@ def _header(kind: str, model: str, name: str) -> dict:
 # --- Moonraker --------------------------------------------------------
 SETTINGS = ("printer", "stepper_x", "stepper_y", "stepper_z", "heater_bed")
 SETTING_KEYS = ("kinematics", "max_velocity", "max_accel", "position_min", "position_max", "position_endstop",
-                "nozzle_diameter", "min_extrude_temp", "max_extrude_only_distance", "max_temp", "min_temp")
+                "nozzle_diameter", "min_extrude_temp", "max_extrude_only_distance", "max_temp", "min_temp",
+                "fan")             # an extruder's part fan (Snapmaker U1), see moonraker.fan_binding
 
 
 async def capture_moonraker(cfg: dict) -> dict:

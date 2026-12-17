@@ -25,6 +25,9 @@ from .moonraker import build_state, mmu_slots, mmu_tools, skip_lock
 SPEED = 6.0   # the demo runs six times faster than real time, so progress visibly moves
 SENT_JOB_S = 60.0     # a file AMPI sent to a demo Bambu printer prints for a minute, then waits for "plate clear"
 SWAP_EMPTY_S = 20.0   # spool_swap_s: how long the tray stays empty (AMPI counts a spool as taken out after 15 s)
+# The part fan of each U1 head, as the U1's printer.cfg binds them: [fan] is always the active head's fan
+U1_FANS = {"extruder": "fan", "extruder1": "fan_generic e1_fan", "extruder2": "fan_generic e2_fan",
+           "extruder3": "fan_generic e3_fan"}
 
 DEMO_PRINTERS = [
     {"id": "demo-u1", "name": "Snapmaker U1", "type": "demo", "model": "u1", "scenario": "printing"},
@@ -303,7 +306,9 @@ class DemoPrinter(PrinterDriver):
             "exception_manager": {"exceptions": []},
             "exclude_object": self._objects() if self.active else {"objects": [], "excluded_objects": []},
         }
-        if not u1:            # a plain Klipper printer: one head, no Snapmaker objects
+        if u1:                # as on the U1, [fan] reports the active head's part fan
+            status["fan"] = dict(status[U1_FANS.get(self.tool, "fan")])
+        else:                 # a plain Klipper printer: one head, no Snapmaker objects
             for key in ("print_task_config", "defect_detection", "exception_manager", "fan_generic e1_fan",
                         "fan_generic e2_fan", "fan_generic e3_fan", "fan_generic cavity_fan",
                         "temperature_sensor cavity", "led cavity_led"):
@@ -315,7 +320,7 @@ class DemoPrinter(PrinterDriver):
             status["mmu"] = self._mmu()
             status["idle_timeout"] = {"state": "Printing" if self.active else "Ready"}
         self.raw = ("moonraker", status)          # for the compatibility report (and tool_slots)
-        build_state(self.state, status, {"estimated_time": self.total_s})
+        build_state(self.state, status, {"estimated_time": self.total_s}, U1_FANS if u1 else None)
         if self.model in KLIPPER_WITH_MMU:        # as MoonrakerPrinter._apply: the gates replace the head sensors
             self.state.filaments = mmu_slots(status)
 
@@ -439,7 +444,8 @@ class DemoPrinter(PrinterDriver):
 
     async def set_fan(self, fan_id: str, speed: float) -> None:
         fan, speed = check_speed(self.state, fan_id, speed)
-        self.fans[fan.id] = speed
+        u1_part_fan = fan.id == "fan" and self.model == "u1"
+        self.fans[U1_FANS.get(self.tool, "fan") if u1_part_fan else fan.id] = speed
 
     async def heaters_off(self) -> None:
         for heater in self.state.heaters:

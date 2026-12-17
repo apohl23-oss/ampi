@@ -222,3 +222,34 @@ def test_pause_resume_and_cancel_wait_for_the_printers_macro():
         await driver.cancel()
     asyncio.run(scenario())
     assert seen == [("POST", f"/printer/print/{what}", 300) for what in ("pause", "resume", "cancel")]
+
+
+# --- Fans ----------------------------------------------------------------------------
+def test_the_u1_part_fan_follows_the_active_head():
+    # u1-klipper binds the active head's part fan to [fan] (each extruder's `fan` option); AMPI reads that binding
+    # with the machine data and names the fan after the head it drives now
+    driver = u1()
+    settings = {"extruder": {"fan": "fan", "nozzle_diameter": 0.4}, "extruder1": {"fan": "fan_generic e1_fan"},
+                "extruder2": {"fan": "fan_generic e2_fan"}, "extruder3": {"fan": "fan_generic e3_fan"}}
+
+    async def request(method, path, **kwargs):
+        driver.requests.append((method, path, kwargs.get("params")))
+        if "configfile" in path:
+            return {"result": {"status": {"configfile": {"settings": settings}}}}
+        return {"result": {"software_version": "2.0.0.205_20260914173503"}}
+    driver._request = request
+
+    async def scenario():
+        await driver._read_machine(list(REPORT["objects"]))
+        driver._status["toolhead"] = {**driver._status.get("toolhead", {}), "extruder": "extruder2"}
+        driver._apply()
+        fans = [(f.id, f.label) for f in driver.state.fans]
+        await driver.set_fan("Bauteillüfter Kopf 3 (aktiv)", 50)
+        await driver.set_fan("Bauteillüfter Kopf 2", 100)
+        return fans
+    fans = asyncio.run(scenario())
+    assert driver._machine["fan_binding"]["extruder2"] == "fan_generic e2_fan"
+    assert fans == [("fan_generic e1_fan", "Bauteillüfter Kopf 2"), ("fan", "Bauteillüfter Kopf 3 (aktiv)"),
+                    ("fan_generic e3_fan", "Bauteillüfter Kopf 4"), ("fan_generic cavity_fan", "Kammerlüfter")]
+    assert [r[2]["script"] for r in driver.requests if r[1] == "/printer/gcode/script"] == [
+        "M106 S128", "SET_FAN_SPEED FAN=e1_fan SPEED=1.00"]

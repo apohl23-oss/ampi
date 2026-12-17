@@ -244,6 +244,40 @@ def fan_label(fan_id: str, extruders: int) -> str:
     return _pretty(short)
 
 
+def fan_binding(settings: dict) -> dict[str, str]:
+    """The part fan each head binds, from the `fan` option of its extruder section: on the Snapmaker U1
+    (u1-klipper's extruder.py) ACTIVATE_EXTRUDER makes the active head's fan the printer's [fan], so `fan` and M106
+    always mean the active head's part fan. Empty where no head binds [fan] (plain Klipper has no such option)."""
+    binding = {name: str(sec["fan"]) for name, sec in settings.items()
+               if _EXTRUDER.match(name) and isinstance(sec, dict) and sec.get("fan")}
+    return binding if "fan" in binding.values() else {}
+
+
+def build_fans(status: dict, extruders: list[str], active: str, binding: dict[str, str] | None = None) -> list[Fan]:
+    """The fans of a Moonraker status. With a binding (see fan_binding) [fan] is shown as the active head's part fan
+    and that head's own fan_generic is left out: it is the same fan twice, and a set speed would show on both."""
+    binding = binding if len(extruders) > 1 else None
+    if not binding:
+        fans = [Fan("fan", fan_label("fan", len(extruders)), status["fan"].get("speed"))] if "fan" in status else []
+        return fans + [Fan(name, fan_label(name, len(extruders)), obj.get("speed"))
+                       for name, obj in sorted(status.items()) if name.startswith("fan_generic ")]
+    heads = {fan: extruder_index(name) + 1 for name, fan in binding.items()}
+    ordered: list[tuple[int, Fan]] = []
+    if "fan" in status:
+        label = (tr("Part fan head {n} (active)", n=extruder_index(active) + 1) if active in binding
+                 else tr("Part fan of the active head"))
+        ordered.append((extruder_index(active) + 1 if active in binding else 0,
+                        Fan("fan", label, status["fan"].get("speed"))))
+    for name, obj in sorted(status.items()):
+        if not name.startswith("fan_generic ") or name == binding.get(active):
+            continue
+        if name in heads:
+            ordered.append((heads[name], Fan(name, tr("Part fan head {n}", n=heads[name]), obj.get("speed"))))
+        else:
+            ordered.append((len(extruders) + 1, Fan(name, fan_label(name, len(extruders)), obj.get("speed"))))
+    return [fan for _, fan in sorted(ordered, key=lambda item: item[0])]
+
+
 def estimate_remaining(progress: float | None, elapsed: float | None, slicer_total: float | None) -> float | None:
     """Combines the slicer estimate with an extrapolation from the progress so far."""
     if progress is None or elapsed is None:
@@ -371,8 +405,10 @@ def mmu_tools(status: dict) -> dict[int, str]:
             if isinstance(gate, int) and gate >= 0}
 
 
-def build_state(state: PrinterState, status: dict, meta: dict | None = None) -> None:
-    """Maps the Moonraker object status onto the common model (labels in the current language)."""
+def build_state(state: PrinterState, status: dict, meta: dict | None = None,
+                binding: dict[str, str] | None = None) -> None:
+    """Maps the Moonraker object status onto the common model (labels in the current language). binding:
+    the part fan of each head, where the active head's fan is the printer's [fan] (see fan_binding())."""
     meta = meta or {}
     webhooks = status.get("webhooks") or {}
     stats = status.get("print_stats") or {}
@@ -429,15 +465,8 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None) -> 
                 break
     state.heaters = heaters
 
-    fans: list[Fan] = []
-    if "fan" in status:
-        fans.append(Fan("fan", fan_label("fan", len(extruders)), status["fan"].get("speed")))
-    for name, obj in sorted(status.items()):
-        if name.startswith("fan_generic "):
-            fans.append(Fan(name, fan_label(name, len(extruders)), obj.get("speed")))
-    state.fans = fans
-
     active = (status.get("toolhead") or {}).get("extruder") or ""
+    state.fans = build_fans(status, extruders, active, binding)
     state.active_tool = next((h.label for h in heaters if h.id == active), "") if len(extruders) > 1 else ""
 
     sensors = {name.split(" ", 1)[1]: obj for name, obj in status.items()
@@ -595,6 +624,7 @@ class MoonrakerPrinter(PrinterDriver):
                                      and (name == "heater_bed" or _EXTRUDER.match(name)
                                           or name.startswith("heater_generic "))}
             machine["idle_timeout"] = float((settings.get("idle_timeout") or {}).get("timeout") or 0) or None
+            machine["fan_binding"] = fan_binding(settings)
         except Exception as exc:
             log.debug("Machine data not readable: %s", exc)
         try:            # firmware version, e.g. for the U1's object skipping lock
@@ -694,7 +724,7 @@ class MoonrakerPrinter(PrinterDriver):
             self._meta = {}
             if filename:
                 asyncio.get_running_loop().create_task(self._load_metadata(filename))
-        build_state(self.state, self._status, self._meta)
+        build_state(self.state, self._status, self._meta, self._machine.get("fan_binding"))
         # A Klipper multi-material unit (Happy Hare, AFC) has gates or lanes instead of head sensors; the U1's own
         # filament table stays as it is.
         slots = mmu_slots(self._status)
