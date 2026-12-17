@@ -15,14 +15,20 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 
 | Printer | Firmware | Status, temperatures, filament | Camera | Control¹ | Device panel² | Failure alerts³ | G-code check profile |
 |---|---|---|---|---|---|---|---|
-| Snapmaker U1 (4 heads) | Klipper 2.0.0.205 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 alerts | ✅ |
-| Bambu Lab X1C + AMS | 01.12.01.00 | ✅ incl. chamber | ✅ RTSPS (needs ffmpeg) | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
-| Bambu Lab A1 mini + AMS lite | 01.09.00.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
-| Bambu Lab A1 mini, external spool | 01.08.01.00 | ✅ | ✅ | 🟡 | 🟡 | ✅ settings · 🟡 HMS | ✅ |
+| Snapmaker U1 (4 heads) | Klipper 2.0.0.205 | ✅ | ✅ | ✅ | ✅ | ✅ settings · 🟡 alerts | ✅ |
+| Bambu Lab X1C + AMS | 01.12.01.00 | ✅ incl. chamber | ✅ RTSPS (needs ffmpeg) | ✅ | ✅ jog, home, light · 🟡 extrude, speed | ✅ settings · 🟡 HMS | ✅ |
+| Bambu Lab A1 mini + AMS lite | 01.09.00.00 | ✅ | ✅ | ✅ pause, resume, temperatures, fans · 🟡 cancel | ✅ jog, home, extrude, light · 🟡 speed | ✅ settings · 🟡 HMS | ✅ |
+| Bambu Lab A1 mini, external spool | 01.08.01.00 | ✅ | ✅ | ✅ | ✅ jog, home, light, speed · 🟡 extrude | ✅ settings · 🟡 HMS | ✅ |
 | Bambu Lab P1S, external spool (a tester's two reports) | 01.10.00.00 | ✅ while printing (bed levelling) and after a print of 1050 layers | 🟡 | 🟡 | 🟡 | 🟡 HMS (the report has no detection settings) | 🟡 |
 | FlashForge Creator 5 Pro (4 heads) | 2.0.0 | ✅ at rest: 4 heads, bed, chamber, material station, light · ❔ while printing · files ⁴ | ✅ | 🟡 | 🟡 light ✅ · speed ✅ · Z offset, filament of a head, plate clear ⁵ · ➖ fans | 🟡 error codes | 🟡 |
 
-¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Sending a
+¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Confirmed
+on all four printers above in one hardware test (17 Dec 2026), with the device panel² while idle and printing. A
+Bambu Lab printer ends a cancelled print as `FAILED` with print error 0300_400C ("The task was canceled", X1C 01.12
+and A1 mini 01.08): AMPI counts it as cancelled, not as a fault, and charges the spools with the progress the print
+last reported. Moonraker answers pause, resume and cancel only when the printer's macro has run (the U1's resume
+heats the head up again first), so AMPI waits up to 5 minutes for them. A Bambu Lab printer runs commands sent
+during homing after it. Sending a
 sliced 3MF to a Bambu Lab printer with one nozzle and starting it with the chosen AMS slots (FTPS upload, then
 `print.project_file` with `ams_mapping`): ✅ confirmed on an A1 mini with AMS lite (firmware 01.09.00.00, 13 Dec 2026)
 – 62 KB uploaded in 1.4 s, `project_file` answered with `success`, printed from the chosen slot (`ams_mapping [0]`);
@@ -49,7 +55,7 @@ file, the trays from the printer's report): ✅ confirmed on an A1 mini with AMS
 trays 1 and 2 and left the other two alone.
 Sending a G-code file to the Snapmaker U1 and starting it with chosen heads (Moonraker upload, then `server.files.start_local_print` over the WebSocket with `MAP_TABLE` pairs and `BED_LEVEL`, as in Snapmaker's `u1-moonraker` and `u1-klipper`): ✅ confirmed on a U1 (firmware 2.0.0.205, 14 Dec 2026) – the printer received `SDCARD_PRINT_FILE_WITH_PARAMETERS` with the map table and `BED_LEVEL=1`, and a four-colour print with PLA and PETG came out with every part in the right colour.
 Sending a G-code file to any other Klipper printer (Moonraker upload, then `/printer/print/start`; tools as sliced) and to RepRapFirmware (`rr_upload` with CRC32 standalone, `PUT /machine/file/…` with SBC, then `M32`; also third-party boards such as Mellow FLY with the TeamGloomy port): 🟡 implemented after Moonraker's and Duet Web Control's sources, not yet confirmed on a printer – reports welcome.
-² Jog, home, extrude/retract, light and speed modes – locked while a print runs.
+² Jog, home and extrude/retract (locked while a print runs, extruding below 170 °C too), light and speed modes.
 ³ "Settings" means AMPI reads which detections are switched on; "alerts" means a real alert was announced.
 ⁴ Creator 5 Pro, firmware 2.0.0: the file list (`/gcodeList`) shows only the 10 most recently used files. The
 Creator 5 has no other way to list files over the network (no TCP interface, unlike older FlashForge models), so
@@ -94,7 +100,10 @@ after it. That layer itself is charged, because the object may have been printed
 of each object per layer comes from the print's file: on Bambu Lab printers from the plate's G-code AMPI reads at
 the start (layers as `M73 L`, the printer's `layer_num`), on Klipper from the file on the printer, read once more
 after a print with skipped objects (layers as `SET_PRINT_STATS_INFO CURRENT_LAYER`, else the slicer's layer
-comments). 🟡 Implemented, not yet confirmed during a real print.
+comments). ✅ Confirmed on an A1 mini with AMS lite (firmware 01.09.00.00, 17 Dec 2026): one of four cubes skipped
+at layer 44 of 50, and 4.5 g were taken off the spool where the file gives 4.54 g for that print. 🟡 On Klipper
+implemented, not yet confirmed during a real print. An A1 mini may report the layer count of the print before for a
+while after a print starts; AMPI then looks for the print's file again once the printer reports the new count.
 
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
 and replayed by the test suite, so a change in AMPI cannot silently break it.
