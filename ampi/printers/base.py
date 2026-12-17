@@ -159,6 +159,12 @@ class PrinterDriver(ABC):
         takes the keywords mappings – from filament_mapping –, leveling and plate)."""
         raise NotSupported(tr("AMPI cannot send files to this printer yet."))
 
+    def stored_file(self, filename: str, data: bytes, plate: int | None = None) -> tuple[str, bytes]:
+        """The name and content a checked file is sent to this printer as: the file itself here. A printer that
+        cannot print the format it is given gets another (FlashForge: a 3MF's plate G-code); the hub then uploads and
+        starts that name. plate: the plate of a 3MF the G-code check read. Answers at once (in a worker thread)."""
+        return filename, data
+
     # Whether filament_mapping also applies to plain G-code (the Snapmaker U1 maps T numbers to heads at the start);
     # elsewhere only sliced 3MF files carry a mapping
     remaps_gcode = False

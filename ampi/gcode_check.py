@@ -285,6 +285,24 @@ def extract_gcode(data: bytes, filename: str) -> tuple[str, dict]:
     return raw.decode("utf-8", "replace"), extra
 
 
+PLATE_GCODE = re.compile(r"Metadata/plate_(\d+)\.gcode")
+
+
+def plate_gcode(data: bytes, plate: int | None = None) -> bytes | None:
+    """The G-code of one plate of a sliced 3MF, byte for byte: the given plate, else the first – the one extract_gcode
+    checks. None for anything else (plain G-code, a damaged archive, a 3MF without G-code)."""
+    if data[:2] != b"PK":
+        return None
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+        plates = sorted(int(m.group(1)) for m in map(PLATE_GCODE.fullmatch, archive.namelist()) if m)
+        if not plates:
+            return None
+        return archive.read(f"Metadata/plate_{plate if plate in plates else plates[0]}.gcode")
+    except (zipfile.BadZipFile, KeyError, OSError):
+        return None
+
+
 class _Scan:
     """One pass over all lines; collects settings, temperatures and movement statistics."""
 

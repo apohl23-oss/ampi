@@ -202,7 +202,8 @@ class FakeCreator5:
                                                         "levelingBeforePrint", "materialMappings")}
         part = await (await request.multipart()).next()
         data = await part.read()
-        self.uploads.append({"field": part.name, "filename": part.filename, "size": len(data), "headers": headers})
+        self.uploads.append({"field": part.name, "filename": part.filename, "size": len(data), "headers": headers,
+                             "data": data})
         if headers["serialNumber"] != SERIAL or headers["checkCode"] != CODE:
             return self.reply({"code": 1, "message": "SN is different"})
         if self.detail["status"] != "ready":
@@ -724,10 +725,11 @@ def test_send_file_checks_uploads_and_starts_with_the_chosen_heads(tmp_path, unl
         return message, hub.events[-1]
     message, event = with_hub(fake, tmp_path, scenario)
     assert "Filament 1 → Kopf 4, Filament 2 → Kopf 2" in message
-    assert event["kind"] == "action" and "„plate.3mf“ senden und den Druck starten" in event["text"]
-    assert fake.uploads[0]["filename"] == "plate.3mf" and fake.uploads[0]["headers"]["materialMappings"] is None
+    assert event["kind"] == "action" and "„plate.gcode“ senden und den Druck starten" in event["text"]
+    assert fake.uploads[0]["filename"] == "plate.gcode" and fake.uploads[0]["headers"]["materialMappings"] is None
+    assert fake.uploads[0]["data"] == C5_GCODE.encode()          # the plate's G-code, not the 3MF archive
     started = [body for path, body in fake.requests if path == "/printGcode"][0]
-    assert started["levelingBeforePrint"] is True
+    assert started["fileName"] == "plate.gcode" and started["levelingBeforePrint"] is True
     assert started["materialMappings"] == [
         {"toolId": 0, "slotId": 4, "materialName": "PLA", "toolMaterialColor": "#4CAAF8", "slotMaterialColor": "#000000"},
         {"toolId": 1, "slotId": 2, "materialName": "PETG", "toolMaterialColor": "#FFFFFF",
@@ -745,7 +747,7 @@ def test_send_file_without_a_choice_uses_the_printers_own_order(tmp_path, unlock
     starts = [body for path, body in fake.requests if path == "/printGcode"]
     assert [m["slotId"] for m in starts[0]["materialMappings"]] == [1, 2]
     assert starts[1]["fileName"] == "cube.gcode" and "materialMappings" not in starts[1]
-    assert len(starts) == 2 and [u["filename"] for u in fake.uploads] == ["plate.3mf", "cube.gcode", "later.3mf"]
+    assert len(starts) == 2 and [u["filename"] for u in fake.uploads] == ["plate.gcode", "cube.gcode", "later.gcode"]
 
 
 def test_send_file_refuses_what_does_not_fit(tmp_path, unlocked):
@@ -787,7 +789,7 @@ def test_send_file_refuses_what_does_not_fit(tmp_path, unlocked):
                       "Kopf 1, Filament 2 mit Kopf 2 und so weiter.",
                       "An einen Drucker lassen sich nur .gcode- und .3mf-Dateien senden."]
     assert "Prüfung übersprungen" in forced
-    assert [u["filename"] for u in fake.uploads] == ["cold.3mf"]
+    assert [u["filename"] for u in fake.uploads] == ["cold.gcode"]
 
 
 def test_sending_over_the_web_needs_full_access(tmp_path, unlocked):
@@ -904,3 +906,36 @@ def test_sending_follows_the_slicers_heads(tmp_path, unlocked):
     first, second = [body["materialMappings"] for path, body in fake.requests if path == "/printGcode"]
     assert [(m["toolId"], m["slotId"], m["toolMaterialColor"]) for m in first] == [(1, 2, "#9F3008"), (4, 1, "#447322")]
     assert [(m["toolId"], m["slotId"]) for m in second] == [(1, 2), (4, 4)]
+
+
+def test_a_3mf_goes_out_as_the_gcode_of_the_checked_plate(tmp_path, unlocked):
+    """A Creator 5 cannot start an OrcaSlicer .gcode.3mf: the firmware tries to unpack it. AMPI sends the G-code of the
+    plate the check read, under the name the printer will list, and starts that name with the chosen heads."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Metadata/plate_2.gcode", C5_GCODE.replace("; HEADER_BLOCK_START", "; plate 2\n; HEADER_BLOCK_START"))
+        z.writestr("Metadata/plate_10.gcode", "; plate 10")
+        z.writestr("Metadata/plate_2.png", PNG)
+    two_plates = buf.getvalue()
+    fake = FakeCreator5()
+    plain = C5_GCODE.encode()
+
+    async def scenario(hub, printer):
+        assert printer.stored_file("cube.gcode", plain) == ("cube.gcode", plain)
+        assert printer.stored_file("x.gcode.3mf", two_plates, 10) == ("x.gcode", b"; plate 10")
+        assert printer.stored_file("x.3MF", two_plates)[0] == "x.gcode"
+        assert printer.stored_file("broken.3mf", b"PK-no-zip") == ("broken.3mf", b"PK-no-zip")
+        await hub.send_file("c5", "Benchy.gcode.3mf", two_plates, mapping={"0": 4})
+        await hub.send_file("c5", "cube.gcode", plain, start=False)
+        return hub.events[-2]["text"]
+    text = with_hub(fake, tmp_path, scenario)
+    first, second = fake.uploads
+    assert first["filename"] == "Benchy.gcode" and first["data"].startswith(b"; plate 2\n")      # the lowest plate
+    assert first["headers"]["fileSize"] == str(len(first["data"])) and "„Benchy.gcode“" in text
+    assert second["filename"] == "cube.gcode" and second["data"] == plain                     # plain G-code as it is
+    started = [body for path, body in fake.requests if path == "/printGcode"]
+    assert [body["fileName"] for body in started] == ["Benchy.gcode"]
+    assert [(m["toolId"], m["slotId"]) for m in started[0]["materialMappings"]] == [(0, 4), (1, 2)]

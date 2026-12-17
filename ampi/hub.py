@@ -935,7 +935,12 @@ class Hub:
             errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
             raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
                                   name=state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
-        await driver.upload(name, data)
+        # What goes out may differ from the file in hand (FlashForge: a 3MF's plate G-code): its name is the one stored
+        # and started, and a plate number belongs to the 3MF only
+        stored, payload = await asyncio.to_thread(driver.stored_file, name, data, report.get("plate"))
+        plate = report.get("plate") if payload is data else None
+        name = upload_name(stored)
+        await driver.upload(name, payload)
         path = await plugins.settle(driver.upload_path(name))
         if path and state.can_manage_storage:
             self.uploads.add(printer_id, path)
@@ -943,7 +948,7 @@ class Hub:
             raise PrinterError(tr("{name}: emergency stop while the file was being sent – it was not started.",
                                   name=state.name))
         if start:
-            await driver.start_print(name, mappings=mappings, leveling=leveling, plate=report.get("plate"))
+            await driver.start_print(name, mappings=mappings, leveling=leveling, plate=plate)
             description = tr("{name}: send “{file}” and start the print", name=state.name, file=name)
             if words:
                 description += " (" + ", ".join(words) + ")"

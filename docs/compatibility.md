@@ -58,6 +58,10 @@ per filament of a .3mf, implemented after the community documentation of firmwar
 since 16 Dec 2026: after AMPI sent a file, a tester's Creator 5 Pro with firmware 2.0.0 started no print, reported the
 status `downloading`, stopped answering on port 8898 and offered the file as a firmware update on its display. Until
 that is understood AMPI sends nothing to FlashForge printers; starting files that are on the printer is not affected.
+A likely cause: a sliced 3MF is a ZIP archive, and a Creator 5 takes an OrcaSlicer `.gcode.3mf`, lists it and then
+cannot start it because the firmware tries to unpack it (reported by the OrcaSlicer plugin `orca-flashforge-c5`).
+AMPI therefore sends a 3MF as the G-code of the plate it checked (`name.gcode`), with the chosen heads in the start;
+sending stays switched off until a tester has tried it on a Creator 5.
 ⁵ Speed modes are confirmed: a Creator 5 Pro (firmware 2.0.0) took 100 % and 50 % and reported them back. Implemented
 after the community documentation, not yet confirmed on a real printer: Z offset (`printerCtl_cmd`), switching off
 after a print (`delayClose_cmd`), material and colour of a head (`msConfig_cmd`), preview images (`/gcodeThumb`,

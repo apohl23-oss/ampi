@@ -27,7 +27,7 @@ from functools import reduce
 
 import aiohttp
 
-from ..gcode_check import color_distance, model_info
+from ..gcode_check import color_distance, model_info, plate_gcode
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
 from .base import NotSupported, PrinterDriver, PrinterError, check_target, fetch_snapshot
@@ -48,7 +48,9 @@ NO_SENSOR = -100.0   # the Creator 5 without "Pro" reports -108 °C for its miss
 UPLOAD_TIMEOUT_S = 600   # a large file over the printer's Wi-Fi
 # Sending files is switched off until it is understood why a Creator 5 Pro with firmware 2.0.0 offered a file sent
 # through /uploadGcode as a firmware update on its display, reporting the status "downloading" (a tester's report,
-# 16 Dec 2026). Monitoring, control and starting files that are already on the printer stay.
+# 16 Dec 2026). Monitoring, control and starting files that are already on the printer stay. A likely cause: the file
+# was a sliced 3MF, a ZIP archive the firmware tries to unpack (see stored_file); a 3MF now goes out as its plate's
+# G-code. Unlocked only once a tester has sent files to a Creator 5 again.
 UPLOAD_LOCKED = True
 UPLOAD_LOCK_NOTE = N_("AMPI does not send files to FlashForge printers for now: after a file was sent, a Creator 5 Pro "
                       "with firmware 2.0.0 offered it as a firmware update. Send files with Flash Studio or on a USB "
@@ -552,6 +554,15 @@ class FlashForgePrinter(PrinterDriver):
             raise PrinterError(api_error(answer.get("code"), str(answer.get("message") or "")))
         self._thumbs.pop(filename, None)          # a file of the same name was replaced
 
+    def stored_file(self, filename: str, data: bytes, plate: int | None = None) -> tuple[str, bytes]:
+        """A sliced 3MF goes out as the G-code of the plate the check read, named <name>.gcode. A Creator 5 takes an
+        OrcaSlicer .gcode.3mf, lists it and then cannot start it ("print file error"): the firmware tries to unpack it
+        (README of the OrcaSlicer plugin orca-flashforge-c5, which sends Metadata/plate_1.gcode instead)."""
+        gcode = plate_gcode(data, plate)
+        if gcode is None:
+            return filename, data
+        return re.sub(r"(\.gcode)?\.3mf$", "", filename, flags=re.IGNORECASE) + ".gcode", gcode
+
     def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[list[dict], list[str]]:
         mappings = material_mappings(self.state, tools, chosen)
         labels = {int(f.slot) + 1: f.label for f in self.state.filaments if str(f.slot).isdigit()}
@@ -562,7 +573,9 @@ class FlashForgePrinter(PrinterDriver):
                           plate: int | None = None) -> None:
         """Starts a file from the printer's list. mappings: one element per filament of the file (toolId = filament
         number − 1, slotId 1–4); without them the printer prints filament 1 from slot 1, filament 2 from slot 2 …
-        The printer applies them to .3mf files only."""
+        The community documentation of firmware 1.9.x names them for .3mf files; AMPI sends a 3MF as its plate's
+        G-code (stored_file) and the mapping with its start, as the plugin orca-flashforge-c5 does – not yet seen on a
+        printer whether firmware 2.0.0 applies it there."""
         if self.state.status in ACTIVE or self.state.status == "busy":
             raise PrinterError(tr("The printer is already printing."))
         extra = {"materialMappings": mappings} if mappings else {}
