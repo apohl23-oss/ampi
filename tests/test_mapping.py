@@ -148,8 +148,21 @@ def test_bambu_failed_with_and_without_error():
     state = PrinterState("x1", "X1C", "bambu")
     map_report(state, {"gcode_state": "FAILED", "print_error": 0}, "x1")
     assert state.status == "cancelled"
-    map_report(state, {"gcode_state": "FAILED", "print_error": 50348044, "chamber_temper": 31}, "x1")
+    map_report(state, {"gcode_state": "FAILED", "print_error": 50348038, "chamber_temper": 31}, "x1")   # 0300_4006
     assert state.status == "error" and state.error.startswith("Fehlercode 0300")
+    assert [a.code for a in state.alerts] == ["0300_4006"]
+
+
+def test_bambu_a_cancel_with_its_error_code_is_a_cancel_not_a_fault():
+    # The X1C (01.12) and the A1 mini (01.08) end a cancelled print as FAILED with 0300_400C ("The task was
+    # canceled"), and keep the code in their reports after it
+    texts = {"0300400C": "Die Aufgabe wurde abgebrochen.", "0500400E": "Der Auftrag wurde storniert."}
+    for code in (0x0300400C, 0x0500400E):
+        state = PrinterState("x1", "X1C", "bambu")
+        map_report(state, {"gcode_state": "FAILED", "print_error": code}, "x1", texts=lambda kind, c: texts.get(c, ""))
+        assert (state.status, state.error, state.alerts) == ("cancelled", "", [])
+        map_report(state, {"gcode_state": "IDLE", "print_error": code}, "x1", texts=lambda kind, c: texts.get(c, ""))
+        assert (state.status, state.error, state.alerts) == ("standby", "", [])
 
 
 def test_u1_exceptions_and_detection():

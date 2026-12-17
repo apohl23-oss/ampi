@@ -159,6 +159,9 @@ class Hub:
         self._print_slots: dict[str, set[str]] = {}     # slots loaded while a print ran (single nozzle)
         # Objects the running print left out → the layer at which AMPI first saw each skipped (None: unknown)
         self._skips: dict[str, dict[str, int | None]] = {}
+        # The last progress of the running print: the drivers report none once a print is cancelled, but the share
+        # of a cancelled print that is charged to its spools is this
+        self._progress: dict[str, float] = {}
         self._ending: set[str] = set()                   # printers whose job end event is on its way
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
@@ -277,6 +280,8 @@ class Hub:
         if state.status in ACTIVE:              # a spool put in during the print counts for its slot
             self.jobs.note_spools(state.id, self.spools.assigned(state.id))
             self._note_skips(state)
+            if state.progress is not None:
+                self._progress[state.id] = state.progress
         self._evaluate(state)
         if state.id not in self._dirty:
             self._dirty.add(state.id)
@@ -354,12 +359,13 @@ class Hub:
     async def handle_event(self, event: Event, state: PrinterState | None = None) -> None:
         # The job bookkeeping comes first, before anything waits (camera, automatic reaction): a print that starts
         # meanwhile must not be taken for the one that just ended
-        job, slots, skipped = None, set(), {}
+        job, slots, skipped, progress = None, set(), {}, None
         try:
             if state is not None and event.kind in JOB_EVENTS:
                 job = self.jobs.on_event(event, state, self.spools.assigned(event.printer_id))
                 slots = self._print_slots.pop(event.printer_id, set())     # loaded during the print that ended
                 skipped = self._skips.pop(event.printer_id, {})            # and the objects it left out
+                progress = self._progress.pop(event.printer_id, None)      # and how far it got
         finally:
             if event.kind in END_EVENTS:
                 self._ending.discard(event.printer_id)
@@ -391,7 +397,7 @@ class Hub:
                 self.maintenance.add_hours(event.printer_id, job["duration_s"] / 3600)
             if event.kind in ("print_finished", "print_cancelled"):
                 finished = event.kind == "print_finished"
-                share = 1.0 if finished else (state.progress or 0.0)
+                share = 1.0 if finished else (state.progress if state.progress is not None else progress) or 0.0
                 asyncio.get_running_loop().create_task(self._use_filament(
                     job, share, slots, skipped, None if finished else state.layer))
         await self.broadcast({"type": "event", "event": record})

@@ -97,6 +97,10 @@ HMS_SEVERITY = {1: N_("fatal"), 2: N_("serious"), 3: N_("notice"), 4: N_("info")
 # HMS_STATUS_CODES): shown as what the printer is doing right now, never as an alert or an event. The X1C, for
 # example, pauses after the first layer, lowers the nozzle to 140 °C and scans the layer.
 HMS_STATUS = {"0C00_0300_0003_000B": N_("Inspecting the first layer – please wait a moment")}
+# Print errors that only say the print was cancelled (Bambu's own texts: "The task was canceled", "The task was
+# cancelled"). The X1C (01.12) and the A1 mini (01.08) end a print cancelled from AMPI, the screen or the app as
+# FAILED with 0300_400C: a cancel, not a fault, so no alert and the print counts as cancelled.
+CANCEL_ERRORS = (0x0300400C, 0x0500400E)
 # What the printer is doing during a print (print.stg_cur), shown as its message while it prints or is paused.
 # The numbers follow Bambu Studio (DeviceManager, get_stage_string); the wording is AMPI's. 0 is printing,
 # 255 and -1 mean none. A pause shows its reason here, so the texts for pauses name only the reason.
@@ -462,6 +466,8 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     text for an HMS code or a print error, or "" (see bambu_hms); without it the alerts name the code."""
     now = now or time.time()
     error_code = int(_num(store.get("print_error"), 0) or 0)
+    if error_code in CANCEL_ERRORS:
+        error_code = 0
     gcode_state = str(store.get("gcode_state") or "").upper()
     state.online = True
     state.status = {
@@ -813,8 +819,14 @@ class BambuPrinter(PrinterDriver):
                 self._objects_task = None
             self._objects_for, self._objects = key, []
             self._objects_note = OBJECTS_READING if key else ""
-            if key and self.cfg.get("host") and self.cfg.get("access_code") and self._loop is not None:
-                self._objects_task = self._loop.create_task(self._load_objects(key))
+            self._look_for_objects(key)
+        elif (key is not None and not self._objects and self._objects_note == OBJECTS_MISSING
+              and self._objects_task is not None and self._objects_task.done() and self._plate_hints is not None
+              and self._current_hints()[3] != self._plate_hints[3]):
+            # At the start the printer may report the layer count of the print before for a while, and the file was
+            # passed over as another one of that name: once it reports a different count, look again
+            self._objects_note = OBJECTS_READING
+            self._look_for_objects(key)
         if key is None:
             state.objects, state.skip_supported, state.skip_note = [], False, ""
             return
@@ -826,20 +838,29 @@ class BambuPrinter(PrinterDriver):
             state.skip_supported = bool(self._objects)
             state.skip_note = "" if self._objects else tr_marked(self._objects_note or OBJECTS_MISSING)
 
+    def _look_for_objects(self, key: tuple | None) -> None:
+        if key and self.cfg.get("host") and self.cfg.get("access_code") and self._loop is not None:
+            self._objects_task = self._loop.create_task(self._load_objects(key))
+
+    def _current_hints(self) -> tuple:
+        """What load_plate needs to find the running plate, from the report as it is now."""
+        s = self._store
+        return (str(s.get("gcode_file") or ""), str(s.get("subtask_name") or ""), s.get("plate_idx"),
+                int(_num(s.get("total_layer_num"), 0) or 0) or None)
+
     async def _load_objects(self, key: tuple) -> None:
         """Reads the running plate's objects from the print's file on the printer (FTPS, in a thread)."""
-        s = self._store
-        hints = self._plate_hints = (str(s.get("gcode_file") or ""), str(s.get("subtask_name") or ""),
-                                     s.get("plate_idx"), int(_num(s.get("total_layer_num"), 0) or 0) or None)
         # The grams of the plate belong to this print. They stay after its end (print_usage asks then), but only
         # for one print: a print whose plate could not be read must not show the previous one's grams.
         self._usage_plate, self._usage_use, self._plate_for = {}, None, key
-        log.info("%s: looking for the print file (gcode_file=%r, subtask_name=%r, plate_idx=%r, layers=%r)",
-                 self.state.name, *hints)
         note = OBJECTS_MISSING
         for attempt in range(OBJECT_TRIES):
             if attempt:
                 await asyncio.sleep(OBJECT_RETRY_S)
+            # Read anew for every try: the layer count may still be the previous print's (see _map_objects)
+            hints = self._plate_hints = self._current_hints()
+            log.info("%s: looking for the print file (gcode_file=%r, subtask_name=%r, plate_idx=%r, layers=%r)",
+                     self.state.name, *hints)
             try:
                 plate = await asyncio.to_thread(bambu_files.load_plate, self.cfg["host"], self.cfg["access_code"],
                                                 *hints)

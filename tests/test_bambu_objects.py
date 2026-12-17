@@ -198,6 +198,58 @@ def test_driver_says_why_it_cannot_skip(monkeypatch, result, note):
     asyncio.run(scenario())
 
 
+def layer_checked(calls):
+    """load_plate on a printer that holds the plate of RUNNING (2 layers): with another layer count the file is
+    passed over as an older one of that name, as bambu_files.load_plate does."""
+    def load(host, code, gcode_file, subtask, plate_idx, layers):
+        calls.append(layers)
+        return read_plate(io.BytesIO(three_mf()), plate_hint(gcode_file, plate_idx)) if layers in (None, 2) else None
+    return load
+
+
+def test_driver_looks_again_once_the_printer_corrects_the_layer_count(monkeypatch):
+    # An A1 mini reported the 47 layers of the print before for a while after the start; AMPI passed over its own
+    # file of 50 layers and could not skip objects for the whole print
+    calls = []
+    monkeypatch.setattr(bambu_files, "load_plate", layer_checked(calls))
+    monkeypatch.setattr(bambu, "OBJECT_RETRY_S", 0)
+
+    async def scenario():
+        printer = a1()
+        printer._loop = asyncio.get_running_loop()
+        printer._apply({"print": {**RUNNING, "total_layer_num": 47}})
+        await printer._objects_task
+        assert calls == [47, 47, 47] and not printer.state.skip_supported
+        printer._apply({"print": {"mc_percent": 11}})                 # same count: no new search
+        assert printer._objects_task.done() and len(calls) == 3
+        printer._apply({"print": {"total_layer_num": 2}})
+        assert "werden vom Drucker gelesen" in printer.state.skip_note
+        await printer._objects_task
+        assert calls[3:] == [2] and printer.state.skip_supported and len(printer.state.objects) == 4
+    asyncio.run(scenario())
+
+
+def test_driver_reads_the_layer_count_anew_for_every_try(monkeypatch):
+    calls = []
+    load = layer_checked(calls)
+
+    async def scenario():
+        printer = a1()
+
+        def corrected(*args):
+            plate = load(*args)
+            printer._store["total_layer_num"] = 2       # the printer corrects it while AMPI waits between tries
+            return plate
+        monkeypatch.setattr(bambu_files, "load_plate", corrected)
+        monkeypatch.setattr(bambu, "OBJECT_RETRY_S", 0)
+        printer._loop = asyncio.get_running_loop()
+        printer._apply({"print": {**RUNNING, "total_layer_num": 47}})
+        await printer._objects_task
+        assert calls == [47, 2] and printer.state.skip_supported
+        assert printer._plate_hints[3] == 2               # what print_usage reads the grams with after the print
+    asyncio.run(scenario())
+
+
 def test_cloud_mode_cannot_skip(monkeypatch):
     monkeypatch.setattr(bambu_files, "load_plate", lambda *a: read_plate(io.BytesIO(three_mf()), 2))
 

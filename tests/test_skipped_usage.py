@@ -295,3 +295,27 @@ def test_the_end_of_a_print_hands_over_its_skips(tmp_path):
         assert calls == [(job["uid"], 0.5, {"47": 4}, 9)]       # a cancelled print ends at its layer
         assert "x1" not in hub._skips                           # nothing left for the next print
     asyncio.run(scenario())
+
+
+def test_a_cancelled_print_is_charged_by_the_progress_it_last_reported(tmp_path):
+    # Both drivers report no progress once a print is cancelled (seen on the X1C, the A1 mini and the U1), so the
+    # share of a cancelled print is the last one seen while it ran
+    async def scenario():
+        hub = bambu_hub(tmp_path)
+        state = hub.states["x1"]
+        state.filename = "two"
+        calls = []
+
+        async def use_filament(job, share, slots=frozenset(), skipped=None, end_layer=None):
+            calls.append((job["file"], share, end_layer))
+        hub._use_filament = use_filament
+        state.status, state.progress, state.layer = "printing", 0.5, 20
+        hub._on_state(state)                          # the monitor announces the start
+        await asyncio.sleep(0.05)
+        state.progress, state.layer = 0.93, 32
+        hub._on_state(state)
+        state.status, state.progress = "cancelled", None
+        hub._on_state(state)                          # and the cancel
+        await asyncio.sleep(0.05)
+        assert calls == [("two", 0.93, 32)] and "x1" not in hub._progress
+    asyncio.run(scenario())
