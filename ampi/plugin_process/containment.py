@@ -265,6 +265,15 @@ def _kernel32():
     return k32
 
 
+def _ntdll():
+    from ctypes import wintypes
+
+    nt = ctypes.WinDLL("ntdll")
+    nt.NtResumeProcess.restype = ctypes.c_long          # NTSTATUS, 0 = success
+    nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    return nt
+
+
 def join_job(name: str) -> bool:
     """Inside the host on Windows: joins the Job Object AMPI made for it. The host does this itself because the
     process AMPI started may only be a launcher (a venv's python.exe starts the real one), which AMPI's own assignment
@@ -286,6 +295,10 @@ def join_job(name: str) -> bool:
         k32.CloseHandle(job)
 
 
+class ResumeError(OSError):
+    """A process started suspended could not be resumed: it would never run."""
+
+
 class WindowsJob:
     """Kill-on-close and a memory cap for one host process. AMPI keeps the handle: when AMPI ends, Windows closes it
     and ends the host with everything it started. The job has a random name, so the host can join it (join_job)."""
@@ -294,7 +307,7 @@ class WindowsJob:
     _PROCESS_MEMORY = 0x0100
     _DIE_ON_UNHANDLED_EXCEPTION = 0x0400
     _EXTENDED_LIMIT_INFORMATION = 9
-    _PROCESS_SET_QUOTA, _PROCESS_TERMINATE = 0x0100, 0x0001
+    _PROCESS_SET_QUOTA, _PROCESS_TERMINATE, _PROCESS_SUSPEND_RESUME = 0x0100, 0x0001, 0x0800
 
     def __init__(self, memory_mb: int | None = None):
         import uuid
@@ -335,13 +348,25 @@ class WindowsJob:
             raise OSError(error, "SetInformationJobObject failed")
         self.memory_mb = int(memory_mb)
 
-    def assign(self, pid: int) -> None:
-        process = self._k32.OpenProcess(self._PROCESS_SET_QUOTA | self._PROCESS_TERMINATE, False, int(pid))
-        if not process:
-            raise OSError(ctypes.get_last_error(), "OpenProcess failed")
+    def assign(self, pid: int, resume: bool = False) -> None:
+        """Puts a process into the job. With resume, the process was started suspended (CREATE_SUSPENDED) and runs
+        only now: whatever it starts is then in the job from the start. Without that, a venv's python.exe (a launcher)
+        may have started the real interpreter before it joined, and when AMPI itself runs in a job of its own (a
+        terminal, a scheduler, a service manager) Windows lets that interpreter join no other job later: the block
+        would run without its memory cap. An error from the assignment is raised after the process was resumed."""
+        access = self._PROCESS_SET_QUOTA | self._PROCESS_TERMINATE | (self._PROCESS_SUSPEND_RESUME if resume else 0)
+        process = self._k32.OpenProcess(access, False, int(pid))
+        if not process:                         # a suspended process that cannot be opened cannot be resumed either
+            raise (ResumeError if resume else OSError)(ctypes.get_last_error(), "OpenProcess failed")
         try:
-            if not self._k32.AssignProcessToJobObject(self.handle, process):
-                raise OSError(ctypes.get_last_error(), "AssignProcessToJobObject failed")
+            assigned = bool(self._k32.AssignProcessToJobObject(self.handle, process))
+            error = 0 if assigned else ctypes.get_last_error()
+            # Python closes the main thread's handle, so the whole process is resumed (as psutil does it)
+            status = _ntdll().NtResumeProcess(process) if resume else 0
+            if status != 0:
+                raise ResumeError(status & 0xFFFFFFFF, f"NtResumeProcess failed (NTSTATUS 0x{status & 0xFFFFFFFF:08X})")
+            if not assigned:
+                raise OSError(error, "AssignProcessToJobObject failed")
         finally:
             self._k32.CloseHandle(process)
 

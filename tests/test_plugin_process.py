@@ -345,6 +345,36 @@ def test_the_memory_cap_holds(registry, tmp_path, monkeypatch):
     assert status["containment"]["memory_mb"] == (256 if os.name == "nt" else 1024)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Job Objects exist on Windows only")
+def test_a_host_started_suspended_is_in_its_job_before_it_runs():
+    # A venv's python.exe is a launcher that starts the real interpreter at once. Put into the job only afterwards,
+    # that interpreter stays outside, and when AMPI runs in a job itself (a terminal, a scheduler) it can join no
+    # other later: the block ran without its memory cap. Started suspended, nothing runs before the assignment.
+    import subprocess
+
+    job = containment.WindowsJob(256)
+    probe = ("import ctypes, sys\n"
+             "from ctypes import wintypes\n"
+             "k32 = ctypes.WinDLL('kernel32', use_last_error=True)\n"
+             "k32.OpenJobObjectW.restype = wintypes.HANDLE\n"
+             "k32.OpenJobObjectW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]\n"
+             "k32.GetCurrentProcess.restype = wintypes.HANDLE\n"
+             "k32.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]\n"
+             "job = k32.OpenJobObjectW(0x0004, False, sys.argv[1])\n"
+             "inside = wintypes.BOOL(False)\n"
+             "k32.IsProcessInJob(k32.GetCurrentProcess(), job, ctypes.byref(inside))\n"
+             "print('inside' if inside.value else 'outside')\n")
+    try:
+        proc = subprocess.Popen([sys.executable, "-c", probe, job.name], stdout=subprocess.PIPE, text=True,
+                                **process_module._spawn_options(suspended=True))
+        time.sleep(0.5)                                   # a launcher would have started the interpreter by now
+        job.assign(proc.pid, resume=True)
+        out, _ = proc.communicate(timeout=30)
+    finally:
+        job.close()
+    assert out.strip() == "inside"
+
+
 # --- AMPI's side: hub, settings, web API ----------------------------------------------------------------------------
 
 def test_switching_off_and_searching_again_stop_the_process(registry, tmp_path):

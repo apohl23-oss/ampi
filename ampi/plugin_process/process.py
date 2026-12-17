@@ -26,7 +26,7 @@ from ..i18n import tr, tr_marked
 from ..plugins import Plugin, PluginError
 from . import protocol as p
 from . import containment
-from .containment import WindowsJob, landlock_rules, minimal_env, system_level
+from .containment import ResumeError, WindowsJob, landlock_rules, minimal_env, system_level
 
 log = logging.getLogger(__name__)
 
@@ -62,9 +62,12 @@ def host_command(plugin_id: str) -> list[str]:
     return [sys.executable, "-P", "-m", "ampi", "plugin-host", "--id", plugin_id]
 
 
-def _spawn_options() -> dict:
-    if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+CREATE_SUSPENDED = 0x00000004
+
+
+def _spawn_options(suspended: bool = False) -> dict:
+    if os.name == "nt":                         # suspended: it runs once it is in its Job Object (WindowsJob.assign)
+        return {"creationflags": subprocess.CREATE_NO_WINDOW | (CREATE_SUSPENDED if suspended else 0)}
     return {"start_new_session": True}          # a process group of its own: stopping it stops what it started
 
 
@@ -202,11 +205,20 @@ class PluginProcess:
         cwd = folder if folder and Path(folder).is_dir() else None
         self.state, self._stopping, self.error = "starting", False, ""
         self._stderr.clear()
+        windows_job = None
+        if os.name == "nt":
+            try:
+                windows_job = WindowsJob()      # made first: the process is in it before it runs (see assign)
+            except OSError as exc:      # the block runs, without the cap; the settings page shows 0 MB
+                log.warning("%s: no Job Object for the building block: %s", self.id, exc)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *host_command(self.id), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE, cwd=cwd, env=minimal_env(), limit=p.LINE_LIMIT, **_spawn_options())
+                stderr=asyncio.subprocess.PIPE, cwd=cwd, env=minimal_env(), limit=p.LINE_LIMIT,
+                **_spawn_options(suspended=windows_job is not None))
         except OSError as exc:
+            if windows_job is not None:
+                windows_job.close()
             self._crashed(str(exc) or type(exc).__name__)
             raise PluginError(tr("The building block “{name}” stopped: {error}", name=self.name, error=self.error)) \
                 from exc
@@ -214,17 +226,22 @@ class PluginProcess:
         self.generation += 1
         self._gone = asyncio.Event()
         job = None
-        if os.name == "nt":
+        if windows_job is not None:
+            self._job = windows_job
+            job = {"name": windows_job.name, "memory_mb": windows_job.memory_mb}
             try:
-                self._job = WindowsJob()
-            except OSError as exc:      # the block runs, without the cap; the settings page shows 0 MB
-                log.warning("%s: no Job Object for the building block: %s", self.id, exc)
-            else:
-                job = {"name": self._job.name, "memory_mb": self._job.memory_mb}
-                try:
-                    self._job.assign(proc.pid)      # the process AMPI started: a launcher, or the host itself
-                except OSError as exc:
-                    log.debug("%s: Job Object for pid %s: %s", self.id, proc.pid, exc)
+                windows_job.assign(proc.pid, resume=True)   # the process AMPI started: a launcher, or the host
+            except ResumeError as exc:                      # it would never run: end it like a failed start
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                await proc.wait()
+                windows_job.close()
+                self.proc, self._job = None, None
+                self._crashed(str(exc))
+                raise PluginError(tr("The building block “{name}” stopped: {error}", name=self.name,
+                                     error=self.error)) from exc
+            except OSError as exc:
+                log.debug("%s: Job Object for pid %s: %s", self.id, proc.pid, exc)
         self._reader = loop.create_task(self._read(proc), name=f"plugin-{self.id}-stdout")
         self._stderr_task = loop.create_task(self._read_stderr(proc), name=f"plugin-{self.id}-stderr")
         network = "network" in manifest.permissions
