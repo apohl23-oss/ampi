@@ -17,6 +17,7 @@ import time
 import zipfile
 
 from .i18n import tr
+from .object_use import ObjectUse, object_key
 from .speech import farbname
 
 MAX_BYTES = 400 * 1024 * 1024
@@ -69,6 +70,9 @@ BAMBU_ONLY = ("M620", "M621", "M1002", "G29.2", "M622", "M623")
 # Filament that never reaches a part: Bambu Studio marks each purge after a filament change with FLUSH_START/FLUSH_END
 # and its prime tower with WIPE_TOWER_START/WIPE_TOWER_END; the Orca family and PrusaSlicer name the tower's feature
 TOWER_FEATURES = ("prime tower", "wipe tower")
+# Bambu Studio's object labels; Klipper's are the commands EXCLUDE_OBJECT_START and EXCLUDE_OBJECT_END
+OBJECT_START = "start printing object, unique label id:"
+OBJECT_STOP = "stop printing object, unique label id:"
 
 # Settings that are of interest for an AI review
 REVIEW_KEYS = (
@@ -284,7 +288,12 @@ def extract_gcode(data: bytes, filename: str) -> tuple[str, dict]:
 class _Scan:
     """One pass over all lines; collects settings, temperatures and movement statistics."""
 
-    def __init__(self):
+    def __init__(self, track_objects: bool = False):
+        # Each labelled object's filament per layer (see object_use), only when asked: after a print that left
+        # objects out. The object and the printer's layer are followed always; that costs next to nothing.
+        self.use = ObjectUse() if track_objects else None
+        self.current_object: str | None = None
+        self.reported_layer: int | None = None      # M73 L<n> or SET_PRINT_STATS_INFO CURRENT_LAYER=<n>
         self.config: dict[str, str] = {}
         self.header: dict[str, str] = {}
         self.slicer = ""
@@ -370,6 +379,9 @@ class _Scan:
         if body in ("LAYER_CHANGE", "CHANGE_LAYER") or body.startswith("LAYER:"):
             self.layers += 1
             self.feature = ""
+            return
+        if first == "s" and body.startswith((OBJECT_START, OBJECT_STOP)):     # Bambu Studio's object labels
+            self.current_object = object_key(body[len(OBJECT_START):]) if body.startswith(OBJECT_START) else None
             return
         if body.startswith(("TYPE:", "FEATURE:")):
             self.feature = body.split(":", 1)[1].strip().lower()
@@ -487,17 +499,29 @@ class _Scan:
                 if self.layers and index != self.tool:
                     self.filament_changes += 1
                 self.tool = index
-        elif cmd == "M73" and self.m73_total is None:
+        elif cmd == "M73":
             for w in words[1:]:
-                if w[:1].upper() == "R":
+                k = w[:1].upper()
+                if k == "R" and self.m73_total is None:
                     try:
                         self.m73_total = float(w[1:]) * 60
                     except ValueError:
                         pass
+                elif k == "L" and w[1:].isdigit():          # Bambu Studio: the layer the printer shows
+                    self.reported_layer = int(w[1:])
         elif cmd == "EXCLUDE_OBJECT_DEFINE":
             m = re.search(r"NAME=(\S+)", line)
             if m and len(self.objects) < 200:
                 self.objects.append(m.group(1))
+        elif cmd == "EXCLUDE_OBJECT_START":
+            m = re.search(r"NAME=(\S+)", line)
+            self.current_object = object_key(m.group(1)) if m else None
+        elif cmd == "EXCLUDE_OBJECT_END":
+            self.current_object = None
+        elif cmd == "SET_PRINT_STATS_INFO":
+            m = re.search(r"CURRENT_LAYER=(\d+)", line, re.I)
+            if m:
+                self.reported_layer = int(m.group(1))
         elif cmd in ("PRINT_END", "END_PRINT", "M84") or cmd.startswith("PRINT_END"):
             self.end_macro = True
         elif cmd in BAMBU_ONLY:
@@ -548,6 +572,9 @@ class _Scan:
             return
         tool = self._tool(self.tool)
         tool["e"] += de
+        if self.use is not None:
+            self.use.add(self.current_object, self.tool,
+                         self.reported_layer if self.reported_layer is not None else self.layers, de)
         if self.flushing or self.on_tower or self.feature in TOWER_FEATURES:
             tool["waste"] += de                 # retractions count too, so they cancel out as in "e"
         if de <= 0:
@@ -607,8 +634,8 @@ def _lines(text: str, chunk: int = 1 << 20):
         start = end + 1
 
 
-def scan(text: str) -> _Scan:
-    s = _Scan()
+def scan(text: str, track_objects: bool = False) -> _Scan:
+    s = _Scan(track_objects)
     # Orca/Snapmaker put the settings at the end, Bambu at the start: collect them up front so that
     # diameters and volumetric flow limits are known while reading the moves.
     for m in re.finditer(r"^; (filament_diameter|filament_max_volumetric_speed) = (.*)$", text, re.M):
@@ -631,6 +658,13 @@ def scan(text: str) -> _Scan:
         else:
             s.command(line)
     return s
+
+
+def object_use(data: bytes, filename: str = "") -> ObjectUse:
+    """Each labelled object's filament per layer and tool in a print file (see object_use), for a print that left
+    objects out. A pass of its own: the check does not collect it, so its reports stay small."""
+    text, _extra = extract_gcode(data, filename)
+    return scan(text, track_objects=True).use
 
 
 # --------------------------------------------------------------------------------------------

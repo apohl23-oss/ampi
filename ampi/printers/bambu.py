@@ -27,6 +27,7 @@ from ..gcode_check import color_list, color_type, model_info, propose_slots
 from ..i18n import N_, get_language, tr, tr_marked
 from ..materials import DEFAULT_MATERIALS, find_profile
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
+from ..object_use import ObjectUse
 from ..printer_files import stream_blocking
 from ..speech import farbname
 from . import bambu_files, bambu_hms
@@ -613,6 +614,7 @@ class BambuPrinter(PrinterDriver):
         self._last: tuple[tuple, dict[int, str]] | None = None  # (key, trays) of the print that ended last
         self._started_key: tuple | None = None              # the print whose trays _trays holds
         self._usage_plate: dict[int, float] = {}            # grams per filament of the print's plate
+        self._usage_use: ObjectUse | None = None            # and each object's filament per layer (skipped objects)
         self._plate_for: tuple | None = None                # the print whose plate _usage_plate holds
         self._plate_hints: tuple | None = None              # what load_plate needs to read that plate again
         self._acks: dict[str, tuple[str, asyncio.Future]] = {}   # sequence id → (command, the printer's reply)
@@ -831,7 +833,7 @@ class BambuPrinter(PrinterDriver):
                                      s.get("plate_idx"), int(_num(s.get("total_layer_num"), 0) or 0) or None)
         # The grams of the plate belong to this print. They stay after its end (print_usage asks then), but only
         # for one print: a print whose plate could not be read must not show the previous one's grams.
-        self._usage_plate, self._plate_for = {}, key
+        self._usage_plate, self._usage_use, self._plate_for = {}, None, key
         log.info("%s: looking for the print file (gcode_file=%r, subtask_name=%r, plate_idx=%r, layers=%r)",
                  self.state.name, *hints)
         note = OBJECTS_MISSING
@@ -850,7 +852,7 @@ class BambuPrinter(PrinterDriver):
                 return
             if plate is not None:
                 if key == self._plate_for:
-                    self._usage_plate = dict(plate.filaments)
+                    self._usage_plate, self._usage_use = dict(plate.filaments), plate.use
                 self._objects = plate.objects if plate.labelled else []
                 self._objects_note = "" if plate.labelled and plate.objects else OBJECTS_UNLABELLED
                 log.info("%s: %d objects in this print, filament use %s g", self.state.name, len(self._objects),
@@ -868,14 +870,10 @@ class BambuPrinter(PrinterDriver):
         The G-code check cannot read a Bambu print, so the grams come from the plate in the print's file and the
         trays from the report (see print_trays); None when this was not the last print, or when its grams are
         unknown."""
-        name = str(filename or "").strip()
-        key = self._print_key()
-        if key is not None and self._matches_key(key, name):
-            trays = dict(self._trays)
-        elif self._last is not None and self._matches_key(self._last[0], name):
-            key, trays = self._last
-        else:
+        found = self._print_named(filename)
+        if found is None:
             return None
+        key, trays = found
         grams = dict(self._usage_plate) if key == self._plate_for else {}
         if not grams and self._plate_hints and self.cfg.get("host") and self.cfg.get("access_code"):
             grams = await self._read_usage()
@@ -883,6 +881,25 @@ class BambuPrinter(PrinterDriver):
             return None
         return [{"index": index, "used_g": used, "slot": trays.get(index)}
                 for index, used in sorted(grams.items()) if used > 0]
+
+    async def skipped_share(self, filename: str, skipped: dict[str, int | None],
+                            end_layer: int | None = None) -> dict[int, float] | None:
+        """The share of each filament that the objects left out did not use, from the plate read for print_usage:
+        the same G-code pass that drew their outlines counted their filament per layer (M73 L = layer_num)."""
+        found = self._print_named(filename)
+        if found is None or found[0] != self._plate_for or self._usage_use is None:
+            return None
+        return self._usage_use.left_out(skipped, end_layer)
+
+    def _print_named(self, filename: str) -> tuple[tuple, dict[int, str]] | None:
+        """The running print or the one that ended last, if the job's file names it: (its key, its trays)."""
+        name = str(filename or "").strip()
+        key = self._print_key()
+        if key is not None and self._matches_key(key, name):
+            return key, dict(self._trays)
+        if self._last is not None and self._matches_key(self._last[0], name):
+            return self._last
+        return None
 
     @staticmethod
     def _matches_key(key: tuple, name: str) -> bool:
@@ -907,6 +924,7 @@ class BambuPrinter(PrinterDriver):
                 log.info("%s: reading the plate after the print failed: %s", self.state.name, exc)
                 continue
             if plate is not None:
+                self._usage_use = plate.use
                 return dict(plate.filaments)
         return {}
 

@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import IO, Iterable
 
 from ..model import PrintObject
+from ..object_use import ObjectUse
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ PLATE_GCODE = re.compile(r"Metadata/plate_(\d{1,3})\.gcode")
 START = "; start printing object, unique label id: "
 STOP = "; stop printing object, unique label id: "
 LAYERS = "; total layer number: "
+CHANGE_LAYER = "; CHANGE_LAYER"
 MODEL_SUFFIX = re.compile(r"\.(stl|3mf|step|stp|obj|amf)$", re.IGNORECASE)
 MOVES = ("G0 ", "G1 ", "G2 ", "G3 ")
 
@@ -52,6 +54,7 @@ class PlateObjects:
     labelled: bool = True             # sliced with object labels, so the printer can leave objects out
     layers: int | None = None         # total layer count from the G-code header
     filaments: dict[int, float] = field(default_factory=dict)   # filament index (0-based) → grams used
+    use: ObjectUse | None = None      # each object's filament per layer, for prints that leave objects out
 
 
 # --- Finding the file ---------------------------------------------------------------------------------------------
@@ -362,13 +365,15 @@ def read_plate(archive: IO[bytes], hint: int | None = None) -> PlateObjects:
             raise ValueError(f"slice_info.config has no plate {number}")
         entries, labelled, filaments = info
         gcode = z.getinfo(plates[number])
-        outlines, layers = {}, None
+        outlines, layers, use = {}, None, None
         if gcode.file_size <= MAX_GCODE:
+            use = ObjectUse()
             with z.open(gcode) as raw:
-                outlines, layers = gcode_outlines(io.TextIOWrapper(raw, encoding="utf-8", errors="replace"))
+                outlines, layers = gcode_outlines(io.TextIOWrapper(raw, encoding="utf-8", errors="replace"), use)
         else:
             log.info("Plate G-code of %d MB: objects without outlines", gcode.file_size // 1_000_000)
-    return PlateObjects(objects=_objects(entries, outlines), labelled=labelled, layers=layers, filaments=filaments)
+    return PlateObjects(objects=_objects(entries, outlines), labelled=labelled, layers=layers, filaments=filaments,
+                        use=use)
 
 
 def _plate_info(z: zipfile.ZipFile, number: int) -> tuple[list[tuple[str, str, bool]], bool, dict[int, float]] | None:
@@ -421,13 +426,19 @@ def _objects(entries: list[tuple[str, str, bool]], outlines: dict[str, list[list
     return objects
 
 
-def gcode_outlines(lines: Iterable[str]) -> tuple[dict[str, list[list[float]]], int | None]:
+def gcode_outlines(lines: Iterable[str], use: ObjectUse | None = None) -> tuple[dict[str, list[list[float]]], int | None]:
     """The outline (convex hull of its extruding moves) of every labelled object, and the total layer count.
 
-    Per object only the left- and rightmost x of every 1 mm row is kept: enough for the hull, small for long files."""
+    Per object only the left- and rightmost x of every 1 mm row is kept: enough for the hull, small for long files.
+    With use, the same pass also counts each object's filament per layer and tool (see object_use): the layer is the
+    printer's layer_num, which "M73 L<n>" sets, and the tool the filament index of "T<n>"."""
     rows: dict[str, dict[int, list[float]]] = {}
     current: dict[int, list[float]] | None = None
+    current_id: str | None = None
     layers: int | None = None
+    reported: int | None = None          # the last "M73 L<n>": the printer's layer from then on
+    changes = 0                          # layer-change comments, for files without M73 L
+    tool = 0
     x = y = 0.0
     relative = absolute_e = False
     last_e = 0.0
@@ -445,9 +456,12 @@ def gcode_outlines(lines: Iterable[str]) -> tuple[dict[str, list[list[float]]], 
     for line in lines:
         if line.startswith(";"):
             if line.startswith(START):
-                current = rows.setdefault(line[len(START):].strip(), {})
+                current_id = line[len(START):].strip()
+                current = rows.setdefault(current_id, {})
             elif line.startswith(STOP):
-                current = None
+                current, current_id = None, None
+            elif line.startswith(CHANGE_LAYER):
+                changes += 1          # the wipe of the layer's last object may follow: M73 L comes after it
             elif layers is None and line.startswith(LAYERS):
                 try:
                     layers = int(line[len(LAYERS):].strip())
@@ -472,16 +486,25 @@ def gcode_outlines(lines: Iterable[str]) -> tuple[dict[str, list[list[float]]], 
                         e = value
             tx = (x + nx if relative else nx) if nx is not None else x
             ty = (y + ny if relative else ny) if ny is not None else y
+            de = 0.0
             if e is not None:
-                extruding = e > last_e if absolute_e else e > 0
+                de = e - last_e if absolute_e else e
                 if absolute_e:
                     last_e = e
-            else:
-                extruding = False
-            if current is not None and extruding and head != "G0 " and (nx is not None or ny is not None):
+            if use is not None and de:
+                use.add(current_id, tool, reported if reported is not None else changes, de)
+            if current is not None and de > 0 and head != "G0 " and (nx is not None or ny is not None):
                 mark(x, y)
                 mark(tx, ty)
             x, y = tx, ty
+        elif line.startswith("M73 "):
+            for word in line.split(";", 1)[0].split()[1:]:
+                if word[:1] == "L" and word[1:].isdigit():
+                    reported = int(word[1:])
+        elif line[:1] == "T":
+            number = line.split(";", 1)[0].strip()[1:]
+            if number.isdigit() and int(number) < 64:      # T255, T1000, T1100 are Bambu's own commands
+                tool = int(number)
         elif line.startswith("G90"):
             relative = False
         elif line.startswith("G91"):

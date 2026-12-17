@@ -201,6 +201,14 @@ class PrinterDriver(ABC):
         G-code check."""
         return None
 
+    async def skipped_share(self, filename: str, skipped: dict[str, int | None],
+                            end_layer: int | None = None) -> dict[int, float] | None:
+        """For printers whose grams come from print_usage: the share (0–1) of each filament (0-based index) that the
+        objects the print left out did not use (see object_use). skipped: object id → the layer at which it was seen
+        skipped (None: unknown); end_layer: the last layer of a print that stopped early. None: unknown, the grams
+        are charged in full. Printers the G-code check reads need none: the hub reads their file itself."""
+        return None
+
     async def skip_objects(self, ids: list[str]) -> None:
         """Leaves objects of the running print out (ids of state.objects, checked by the hub)."""
         raise NotSupported(tr("This printer cannot skip objects."))

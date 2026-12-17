@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import costs, i18n, plugin_process, plugins
+from . import costs, gcode_check, i18n, plugin_process, plugins
 from .assistant import Assistant
 from .colorimetry import ColourCatalogue
 from .config import Config
@@ -157,6 +157,8 @@ class Hub:
         self.catalog = Catalog(data_dir)              # SpoolmanDB, downloaded on request
         self.colours = ColourCatalogue(data_dir)      # the user's own colour catalogue (AMPI ships none)
         self._print_slots: dict[str, set[str]] = {}     # slots loaded while a print ran (single nozzle)
+        # Objects the running print left out → the layer at which AMPI first saw each skipped (None: unknown)
+        self._skips: dict[str, dict[str, int | None]] = {}
         self._ending: set[str] = set()                   # printers whose job end event is on its way
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
@@ -274,10 +276,21 @@ class Hub:
                 self._print_slots.setdefault(state.id, set()).update(loaded)
         if state.status in ACTIVE:              # a spool put in during the print counts for its slot
             self.jobs.note_spools(state.id, self.spools.assigned(state.id))
+            self._note_skips(state)
         self._evaluate(state)
         if state.id not in self._dirty:
             self._dirty.add(state.id)
             asyncio.get_running_loop().call_later(0.4, self._flush_state, state.id)
+
+    def _note_skips(self, state: PrinterState) -> None:
+        """Keeps the layer at which each skipped object was first seen skipped: what it would have used after that
+        layer is not charged when the print ends. A layer the printer did not report yet is filled in by a later
+        report – later means less is taken off, never more."""
+        skips = self._skips.get(state.id)
+        for obj in state.objects:
+            if obj.skipped and (skips is None or skips.get(obj.id) is None):
+                skips = self._skips.setdefault(state.id, {})
+                skips[obj.id] = state.layer
 
     def _flush_state(self, printer_id: str) -> None:
         self._dirty.discard(printer_id)
@@ -333,6 +346,7 @@ class Hub:
                           tr_marked(text, name=state.name, title=short_name(job["file"])), catch_up=True)]
         self.jobs.finish_unknown(state.id, time.time())     # ready again, outcome unknown: nothing is charged
         self._print_slots.pop(state.id, None)
+        self._skips.pop(state.id, None)
         log.info("%s: the print %s ended while AMPI was not looking; result unknown.", state.name, job["file"])
         return []
 
@@ -340,11 +354,12 @@ class Hub:
     async def handle_event(self, event: Event, state: PrinterState | None = None) -> None:
         # The job bookkeeping comes first, before anything waits (camera, automatic reaction): a print that starts
         # meanwhile must not be taken for the one that just ended
-        job, slots = None, set()
+        job, slots, skipped = None, set(), {}
         try:
             if state is not None and event.kind in JOB_EVENTS:
                 job = self.jobs.on_event(event, state, self.spools.assigned(event.printer_id))
                 slots = self._print_slots.pop(event.printer_id, set())     # loaded during the print that ended
+                skipped = self._skips.pop(event.printer_id, {})            # and the objects it left out
         finally:
             if event.kind in END_EVENTS:
                 self._ending.discard(event.printer_id)
@@ -375,8 +390,10 @@ class Hub:
             if job.get("duration_s"):
                 self.maintenance.add_hours(event.printer_id, job["duration_s"] / 3600)
             if event.kind in ("print_finished", "print_cancelled"):
-                share = 1.0 if event.kind == "print_finished" else (state.progress or 0.0)
-                asyncio.get_running_loop().create_task(self._use_filament(job, share, slots))
+                finished = event.kind == "print_finished"
+                share = 1.0 if finished else (state.progress or 0.0)
+                asyncio.get_running_loop().create_task(self._use_filament(
+                    job, share, slots, skipped, None if finished else state.layer))
         await self.broadcast({"type": "event", "event": record})
         if self.should_announce(event):
             await self.say(event.text, severity=event.severity)
@@ -393,23 +410,30 @@ class Hub:
         except Exception:
             log.exception("Report on the print failed")
 
-    async def _use_filament(self, job: dict, share: float, slots: set[str] = frozenset()) -> None:
+    async def _use_filament(self, job: dict, share: float, slots: set[str] = frozenset(),
+                            skipped: dict[str, int | None] | None = None, end_layer: int | None = None) -> None:
         """After a print: takes what it used off the spools of this job – those that were loaded when it ran, not
         those in the slots now – and only once per job. What it used comes from the driver when it reports it (Bambu:
         the tray per filament and the grams from the print's file), else from the G-code analysis. slots: the slots
-        seen loaded during the print (cross-checks Bambu's trays, picks the spool of a single-nozzle printer)."""
+        seen loaded during the print (cross-checks Bambu's trays, picks the spool of a single-nozzle printer).
+        skipped: the objects the print left out → the layer at which each was seen skipped; what they did not use
+        after it is not charged (see object_use). end_layer: the last layer of a print that was cancelled."""
         printer_id, filename = job["printer_id"], job["file"]
         state = self.states.get(printer_id)
         spools = {str(slot): sid for slot, sid in (job.get("spools") or {}).items()}
         if not filename or share <= 0 or state is None or not spools:
             return
         try:
-            usage = await self.driver(printer_id).print_usage(filename)
+            driver = self.driver(printer_id)              # PrinterError when it was removed meanwhile
+            usage = await driver.print_usage(filename)
         except Exception as exc:
             log.info("%s: filament use of %s unknown: %s", state.name, filename, exc)
             return
         used: dict[int, float] = {}
+        left: dict[int, float] = {}               # filament index → share its skipped objects did not use
         if usage is not None:
+            if skipped:
+                left = await self._left_out_reported(driver, state, filename, skipped, end_layer)
             tools = [t for t in usage if t.get("used_g") and t["used_g"] > 0]
             # Every filament's tray must be known and seen loaded during the print (a stale mapping fails that);
             # then each tray's spool is charged, and a tray without a library spool is simply left out
@@ -417,11 +441,11 @@ class Hub:
                 for t in tools:
                     if t["slot"] in spools:
                         sid = spools[t["slot"]]
-                        used[sid] = used.get(sid, 0.0) + t["used_g"] * share
+                        used[sid] = used.get(sid, 0.0) + self._charged(t, share, left)
             elif len(tools) == 1:
                 candidates = slots & set(spools) if slots else set(spools)
                 if len(candidates) == 1:
-                    used = {spools[candidates.pop()]: tools[0]["used_g"] * share}
+                    used = {spools[candidates.pop()]: self._charged(tools[0], share, left)}
                 else:
                     log.info("%s: %s: no single spool for its filament use, nothing charged", state.name, filename)
             elif tools:
@@ -429,36 +453,78 @@ class Hub:
                          [t.get("index", 0) + 1 for t in tools])
         else:
             try:
-                report = await self.analyze_printer_file(printer_id, filename)
+                if skipped:                       # the file is read once more for its objects: download it once
+                    data = await driver.download(filename)
+                    report = await self.analyze_printer_file(printer_id, filename, data)
+                    left = await self._left_out_file(state, data, filename, skipped, end_layer)
+                else:
+                    report = await self.analyze_printer_file(printer_id, filename)
             except Exception as exc:              # e.g. Bambu: the file cannot be downloaded
                 log.info("%s: filament use of %s unknown: %s", state.name, filename, exc)
                 return
             tools = [t for t in report.get("tools") or [] if t.get("used_g")]
-            driver = self.drivers.get(printer_id)
-            tool_slots = driver.tool_slots() if driver is not None else {}
+            tool_slots = driver.tool_slots()
             if tool_slots:                        # a Klipper MMU: each tool prints from the gate or lane it is mapped to
-                used = self._use_per_tool(tools, tool_slots, spools, share)
+                used = self._use_per_tool(tools, tool_slots, spools, share, left)
                 log.debug("%s: tools %s print from %s", state.name, [t["index"] for t in tools], tool_slots)
             elif state.kind in HEAD_KINDS and len(state.heaters_of("nozzle")) > 1:
                 for t in tools:                   # head n prints tool n
                     if str(t["index"]) in spools:
                         sid = spools[str(t["index"])]
-                        used[sid] = used.get(sid, 0.0) + t["used_g"] * share
+                        used[sid] = used.get(sid, 0.0) + self._charged(t, share, left)
             elif len(tools) == 1:
                 candidates = slots & set(spools) if slots else set(spools)
                 if len(candidates) == 1:
-                    used = {spools[candidates.pop()]: tools[0]["used_g"] * share}
+                    used = {spools[candidates.pop()]: self._charged(tools[0], share, left)}
+        used = {sid: grams for sid, grams in used.items() if grams > 0}
         changed = self.spools.charge_job(job["uid"], used)
         if changed:
             texts = [tr("{spool}: {grams:.0f} g used, about {left:.0f} g left", spool=spool["name"],
                         grams=used[spool["id"]], left=spool["remaining"]) for spool in changed]
+            if left:
+                texts[-1] += " – " + tr("skipped objects not counted")
             self.spools_changed()
             await self.handle_event(Event(printer_id, state.name, "spool_used", "info",
                                           f"{state.name}: " + "; ".join(texts), job=job["uid"]))
 
     @staticmethod
+    def _charged(tool: dict, share: float, left: dict[int, float]) -> float:
+        """The grams of one filament to charge: its share of the print, less what its skipped objects did not use."""
+        return tool["used_g"] * max(0.0, share - left.get(int(tool.get("index") or 0), 0.0))
+
+    async def _left_out_reported(self, driver: PrinterDriver, state: PrinterState, filename: str,
+                                 skipped: dict[str, int | None], end_layer: int | None) -> dict[int, float]:
+        """What the skipped objects did not use, from a driver that reports the grams itself (Bambu)."""
+        try:
+            found = await driver.skipped_share(filename, skipped, end_layer) or {}
+            left = {int(index): min(1.0, max(0.0, float(part))) for index, part in found.items()}
+        except Exception as exc:
+            log.info("%s: %s: what the skipped objects did not use is unknown, they are charged: %s",
+                     state.name, filename, exc)
+            return {}
+        return self._log_left_out(state, filename, skipped, left)
+
+    async def _left_out_file(self, state: PrinterState, data: bytes, filename: str,
+                             skipped: dict[str, int | None], end_layer: int | None) -> dict[int, float]:
+        """What the skipped objects did not use, from the print's file (a second pass, only after a skip)."""
+        try:
+            use = await asyncio.to_thread(gcode_check.object_use, data, filename)
+        except Exception as exc:
+            log.info("%s: %s: the objects of the file are unknown, the skipped ones are charged: %s",
+                     state.name, filename, exc)
+            return {}
+        return self._log_left_out(state, filename, skipped, use.left_out(skipped, end_layer))
+
+    @staticmethod
+    def _log_left_out(state: PrinterState, filename: str, skipped: dict[str, int | None],
+                      left: dict[int, float]) -> dict[int, float]:
+        log.info("%s: %s: objects %s skipped (from layer), share not used per filament %s", state.name, filename,
+                 skipped, {index + 1: round(part, 3) for index, part in sorted(left.items())})
+        return left
+
+    @staticmethod
     def _use_per_tool(tools: list[dict], tool_slots: dict[int, str], spools: dict[str, int],
-                      share: float) -> dict[int, float]:
+                      share: float, left: dict[int, float] | None = None) -> dict[int, float]:
         """Grams per spool where each slicer tool prints from the slot tool_slots maps it to (a Klipper MMU):
         {spool id: grams}, summed per spool because several tools can share one slot."""
         used: dict[int, float] = {}
@@ -467,7 +533,7 @@ class Hub:
             if slot is None or str(slot) not in spools:
                 continue
             sid = spools[str(slot)]
-            used[sid] = used.get(sid, 0.0) + t["used_g"] * share
+            used[sid] = used.get(sid, 0.0) + Hub._charged(t, share, left or {})
         return used
 
     def spools_changed(self) -> None:

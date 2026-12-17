@@ -84,6 +84,14 @@ confirmed yet.
 | Other Bambu Lab printers | 🟡 same code |
 | RepRapFirmware, FlashForge | ❔ planned |
 
+Filament of skipped objects is not charged to the spools: while the print runs AMPI notes the layer at which each
+object was first reported skipped, and when it ends it takes off what that object would have used on the layers
+after it. That layer itself is charged, because the object may have been printed there before the skip. The share
+of each object per layer comes from the print's file: on Bambu Lab printers from the plate's G-code AMPI reads at
+the start (layers as `M73 L`, the printer's `layer_num`), on Klipper from the file on the printer, read once more
+after a print with skipped objects (layers as `SET_PRINT_STATS_INFO CURRENT_LAYER`, else the slicer's layer
+comments). 🟡 Implemented, not yet confirmed during a real print.
+
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
 and replayed by the test suite, so a change in AMPI cannot silently break it.
 
