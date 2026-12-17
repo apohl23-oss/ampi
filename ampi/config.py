@@ -47,11 +47,14 @@ DEFAULTS: dict[str, Any] = {
         "extra_instructions": "",
     },
     "tts": {
-        # browser = speech output of the browser, openai = /v1/audio/speech, ssh = command on a remote machine
+        # browser = speech output of the browser, openai = /v1/audio/speech, ssh = command on a remote machine,
+        # elevenlabs = the ElevenLabs cloud
         "provider": "browser",
         "spell_numbers": True,
         "browser_voice": "",
         "openai": {"base_url": "", "api_key": "", "model": "", "voice": "", "format": "mp3", "extra": {}},
+        "elevenlabs": {"api_key": "", "voice_id": "", "model": "eleven_multilingual_v2", "format": "mp3_44100_128",
+                       "extra": {}},
         "ssh": {
             "host": "",
             "key_file": "",
@@ -66,6 +69,7 @@ DEFAULTS: dict[str, Any] = {
         "provider": "browser",
         "language": "",                  # empty = follow the AMPI language
         "openai": {"base_url": "", "api_key": "", "model": ""},
+        "elevenlabs": {"api_key": "", "model": "scribe_v2"},
         "ssh": {"host": "", "key_file": "", "remote_command": "stt {lang}", "timeout_s": 120},
     },
     "announce": {
@@ -309,7 +313,7 @@ def normalize_vision(v: dict) -> dict:
     return out
 
 
-VOICE_PROVIDERS = ("browser", "openai", "ssh")
+VOICE_PROVIDERS = ("browser", "openai", "ssh", "elevenlabs")
 
 
 def normalize_voice_section(section: Any, built_ins: tuple[str, ...] = VOICE_PROVIDERS,

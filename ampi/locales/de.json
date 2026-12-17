@@ -731,5 +731,10 @@
   "Filament {n} gives no weight.": "Filament {n} nennt kein Gewicht.",
   "No price for {material}: the default price per kg is used.": "Kein Preis für {material}: Es gilt der Standardpreis pro kg.",
   "The exchange rates could not be read.": "Die Wechselkurse konnten nicht gelesen werden.",
-  "The exchange rates could not be loaded: {error}": "Die Wechselkurse konnten nicht geladen werden: {error}"
+  "The exchange rates could not be loaded: {error}": "Die Wechselkurse konnten nicht geladen werden: {error}",
+  "ElevenLabs (cloud)": "ElevenLabs (Cloud)",
+  "The speech output “{name}” offers no list of voices.": "Die Sprachausgabe „{name}“ bietet keine Liste der Stimmen.",
+  "API key is missing.": "Der API-Schlüssel fehlt.",
+  "ElevenLabs returned {status}: {detail}": "ElevenLabs meldet {status}: {detail}",
+  "No voice is chosen yet: “Load voices” lists the voices of your account.": "Noch keine Stimme gewählt: „Stimmen laden“ listet die Stimmen deines Kontos."
 }

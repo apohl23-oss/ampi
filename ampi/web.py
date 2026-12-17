@@ -31,7 +31,7 @@ from .printers import PrinterError
 from .printers.probe import check_connection
 from .spoolman_db import ATTRIBUTION, CatalogError
 from .spools import SIZES, TYPICAL_TARE
-from .voice import VoiceError, synthesize, transcribe
+from .voice import VoiceError, list_voices, synthesize, transcribe
 
 log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -43,7 +43,7 @@ ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_f
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
-READ_ONLY_DENIED = {"/api/config"}             # GET requests a monitoring token must not make
+READ_ONLY_DENIED = {"/api/config", "/api/tts/voices"}   # GET requests a monitoring token must not make
 READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
 
 
@@ -642,6 +642,11 @@ async def tts_test(request: web.Request) -> web.Response:
     return web.Response(body=body, content_type=content_type)
 
 
+async def tts_voices(request: web.Request) -> web.Response:
+    """The voices of the saved speech output (ElevenLabs: those of the account), for the voice field."""
+    return web.json_response(await list_voices(request.app[HUB].config.get("tts")))
+
+
 async def audio(request: web.Request) -> web.Response:
     item = request.app[HUB].audio.get(request.match_info["id"])
     if item is None:
@@ -939,6 +944,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/pending/{id}/reject", pending_reject)
     r.add_post("/api/stt", stt)
     r.add_post("/api/tts", tts_test)
+    r.add_get("/api/tts/voices", tts_voices)
     r.add_get("/api/audio/{id}", audio)
     r.add_get("/api/ai/models", ai_models)
     r.add_post("/api/ai/test", ai_test)

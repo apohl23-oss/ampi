@@ -897,5 +897,12 @@
   "{pct} % of filament, energy, machine, wear and AI": "{pct} % auf Filament, Strom, Maschine, Verschleiß und KI",
   "Minimum price": "Mindestpreis",
   "net, per order": "netto, pro Auftrag",
-  "AMPI fetches the rates from the European Central Bank only when you press the button. The demo prices replace every value above except the printers and the exchange rates.": "AMPI holt die Kurse nur auf Knopfdruck von der Europäischen Zentralbank. Die Demo-Preise ersetzen alle Werte oben außer denen der Drucker und den Wechselkursen."
+  "AMPI fetches the rates from the European Central Bank only when you press the button. The demo prices replace every value above except the printers and the exchange rates.": "AMPI holt die Kurse nur auf Knopfdruck von der Europäischen Zentralbank. Die Demo-Preise ersetzen alle Werte oben außer denen der Drucker und den Wechselkursen.",
+  "ElevenLabs (cloud)": "ElevenLabs (Cloud)",
+  "Voice ID": "Stimmen-ID",
+  "“Load voices” lists the voices of your ElevenLabs account; the field takes the voice ID.": "„Stimmen laden“ listet die Stimmen deines ElevenLabs-Kontos; im Feld steht die Stimmen-ID.",
+  "eleven_multilingual_v2 sounds best, eleven_flash_v2_5 answers fastest and costs fewer credits.": "eleven_multilingual_v2 klingt am besten, eleven_flash_v2_5 antwortet am schnellsten und kostet weniger Credits.",
+  "E.g. voice_settings with stability and speed. Every announcement uses credits of your ElevenLabs plan.": "Z. B. voice_settings mit stability und speed. Jede Ansage verbraucht Credits deines ElevenLabs-Tarifs.",
+  "Load voices": "Stimmen laden",
+  "{count} voices – pick one in the “Voice” field.": "{count} Stimmen – wähle eine im Feld „Stimme“."
 }

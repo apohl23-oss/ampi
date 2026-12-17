@@ -33,7 +33,7 @@ send, print queues and the filament of an AMS tray.
   preheating ended, print queues held. Klipper and RepRapFirmware printers can also be stopped hard (M112).
 - **Announcements** – print started/finished/paused/cancelled, errors, milestones, temperature problems, maintenance,
   printer unreachable. Quiet hours with an exception for critical alerts. Spoken by the browser, an OpenAI-compatible
-  TTS server or any command over SSH.
+  TTS server, ElevenLabs or any command over SSH.
 - **Failure detection** – alerts of the printers' own detection (Snapmaker U1: spaghetti, objects on the bed,
   residue, tangled filament; Bambu: HMS messages and camera AI) are announced and stored with a camera image.
 - **Independent image recognition and AI watcher** – optionally checks the camera image of every printer while it
@@ -112,8 +112,8 @@ with your system and listens only on this computer (`http://127.0.0.1:8770`). Ad
 | Camera of Bambu X1/H2/P2 | `ffmpeg` (the Docker image includes it) |
 | Display | any current browser – phone, tablet or PC |
 
-Speech and AI do not run in AMPI itself: they run in the browser, on your own server or with the AI provider you
-choose. A local AI model needs a graphics card or a separate AI server.
+Speech and AI do not run in AMPI itself: they run in the browser, on your own server or with the AI or speech
+provider you choose. A local AI model needs a graphics card or a separate AI server.
 
 ### Command line
 
@@ -583,9 +583,15 @@ button.
 | Browser | device voice, no setup | Chrome/Edge/Safari (audio goes to the browser vendor) |
 | OpenAI-compatible | `POST …/audio/speech` | `POST …/audio/transcriptions` |
 | SSH command | JSON with an `input` field via stdin, audio (WAV/MP3) on stdout | WAV (16 kHz, mono) via stdin, text on stdout |
+| ElevenLabs | a voice of your account (*Load voices*), model and MP3 quality | Scribe |
 
 The SSH variant runs speech on another machine, e.g. Qwen3-TTS/ASR on a Mac mini. Use a dedicated key that is
 restricted on the target with `restrict,command="…"` to the TTS/STT commands.
+
+ElevenLabs runs in the cloud: announcements and replies go to ElevenLabs as text, voice commands as recordings,
+and both use credits of your plan. Enter the API key for speech output and for speech recognition (one key with
+access to both is enough). *eleven_multilingual_v2* sounds best, *eleven_flash_v2_5* answers fastest and costs
+fewer credits.
 
 **Browser voice per device.** Every device keeps its own voice under *Settings → Speech output → Voice on this
 device* (with a *Listen* button). It is used when the browser speaks – as the main voice or when the speech server

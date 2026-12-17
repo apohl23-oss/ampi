@@ -3958,7 +3958,7 @@ async function renderSettings(reload = true) {
   const tp = c.tts.provider;
   const tts = h("fieldset", {}, h("legend", {}, t("Speech output")),
     h("div", { class: "fields" },
-      field(t("Provider"), "tts.provider", "select", { options: kindOptions("tts", [["browser", t("Browser (device voice)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], tp), onchange: rerender }),
+      field(t("Provider"), "tts.provider", "select", { options: kindOptions("tts", [["browser", t("Browser (device voice)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")], ["elevenlabs", t("ElevenLabs (cloud)")]], tp), onchange: rerender }),
       tp === "browser" ? null : field(t("Spell out numbers"), "tts.spell_numbers", "bool"),
       "speechSynthesis" in window ? deviceVoiceField() : null,
       ...(tp === "openai" ? [
@@ -3977,15 +3977,24 @@ async function renderSettings(reload = true) {
         field(t("Time limit (seconds)"), "tts.ssh.timeout_s", "num"),
         field(t("JSON fields (model, reference voice …)"), "tts.ssh.payload", "json", { wide: true, hint: t("Sent via stdin together with the text in the “input” field. Expected output: WAV or MP3.") }),
       ] : []),
+      ...(tp === "elevenlabs" ? [
+        field(t("API key"), "tts.elevenlabs.api_key", "secret"),
+        field(t("Voice"), "tts.elevenlabs.voice_id", "text", { list: "eleven-voices", placeholder: t("Voice ID"), hint: t("“Load voices” lists the voices of your ElevenLabs account; the field takes the voice ID.") }),
+        field(t("Model"), "tts.elevenlabs.model", "text", { placeholder: "eleven_multilingual_v2", hint: t("eleven_multilingual_v2 sounds best, eleven_flash_v2_5 answers fastest and costs fewer credits.") }),
+        field(t("Format"), "tts.elevenlabs.format", "select", { options: [["mp3_44100_128", "MP3 128 kbit/s"], ["mp3_44100_64", "MP3 64 kbit/s"], ["mp3_22050_32", "MP3 32 kbit/s"]] }),
+        field(t("Extra fields (JSON)"), "tts.elevenlabs.extra", "json", { wide: true, hint: t("E.g. voice_settings with stability and speed. Every announcement uses credits of your ElevenLabs plan.") }),
+        h("datalist", { id: "eleven-voices" }),
+      ] : []),
       ...pluginFieldsFor("tts", tp, `tts.${tp}`)),
     h("div", { class: "row" },
+      tp === "elevenlabs" ? h("button", { class: "plain", type: "button", onclick: loadVoices }, t("Load voices")) : null,
       h("button", { class: "plain", type: "button", onclick: testTTS }, t("Play sample")),
       h("span", { class: "muted", id: "tts-result" })));
 
   const sp = c.stt.provider;
   const stt = h("fieldset", {}, h("legend", {}, t("Speech recognition")),
     h("div", { class: "fields" },
-      field(t("Provider"), "stt.provider", "select", { options: kindOptions("stt", [["browser", t("Browser (Chrome/Edge/Safari)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")]], sp), onchange: rerender }),
+      field(t("Provider"), "stt.provider", "select", { options: kindOptions("stt", [["browser", t("Browser (Chrome/Edge/Safari)")], ["openai", t("OpenAI-compatible server")], ["ssh", t("SSH command (e.g. Mac mini)")], ["elevenlabs", t("ElevenLabs (cloud)")]], sp), onchange: rerender }),
       field(t("Language"), "stt.language", "text", { placeholder: t("empty = same as AMPI"), hint: t("Language code such as de or en.") }),
       ...(sp === "openai" ? [
         field(t("Base URL"), "stt.openai.base_url"),
@@ -3997,6 +4006,10 @@ async function renderSettings(reload = true) {
         field(t("Key file"), "stt.ssh.key_file", "text", { placeholder: "~/.ssh/id_ed25519_ampi" }),
         field(t("Command on the target"), "stt.ssh.remote_command", "text", { hint: t("{lang} is replaced by the language. Input: WAV (16 kHz, mono) via stdin, output: text.") }),
         field(t("Time limit (seconds)"), "stt.ssh.timeout_s", "num"),
+      ] : []),
+      ...(sp === "elevenlabs" ? [
+        field(t("API key"), "stt.elevenlabs.api_key", "secret"),
+        field(t("Model"), "stt.elevenlabs.model", "text", { placeholder: "scribe_v2" }),
       ] : []),
       ...pluginFieldsFor("stt", sp, `stt.${sp}`)),
     h("p", { class: "hint" }, sp === "browser"
@@ -4356,6 +4369,19 @@ async function testAI(i) {
     const id = S.config.ai.providers[i].id;
     const r = await api(`/api/ai/test?provider=${encodeURIComponent(id)}`, { method: "POST" });
     out.textContent = t("{model}: “{reply}” after {seconds} s", { model: r.model, reply: r.reply, seconds: r.seconds });
+  } catch (e) {
+    out.textContent = e.message;
+  }
+}
+
+async function loadVoices() {
+  if (!(await saveSettings(true))) return;
+  const out = $("#tts-result");
+  out.textContent = t("Loading …");
+  try {
+    const voices = await api("/api/tts/voices");
+    $("#eleven-voices").replaceChildren(...voices.map((v) => h("option", { value: v.id }, v.name)));
+    out.textContent = t("{count} voices – pick one in the “Voice” field.", { count: voices.length });
   } catch (e) {
     out.textContent = e.message;
   }

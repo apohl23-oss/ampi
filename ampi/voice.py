@@ -18,9 +18,11 @@ BUILT_IN = (
     ("tts.browser", "tts", "browser", N_("Browser (device voice)"), "BrowserTTS"),
     ("tts.openai", "tts", "openai", N_("OpenAI-compatible server"), "OpenAITTS"),
     ("tts.ssh", "tts", "ssh", N_("SSH command (e.g. Mac mini)"), "SshTTS"),
+    ("tts.elevenlabs", "tts", "elevenlabs", N_("ElevenLabs (cloud)"), "ElevenLabsTTS"),
     ("stt.browser", "stt", "browser", N_("Browser (Chrome/Edge/Safari)"), "BrowserSTT"),
     ("stt.openai", "stt", "openai", N_("OpenAI-compatible server"), "OpenAISTT"),
     ("stt.ssh", "stt", "ssh", N_("SSH command (e.g. Mac mini)"), "SshSTT"),
+    ("stt.elevenlabs", "stt", "elevenlabs", N_("ElevenLabs (cloud)"), "ElevenLabsSTT"),
 )
 BUILT_IN_API = ">=1.0,<2"
 
@@ -127,6 +129,22 @@ async def synthesize(tts: dict, text: str) -> tuple[bytes, str] | None:
     except VoiceError:
         raise
     except Exception as exc:        # a building block that chokes may not stop AMPI; the user reads why
+        raise VoiceError(str(exc) or type(exc).__name__) from exc
+
+
+async def list_voices(tts: dict) -> list[dict]:
+    """The voices the configured speech output offers, as [{"id", "name"}]: for providers whose voices have ids
+    nobody can guess (ElevenLabs). A provider without a list raises VoiceError."""
+    provider = tts.get("provider", "browser")
+    plugin, entry = _provider("tts", provider, tr("No building block for the speech output “{provider}”.",
+                                                  provider=provider))
+    if not (isinstance(entry, type) and callable(getattr(entry, "voices", None))):
+        raise VoiceError(tr("The speech output “{name}” offers no list of voices.", name=_display_name(plugin)))
+    try:
+        return await entry().voices(tts.get(provider) or {})
+    except VoiceError:
+        raise
+    except Exception as exc:        # same as synthesize: the user reads why
         raise VoiceError(str(exc) or type(exc).__name__) from exc
 
 

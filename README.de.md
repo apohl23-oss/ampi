@@ -34,7 +34,7 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   stoppen (M112).
 - **Ansagen** – Druckstart, -ende, Pause, Abbruch, Fehler, Meilensteine, Temperaturprobleme, Wartung, Drucker nicht
   erreichbar. Ruhezeit mit Ausnahme für kritische Meldungen. Gesprochen vom Browser, einem OpenAI-kompatiblen
-  TTS-Server oder einem beliebigen Befehl per SSH.
+  TTS-Server, ElevenLabs oder einem beliebigen Befehl per SSH.
 - **Fehlererkennung** – Meldungen der eingebauten Erkennung der Drucker (Snapmaker U1: Spaghetti, Fremdkörper auf
   dem Bett, Reste, verheddertes Filament; Bambu: HMS-Meldungen und Kamera-KI) werden angesagt und mit Kamerabild
   gespeichert.
@@ -117,8 +117,8 @@ mit dem System und lauscht nur auf diesem Rechner (`http://127.0.0.1:8770`). Dru
 | Kamera der Bambu X1/H2/P2 | `ffmpeg` (im Docker-Image enthalten) |
 | Anzeige | ein aktueller Browser – Handy, Tablet oder PC |
 
-Sprache und KI laufen nicht in AMPI selbst, sondern im Browser, auf deinem eigenen Server oder beim KI-Anbieter
-deiner Wahl. Ein lokales KI-Modell braucht eine Grafikkarte oder einen eigenen KI-Server.
+Sprache und KI laufen nicht in AMPI selbst, sondern im Browser, auf deinem eigenen Server oder beim KI- oder
+Sprachanbieter deiner Wahl. Ein lokales KI-Modell braucht eine Grafikkarte oder einen eigenen KI-Server.
 
 ### Befehlszeile
 
@@ -609,9 +609,15 @@ Abbrechen, bestätigst du jede einzeln über ihren Knopf.
 | Browser | Stimme des Geräts, ohne Einrichtung | Chrome/Edge/Safari (Audio geht an den Browser-Hersteller) |
 | OpenAI-kompatibel | `POST …/audio/speech` | `POST …/audio/transcriptions` |
 | SSH-Befehl | JSON mit Feld `input` per stdin, Audio (WAV/MP3) auf stdout | WAV (16 kHz, mono) per stdin, Text auf stdout |
+| ElevenLabs | eine Stimme deines Kontos (*Stimmen laden*), Modell und MP3-Qualität | Scribe |
 
 Die SSH-Variante lässt die Sprache auf einem anderen Rechner laufen, z. B. Qwen3-TTS/ASR auf einem Mac mini. Dafür
 einen eigenen Schlüssel nehmen, der auf dem Ziel per `restrict,command="…"` auf die TTS/STT-Befehle beschränkt ist.
+
+ElevenLabs läuft in der Cloud: Ansagen und Antworten gehen als Text an ElevenLabs, Sprachbefehle als Aufnahme,
+und beides verbraucht Credits deines Tarifs. Den API-Schlüssel bei Sprachausgabe und Spracherkennung eintragen
+(ein Schlüssel mit Zugriff auf beides genügt). *eleven_multilingual_v2* klingt am besten, *eleven_flash_v2_5*
+antwortet am schnellsten und kostet weniger Credits.
 
 **Browser-Stimme pro Gerät.** Jedes Gerät behält seine eigene Stimme unter *Einstellungen → Sprachausgabe → Stimme
 auf diesem Gerät* (mit *Anhören*-Knopf). Sie spricht, wenn der Browser spricht – als Hauptstimme oder wenn der

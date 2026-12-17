@@ -109,14 +109,16 @@ def fake_http(monkeypatch, payload: bytes, text: str = "") -> list[tuple[str, di
 
 
 # --- The providers that come with AMPI ----------------------------------------
-def test_the_six_built_ins_are_registered_as_building_blocks(registry):
+def test_the_eight_built_ins_are_registered_as_building_blocks(registry):
     described = registry.describe()
-    assert [entry["id"] for entry in described] == ["tts.browser", "tts.openai", "tts.ssh",
-                                                    "stt.browser", "stt.openai", "stt.ssh"]
-    assert [entry["key"] for entry in described] == ["browser", "openai", "ssh", "browser", "openai", "ssh"]
+    assert [entry["id"] for entry in described] == ["tts.browser", "tts.openai", "tts.ssh", "tts.elevenlabs",
+                                                    "stt.browser", "stt.openai", "stt.ssh", "stt.elevenlabs"]
+    assert [entry["key"] for entry in described] == ["browser", "openai", "ssh", "elevenlabs",
+                                                     "browser", "openai", "ssh", "elevenlabs"]
     assert [entry["name"] for entry in described] == ["Browser (Stimme des Geräts)", "OpenAI-kompatibler Server",
-                                                      "SSH-Befehl (z. B. Mac mini)", "Browser (Chrome/Edge/Safari)",
-                                                      "OpenAI-kompatibler Server", "SSH-Befehl (z. B. Mac mini)"]
+                                                      "SSH-Befehl (z. B. Mac mini)", "ElevenLabs (Cloud)",
+                                                      "Browser (Chrome/Edge/Safari)", "OpenAI-kompatibler Server",
+                                                      "SSH-Befehl (z. B. Mac mini)", "ElevenLabs (Cloud)"]
     for entry in described:
         assert entry["source"] == "builtin" and entry["builtin"] is True
         assert entry["enabled"] is True and entry["usable"] is True and entry["problem"] == ""
@@ -329,3 +331,152 @@ def test_hub_say_falls_back_to_the_browser_on_a_missing_provider(registry, tmp_p
         await hub.stop()
 
     asyncio.run(scenario())
+
+
+# --- ElevenLabs -------------------------------------------------------------------
+def fake_eleven(monkeypatch, body: bytes, status: int = 200) -> list[tuple[str, str, dict]]:
+    """Replaces aiohttp in the provider module for the ElevenLabs requests: every request answers status and body.
+    Returns the list the requests land in, as (method, url, keyword arguments)."""
+    import ampi.voice_providers as providers
+
+    calls: list[tuple[str, str, dict]] = []
+
+    class Response:
+        def __init__(self):
+            self.status = status
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def read(self):
+            return body
+
+    class Session:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def post(self, url, **kwargs):
+            calls.append(("POST", url, kwargs))
+            return Response()
+
+        def get(self, url, **kwargs):
+            calls.append(("GET", url, kwargs))
+            return Response()
+
+    monkeypatch.setattr(providers.aiohttp, "ClientSession", Session)
+    return calls
+
+
+def form_fields(form) -> dict:
+    return {options["name"]: value for options, _headers, value in form._fields}
+
+
+ELEVEN_TTS = {"provider": "elevenlabs", "elevenlabs": {"api_key": "k-123", "voice_id": "Vx/1",
+                                                       "model": "eleven_flash_v2_5", "format": "mp3_44100_64",
+                                                       "extra": {"voice_settings": {"speed": 1.1}}}}
+
+
+def test_elevenlabs_speaks_the_text_with_the_chosen_voice_and_model(registry, monkeypatch):
+    calls = fake_eleven(monkeypatch, b"\xff\xe3" + b"\x00" * 200)     # an MP3 frame the sniffer does not know
+    audio, kind = asyncio.run(synthesize(ELEVEN_TTS, "Druck fertig"))
+    assert kind == "audio/mpeg" and audio.startswith(b"\xff\xe3")
+    method, url, kwargs = calls[0]
+    assert method == "POST" and url == "https://api.elevenlabs.io/v1/text-to-speech/Vx%2F1"
+    assert kwargs["headers"] == {"xi-api-key": "k-123"} and kwargs["params"] == {"output_format": "mp3_44100_64"}
+    assert kwargs["json"] == {"voice_settings": {"speed": 1.1}, "text": "Druck fertig", "model_id": "eleven_flash_v2_5"}
+
+
+def test_elevenlabs_without_key_or_voice_says_what_is_missing(registry, monkeypatch):
+    calls = fake_eleven(monkeypatch, b"ID3audio")
+    with pytest.raises(VoiceError, match="API-Schlüssel fehlt"):
+        asyncio.run(synthesize({"provider": "elevenlabs", "elevenlabs": {"voice_id": "v"}}, "Hallo"))
+    with pytest.raises(VoiceError, match="Stimmen laden"):
+        asyncio.run(synthesize({"provider": "elevenlabs", "elevenlabs": {"api_key": "k"}}, "Hallo"))
+    assert calls == []
+
+
+def test_an_elevenlabs_error_shows_its_message(registry, monkeypatch):
+    detail = {"detail": {"status": "quota_exceeded", "message": "This request exceeds your quota of 10000."}}
+    fake_eleven(monkeypatch, json.dumps(detail).encode(), status=401)
+    with pytest.raises(VoiceError) as caught:
+        asyncio.run(synthesize(ELEVEN_TTS, "Hallo"))
+    assert str(caught.value) == "ElevenLabs meldet 401: This request exceeds your quota of 10000."
+
+
+def test_elevenlabs_recognises_speech_in_the_set_language(registry, monkeypatch):
+    calls = fake_eleven(monkeypatch, json.dumps({"text": " Pausiere den X1C ", "language_code": "deu"}).encode())
+    stt = {"provider": "elevenlabs", "language": "de", "elevenlabs": {"api_key": "k-123", "model": "scribe_v2"}}
+    assert asyncio.run(transcribe(stt, WAV)) == "Pausiere den X1C"
+    method, url, kwargs = calls[0]
+    assert method == "POST" and url == "https://api.elevenlabs.io/v1/speech-to-text"
+    assert kwargs["headers"] == {"xi-api-key": "k-123"}
+    fields = form_fields(kwargs["data"])
+    assert fields["file"] == WAV and fields["model_id"] == "scribe_v2" and fields["language_code"] == "de"
+    assert fields["tag_audio_events"] == "false"
+
+
+def test_elevenlabs_lists_the_voices_of_the_account(registry, monkeypatch):
+    answer = {"voices": [
+        {"voice_id": "b2", "name": "Otto", "category": "cloned", "labels": {}},
+        {"voice_id": "a1", "name": "anna", "category": "premade", "labels": {"gender": "female", "accent": "german"}},
+        {"voice_id": "", "name": "kaputt"},
+    ]}
+    calls = fake_eleven(monkeypatch, json.dumps(answer).encode())
+    voices = asyncio.run(voice.list_voices(ELEVEN_TTS))
+    assert voices == [{"id": "a1", "name": "anna (female, german, premade)"}, {"id": "b2", "name": "Otto (cloned)"}]
+    assert calls[0][:2] == ("GET", "https://api.elevenlabs.io/v1/voices")
+    assert calls[0][2]["headers"] == {"xi-api-key": "k-123"}
+
+
+def test_a_speech_output_without_voice_list_says_so(registry):
+    with pytest.raises(VoiceError, match="keine Liste der Stimmen"):
+        asyncio.run(voice.list_voices({"provider": "openai", "openai": {}}))
+
+
+def test_the_voice_list_route_needs_the_full_token(registry, tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+    import ampi.voice_providers as providers
+
+    async def voices(self, cfg):
+        return [{"id": "a1", "name": cfg["api_key"]}]
+
+    monkeypatch.setattr(providers.ElevenLabsTTS, "voices", voices)
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        hub.config.data["server"].update(access_token="voll", read_token="lesen")
+        hub.config.data["tts"] = {**hub.config.data["tts"], "provider": "elevenlabs",
+                                  "elevenlabs": {"api_key": "geheim"}}
+        try:
+            async with TestClient(TestServer(web_module.create_app(hub))) as client:
+                read = await client.get("/api/tts/voices", headers={"Authorization": "Bearer lesen"})
+                full = await client.get("/api/tts/voices", headers={"Authorization": "Bearer voll"})
+                return read.status, full.status, await full.json()
+        finally:
+            await hub.stop()
+
+    read, full, body = asyncio.run(scenario())
+    assert read == 403 and full == 200 and body == [{"id": "a1", "name": "geheim"}]
+
+
+def test_the_elevenlabs_sections_keep_their_secrets_masked(tmp_path):
+    cfg = Config(tmp_path / "config.json")
+    cfg.update({"tts": {**cfg.get("tts"), "provider": "elevenlabs",
+                        "elevenlabs": {**cfg.get("tts")["elevenlabs"], "api_key": "geheim", "voice_id": "v1"}},
+                "stt": {**cfg.get("stt"), "provider": "elevenlabs",
+                        "elevenlabs": {**cfg.get("stt")["elevenlabs"], "api_key": "geheim2"}}})
+    public = cfg.public()
+    assert public["tts"]["elevenlabs"]["api_key"] == "********" and public["tts"]["elevenlabs"]["voice_id"] == "v1"
+    assert public["stt"]["elevenlabs"]["api_key"] == "********"
+    cfg.update(public)                                   # saving the page again keeps the keys
+    assert cfg.get("tts")["elevenlabs"]["api_key"] == "geheim" and cfg.get("stt")["elevenlabs"]["api_key"] == "geheim2"
+    assert cfg.get("stt")["elevenlabs"]["model"] == "scribe_v2"
