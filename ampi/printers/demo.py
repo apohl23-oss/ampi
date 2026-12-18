@@ -25,6 +25,12 @@ from .moonraker import build_state, mmu_slots, mmu_tools, skip_lock
 SPEED = 6.0   # the demo runs six times faster than real time, so progress visibly moves
 SENT_JOB_S = 60.0     # a file AMPI sent to a demo Bambu printer prints for a minute, then waits for "plate clear"
 SWAP_EMPTY_S = 20.0   # spool_swap_s: how long the tray stays empty (AMPI counts a spool as taken out after 15 s)
+# Why the demo A1 mini ("alert") is paused: its external spool ran out, as a real A1 mini reports it (print error
+# 07FF_8011, stage 6). It has no spaghetti detection: Bambu's texts for it hold no such code, and its xcam only knows
+# the build plate marker.
+RUNOUT_ERROR = 0x07FF8011
+XCAM = {"x1": {"spaghetti_detector": True, "first_layer_inspector": True, "print_halt": True},
+        "a1mini": {"buildplate_marker_detector": True}}
 # The part fan of each U1 head, as the U1's printer.cfg binds them: [fan] is always the active head's fan
 U1_FANS = {"extruder": "fan", "extruder1": "fan_generic e1_fan", "extruder2": "fan_generic e2_fan",
            "extruder3": "fan_generic e3_fan"}
@@ -117,10 +123,9 @@ def seed(folder: Path) -> None:
              tr("{name}: {percent} % done, about {duration} to go.", name="Snapmaker U1", percent=50,
                 duration="1 h 20 min"), 900),
             ("demo-a1mini", "A1 mini", "printer_alert", "critical",
-             tr("{name}: {alert}.", name="A1 mini", alert=tr("Spaghetti detected – filament hanging loose")), 240),
+             tr("{name}: {alert}.", name="A1 mini", alert=tr("Filament ran out")), 240),
             ("demo-a1mini", "A1 mini", "print_paused", "warn",
-             tr("{name}: The print is paused. Reason: {reason}.", name="A1 mini",
-                reason=tr("Spaghetti detected – filament hanging loose")), 235),
+             tr("{name}: The print is paused. Reason: {reason}.", name="A1 mini", reason=tr("Filament ran out")), 235),
         ]
         with events.open("w", encoding="utf-8") as fh:
             for pid, name, kind, severity, text, ago in past:
@@ -343,8 +348,9 @@ class DemoPrinter(PrinterDriver):
         nozzle = self._target("nozzle", 220)
         bed = self._target("bed", 60)
         self._swap()
+        runout = self.scenario == "alert" and self.active and self.paused       # until somebody resumes the print
         store = {
-            "gcode_state": gcode_state, "print_error": 0,
+            "gcode_state": gcode_state, "print_error": RUNOUT_ERROR if runout else 0,
             "subtask_name": self.filename if self.active or self.finished else "",
             "mc_percent": 100 if self.finished else round(progress * 100),
             "mc_remaining_time": 0 if self.finished else round((1 - progress) * self.total_s / 60),
@@ -358,9 +364,10 @@ class DemoPrinter(PrinterDriver):
             "nozzle_diameter": "0.4",
             "spd_lvl": self.level, "spd_mag": SPEED_MODES[self.level][1],
             "lights_report": [{"node": "chamber_light", "mode": "on" if self.light else "off"}],
-            "xcam": {"spaghetti_detector": True, "first_layer_inspector": True, "print_halt": True},
-            "hms": [{"attr": 0x0C000300, "code": 0x00020001}] if self.scenario == "alert" and self.paused else [],
+            "xcam": dict(XCAM.get(self.model, {})), "hms": [],
         }
+        if runout:
+            store["stg_cur"] = 6                                                 # Bambu's stage "filament ran out"
         if self.model == "x1":
             store["ams"] = {"ams": [{"id": "0", "tray": [{"id": str(i), "tray_type": t, "tray_color": c,
                                                          "tray_sub_brands": s, "remain": r, **self.tags.get(i, {})}
@@ -370,9 +377,14 @@ class DemoPrinter(PrinterDriver):
         objects = DEMO_BAMBU_OBJECTS.get(self.model, []) if self.active else []
         store["s_obj"] = sorted(int(i) for i in self.skipped)        # what the printer reports as left out
         self.raw = ("bambu", store)
-        map_report(self.state, store, self.model)
+        map_report(self.state, store, self.model, texts=self._texts)
         self.state.objects = [PrintObject(id=ident, name=name, center=[cx, cy], polygon=poly, skipped=ident in self.skipped)
                               for ident, name, cx, cy, poly in objects]
+
+    @staticmethod
+    def _texts(kind: str, code: str) -> str:
+        """The demo's own text for its one print error: it stays offline and does not load Bambu's texts."""
+        return tr("Filament ran out") if (kind, code) == ("error", f"{RUNOUT_ERROR:08X}") else ""
 
     def _swap(self) -> None:
         """Only with spool_swap_s in the demo X1C's settings: that many seconds after the start, the spool without a

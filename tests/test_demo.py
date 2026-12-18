@@ -121,6 +121,21 @@ def test_a_demo_bambu_printer_takes_the_filament_of_a_slot():
     asyncio.run(scenario())
 
 
+def test_the_demo_a1_mini_pauses_for_what_a_real_one_reports(tmp_path):
+    """A real A1 mini has no spaghetti detection: Bambu's texts for it hold no such code, and its xcam only knows the
+    build plate marker. Its demo pauses because the external spool ran out, with the print error a real one sends."""
+    mini = demo("demo-a1mini")
+    [alert] = mini.state.alerts
+    assert (mini.state.status, alert.level, alert.code) == ("paused", "critical", "07FF_8011")
+    assert alert.text == mini.state.message == "Filament ist aufgebraucht"     # a text of its own, offline
+    assert mini.state.detection == {"Bauplatte erkennen": True}
+    assert "Spaghetti" in demo("demo-x1c").state.detection                      # the X1C has one
+    seed(tmp_path)
+    past = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["text"] for e in past if e["printer_id"] == "demo-a1mini"] == [
+        "A1 mini: Filament ist aufgebraucht.", "A1 mini: Der Druck ist pausiert. Grund: Filament ist aufgebraucht."]
+
+
 def test_two_demo_x1c_carry_spools_of_their_own():
     tags = lambda driver: {f.rfid["tag"] for f in driver.state.filaments if f.rfid}
     one, two = demo("demo-x1c"), demo("demo-x1c", id="demo-x1c-2", name="Bambu X1C 2")
