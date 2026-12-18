@@ -4470,7 +4470,9 @@ async function testTTS() {
 /* ---------- Start ---------- */
 (async function init() {
   applyTheme(currentTheme());
-  await setLanguage(localStorage.getItem("ampi-lang") || ((navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en"));
+  // The server writes AMPI's language into <html lang>, so the page starts in it (no flash of English texts)
+  await setLanguage(document.documentElement.lang || localStorage.getItem("ampi-lang")
+    || ((navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en"));
   document.addEventListener("click", unlockAudio, { once: true });
   try {
     const a = await api("/api/auth");

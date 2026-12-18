@@ -4,10 +4,11 @@ import asyncio
 
 from aiohttp.test_utils import TestClient, TestServer
 
+from ampi import i18n
 from ampi.hub import Hub
 from ampi.model import Heater
 from ampi.printers.base import PrinterDriver, PrinterError
-from ampi.web import create_app
+from ampi.web import WEB_DIR, create_app
 
 
 class FakeDriver(PrinterDriver):
@@ -72,6 +73,30 @@ def test_api_and_token(tmp_path):
             public = await (await client.get("/api/config")).json()
             assert public["server"]["access_token"] == "********"
             assert (await client.get("/")).status == 200      # Startseite bleibt für die Anmeldung erreichbar
+
+    asyncio.run(scenario())
+
+
+def test_the_page_carries_ampis_language(tmp_path):
+    source = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            resp = await client.get("/")
+            text = await resp.text()
+            assert resp.status == 200
+            assert '<html lang="de"' in text and '<html lang="en"' not in text
+            assert resp.headers["Cache-Control"] == "no-cache"
+            assert resp.content_type == "text/html"
+            assert text == source.replace('<html lang="en"', '<html lang="de"', 1)
+            # The same file through the static folder leads to "/", which carries the language
+            alias = await client.get("/static/index.html", allow_redirects=False)
+            assert alias.status == 302 and alias.headers["Location"] == "/"
+            i18n.set_language("en")
+            resp = await client.get("/")
+            text = await resp.text()
+            assert resp.status == 200 and '<html lang="en"' in text and text == source
 
     asyncio.run(scenario())
 

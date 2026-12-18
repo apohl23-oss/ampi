@@ -108,8 +108,16 @@ async def error_middleware(request: web.Request, handler):
         return web.json_response({"error": tr("Internal error: {error}", error=exc)}, status=500)
 
 
-async def index(request: web.Request) -> web.FileResponse:
-    return web.FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+async def index(request: web.Request) -> web.Response:
+    """The page carries AMPI's language from the start, so a browser does not offer to translate it."""
+    page = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    page = page.replace('<html lang="en"', f'<html lang="{i18n.get_language()}"', 1)
+    return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+async def index_file(request: web.Request) -> web.StreamResponse:
+    """The page file is also reachable through the static folder, but only "/" carries AMPI's language."""
+    raise web.HTTPFound("/")
 
 
 async def manifest(request: web.Request) -> web.FileResponse:
@@ -891,6 +899,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/", index)
     r.add_get("/manifest.webmanifest", manifest)
     r.add_get("/favicon.svg", favicon)
+    r.add_get("/static/index.html", index_file)
     r.add_static("/static/", WEB_DIR, append_version=True)
     r.add_get("/ws", websocket)
     r.add_get("/api/auth", auth_status)
