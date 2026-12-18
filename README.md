@@ -756,6 +756,9 @@ recognition. The design is chosen per device: **Industrial** (default), Classic 
 Futuristic AI, and three designs that follow the printers: **Touchscreen lime** (graphite tiles and an icon rail),
 **Touchscreen cobalt** (grey tiles on black, blue selection) and **Slicer light** (like a slicer's device tab).
 
+While the language setting is on automatic, AMPI follows the environment variable `AMPI_LANG`, then the language the
+Windows installer ran in, then the system language.
+
 ![The designs](docs/images/designs.jpg)
 
 - **Add a language:** copy `ampi/web/i18n/de.json` (web UI) and `ampi/locales/de.json` (server texts) to

@@ -34,7 +34,7 @@ _PLUGIN_KEY_RE = re.compile(KEY_PATTERN)
 _PLUGIN_FIELD_RE = re.compile(FIELD_KEY_PATTERN)
 
 DEFAULTS: dict[str, Any] = {
-    "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, then the system locale)
+    "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, the setup language, then the system locale)
     "printers": [],
     "ai": {
         "enabled": True,

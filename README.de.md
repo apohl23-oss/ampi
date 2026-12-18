@@ -790,6 +790,9 @@ Design wählt jedes Gerät selbst: **Industrie** (Standard), Dunkel klassisch, H
 und drei Designs nach dem Vorbild der Drucker: **Touchscreen Limette** (Grafit-Kacheln mit Symbolleiste),
 **Touchscreen Kobalt** (graue Kacheln auf Schwarz, blaue Auswahl) und **Slicer hell** (wie der Geräte-Tab eines Slicers).
 
+Steht die Sprache auf automatisch, folgt AMPI der Umgebungsvariablen `AMPI_LANG`, dann der Sprache, in der das
+Windows-Setup lief, und sonst der Systemsprache.
+
 ![Die Designs](docs/images/designs.jpg)
 
 - **Sprache hinzufügen:** `ampi/web/i18n/de.json` (Oberfläche) und `ampi/locales/de.json` (Server-Texte) als

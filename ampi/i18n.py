@@ -7,14 +7,17 @@ Placeholders use ``str.format`` syntax: ``tr("{name}: print finished.", name=...
 
 from __future__ import annotations
 
+import configparser
 import json
 import locale
 import os
+import sys
 from pathlib import Path
 
 LOCALES = Path(__file__).resolve().parent / "locales"
 SUPPORTED = ("en", "de")
 LANGUAGE_NAMES = {"en": "English", "de": "Deutsch"}
+SETUP_FILE = "ampi-setup.ini"        # the Windows installer writes it next to ampi.exe (packaging/windows/ampi.iss)
 
 _catalogs: dict[str, dict[str, str]] = {}
 
@@ -27,9 +30,22 @@ def _system_language() -> str:
     return "en"
 
 
+def _setup_language() -> str:
+    """The language the Windows installer ran in; empty when this AMPI was not installed by it."""
+    if not getattr(sys, "frozen", False):
+        return ""
+    parser = configparser.ConfigParser()
+    try:
+        parser.read(Path(sys.executable).resolve().parent / SETUP_FILE, encoding="utf-8")
+    except (OSError, UnicodeDecodeError, configparser.Error):
+        return ""
+    return parser.get("setup", "language", fallback="")
+
+
 def resolve(setting: str | None) -> str:
-    """Language code: an explicit setting ("en"/"de") wins, "auto" uses AMPI_LANG and then the system locale."""
-    for value in (setting, os.environ.get("AMPI_LANG")):
+    """Language code: an explicit setting ("en"/"de") wins; "auto" uses AMPI_LANG, then the language the
+    Windows installer ran in, then the system locale."""
+    for value in (setting, os.environ.get("AMPI_LANG"), _setup_language()):
         code = (value or "").strip().lower()[:2]
         if code in SUPPORTED:
             return code

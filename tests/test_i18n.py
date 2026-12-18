@@ -5,6 +5,7 @@ import asyncio
 import io
 import json
 import string
+import sys
 import zipfile
 from pathlib import Path
 
@@ -155,6 +156,36 @@ def test_new_data_uses_the_current_language(tmp_path):
     assert DEFAULTS["general"]["language"] == "auto"
     items = Maintenance(tmp_path / "m.json").status("p1")["items"]
     assert items[0]["label"] == "Clean the build plate thoroughly"
+
+
+def _frozen_install(tmp_path, monkeypatch, content: str):
+    """A Windows build installed by the setup, which wrote its language into the setup file."""
+    monkeypatch.delenv("AMPI_LANG")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "ampi.exe"))
+    monkeypatch.setattr(i18n, "_system_language", lambda: "de")
+    (tmp_path / i18n.SETUP_FILE).write_text(content, encoding="utf-8")
+
+
+def test_auto_follows_the_language_the_windows_setup_ran_in(tmp_path, monkeypatch):
+    _frozen_install(tmp_path, monkeypatch, "[setup]\nlanguage=en\n")
+    assert i18n.resolve("auto") == "en"
+    assert i18n.resolve("de") == "de"
+    monkeypatch.setenv("AMPI_LANG", "de")          # the environment still wins over the setup
+    assert i18n.resolve("auto") == "de"
+
+
+def test_auto_ignores_the_setup_file_outside_the_windows_build(tmp_path, monkeypatch):
+    _frozen_install(tmp_path, monkeypatch, "[setup]\nlanguage=en\n")
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    assert i18n.resolve("auto") == "de"            # the system language; the setup file is not read
+
+
+def test_a_broken_setup_file_falls_back_to_the_system_language(tmp_path, monkeypatch):
+    _frozen_install(tmp_path, monkeypatch, "not an ini file")
+    assert i18n.resolve("auto") == "de"
+    (tmp_path / i18n.SETUP_FILE).write_bytes(b"\xff\xfe[\x00")
+    assert i18n.resolve("auto") == "de"
 
 
 def test_assistant_in_english(tmp_path):
