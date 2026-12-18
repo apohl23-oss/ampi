@@ -121,6 +121,13 @@ def test_a_demo_bambu_printer_takes_the_filament_of_a_slot():
     asyncio.run(scenario())
 
 
+def test_two_demo_x1c_carry_spools_of_their_own():
+    tags = lambda driver: {f.rfid["tag"] for f in driver.state.filaments if f.rfid}
+    one, two = demo("demo-x1c"), demo("demo-x1c", id="demo-x1c-2", name="Bambu X1C 2")
+    assert len(tags(one)) == len(tags(two)) == 3 and not tags(one) & tags(two)
+    assert tags(demo("demo-x1c")) == tags(one)                        # the same printer keeps its spools
+
+
 def test_the_demo_x1c_can_swap_a_spool_without_a_tag(tmp_path):
     x1 = demo("demo-x1c")
     assert x1.swap_at is None                                         # off unless the settings ask for it

@@ -174,9 +174,13 @@ def demo_card(filename: str, now: float) -> dict[str, tuple[int, float | None]]:
     }
 
 
-# RFID tags of the demo AMS (made up): the first three spools are Bambu spools, the fourth has no tag
-DEMO_TAGS = {i: {"tray_uuid": f"DE0A{i + 1:028X}", "tray_id_name": code, "tray_weight": "1000", "tray_diameter": "1.75"}
-             for i, code in enumerate(("A00-K0", "A00-W1", "G02-B0"))}
+def demo_tags(printer_id: str) -> dict[int, dict]:
+    """RFID tags of a demo AMS (made up): the first three spools are Bambu spools, the fourth has no tag. Each demo
+    printer has spools of its own – two printers reporting one spool would make AMPI's spool tracking stop moving it."""
+    own = zlib.crc32(printer_id.encode()) & 0xFFFFFFFF
+    return {i: {"tray_uuid": f"DE0A{own:08X}{i + 1:020X}", "tray_id_name": code, "tray_weight": "1000",
+                "tray_diameter": "1.75"}
+            for i, code in enumerate(("A00-K0", "A00-W1", "G02-B0"))}
 
 
 class DemoPrinter(PrinterDriver):
@@ -214,10 +218,10 @@ class DemoPrinter(PrinterDriver):
         self.model_s = self.total_s
         self.sent: dict[str, bytes] = {}      # files AMPI sent: they print in SENT_JOB_S, then finish, and download
         self.short = self.finished = False    # the running print is one AMPI sent / it has finished
-        # The demo AMS (X1C): material, colour, profile, remaining %; the first three spools carry a tag (DEMO_TAGS)
+        # The demo AMS (X1C): material, colour, profile, remaining %; the first three spools carry a tag (demo_tags)
         self.trays = [["PLA", "161616FF", "PLA Basic", 80], ["PLA", "F2F2F2FF", "PLA Basic", 45],
                       ["PETG", "1E5BD8FF", "PETG HF", 100], ["PLA", "C9A13BFF", "PLA Silk", 15]]
-        self.tags = dict(DEMO_TAGS)
+        self.tags = demo_tags(self.state.id)
         self.external = ["PLA" if self.scenario == "alert" else "TPU", "2E8B57FF"]
         swap = cfg.get("spool_swap_s")
         self.swap_at = self.started + float(swap) if swap and self.model == "x1" else None

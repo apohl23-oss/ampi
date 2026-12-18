@@ -9,6 +9,7 @@ seconds while its filament is being set, and swapping a spool takes longer than 
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,8 @@ from .speech import farbname
 
 if TYPE_CHECKING:
     from .hub import Hub
+
+log = logging.getLogger(__name__)
 
 SPOOL_GONE_S = 15.0
 CLOSE_COLOR = 60        # largest difference per colour channel for a spool entered by hand to match a tag's colour
@@ -59,6 +62,7 @@ class SpoolWatch:
         # previous (the library spool that was in it before)
         self.slots: dict[tuple[str, str], dict] = {}
         self.questions: dict[tuple[str, str], dict] = {}     # trays whose new spool has no tag: which one is it?
+        self.clashes: set[tuple[tuple[str, str], str]] = set()   # (tray, tag) reported where the spool is not: logged
         self.clock = time.time
 
     def list(self) -> list[dict]:
@@ -169,6 +173,14 @@ class SpoolWatch:
                                   name=state.name, spool=spool["name"], slot=f.label))
             return True
         if spool["archived"] or (spool["printer_id"], spool["slot"]) != key:
+            if not spool["archived"] and self._still_reports(spool["printer_id"], spool["slot"], tag):
+                # Two trays report one tag (two simulated printers do): the spool stays where it was first seen
+                # instead of moving on every report – each move runs every printer's state again
+                if (key, tag) not in self.clashes:
+                    self.clashes.add((key, tag))
+                    log.warning("%s %s reports the RFID tag of the spool in %s %s; the spool stays there",
+                                state.id, f.slot, spool["printer_id"], spool["slot"])
+                return False
             if spool["archived"]:
                 spools.update(spool["id"], {"archived": 0})
             spools.assign(spool["id"], *key)
@@ -176,6 +188,14 @@ class SpoolWatch:
                                   name=state.name, spool=spool["name"], slot=f.label))
             return True
         return False
+
+    def _still_reports(self, printer_id, slot, tag: str) -> bool:
+        """Whether a tray still holds the spool with this tag, by its printer's latest report (for the printer being
+        looked at that is the report at hand, so a spool moved within one AMS follows at once)."""
+        state = self.hub.states.get(str(printer_id or ""))
+        if state is None or not state.online:
+            return False
+        return any(f.slot == slot and f.rfid and f.rfid.get("tag") == tag for f in state.filaments)
 
     @staticmethod
     def _question(state: PrinterState, f: Filament, previous, now: float) -> dict:

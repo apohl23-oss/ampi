@@ -99,6 +99,45 @@ def test_a_spool_with_an_rfid_tag_goes_into_the_library_on_its_own(tmp_path):
     asyncio.run(scenario())
 
 
+def test_two_trays_reporting_the_same_tag_do_not_pull_the_spool_back_and_forth(tmp_path):
+    """Two printers reporting one spool (two demo X1C did) once moved it on every report, each move ran every
+    printer's state again, and AMPI ended in a RecursionError after thousands of spool_detected events."""
+    async def scenario():
+        hub = Hub(tmp_path)
+        first, second = ams_printer(hub, "x1", "X1C"), ams_printer(hub, "x2", "X1C 2")
+        first.filaments[0], second.filaments[0] = tagged("1-1"), tagged("1-1")
+        for _ in range(3):
+            hub._on_state(first)
+            hub._on_state(second)
+        await asyncio.sleep(0.05)
+        [spool] = hub.spools.list()
+        assert (spool["printer_id"], spool["slot"]) == ("x1", "1-1") and second.filaments[0].spool is None
+        assert [e["kind"] for e in hub.events] == ["spool_detected"]
+
+        # Once the first tray lets it go, the second one's next report takes it
+        first.filaments[0] = empty("1-1")
+        hub._on_state(first)
+        hub._on_state(second)
+        await asyncio.sleep(0.05)
+        moved = hub.spools.get(spool["id"])
+        assert (moved["printer_id"], moved["slot"]) == ("x2", "1-1") and "erkannt" in hub.events[-1]["text"]
+    asyncio.run(scenario())
+
+
+def test_a_spool_moved_within_the_ams_follows_in_the_same_report(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        state = ams_printer(hub)
+        state.filaments[1] = tagged("1-2")
+        hub._on_state(state)
+        state.filaments = [tagged("1-1"), empty("1-2")]       # the tray it left is checked after the one it went to
+        hub._on_state(state)
+        await asyncio.sleep(0.05)
+        [spool] = hub.spools.list()
+        assert (spool["printer_id"], spool["slot"]) == ("a1", "1-1")
+    asyncio.run(scenario())
+
+
 def test_a_clear_filament_is_not_taken_for_a_black_one():
     store: dict = {}
     merge_report(store, {"print": {"ams": {"ams": [{"id": "0", "tray": [
