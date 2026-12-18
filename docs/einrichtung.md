@@ -23,7 +23,10 @@ nur einen API-Schlüssel. Alle Voraussetzungen: [Systemvoraussetzungen](../READM
 
 ## 2. Installieren und erster Start
 
-1. AMPI wie unter [Installation](../README.de.md#installation) beschrieben installieren.
+1. AMPI wie unter [Installation](../README.de.md#installation) beschrieben installieren. **Auf dem Mac** ist die App
+   nicht notarisiert, deshalb blockiert macOS den ersten Start: Ab macOS 15 (Sequoia) AMPI einmal öffnen, die Warnung
+   mit **Fertig** schließen, dann unter **Systemeinstellungen → Datenschutz & Sicherheit** auf **Dennoch öffnen**
+   klicken und bestätigen. Unter macOS 13 und 14 genügt ein Rechtsklick auf die App → **Öffnen**.
 2. Auf demselben Rechner `http://127.0.0.1:8770` öffnen (oder den Startmenü-Eintrag bzw. `ampi open`).
 3. **Zugangstoken:** Bis du den Host auf `0.0.0.0` stellst, lauscht AMPI nur auf dem Rechner selbst. Ab dann läuft
    es nie ohne Zugangstoken: Es legt beim ersten Start eines an, `ampi token` zeigt es. Unter **Einstellungen →

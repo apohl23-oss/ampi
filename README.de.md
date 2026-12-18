@@ -96,7 +96,7 @@ Fragen, Ideen oder deine Einrichtung zeigen? Dafür gibt es die [Discussions](ht
 | System | Download | Hinweis |
 |---|---|---|
 | Windows 10/11 | `AMPI-Setup-<version>.exe` | Installation pro Benutzer ohne Adminrechte. Option „Mit Windows starten“. |
-| macOS 13+ (Apple Silicon) | `AMPI-<version>-macos-arm64.dmg` | AMPI in „Programme“ ziehen. Nicht notarisiert: beim ersten Mal Rechtsklick → Öffnen. |
+| macOS 13+ (Apple Silicon) | `AMPI-<version>-macos-arm64.dmg` | AMPI in „Programme“ ziehen. Die App ist nicht notarisiert, deshalb blockiert macOS den ersten Start: Ab macOS 15 (Sequoia) AMPI einmal öffnen, die Warnung mit **Fertig** schließen, dann unter **Systemeinstellungen → Datenschutz & Sicherheit** auf **Dennoch öffnen** klicken und bestätigen. Unter macOS 13 und 14 genügt Rechtsklick → **Öffnen**. |
 | Linux x86_64 | `AMPI-<version>-linux-x86_64.tar.gz` | `tar xzf AMPI-*.tar.gz && ./AMPI/install.sh` – ohne Root. |
 | Raspberry Pi 3B oder neuer | `pipx` oder Docker | Schritt für Schritt: [Raspberry-Pi-Anleitung](docs/raspberry-pi.de.md). |
 | Docker / Synology | `ghcr.io/apohl23-oss/ampi` | Siehe [Docker](#docker-und-synology). |

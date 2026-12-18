@@ -23,7 +23,10 @@ All requirements: [System requirements](../README.md#system-requirements).
 
 ## 2. Install and first start
 
-1. Install AMPI as described under [Install](../README.md#install).
+1. Install AMPI as described under [Install](../README.md#install). **On a Mac** the app is not notarized, so macOS
+   blocks its first start: on macOS 15 (Sequoia) and later, open AMPI once, close the warning with **Done**, then
+   click **Open Anyway** under **System Settings → Privacy & Security** and confirm. On macOS 13 and 14, right-click
+   the app → **Open**.
 2. Open `http://127.0.0.1:8770` on the same computer (or the start menu entry, or `ampi open`).
 3. **Access token:** AMPI listens only on the computer itself until you change the host to `0.0.0.0`. From then
    on it never runs without an access token: it creates one on its first start, `ampi token` shows it. Under
