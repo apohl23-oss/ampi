@@ -99,6 +99,12 @@ Questions, ideas or your setup to show? Join the [Discussions](https://github.co
 | Docker / Synology | `ghcr.io/apohl23-oss/ampi` | See [Docker](#docker-and-synology). |
 | Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/ampi` | Then `ampi install` for autostart and shortcuts. |
 
+**Warnings on Windows.** AMPI is not code-signed yet. If SmartScreen warns, click **More info → Run anyway**. Some
+antivirus programs (Avira, for example) flag the setup or `ampi.exe` as suspicious; Windows Defender does not. This is
+a false positive that unsigned Python programs packed with PyInstaller often get: compare the file with the release's
+`SHA256SUMS` (`Get-FileHash AMPI-Setup-<version>.exe` in PowerShell), then allow it in your antivirus and report it to
+the vendor as a false positive.
+
 Downloads are on the **Releases** page of this repository. Step by step from installation to phone access:
 **[Setup guide](docs/setup.md)**.
 

@@ -29,15 +29,17 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
-cli = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ampi", console=True,
+# upx=False: packed executables are a common reason for antivirus false positives
+cli = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ampi", console=True, upx=False,
           icon=str(ICONS / ("ampi.ico" if sys.platform == "win32" else "ampi.icns")))
 executables = [cli]
 if sys.platform == "win32":
     # Windows file names ignore case, so the GUI variant cannot be called "AMPI.exe" next to "ampi.exe"
-    gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ampiw", console=False, icon=str(ICONS / "ampi.ico"))
+    gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ampiw", console=False, upx=False,
+              icon=str(ICONS / "ampi.ico"))
     executables.append(gui)
 
-coll = COLLECT(*executables, a.binaries, a.datas, name="AMPI")
+coll = COLLECT(*executables, a.binaries, a.datas, upx=False, name="AMPI")
 
 if sys.platform == "darwin":
     app = BUNDLE(

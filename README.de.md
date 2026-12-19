@@ -104,6 +104,12 @@ Fragen, Ideen oder deine Einrichtung zeigen? Dafür gibt es die [Discussions](ht
 | Docker / Synology | `ghcr.io/apohl23-oss/ampi` | Siehe [Docker](#docker-und-synology). |
 | Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/ampi` | Danach `ampi install` für Autostart und Startsymbole. |
 
+**Warnungen unter Windows.** AMPI ist noch nicht code-signiert. Warnt SmartScreen, klicke auf **Weitere Informationen
+→ Trotzdem ausführen**. Manche Virenscanner (zum Beispiel Avira) stufen das Setup oder `ampi.exe` als verdächtig ein,
+der Windows Defender nicht. Das ist ein Fehlalarm, den unsignierte, mit PyInstaller gepackte Python-Programme häufig
+bekommen: Vergleiche die Datei mit den `SHA256SUMS` des Releases (`Get-FileHash AMPI-Setup-<version>.exe` in
+PowerShell), erlaube sie dann im Virenscanner und melde sie dem Hersteller als Fehlalarm.
+
 Die Downloads liegen auf der **Releases**-Seite dieses Repositorys. Schritt für Schritt von der Installation bis zum
 Zugriff vom Handy: **[Einrichtungsanleitung](docs/einrichtung.md)**.
 
