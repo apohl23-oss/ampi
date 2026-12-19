@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import struct
 import time
@@ -20,7 +21,8 @@ from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, PrintObject
 from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
-from .moonraker import build_state, mmu_slots, mmu_tools, skip_lock
+from .moonraker import (GATE_SLOT, build_state, check_mmu_slot, mmu_slot_options, mmu_slot_script,
+                        mmu_slot_suggestion, mmu_slots, mmu_tools, skip_lock)
 
 SPEED = 6.0   # the demo runs six times faster than real time, so progress visibly moves
 SENT_JOB_S = 60.0     # a file AMPI sent to a demo Bambu printer prints for a minute, then waits for "plate clear"
@@ -34,6 +36,8 @@ XCAM = {"x1": {"spaghetti_detector": True, "first_layer_inspector": True, "print
 # The part fan of each U1 head, as the U1's printer.cfg binds them: [fan] is always the active head's fan
 U1_FANS = {"extruder": "fan", "extruder1": "fan_generic e1_fan", "extruder2": "fan_generic e2_fan",
            "extruder3": "fan_generic e3_fan"}
+
+log = logging.getLogger(__name__)
 
 DEMO_PRINTERS = [
     {"id": "demo-u1", "name": "Snapmaker U1", "type": "demo", "model": "u1", "scenario": "printing"},
@@ -228,6 +232,9 @@ class DemoPrinter(PrinterDriver):
                       ["PETG", "1E5BD8FF", "PETG HF", 100], ["PLA", "C9A13BFF", "PLA Silk", 15]]
         self.tags = demo_tags(self.state.id)
         self.external = ["PLA" if self.scenario == "alert" else "TPU", "2E8B57FF"]
+        # The demo Happy Hare unit's gates: material and colour of slots 0–3, and their temperatures
+        self.gates = {"gate_material": ["PLA", "PETG", "PLA", ""], "gate_color": ["dc291e", "1e5bd8", "f5f5f5", ""],
+                      "gate_temperature": [210, 240, 210, 200]}
         swap = cfg.get("spool_swap_s")
         self.swap_at = self.started + float(swap) if swap and self.model == "x1" else None
 
@@ -263,7 +270,8 @@ class DemoPrinter(PrinterDriver):
         self.state.can_manage_storage = self.card is not None
         # A demo Bambu printer takes files and a tray's filament like a real one in LAN mode (one nozzle each)
         self.state.can_upload = self.card is not None
-        self.state.can_set_slots = self.card is not None and bool(self.state.filaments)
+        self.state.can_set_slots = ((self.card is not None or self.model in KLIPPER_WITH_MMU)
+                                    and bool(self.state.filaments))
         self.state.can_emergency_stop = self.model in KLIPPER_MODELS
         # Object skipping as on the real printers: the demo U1 is locked like a U1 with firmware 2.0.0
         lock = skip_lock(self.model, "2.0.0.205_20260914173503") if self.model in KLIPPER_MODELS else ""
@@ -337,7 +345,8 @@ class DemoPrinter(PrinterDriver):
         """Happy Hare's "mmu" status object: T0–T3 print from gates 0–3, gate 1 is in the nozzle, gate 3 unknown."""
         return {"num_gates": 4, "gate": 1, "tool": 1, "filament": "Loaded" if self.active else "Unloaded",
                 "ttg_map": [0, 1, 2, 3], "gate_status": [1, 1, 1, -1],
-                "gate_material": ["PLA", "PETG", "PLA", ""], "gate_color": ["dc291e", "1e5bd8", "f5f5f5", ""],
+                "gate_material": list(self.gates["gate_material"]), "gate_color": list(self.gates["gate_color"]),
+                "gate_temperature": list(self.gates["gate_temperature"]),
                 "gate_filament_name": ["PLA Basic", "PETG HF", "PLA Matte", ""],
                 "gate_vendor": ["Bambu", "Generic", "Prusament", ""], "gate_spool_id": [-1, -1, -1, -1]}
 
@@ -513,19 +522,35 @@ class DemoPrinter(PrinterDriver):
         return BambuPrinter.filament_mapping(self, tools, chosen)
 
     def slot_options(self) -> dict | None:
-        return BambuPrinter.slot_options(self) if self.card is not None else None
+        if self.card is not None:
+            return BambuPrinter.slot_options(self)
+        return mmu_slot_options() if self.model in KLIPPER_WITH_MMU else None
 
     def slot_suggestion(self, material: str, color: str) -> tuple[str, str]:
-        return BambuPrinter.slot_suggestion(self, material, color) if self.card is not None else ("", "")
+        if self.card is not None:
+            return BambuPrinter.slot_suggestion(self, material, color)
+        return mmu_slot_suggestion(material, color) if self.model in KLIPPER_WITH_MMU else ("", "")
 
     def check_slot(self, slot: str, material: str, color: str) -> tuple[str, str, str, str]:
-        if self.card is None:
-            return super().check_slot(slot, material, color)
-        return BambuPrinter.check_slot(self, slot, material, color)
+        if self.card is not None:
+            return BambuPrinter.check_slot(self, slot, material, color)
+        if self.model in KLIPPER_WITH_MMU:
+            return check_mmu_slot(self.state, slot, material, color)
+        return super().check_slot(slot, material, color)
 
     async def set_slot(self, slot: str, material: str, color: str) -> None:
-        if self.card is None:
+        if self.card is None and self.model not in KLIPPER_WITH_MMU:
             return await super().set_slot(slot, material, color)
+        if self.card is None:                 # a demo Happy Hare unit: remembers the gate, sends nothing
+            _label, material, color, _name = self.check_slot(slot, material, color)
+            if self.state.status in ACTIVE:
+                raise PrinterError(tr("The printer is busy."))
+            script = mmu_slot_script(self.status(), slot, material, color)
+            log.debug("%s: would send %s", self.state.name, script.replace("\n", " / "))
+            gate = int(GATE_SLOT.fullmatch(slot).group(1))
+            self.gates["gate_material"][gate] = material.upper()
+            self.gates["gate_color"][gate] = color[1:].lower()
+            return self._changed()
         _label, material, color, _name = self.check_slot(slot, material, color)
         if self.state.status in ACTIVE:
             raise PrinterError(tr("The printer is busy."))

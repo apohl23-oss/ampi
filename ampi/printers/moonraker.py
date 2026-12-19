@@ -17,7 +17,10 @@ import aiohttp
 from .. import __version__
 from ..gcode_check import COLOR_DIFFERENT, color_list, color_type, colors_of, material_key, model_info, set_distance
 from ..i18n import N_, tr, tr_marked
+from ..materials import DEFAULT_MATERIALS, find_profile
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
+from ..speech import farbname
+from .bambu import SLOT_COLORS
 from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target
 
 log = logging.getLogger(__name__)
@@ -405,6 +408,73 @@ def mmu_tools(status: dict) -> dict[int, str]:
             if isinstance(gate, int) and gate >= 0}
 
 
+# --- Entering the filament of a gate or lane ------------------------------------
+# The values go into a G-code script, so only known words get there: a material of AMPI's list, a colour as six hex
+# digits (without "#", which starts a comment for Klipper), a gate number or a lane name of a slot in the state.
+# Happy Hare: MMU_GATE_MAP (extras/mmu/commands/mmu_gate_map.py); AFC: SET_MATERIAL, SET_COLOR (extras/AFC_spool.py).
+MMU_MATERIALS = [m["name"] for m in DEFAULT_MATERIALS]
+MMU_READ_BACK_S = 3.0                    # Happy Hare reports a changed gate within 250 ms
+GATE_SLOT = re.compile(r"gate(\d+)")
+_LANE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+_HEX6 = re.compile(r"#[0-9A-F]{6}")
+
+
+def mmu_writable(status: dict) -> bool:
+    """Whether AMPI may enter a gate's or lane's filament: AFC lanes always; Happy Hare not while it is disabled or in
+    Spoolman "pull" mode, where it refuses with only a "!!" line and Klipper still answers ok."""
+    if afc_lanes(status):
+        return True
+    mmu = status.get("mmu")
+    if not isinstance(mmu, dict) or not (mmu.get("num_gates") or 0):
+        return False
+    return mmu.get("enabled") is not False and str(mmu.get("spoolman_support") or "").lower() != "pull"
+
+
+def mmu_slot_options() -> dict:
+    """Materials and colours for a gate or lane: AMPI's materials and any colour."""
+    return {"materials": list(MMU_MATERIALS), "any_color": True,
+            "colors": [{"name": tr_marked(name), "hex": code} for name, code in SLOT_COLORS],
+            "note": tr("The unit stores material and colour itself. A gate or lane with a Spoolman spool gets that "
+                       "spool's values back at the next sync.")}
+
+
+def mmu_slot_suggestion(material: str, color: str) -> tuple[str, str]:
+    """A spool's material and colour as a gate or lane takes them ("" where nothing fits for sure)."""
+    profile = find_profile([{"name": name} for name in MMU_MATERIALS], material)
+    color = str(color or "").upper()
+    return (profile["name"] if profile else ""), (color if _HEX6.fullmatch(color) else "")
+
+
+def check_mmu_slot(state: PrinterState, slot: str, material: str, color: str) -> tuple[str, str, str, str]:
+    """(slot label, material, colour, colour name) a gate or lane takes, or PrinterError."""
+    filament = next((f for f in state.filaments if f.slot == str(slot)), None)
+    name = filament.slot if filament else ""
+    if not (GATE_SLOT.fullmatch(name) or (name.startswith("lane:") and _LANE_NAME.fullmatch(name[5:]))):
+        raise PrinterError(tr("{name} has no slot “{slot}”.", name=state.name, slot=slot))
+    if material not in MMU_MATERIALS:
+        raise PrinterError(tr("The printer only knows these materials: {materials}",
+                              materials=", ".join(MMU_MATERIALS)))
+    color = str(color or "").upper()
+    if not _HEX6.fullmatch(color):
+        raise PrinterError(tr("Choose a colour as #RRGGBB."))
+    return filament.label, material, color, farbname(color) or color
+
+
+def mmu_slot_script(status: dict, slot: str, material: str, color: str) -> str:
+    """The G-code that enters a gate's or lane's filament (values checked by check_mmu_slot)."""
+    word, digits = material.upper(), color[1:]
+    if slot.startswith("lane:"):
+        lane = slot[5:]
+        return f'SET_MATERIAL LANE={lane} MATERIAL="{word}"\nSET_COLOR LANE={lane} COLOR={digits}'
+    gate = int(GATE_SLOT.fullmatch(slot).group(1))
+    temps = (status.get("mmu") or {}).get("gate_temperature")
+    temp = temps[gate] if isinstance(temps, list) and gate < len(temps) else None
+    # a real gate temperature only (not "Infinity" from the JSON, not a string)
+    keep = (f" TEMP={int(temp)}" if isinstance(temp, (int, float)) and not isinstance(temp, bool)
+            and 0 < temp < 1000 else "")
+    return f'MMU_GATE_MAP GATE={gate} MATERIAL="{word}" COLOR={digits.lower()}{keep} QUIET=1'
+
+
 def build_state(state: PrinterState, status: dict, meta: dict | None = None,
                 binding: dict[str, str] | None = None) -> None:
     """Maps the Moonraker object status onto the common model (labels in the current language). binding:
@@ -730,6 +800,8 @@ class MoonrakerPrinter(PrinterDriver):
         slots = mmu_slots(self._status)
         if slots and "print_task_config" not in self._status:
             self.state.filaments = slots
+        self.state.can_set_slots = (bool(slots) and "print_task_config" not in self._status
+                                    and mmu_writable(self._status))
         limits = self._machine.get("heater_max") or {}
         for heater in self.state.heaters:
             heater.max_temp = limits.get(heater.id)
@@ -987,6 +1059,39 @@ class MoonrakerPrinter(PrinterDriver):
             return head
         index = int(tool["index"])
         return index if index < U1_HEADS else None
+
+    # --- Filament of a gate or lane (Happy Hare, AFC) ---------------------------
+    def slot_options(self) -> dict | None:
+        return mmu_slot_options() if self.state.can_set_slots else None
+
+    def slot_suggestion(self, material: str, color: str) -> tuple[str, str]:
+        return mmu_slot_suggestion(material, color)
+
+    def check_slot(self, slot: str, material: str, color: str) -> tuple[str, str, str, str]:
+        if not self.state.can_set_slots:
+            return super().check_slot(slot, material, color)          # refuses: no unit, the U1, or not writable
+        return check_mmu_slot(self.state, slot, material, color)
+
+    async def set_slot(self, slot: str, material: str, color: str) -> None:
+        """Enters material and colour of a gate (Happy Hare) or lane (AFC) and reads them back from the status:
+        Happy Hare refuses some changes with only a console line while Klipper answers ok."""
+        label, material, color, _name = self.check_slot(slot, material, color)
+        if self.state.status in ACTIVE or self.state.status == "busy":
+            raise PrinterError(tr("The printer is busy."))
+        await self.gcode(mmu_slot_script(self._status, slot, material, color))
+        word = material.upper()
+        now = lambda: next((f for f in self.state.filaments if f.slot == slot), None)    # noqa: E731
+        deadline = time.monotonic() + MMU_READ_BACK_S
+        while True:
+            shown = now()
+            if shown is not None and shown.material.casefold() == word.casefold() and shown.color == color:
+                return
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.1)
+        raise PrinterError(tr("The unit accepted the command, but {slot} still shows {material} {color}. Is Spoolman "
+                              "in charge of it, or is the unit disabled?", slot=label,
+                              material=getattr(shown, "material", "") or "?", color=getattr(shown, "color", "") or ""))
 
     def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
         """The head for each filament, as numbers 1–4: the slicer's head if it holds that material in a fitting colour,

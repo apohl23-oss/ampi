@@ -467,6 +467,8 @@
   "The printer accepted the command, but {slot} still shows {material} {color}. This firmware may not support it.": "Der Drucker hat den Befehl angenommen, zeigt an {slot} aber weiter {material} {color}. Diese Firmware unterstützt ihn vermutlich nicht.",
   "The printer only knows these materials: {materials}": "Der Drucker kennt nur diese Materialien: {materials}",
   "Choose a colour as #RRGGBB.": "Bitte eine Farbe als #RRGGBB angeben.",
+  "The unit stores material and colour itself. A gate or lane with a Spoolman spool gets that spool's values back at the next sync.": "Die Einheit speichert Material und Farbe selbst. Ein Gate oder eine Lane mit Spoolman-Spule bekommt beim nächsten Abgleich wieder die Werte dieser Spule.",
+  "The unit accepted the command, but {slot} still shows {material} {color}. Is Spoolman in charge of it, or is the unit disabled?": "Die Einheit hat den Befehl angenommen, aber {slot} zeigt weiter {material} {color}. Verwaltet Spoolman das Fach, oder ist die Einheit abgeschaltet?",
   "The printer has not confirmed the filament for {slot} yet. It shows the change as soon as it reports it.": "Der Drucker hat das Filament für {slot} noch nicht bestätigt. Die Änderung erscheint, sobald er sie meldet.",
   "The printer refused the filament for {slot} ({reason}).": "Der Drucker hat das Filament für {slot} abgelehnt ({reason}).",
   "This printer cannot switch itself off after a print.": "Dieser Drucker kann sich nach dem Druck nicht selbst ausschalten.",
