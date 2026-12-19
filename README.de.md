@@ -669,7 +669,7 @@ der Assistent eingeschaltet ist (siehe [KI](#ki)):
   seiner bisher längsten Schicht), wird einmal gemeldet. Eine Pause zählt nicht.
 - **Spule geht aus:** ein Platz, der mit weniger als 25 g auf seiner zugeordneten Spule aus der Filamentbibliothek
   druckt (beim Bambu-AMS: 3 % oder weniger), wird je Druck einmal gemeldet.
-- Temperaturen, die ihr Soll verlassen, meldet die Regel *Temperaturabweichung* (Einstellungen → Regeln).
+- Temperaturen, die ihr Soll verlassen, meldet die Regel *Temperaturabweichung* (Einstellungen → Überwachung).
 - **Bericht nach dem Druck:** endet ein Druck von 10 Minuten oder mehr, fasst AMPI seinen Verlauf zusammen – Dauer
   gegen die Schätzung, Schichtzeiten, Temperaturen gegen ihr Soll, die Filamente, die Ereignisse und Bildprüfungen
   während des Drucks – und bittet deine KI um eine Einschätzung mit höchstens fünf konkreten Vorschlägen für den
@@ -800,7 +800,7 @@ In Grafana Prometheus als Datenquelle anlegen und zum Beispiel `ampi_heater_temp
 ## Sprachen und Designs
 
 Die Sprachumschaltung (DE/EN im Kopf) gilt für ganz AMPI: Oberfläche, Ansagen, KI-Antworten und Spracherkennung. Das
-Design wählt jedes Gerät selbst: **Industrie** (Standard), Dunkel klassisch, Hell, Terminal, Neon, Futuristische KI
+Farbschema wählt jedes Gerät selbst: **Industrie** (Standard), Dunkel klassisch, Hell, Terminal, Neon, Futuristische KI
 und drei Designs nach dem Vorbild der Drucker: **Touchscreen Limette** (Grafit-Kacheln mit Symbolleiste),
 **Touchscreen Kobalt** (graue Kacheln auf Schwarz, blaue Auswahl) und **Slicer hell** (wie der Geräte-Tab eines Slicers).
 

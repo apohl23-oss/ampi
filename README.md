@@ -641,7 +641,7 @@ assistant is switched on (see [AI](#ai)):
   layer so far) is reported once. A pause does not count.
 - **Spool running out:** a slot that prints with less than 25 g left on its assigned spool of the filament library
   (or, on a Bambu Lab AMS, 3 % or less) is reported once per print.
-- Temperatures that leave their target are reported by the rule *Temperature deviation* (Settings → Rules).
+- Temperatures that leave their target are reported by the rule *Temperature deviation* (Settings → Monitoring).
 - **Report after the print:** when a print of 10 minutes or more ends, AMPI sums up its course – duration against the
   estimate, layer times, temperatures against their targets, the filaments, the events and image checks during the
   print – and asks your AI for an assessment with at most five concrete suggestions for the next print, together
@@ -765,7 +765,7 @@ In Grafana add Prometheus as a data source and chart, for example, `ampi_heater_
 ## Languages and designs
 
 The language switch (DE/EN in the header) applies to the whole AMPI: web UI, announcements, AI answers and speech
-recognition. The design is chosen per device: **Industrial** (default), Classic dark, Light, Terminal, Neon,
+recognition. The colour scheme is chosen per device: **Industrial** (default), Classic dark, Light, Terminal, Neon,
 Futuristic AI, and three designs that follow the printers: **Touchscreen lime** (graphite tiles and an icon rail),
 **Touchscreen cobalt** (grey tiles on black, blue selection) and **Slicer light** (like a slicer's device tab).
 

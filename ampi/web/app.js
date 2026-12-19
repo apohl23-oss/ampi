@@ -1446,7 +1446,7 @@ function weighSpool(sp) {
   gross.addEventListener("input", update);
   update();
   spoolDialog(t("Weigh the rest of “{name}”", { name: sp.name }), h("div", {},
-    h("label", { class: "field" }, h("span", {}, t("Total weight on the scale (g)")), gross),
+    h("div", { class: "field" }, h("label", { for: gross.id = `fld-${++fieldHelpSeq}` }, h("span", {}, t("Total weight on the scale (g)"))), gross),
     h("p", { class: "muted" }, sp.spool_weight !== null ? t("Empty spool: {weight}", { weight: fmtGrams(sp.spool_weight) }) : ""),
     result, weighGuide()), async () => gross.value !== "" && !!(await spoolCall(`/api/spools/${sp.id}/weigh`, "POST", { gross: Number(gross.value) })), t("Save"));
   setTimeout(() => gross.focus(), 50);
@@ -1845,7 +1845,7 @@ function editSpool(sp, round = 0, preset = null) {
     ? h("div", {}, h("div", { class: "row" }, sp ? null : readButton, writeButton, writeHint), nfcStatus)
     : null);
 
-  const row = (label, el, hint) => h("label", { class: "field" }, h("span", {}, label), el, hint ? (hint instanceof Node ? hint : h("small", { class: "hint" }, hint)) : null);
+  const row = (label, el, hint) => h("div", { class: "field" }, labeledField(label, el), hint ? (hint instanceof Node ? hint : h("small", { class: "hint" }, hint)) : null);
   // Typical empty spool for the chosen size: only a hint, the real value comes from manufacturer, catalogue or scale
   const tareHint = h("small", { class: "hint" });
   const showTare = () => {
@@ -1870,7 +1870,7 @@ function editSpool(sp, round = 0, preset = null) {
     h("div", { class: "row" }, measure, h("small", { class: "hint" }, t("with the phone camera and a grey card"))),
     h("div", { class: "fields" },
       row(t("Name"), f.name), row(t("Manufacturer"), f.vendor), row(t("Material"), f.material),
-      h("div", { class: "field" }, h("span", {}, t("Colour")), colorsEd.el), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),
+      h("div", { class: "field" }, labeledField(t("Colour"), colorsEd.el)), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),
       row(t("Density (g/cm³)"), f.density), row(t("Spool size: filament when full (g)"), f.net_weight, t("250 g to 10 kg, or any value")),
       row(t("Empty spool (g)"), f.spool_weight, tareHint),
       row(t("Filament left (g)"), f.remaining, t("empty = full; for a started spool enter an estimate or use “Weigh the rest” later")),
@@ -2128,7 +2128,8 @@ function openLightshow() {
         toast(e.message, "warn");
       }
     });
-    return h("label", { class: "field" }, h("span", {}, label), input);
+    input.id = `fld-${++fieldHelpSeq}`;
+    return h("div", { class: "field" }, h("label", { for: input.id }, h("span", {}, label)), input);
   };
   const settings = h("details", { class: "lightshow-settings" },
     h("summary", {}, t("Settings")),
@@ -2745,8 +2746,8 @@ function storageDialog(s) {
       ...data.folders.map(folder),
       write ? h("div", { class: "row kp-actions" }, del) : h("p", { class: "muted" }, t("Deleting needs the full access token.")),
       h("h4", { class: "dev-sub" }, t("Tidy up automatically")),
-      h("label", { class: "field check" }, own, t("Delete a file AMPI sent once its print has finished")),
-      data.cache_folder ? h("label", { class: "field" }, t("Delete files in the cache"), days) : null,
+      h("div", { class: "field check" }, own, h("label", { for: own.id = `fld-${++fieldHelpSeq}` }, h("span", {}, t("Delete a file AMPI sent once its print has finished")))),
+      data.cache_folder ? h("div", { class: "field" }, labeledField(t("Delete files in the cache"), days)) : null,
       h("p", { class: "muted" }, t("Bambu Studio leaves every print it sends in the cache. AMPI looks every 6 hours, never during a print, and keeps files without a date and those of the running print.")));
   }
   load();
@@ -3247,13 +3248,111 @@ const REPLAY_MS = 120000;
 function renderSound() {
   const b = $("#sound-toggle");
   const n = missedSay.count;
-  b.textContent = (S.sound ? t("Voice on") : t("Voice off")) + (n ? ` · ${n}` : "");
+  b.textContent = (S.sound ? t("Sound here: on") : t("Sound here: off")) + (n ? ` · ${n}` : "");
   b.setAttribute("aria-pressed", String(S.sound));
+  b.setAttribute("aria-label", t("Mute or unmute announcements on this device"));
   b.classList.toggle("missed", n > 0);
-  b.title = !n ? t("Spoken announcements on this device. Which events are announced is set under Settings → Announcements.")
+  b.title = !n ? t("Mute or unmute announcements on this device. Which events are announced is set under Settings → Announcements & voice.")
     : missedSay.reason === "blocked" ? t("The browser blocked {n} announcement(s). Tap anywhere on the page to allow sound.", { n })
-    : t("{n} announcement(s) were not played because announcements are off on this device. Tap to switch them on.", { n });
+    : t("{n} announcement(s) were not played because “Sound here” is off on this device. Tap to switch them on.", { n });
 }
+
+/* ---------- The “?” help texts: one tooltip layer for the whole page ----------
+   Every field of the settings has a small “?” button (see helpBits). Its text is read from its aria-controls span
+   and shown in one fixed layer, because the tables and fieldsets would cut an absolutely placed tip off.
+   Hover opens it after a moment and closes it 150 ms after the pointer left; click, tap, Enter and Space toggle it;
+   Esc, a click outside, scrolling and resizing close it. One tip is open at a time. */
+const tipLayer = h("div", { id: "tip-layer", role: "tooltip", "aria-hidden": "true" });
+document.body.append(tipLayer);
+const openTip = { btn: null, timer: 0 };       // the button whose tip is open, and the pending hover timer
+function tipText(btn) {
+  const span = document.getElementById(btn.getAttribute("aria-controls") || "");
+  return span ? span.textContent : "";
+}
+function closeTip() {
+  clearTimeout(openTip.timer);
+  openTip.timer = 0;
+  if (openTip.btn) openTip.btn.setAttribute("aria-expanded", "false");
+  openTip.btn = null;
+  tipLayer.setAttribute("aria-hidden", "true");
+  tipLayer.textContent = "";
+  tipLayer.classList.remove("show");
+}
+function placeTip() {
+  const btn = openTip.btn;
+  if (!btn) return;
+  const r = btn.getBoundingClientRect();
+  const pad = 8;
+  const w = tipLayer.offsetWidth;
+  const hgt = tipLayer.offsetHeight;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let left = r.left + r.width / 2 - w / 2;
+  left = Math.max(pad, Math.min(left, vw - w - pad));
+  let top = r.bottom + 6;
+  if (top + hgt > vh - pad) top = Math.max(pad, r.top - hgt - 6);   // no room below: above the button
+  tipLayer.style.left = `${Math.round(left)}px`;
+  tipLayer.style.top = `${Math.round(top)}px`;
+}
+function showTip(btn) {
+  if (openTip.btn === btn && tipLayer.classList.contains("show")) return;
+  closeTip();
+  const text = tipText(btn);
+  if (!text) return;
+  openTip.btn = btn;
+  tipLayer.textContent = text;
+  tipLayer.classList.add("show");
+  tipLayer.setAttribute("aria-hidden", "false");
+  btn.setAttribute("aria-expanded", "true");
+  placeTip();
+}
+// A hover opens the tip once the pointer rests on the button, a click at once
+function hoverTip(btn, delay = 150) {
+  if (openTip.btn === btn) return;
+  clearTimeout(openTip.timer);
+  openTip.timer = setTimeout(() => showTip(btn), delay);
+}
+function leaveTip(btn) {
+  clearTimeout(openTip.timer);
+  openTip.timer = 0;
+  if (openTip.btn === btn) {
+    openTip.timer = setTimeout(() => {
+      openTip.timer = 0;
+      if (openTip.btn === btn) closeTip();
+    }, 150);
+  }
+}
+document.addEventListener("mouseover", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest(".field-help") : null;
+  if (btn && btn !== openTip.btn) hoverTip(btn);
+});
+document.addEventListener("mouseout", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest(".field-help") : null;
+  if (btn) leaveTip(btn);
+});
+document.addEventListener("click", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest(".field-help") : null;
+  if (btn) {
+    e.preventDefault();
+    if (openTip.btn === btn) closeTip();
+    else showTip(btn);
+    return;
+  }
+  if (openTip.btn) closeTip();                 // a click anywhere else closes the tip
+});
+document.addEventListener("keydown", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest(".field-help") : null;
+  if (btn && (e.key === "Enter" || e.key === " ")) {   // same as the click, without the page scrolling
+    e.preventDefault();
+    if (openTip.btn === btn) closeTip();
+    else showTip(btn);
+    return;
+  }
+  if (openTip.btn) closeTip();                 // Tab away or Esc: both close the tip (the focus stays where it is)
+});
+window.addEventListener("scroll", () => { if (openTip.btn) closeTip(); }, true);
+window.addEventListener("resize", () => { if (openTip.btn) closeTip(); });
+
 function noteMissed(reason, m) {
   if (m.kind === "chat") return;              // a reply read aloud is in the chat anyway
   missedSay.count += 1;
@@ -3300,7 +3399,7 @@ $("#sound-toggle").addEventListener("click", () => {
   clearMissed();
   if (S.sound) {
     unlockAudio();
-    toast(t("Announcements are on in this browser."));
+    toast(t("Sound is on here in this browser."));
   } else {
     sayQueue.length = 0;
     if ("speechSynthesis" in window) speechSynthesis.cancel();
@@ -3642,6 +3741,172 @@ function renderEvents() {
     : [h("li", {}, h("span", { class: "muted" }, "–"), h("span", { class: "muted" }, t("No events yet.")))]));
 }
 
+// The “?” help texts of the settings fields, English; the German texts are the keys of these in i18n/de.json
+// (TOOLTIPS.json). Looked up by config path, see helpFor().
+const SETTINGS_HELP = {
+  "general.language": "Language of the interface, the announcements and the assistant. Applies to every device; a reload is not needed.",
+  "printers[].name": "The name shown on the cards, in events and in the assistant's answers. Pick something short you recognise.",
+  "printers[].type": "How AMPI talks to this printer. Changing it swaps the fields below; check them afterwards.",
+  "printers[].host": "IP address or host name of the printer in your network, e.g. 192.168.1.50. A host name only works if your router resolves it.",
+  "printers[].serial": "The printer's serial number. Bambu Lab needs it for the connection; FlashForge shows it in the printer's settings.",
+  "printers[].access_code": "The LAN access code or check code from the printer. It is not your Bambu Lab cloud password.",
+  "printers[].model": "The model series. AMPI uses it for model-specific messages and researched values; it does not change how the printer is driven.",
+  "printers[].control": "Allows AMPI to move the head, set temperatures and start prints. Only works with LAN Only mode and developer mode on the printer.",
+  "printers[].port": "Network port of the printer's web interface or API. 80 for the web interface, 7125 for Moonraker directly.",
+  "printers[].password": "Only needed if a password is set on the Duet (M551). Leave it empty otherwise.",
+  "printers[].api_key": "Only needed if Moonraker requires a key. Leave it empty for the usual local setup.",
+  "printers[].camera_url": "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type.",
+  "printers[].enabled": "Switches this printer off in AMPI without deleting it: no cards, no monitoring, no announcements.",
+  "bambu.hms_texts": "Lets AMPI load Bambu Lab's HMS texts once per model, so messages read as text instead of a code. Applies to all Bambu printers.",
+  "ai.enabled": "Turns the assistant, the AI image check and the AI watcher on or off. Needs at least one active provider below.",
+  "ai.use_tools": "Allows the assistant to control printers through AMPI, always after your confirmation. Off means it only answers and reads status.",
+  "ai.timeout_s": "How long AMPI waits for an answer before giving up. Raise it for slow local models or large models.",
+  "ai.temperature": "Sampling temperature for OpenAI-compatible providers: low answers more uniformly, high more variably. Only sent when the provider has it switched on.",
+  "ai.max_tokens": "Upper limit for the length of one answer, in tokens. Too small cuts answers off; too large only costs memory and time.",
+  "ai.extra_instructions": "Text added to the assistant's system prompt, e.g. your shop's tone or house rules. Keep it short.",
+  "ai.providers[].name": "A name of your choice, shown in the provider list and in error messages. The order of the list is the fallback order.",
+  "ai.providers[].kind": "The API family: OpenAI-compatible covers llama.cpp, Ollama, LM Studio, OpenAI and Gemini; Claude uses Anthropic's API.",
+  "ai.providers[].enabled": "Only active providers are asked. The first one that answers wins; the rest are fallbacks.",
+  "ai.providers[].api_key": "Key for this provider. Local models usually need none; cloud providers bill per use.",
+  "ai.providers[].model": "Model name as the provider expects it. Empty means the model that is currently loaded.",
+  "ai.providers[].effort": "How much the model may think before answering. Low answers fastest and is good for voice commands; high is slower but more careful.",
+  "ai.providers[].base_url": "Address of the OpenAI-compatible endpoint, usually ending in /v1. Wrong port or missing /v1 are the usual causes when a test fails.",
+  "ai.providers[].send_temperature": "Sends the temperature value with every request. Some models reject it, then switch this off.",
+  "tts.provider": "Where announcements are spoken. Browser needs no setup; a server or SSH moves the voice to another machine; ElevenLabs runs in the cloud.",
+  "tts.spell_numbers": "Writes numbers out as words before speaking, which some voices pronounce more clearly. Not needed with the browser voice.",
+  "tts.openai.base_url": "Address of the speech server, usually ending in /v1, e.g. http://speech-box:8880/v1.",
+  "tts.openai.api_key": "Key for the speech server if it needs one. Local servers often accept any value or none.",
+  "tts.openai.model": "Model name of the speech server, e.g. tts-1 or the name of a local voice model.",
+  "tts.openai.voice": "Voice name the server knows, e.g. alloy or a voice of your local model. The right spelling is in the server's documentation.",
+  "tts.openai.format": "Audio format requested from the server. mp3 is smallest, wav is uncompressed, opus is good for speech.",
+  "tts.ssh.host": "Target for the SSH call, e.g. user@speech-box.local. Use a dedicated key that only allows the speech command.",
+  "tts.ssh.key_file": "Private key AMPI uses for the SSH call. It must be readable by the AMPI user and must not need a passphrase.",
+  "tts.ssh.remote_command": "Command that runs on the target and writes audio to stdout. AMPI passes the JSON from below on stdin.",
+  "tts.ssh.stdin": "Shape of the text sent to the command: JSON with an input field, or plain text.",
+  "tts.ssh.timeout_s": "How long AMPI waits for the speech command. Raise it for long texts on a slow machine.",
+  "tts.elevenlabs.api_key": "ElevenLabs API key. Every announcement uses credits from your plan; the same key can serve speech recognition.",
+  "tts.elevenlabs.voice_id": "ID of the voice, not its display name. Load voices lists the voice IDs of your account.",
+  "tts.elevenlabs.model": "ElevenLabs model. multilingual_v2 sounds best; flash_v2_5 answers faster and costs fewer credits.",
+  "tts.elevenlabs.format": "MP3 quality of the audio. Higher bitrate sounds better and uses more bandwidth and storage.",
+  "tts.elevenlabs.extra": "Extra voice settings as JSON, e.g. voice_settings with stability and speed. Every announcement uses credits of your plan.",
+  "stt.provider": "Where the microphone audio is transcribed. Browser sends it to the browser vendor; a server or SSH keeps it on your machines.",
+  "stt.language": "Language code for recognition, e.g. de or en. Empty uses the language set for AMPI.",
+  "stt.openai.base_url": "Address of the transcription server, usually ending in /v1.",
+  "stt.openai.api_key": "Key for the transcription server if it needs one.",
+  "stt.openai.model": "Model name of the transcription server, e.g. whisper-1 or the name of a local whisper model.",
+  "stt.ssh.host": "Target for the SSH call that transcribes on another machine, e.g. user@speech-box.local.",
+  "stt.ssh.key_file": "Private key for the SSH call. Restrict it on the target to the transcription command.",
+  "stt.ssh.remote_command": "Command that reads WAV audio from stdin and writes text to stdout. {lang} is replaced by the language code.",
+  "stt.ssh.timeout_s": "How long AMPI waits for the transcription. Raise it for long recordings or a slow machine.",
+  "stt.elevenlabs.api_key": "ElevenLabs API key for speech recognition. The key from speech output can be reused if it has access to both.",
+  "stt.elevenlabs.model": "ElevenLabs transcription model, e.g. scribe_v2.",
+  "announce.enabled": "Master switch for announcements from the server, for every device. The button at the top additionally mutes only this browser.",
+  "announce.speak_chat_replies": "Reads the assistant's answers aloud. Off means answers stay silent even when other announcements are spoken.",
+  "announce.events.print_started": "Announce when a print starts, including the file and printer.",
+  "announce.events.print_finished": "Announce when a print finishes. Useful when you are not in the room.",
+  "announce.events.print_paused": "Announce when a print pauses, whether you paused it or the printer did.",
+  "announce.events.print_resumed": "Announce when a paused print continues.",
+  "announce.events.print_cancelled": "Announce when a print is cancelled.",
+  "announce.events.print_error": "Announce when the printer reports an error. Keep this on if you rely on hearing problems.",
+  "announce.events.printer_alert": "Announce alerts from the printer's own failure detection, e.g. spaghetti detection on a Bambu or Klipper printer.",
+  "announce.events.vision_alert": "Announce when AMPI's own image check suspects a failed print.",
+  "announce.events.printer_offline": "Announce when a printer can no longer be reached. The delay is set under Monitoring.",
+  "announce.events.printer_online": "Announce when a printer is reachable again after an outage.",
+  "announce.events.milestone": "Announce the progress milestones set under Monitoring, e.g. 50 and 90 percent.",
+  "announce.events.temp_warning": "Announce when a temperature leaves its target for longer than allowed. The rule is under Monitoring.",
+  "announce.events.temp_limit": "Announce when a temperature passes the absolute limit set under Monitoring.",
+  "announce.events.heating_idle": "Announce when a printer heats without a print running, e.g. after a forgotten preheat.",
+  "announce.events.maintenance_due": "Announce when maintenance is due, as counted in the maintenance area.",
+  "announce.events.preheat_ready": "Announce when preheating is done and the printer is ready to print.",
+  "announce.events.preheat_end": "Announce when preheating ends, including when it ends without a print.",
+  "announce.events.queue_added": "Announce when a file is added to the print queue.",
+  "announce.events.queue_started": "Announce when the queue starts a copy of a series.",
+  "announce.events.queue_next": "Announce when the plate must be cleared for the next copy of a series.",
+  "announce.events.queue_done": "Announce when a queue series is complete.",
+  "announce.events.queue_failed": "Announce when the queue stops because a print failed.",
+  "announce.events.process_alert": "Announce when the AI watcher sees a print stuck or a spool running out.",
+  "announce.events.print_report": "Announce when the AI report after a print is ready.",
+  "announce.events.emergency_stop": "Announce when the emergency stop is used. Keep this on.",
+  "announce.quiet_hours.enabled": "Suppresses announcements during the time window below. Critical alerts can still be spoken.",
+  "announce.quiet_hours.start": "Start of the quiet time, in the server's local time. Overnight windows are allowed (e.g. 22:00 to 07:00).",
+  "announce.quiet_hours.end": "End of the quiet time, in the server's local time.",
+  "announce.quiet_hours.allow_critical": "Critical alerts such as an emergency stop are still announced during quiet hours.",
+  "rules.offline_after_s": "How long a printer may be unreachable before AMPI reports it. Too short reacts to short network hiccups.",
+  "rules.milestones": "Progress percentages that trigger an announcement, separated by commas, e.g. 50, 90.",
+  "rules.temp_deviation.enabled": "Watches whether nozzle, bed or chamber stay near their target during a print.",
+  "rules.temp_deviation.delta_c": "How far a temperature may drift from its target before it counts as a deviation.",
+  "rules.temp_deviation.after_s": "How long the deviation must last before AMPI reacts. Short values react to sensor noise.",
+  "rules.temp_deviation.action": "What AMPI does on a deviation: just announce, pause the print, switch the heaters off, or both.",
+  "rules.temp_limit.enabled": "Watches absolute maximum temperatures, independent of the target temperature.",
+  "rules.temp_limit.nozzle_c": "Highest allowed nozzle temperature. Keep it at or below what the printer's hotend may reach.",
+  "rules.temp_limit.bed_c": "Highest allowed bed temperature. Keep it within the bed's specification.",
+  "rules.temp_limit.chamber_c": "Highest allowed chamber temperature, for printers that report one.",
+  "rules.temp_limit.action": "What AMPI does when a limit is exceeded. Switching the heaters off is the safe choice.",
+  "rules.heating_idle.enabled": "Watches printers that heat without a print, e.g. after a forgotten preheat.",
+  "rules.heating_idle.after_min": "How many minutes a printer may heat without a print before AMPI reacts.",
+  "rules.heating_idle.action": "Just announce, or switch the heaters off as well.",
+  "materials.profiles[].name": "Material name as it appears in the filament library. A spool finds its profile by the beginning of its filament name.",
+  "materials.profiles[].nozzle": "Nozzle temperature AMPI sets when you preheat this material.",
+  "materials.profiles[].nozzle_min": "Lower end of the recommended nozzle range for this material.",
+  "materials.profiles[].nozzle_max": "Upper end of the recommended nozzle range for this material.",
+  "materials.profiles[].bed": "Bed temperature AMPI sets when you preheat this material.",
+  "materials.profiles[].bed_min": "Lower end of the recommended bed range for this material.",
+  "materials.profiles[].bed_max": "Upper end of the recommended bed range for this material.",
+  "materials.profiles[].soak_min": "Minutes the bed alone heats before the print, so a closed chamber warms up. Open printers skip this.",
+  "materials.profiles[].enclosure": "Marks materials that should be printed in a closed chamber. The assistant uses this in its preheat and advice.",
+  "materials.profiles[].notes": "Free text about this material, shown in the profile. Not used for calculations.",
+  "materials.hold_min": "After preheating AMPI keeps the heaters on this long, then switches them off unless a print has started.",
+  "costs.currency": "Currency the entered prices are kept in. Changing it converts every amount with the exchange rates below.",
+  "costs.display_currency": "Currency shown in reports and offers. Empty keeps the same currency as the prices.",
+  "costs.electricity_per_kwh": "Your electricity price per kilowatt hour. Used with the printer's power values to work out energy cost.",
+  "costs.labour_per_h": "What one hour of your work costs. Used for preparation and finishing times.",
+  "costs.prep_min": "Minutes per order for preparing files and printer, charged at the hourly rate.",
+  "costs.post_min": "Minutes per piece for removing supports and finishing, charged at the hourly rate.",
+  "costs.failure_pct": "Share added to cover failed prints. Raise it if you often print difficult parts.",
+  "costs.packaging": "Packaging cost per order, added once.",
+  "costs.shipping": "Shipping cost per order, added once.",
+  "costs.setup_fee": "Fixed fee per order, on top of time and material.",
+  "costs.ai_per_check": "Cost of one cloud image check. Local models cost only electricity, so 0 is right for them.",
+  "costs.markup_pct": "Profit margin added on top of the calculated cost.",
+  "costs.vat_pct": "VAT rate added to the net price, unless small business mode is on.",
+  "costs.rounding": "Rounds the gross price up to this step, e.g. 0.50. Not rounding keeps the exact price.",
+  "costs.minimum": "Lowest net price per order. A cheaper calculation is raised to this value.",
+  "costs.small_business": "Leaves VAT out of offers and reports (e.g. § 19 UStG in Germany). Only switch on if it applies to you.",
+  "costs.use_spool_prices": "Uses the price stored on the spool in the filament library when it is known, instead of the material price.",
+  "costs.filament_per_kg": "Price per kilogram for this material. Used when no spool price is known or spool prices are off.",
+  "costs.filament_default_per_kg": "Fallback price per kilogram for materials that have no own entry.",
+  "costs.printers[].power_w": "Average power draw while printing, in watts. Empty uses the researched value shown in grey.",
+  "costs.printers[].power_w_hot": "Power draw while the bed is heated, in watts. Empty uses the researched value.",
+  "costs.printers[].machine_per_h": "Depreciation of the printer per hour. Empty uses the researched value.",
+  "costs.printers[].wear_per_h": "Wear and spare parts per hour. Empty uses the researched value.",
+  "costs.rates": "How many units of this currency one euro buys. Used when converting prices and for display in another currency.",
+  "costs.abrasive_factor": "Multiplies the wear per hour for filled filament (carbon or glass fibre, glow in the dark), which wears the nozzle faster. 1 means no extra wear.",
+  "camera.live_fps": "Images per second in the large camera view. More looks smoother but adds load on the printer and the network; many printers send fewer than set.",
+  "vision.enabled": "Checks the camera image during prints and reports a suspected failure. Works with the AI providers or an Obico service.",
+  "vision.backend": "Who judges the image: an AI model with image input, or a self-hosted Obico detection service.",
+  "vision.interval_s": "Seconds between two checks. Each AI check is a request, so 60 or more; Obico can do 10 to 20.",
+  "vision.sensitivity": "Higher values report earlier but raise more false alarms. 0.5 to 2 is the useful range.",
+  "vision.action": "What happens on a suspected failure: only announce, or pause the print as well.",
+  "vision.obico_url": "Address of the Obico ML API, e.g. http://192.168.1.50:3333.",
+  "vision.obico_token": "Token for the Obico ML API, if it requires one.",
+  "vision.frame_url": "Address under which the Obico service reaches AMPI to fetch the image, e.g. http://192.168.1.50:8770.",
+  "watch.process": "Follows every print: no progress for too long, or a spool about to run out. Needs the assistant to be on.",
+  "watch.stall_min": "Minutes without progress before a print counts as stuck. At least three times the longest layer so far is a good value.",
+  "watch.low_filament_g": "Warns when the assigned spool has less than this many grams left. 0 switches the warning off.",
+  "watch.report": "Writes an AI report after each print with what went well and suggestions for next time. Uses the AI provider.",
+  "watch.report_min_min": "Only prints longer than this get a report. Short prints are usually not worth it.",
+  "webhooks[].name": "Name of the webhook, shown in the list and in error messages.",
+  "webhooks[].url": "Address AMPI posts to, e.g. an ntfy topic, a Discord or Slack webhook URL, or your own script.",
+  "webhooks[].format": "Shape of the message: JSON for your own scripts or Home Assistant, or a ready-made format for ntfy, Discord or Slack.",
+  "webhooks[].events": "Which events are sent: only important ones, only print jobs, or everything.",
+  "webhooks[].secret": "Shared secret for the HMAC-SHA256 signature in the X-AMPI-Signature header. JSON format only.",
+  "webhooks[].enabled": "Switches this webhook off without deleting it.",
+  "updates.check": "Lets AMPI ask GitHub regularly whether a newer version exists. Nothing is installed without your click.",
+  "updates.interval_h": "Hours between two checks. A few hours are enough; shorter intervals only add requests.",
+  "server.access_token": "Password for full access to AMPI. Required as soon as AMPI is reachable from the network; empty allows access without sign-in.",
+  "server.read_token": "Second password that only allows watching: status, camera, history, statistics. No control, no settings.",
+};
+
 /* ---------- Settings ---------- */
 let fields = [];
 const getPath = (o, p) => p.split(".").reduce((a, k) => (a === null || a === undefined ? a : a[k]), o);
@@ -3655,13 +3920,62 @@ function setPath(o, p, v) {
   cur[ks[ks.length - 1]] = v;
 }
 
+/* ---------- Help texts of the settings fields ----------
+   Every field can carry a "?" button with a short explanation (TOOLTIPS.json → SETTINGS_HELP above). The text is
+   read by sighted users from one tooltip layer on the page and by screen readers from a hidden span that the input
+   points to with aria-describedby. */
+let fieldHelpSeq = 0;                // unique ids: renderSettings builds the form again and again
+
+// A label + input pair outside the settings form (dialog, control panel, plugin list): the label is tied to the
+// input by id, so clicking the text focuses or toggles it – a <label> around the input could not do that any more
+function labeledField(text, el) {
+  if (!el.id) el.id = `fld-${++fieldHelpSeq}`;
+  return [h("label", { for: el.id }, h("span", {}, text)), el];
+}
+
+// The help text for a config path: printers.3.host looks up "printers[].host"; without an entry for the whole path,
+// the last segment is dropped while at least two remain (materials.profiles.3.nozzle → materials.profiles[])
+function helpFor(path) {
+  // printers.0.host -> printers[].host, the form the keys of SETTINGS_HELP use
+  const segments = String(path || "").replace(/\.\d+(?=\.|$)/g, "[]").split(".");
+  for (let n = segments.length; n >= 2; n--) {
+    const key = segments.slice(0, n).join(".");
+    if (Object.prototype.hasOwnProperty.call(SETTINGS_HELP, key)) return t(SETTINGS_HELP[key]);
+  }
+  return null;
+}
+
+// The input id of a field, its label, and the "?" button next to the label with its hidden help text.
+// The button stays outside the label: a button inside a label would toggle the checkbox or open the select.
+function helpBits(label, help) {
+  const id = `fld-${++fieldHelpSeq}`;
+  if (!help) return { id, label: h("label", { for: id }, h("span", {}, label)), helpBtn: null, described: null };
+  const helpId = `help-${id}`;
+  const btn = h("button", { type: "button", class: "field-help", "aria-label": t("Help for {label}", { label }),
+    "aria-expanded": "false", "aria-controls": helpId }, "?");
+  return { id, label: h("label", { for: id }, h("span", {}, label)), helpBtn: btn,
+    described: h("span", { class: "sr-only", id: helpId }, help) };
+}
+
+// A settings row around an element that is not a config field (e.g. the per-device colour scheme): same markup
+// and "?" help as field(), but nothing is pushed to `fields`, so collectConfig() never reads it
+function elementField(label, el, help) {
+  const bits = helpBits(label, help);
+  el.id = bits.id;
+  if (bits.described) el.setAttribute("aria-describedby", bits.described.id);
+  return h("div", { class: "field" }, bits.label, bits.helpBtn, el, bits.described);
+}
+
 function field(label, path, type = "text", opts = {}) {
   const value = getPath(S.config, path);
+  const help = opts.help ?? helpFor(path);
+  const bits = helpBits(label, help);
   let input;
   if (type === "bool") {
-    input = h("input", { type: "checkbox", checked: !!value });
+    input = h("input", { type: "checkbox", checked: !!value, id: bits.id });
+    if (bits.described) input.setAttribute("aria-describedby", bits.described.id);
     fields.push({ path, type, el: input });
-    return h("label", { class: "field check" + (opts.wide ? " wide" : "") }, input, h("span", {}, label));
+    return h("div", { class: "field check" + (opts.wide ? " wide" : "") }, input, bits.label, bits.helpBtn, bits.described);
   }
   if (type === "select") {
     input = h("select", {}, opts.options.map(([v, l]) => h("option", { value: v, selected: String(value ?? "") === String(v) }, l)));
@@ -3678,8 +3992,16 @@ function field(label, path, type = "text", opts = {}) {
   }
   if (opts.onchange) input.addEventListener("change", opts.onchange);
   fields.push({ path, type, el: input });
-  return h("label", { class: "field" + (opts.wide ? " wide" : "") }, h("span", {}, label), input,
-    opts.hint ? h("small", { class: "hint" }, opts.hint) : null);
+  input.id = bits.id;
+  if (bits.described) input.setAttribute("aria-describedby", bits.described.id);
+  return h("div", { class: "field" + (opts.wide ? " wide" : "") }, bits.label, bits.helpBtn, input,
+    opts.hint ? h("small", { class: "hint" }, opts.hint) : null, bits.described);
+}
+
+// Advanced fields in a closed <details>: a closed group keeps its inputs in the DOM, so collectConfig() reads them;
+// a field that does not parse (e.g. invalid JSON) opens its group when saving (see saveSettings)
+function advancedDetails(...items) {
+  return h("details", { class: "advanced" }, h("summary", {}, t("Advanced")), h("div", { class: "fields" }, items));
 }
 
 function readField(f) {
@@ -3701,8 +4023,27 @@ function readField(f) {
 
 function collectConfig() {
   const cfg = structuredClone(S.config);
-  for (const f of fields) if (f.el.isConnected) setPath(cfg, f.path, readField(f));
+  for (const f of fields) {
+    if (!f.el.isConnected) continue;
+    try {
+      setPath(cfg, f.path, readField(f));
+    } catch (e) {
+      e.field = f;                            // the input that did not parse, for showFieldError()
+      throw e;
+    }
+  }
   return cfg;
+}
+
+// A field that does not parse may sit in a closed <details> (Advanced): open its groups and focus it, so the error
+// points at something visible
+function showFieldError(e) {
+  const el = e && e.field && e.field.el;
+  if (el && el.isConnected) {
+    for (let d = el.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
+    el.focus();
+  }
+  toast(e.message, "warn");
 }
 
 /* ---------- Building blocks in the settings form ----------
@@ -3767,6 +4108,49 @@ const EVENT_LABELS = {
   process_alert: "AI watcher: print stuck or spool running out", print_report: "AI watcher: report after a print",
   emergency_stop: "Emergency stop",
 };
+// The announcement switches in groups; every key of EVENT_LABELS not listed here goes into the last group
+const EVENT_GROUPS = [
+  { label: "Print", events: ["print_started", "print_finished", "print_paused", "print_resumed", "print_cancelled",
+    "print_error", "milestone", "queue_added", "queue_started", "queue_next", "queue_done", "queue_failed"] },
+  { label: "Safety", events: ["printer_alert", "vision_alert", "temp_warning", "temp_limit", "emergency_stop"] },
+  { label: "Maintenance & preheating", events: ["maintenance_due", "preheat_ready", "preheat_end", "heating_idle"] },
+  { label: "Connection", events: ["printer_offline", "printer_online"] },
+  { label: "AI watcher", events: ["process_alert", "print_report"] },
+  { label: "Other", events: [] },
+];
+
+// The event switches of the announcements, in groups, each with All / None. The group buttons set the checked state of
+// the normal checkboxes and dispatch input and change, so the form counts as changed as with a click.
+function eventSwitches() {
+  const listed = new Set(EVENT_GROUPS.flatMap((g) => g.events));
+  const groups = EVENT_GROUPS.map((g, i) => ({
+    label: g.label,
+    events: i === EVENT_GROUPS.length - 1 ? [...g.events, ...Object.keys(EVENT_LABELS).filter((k) => !listed.has(k))] : g.events,
+  })).filter((g) => g.events.length);
+  return groups.map((g) => {
+    const boxes = [];
+    const setAll = (on) => () => {
+      for (const box of boxes) {
+        if (box.checked === on) continue;
+        box.checked = on;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        box.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    };
+    const switches = g.events.map((k) => {
+      const el = field(t(EVENT_LABELS[k]), `announce.events.${k}`, "bool");
+      const box = el.querySelector("input");
+      if (box) boxes.push(box);
+      return el;
+    });
+    return h("fieldset", { class: "event-group", role: "group", "aria-label": t(g.label) },
+      h("div", { class: "row event-group-head" },
+        h("span", { class: "event-group-title" }, t(g.label)),
+        h("button", { type: "button", class: "ghost small", onclick: setAll(true) }, t("All")),
+        h("button", { type: "button", class: "ghost small", onclick: setAll(false) }, t("None"))),
+      h("div", { class: "fields" }, switches));
+  });
+}
 const actionOptions = () => [["none", t("announce only")], ["pause", t("pause the print")], ["heaters_off", t("heaters off")], ["pause_heaters_off", t("pause and heaters off")]];
 
 function deviceVoiceField() {
@@ -3782,9 +4166,15 @@ function deviceVoiceField() {
     unlockAudio();
     speechSynthesis.cancel();
     speakBrowser(t("Hello, this is AMPI. This is how announcements sound on this device."));
-  } }, t("Listen"));
-  return h("div", { class: "field wide" }, h("span", {}, t("Voice on this device")), h("div", { class: "row" }, sel, listen),
-    h("small", { class: "hint" }, t("Used when the browser speaks – as the main voice or when the speech server cannot be reached. Saved only on this device.")));
+} }, t("Listen"));
+  // Not in the configuration, so the help text comes from here instead of SETTINGS_HELP
+  const voiceHelp = helpBits(t("Voice on this device"),
+    t("The voice this browser or device uses when the browser speaks – as the main voice or when the speech server cannot be reached. Saved only on this device, not on the server."));
+  sel.id = voiceHelp.id;
+  sel.setAttribute("aria-describedby", voiceHelp.described.id);
+  return h("div", { class: "field wide" }, voiceHelp.label, voiceHelp.helpBtn, h("div", { class: "row" }, sel, listen),
+    h("small", { class: "hint" }, t("Used when the browser speaks – as the main voice or when the speech server cannot be reached. Saved only on this device.")),
+    voiceHelp.described);
 }
 if ("speechSynthesis" in window) {
   speechSynthesis.addEventListener("voiceschanged", () => {
@@ -3822,7 +4212,7 @@ async function renderSettings(reload = true) {
     try {
       S.config = collectConfig();
     } catch (e) {
-      return toast(e.message, "warn");
+      return showFieldError(e);
     }
     renderSettings(false);
   };
@@ -3910,7 +4300,7 @@ async function renderSettings(reload = true) {
       }
     } }, [["process", t("in its own process")], ["inprocess", t("inside AMPI")]].map(([value, label]) =>
       h("option", { value, selected: p.mode === value }, label)));
-    return h("label", { class: "field" }, h("span", {}, t("Where it runs")), sel);
+    return h("div", { class: "field" }, labeledField(t("Where it runs"), sel));
   };
   const togglePlugin = (p) => async (ev) => {
     const input = ev.target;
@@ -3947,7 +4337,8 @@ async function renderSettings(reload = true) {
     THEMES.map(([k, label]) => h("option", { value: k, selected: k === currentTheme() }, t(label))));
   const look = h("fieldset", {}, h("legend", {}, t("Appearance")),
     h("div", { class: "fields" },
-      h("label", { class: "field" }, h("span", {}, t("Design (this device)")), themeSelect),
+      elementField(t("Colour scheme (this device)"), themeSelect,
+        t("The colour scheme of this browser or device only – every device keeps its own. It changes nothing in AMPI itself and needs no saving.")),
       field(t("Language (all devices, announcements and AI)"), "general.language", "select",
         { options: [["auto", t("automatic (system language)")], ["en", "English"], ["de", "Deutsch"]] })),
     h("p", { class: "hint" }, t("The design is stored per device. The language applies to AMPI as a whole, including spoken announcements.")));
@@ -3976,7 +4367,7 @@ async function renderSettings(reload = true) {
           field(t("API key (optional)"), `printers.${i}.api_key`, "secret"),
         ] : pluginFieldsFor("printer", p.type, `printers.${i}`)),
         field(t("Camera URL (optional)"), `printers.${i}.camera_url`, "text", { placeholder: t("empty = detect automatically") }),
-        field(t("Active"), `printers.${i}.enabled`, "bool")),
+        field(t("Use this printer"), `printers.${i}.enabled`, "bool")),
       h("div", { class: "row", style: "margin-top:8px" },
         h("button", { class: "plain", type: "button", onclick: testPrinter(i) }, t("Test connection")),
         h("button", { class: "ghost", type: "button", onclick: () => {
@@ -3993,7 +4384,7 @@ async function renderSettings(reload = true) {
       ...usablePlugins("printer").map((p) => h("button", { class: "plain", type: "button",
         onclick: addPrinter(newPluginPrinter(p)) }, t("Add {name}", { name: p.name })))),
     h("p", { class: "hint" }, t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")),
-    h("div", { class: "fields" }, field(t("Load HMS texts from Bambu Lab"), "bambu.hms_texts", "bool", { wide: true })),
+    h("div", { class: "fields" }, field(t("Load HMS texts from Bambu Lab (all Bambu printers)"), "bambu.hms_texts", "bool", { wide: true })),
     h("p", { class: "hint" }, t("When a Bambu printer reports an HMS message or a print error, AMPI loads Bambu Lab's texts for its model once and keeps them; only the language and the model code are sent. Without them AMPI shows the code and, for an AMS, the slot.")),
     h("p", { class: "hint" }, t("FlashForge Creator 5: AMPI uses the printer's LAN interface, which only answers in LAN-only mode. Moving the head and extruding are not possible over it.")),
     h("p", { class: "hint" }, t("RepRapFirmware (Duet): AMPI connects like Duet Web Control, directly to the board or to the Raspberry Pi in SBC mode. Enter the camera URL from the Duet Web Control settings if there is a camera.")));
@@ -4016,10 +4407,11 @@ async function renderSettings(reload = true) {
           !p.problem && p.process && p.process.error ? h("p", { class: "notice" }, p.process.error) : null),
         h("div", { class: "plugin-switches" },
           runtimeChoice(p),
-          h("label", { class: "field check" },
-            h("input", { type: "checkbox", checked: !!p.enabled, disabled: S.access === "read",
-              onchange: togglePlugin(p) }),
-            h("span", {}, t("Enabled"))))))),
+          (() => {
+            const own = h("input", { type: "checkbox", checked: !!p.enabled, disabled: S.access === "read",
+              onchange: togglePlugin(p) });
+            return h("div", { class: "field check" }, own, h("label", { for: own.id = `fld-${++fieldHelpSeq}` }, h("span", {}, t("Enabled"))));
+          })())))),
     h("p", { class: "hint" }, t("Plugin folder: {folder}", { folder: S.plugins.folder || "" })),
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: rescanPlugins }, t("Search again"))),
@@ -4043,10 +4435,12 @@ async function renderSettings(reload = true) {
     h("div", { class: "fields" },
       field(t("AI on"), "ai.enabled", "bool"),
       field(t("May control printers (with confirmation)"), "ai.use_tools", "bool"),
-      field(t("Time limit (seconds)"), "ai.timeout_s", "num", { hint: t("Be generous: switching models can take a minute.") }),
-      field(t("Temperature (OpenAI-compatible only)"), "ai.temperature", "num", { step: "0.1" }),
-      field(t("Max. reply length in tokens (OpenAI-compatible only)"), "ai.max_tokens", "num"),
-      field(t("Additional instructions"), "ai.extra_instructions", "textarea", { wide: true })),
+      field(t("Time limit (seconds)"), "ai.timeout_s", "num", { hint: t("Be generous: switching models can take a minute.") })),
+    h("details", { class: "advanced" }, h("summary", {}, t("Advanced")),
+      h("div", { class: "fields" },
+        field(t("Sampling temperature"), "ai.temperature", "num", { step: "0.1", hint: t("OpenAI-compatible providers only.") }),
+        field(t("Max. reply length in tokens"), "ai.max_tokens", "num", { hint: t("OpenAI-compatible providers only.") }),
+        field(t("Additional instructions"), "ai.extra_instructions", "textarea", { wide: true }))),
     h("h4", {}, t("Providers")),
     h("p", { class: "hint" }, t("The first active provider answers. If it cannot be reached, the next one takes over – e.g. the local model first and Claude as a fallback while the local server is busy.")),
     h("p", { class: "hint" }, t("Model with image input for the camera, the AI watcher and label photos: qwen3-vl:4b-instruct runs without a graphics card too (mini PC or notebook with 8 GB RAM) and is reliable in the chat; qwen3.5:4b found the most failures in our test and writes its reasons in your language; qwen3-vl:8b-instruct with a graphics card with 8 GB or a Mac with 16 GB. gemma4 checks images well but used the tools unreliably in the chat. A Raspberry Pi is too slow for image models: run the model on another computer in your network, or use a cloud model.")),
@@ -4055,18 +4449,22 @@ async function renderSettings(reload = true) {
       h("div", { class: "fields" },
         field(t("Name"), `ai.providers.${i}.name`),
         field(t("Kind"), `ai.providers.${i}.kind`, "select", { options: kindOptions("ai", builtInKinds, p.kind || "openai"), onchange: rerender }),
-        field(t("Active"), `ai.providers.${i}.enabled`, "bool"),
+        field(t("Provider active"), `ai.providers.${i}.enabled`, "bool"),
         ...((p.kind || "openai") === "openai" || p.kind === "anthropic" ? [] : pluginFieldsFor("ai", p.kind, `ai.providers.${i}`)),
         ...(p.kind === "anthropic" ? [
           field(t("API key (Claude Console)"), `ai.providers.${i}.api_key`, "secret", { hint: t("Billed by usage. A Claude Pro/Max subscription does not cover third-party apps.") }),
           field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: "claude-opus-5-5" }),
-          field(t("Effort"), `ai.providers.${i}.effort`, "select", { options: efforts, hint: t("“low” answers fastest – good for voice control.") }),
+          h("details", { class: "advanced" }, h("summary", {}, t("Advanced")),
+            h("div", { class: "fields" },
+              field(t("Thinking effort"), `ai.providers.${i}.effort`, "select", { options: efforts, hint: t("“low” answers fastest – good for voice control.") }))),
         ] : (p.kind || "openai") === "openai" ? [
           field(t("Base URL"), `ai.providers.${i}.base_url`, "text", { placeholder: "http://localhost:11434/v1", hint: t("llama.cpp (…:8080/v1), Ollama (…:11434/v1), LM Studio (…:1234/v1), OpenAI (https://api.openai.com/v1), Gemini (https://generativelanguage.googleapis.com/v1beta/openai)") }),
           field(t("API key (if needed)"), `ai.providers.${i}.api_key`, "secret"),
           field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: t("empty = currently loaded model") }),
-          field(t("Send temperature"), `ai.providers.${i}.send_temperature`, "bool"),
-          field(t("Thinking"), `ai.providers.${i}.effort`, "select", { options: thinking, hint: t("Models such as qwen3.5 or gemma4 think before every answer. “none” answers faster; image checks always run without thinking.") }),
+          h("details", { class: "advanced" }, h("summary", {}, t("Advanced")),
+            h("div", { class: "fields" },
+              field(t("Send temperature"), `ai.providers.${i}.send_temperature`, "bool"),
+              field(t("Thinking effort"), `ai.providers.${i}.effort`, "select", { options: thinking, hint: t("Models such as qwen3.5 or gemma4 think before every answer. “none” answers faster; image checks always run without thinking.") }))),
         ] : [])),
       h("datalist", { id: `models-${i}` }),
       h("div", { class: "row", style: "margin-top:8px" },
@@ -4095,22 +4493,22 @@ async function renderSettings(reload = true) {
         field(t("Model"), "tts.openai.model"),
         field(t("Voice"), "tts.openai.voice"),
         field(t("Format"), "tts.openai.format", "select", { options: [["mp3", "mp3"], ["wav", "wav"], ["opus", "opus"]] }),
-        field(t("Extra fields (JSON)"), "tts.openai.extra", "json", { wide: true }),
       ] : []),
+      tp === "openai" ? advancedDetails(field(t("Extra fields (JSON)"), "tts.openai.extra", "json", { wide: true })) : null,
       ...(tp === "ssh" ? [
         field(t("SSH target"), "tts.ssh.host", "text", { placeholder: "user@speech-box.local" }),
         field(t("Key file"), "tts.ssh.key_file", "text", { placeholder: "~/.ssh/id_ed25519_ampi" }),
         field(t("Command on the target"), "tts.ssh.remote_command"),
-        field(t("Input"), "tts.ssh.stdin", "select", { options: [["json", t("JSON with an “input” field")], ["text", t("plain text")]] }),
+        field(t("Input format"), "tts.ssh.stdin", "select", { options: [["json", t("JSON with an “input” field")], ["text", t("plain text")]] }),
         field(t("Time limit (seconds)"), "tts.ssh.timeout_s", "num"),
-        field(t("JSON fields (model, reference voice …)"), "tts.ssh.payload", "json", { wide: true, hint: t("Sent via stdin together with the text in the “input” field. Expected output: WAV or MP3.") }),
+        advancedDetails(field(t("JSON fields (model, reference voice …)"), "tts.ssh.payload", "json", { wide: true, hint: t("Sent via stdin together with the text in the “input” field. Expected output: WAV or MP3.") })),
       ] : []),
       ...(tp === "elevenlabs" ? [
         field(t("API key"), "tts.elevenlabs.api_key", "secret"),
         field(t("Voice"), "tts.elevenlabs.voice_id", "text", { list: "eleven-voices", placeholder: t("Voice ID"), hint: t("“Load voices” lists the voices of your ElevenLabs account; the field takes the voice ID.") }),
         field(t("Model"), "tts.elevenlabs.model", "text", { placeholder: "eleven_multilingual_v2", hint: t("eleven_multilingual_v2 sounds best, eleven_flash_v2_5 answers fastest and costs fewer credits.") }),
         field(t("Format"), "tts.elevenlabs.format", "select", { options: [["mp3_44100_128", "MP3 128 kbit/s"], ["mp3_44100_64", "MP3 64 kbit/s"], ["mp3_22050_32", "MP3 32 kbit/s"]] }),
-        field(t("Extra fields (JSON)"), "tts.elevenlabs.extra", "json", { wide: true, hint: t("E.g. voice_settings with stability and speed. Every announcement uses credits of your ElevenLabs plan.") }),
+        advancedDetails(field(t("Extra fields (JSON)"), "tts.elevenlabs.extra", "json", { wide: true, hint: t("E.g. voice_settings with stability and speed. Every announcement uses credits of your ElevenLabs plan.") })),
         h("datalist", { id: "eleven-voices" }),
       ] : []),
       ...pluginFieldsFor("tts", tp, `tts.${tp}`)),
@@ -4145,23 +4543,23 @@ async function renderSettings(reload = true) {
       : t("The microphone only works over HTTPS or on localhost.")));
 
   const announce = h("fieldset", {}, h("legend", {}, t("Announcements")),
+    h("p", { class: "hint" }, t("The switch at the top only mutes this device; here you allow announcements for all devices.")),
     h("div", { class: "fields" },
-      field(t("Announcements on"), "announce.enabled", "bool"),
-      field(t("Read the assistant's replies aloud"), "announce.speak_chat_replies", "bool"),
-      ...Object.entries(EVENT_LABELS).map(([k, l]) => field(t(l), `announce.events.${k}`, "bool"))),
-    h("p", { class: "hint" }, t("Announcements play on every open AMPI page whose button at the top right shows “Voice on”. That button is set per device and starts off.")),
+      field(t("Allow announcements (all devices)"), "announce.enabled", "bool"),
+      field(t("Read the assistant's replies aloud"), "announce.speak_chat_replies", "bool")),
+    ...eventSwitches(),
     h("h4", {}, t("Quiet hours")),
     h("div", { class: "fields" },
       field(t("Quiet hours on"), "announce.quiet_hours.enabled", "bool"),
       field(t("from"), "announce.quiet_hours.start", "time"),
       field(t("to"), "announce.quiet_hours.end", "time"),
       field(t("Still announce critical alerts"), "announce.quiet_hours.allow_critical", "bool")),
-    h("p", { class: "hint" }, t("Spoken in every browser where “Voice on” is switched on at the top.")));
+    h("p", { class: "hint" }, t("Announcements play on every open AMPI page whose switch at the top right shows “Sound here: on”. That switch is set per device and starts off.")));
 
   const rules = h("fieldset", {}, h("legend", {}, t("Monitoring")),
     h("div", { class: "fields" },
       field(t("Report “unreachable” after (seconds)"), "rules.offline_after_s", "num"),
-      field(t("Milestones (percent)"), "rules.milestones", "list", { placeholder: "50, 90" }),
+      field(t("Announce progress at (%)"), "rules.milestones", "list", { placeholder: "50, 90" }),
       field(t("Check temperature deviation"), "rules.temp_deviation.enabled", "bool"),
       field(t("Deviation from (°C)"), "rules.temp_deviation.delta_c", "num"),
       field(t("for longer than (seconds)"), "rules.temp_deviation.after_s", "num"),
@@ -4170,10 +4568,10 @@ async function renderSettings(reload = true) {
       field(t("Nozzle limit (°C)"), "rules.temp_limit.nozzle_c", "num"),
       field(t("Bed limit (°C)"), "rules.temp_limit.bed_c", "num"),
       field(t("Chamber limit (°C)"), "rules.temp_limit.chamber_c", "num"),
-      field(t("Reaction to an exceeded limit"), "rules.temp_limit.action", "select", { options: actionOptions() }),
+      field(t("Reaction to a limit"), "rules.temp_limit.action", "select", { options: actionOptions() }),
       field(t("Check heating without a print"), "rules.heating_idle.enabled", "bool"),
       field(t("after (minutes)"), "rules.heating_idle.after_min", "num"),
-      field(t("Reaction"), "rules.heating_idle.action", "select", { options: [["none", t("announce only")], ["heaters_off", t("heaters off")]] })),
+      field(t("Reaction to idle heating"), "rules.heating_idle.action", "select", { options: [["none", t("announce only")], ["heaters_off", t("heaters off")]] })),
     h("p", { class: "hint" }, t("Automatic reactions act on the printer directly. They are a safety net, not a replacement for supervision.")));
 
   const server = h("fieldset", {}, h("legend", {}, t("Server")),
@@ -4237,7 +4635,7 @@ async function renderSettings(reload = true) {
           w.format), onchange: rerender }),
         field(t("Events"), `webhooks.${i}.events`, "select", { options: [["important", t("important events")], ["jobs", t("print jobs only")], ["all", t("all events")]] }),
         field(t("Secret for the signature (optional)"), `webhooks.${i}.secret`, "secret", { hint: t("JSON only: AMPI signs the body with HMAC-SHA256 in the X-AMPI-Signature header.") }),
-        field(t("Active"), `webhooks.${i}.enabled`, "bool"),
+        field(t("Webhook active"), `webhooks.${i}.enabled`, "bool"),
         ...pluginFieldsFor("notify", w.format, `webhooks.${i}`)),
       h("div", { class: "row", style: "margin-top:8px" },
         h("button", { class: "plain", type: "button", onclick: testHook(i) }, t("Send test")),
@@ -4266,17 +4664,17 @@ async function renderSettings(reload = true) {
   const vision = h("fieldset", {}, h("legend", {}, t("Image recognition")),
     h("div", { class: "fields" },
       field(t("Check camera images while printing"), "vision.enabled", "bool", { wide: true }),
-      field(t("Engine"), "vision.backend", "select", { options: kindOptions("vision", [["ai", t("AI model with image input (AI providers)")], ["obico", t("Obico ML API (self-hosted)")]], c.vision.backend), onchange: rerender }),
+      field(t("Detection service"), "vision.backend", "select", { options: kindOptions("vision", [["ai", t("AI model with image input (AI providers)")], ["obico", t("Obico ML API (self-hosted)")]], c.vision.backend), onchange: rerender }),
       field(t("Seconds between checks"), "vision.interval_s", "num", { hint: t("AI: 60 or more, each check is a request. Obico: 10 to 20.") }),
-      field(t("Sensitivity"), "vision.sensitivity", "num", { step: "0.1", hint: t("0.5 to 2. Higher reports earlier, but also gives more false alarms.") }),
-      field(t("Reaction"), "vision.action", "select", { options: [["none", t("announce only")], ["pause", t("pause the print")]] }),
+      field(t("Sensitivity (0.5–2)"), "vision.sensitivity", "num", { step: "0.1", hint: t("0.5 to 2. Higher reports earlier, but also gives more false alarms.") }),
+      field(t("Reaction to a finding"), "vision.action", "select", { options: [["none", t("announce only")], ["pause", t("pause the print")]] }),
       ...(c.vision.backend === "obico" ? [
         field(t("Address of the Obico ML API"), "vision.obico_url", "text", { placeholder: "http://192.168.1.50:3333" }),
         field(t("Token of the ML API (optional)"), "vision.obico_token", "secret"),
         field(t("Address under which the ML API reaches AMPI"), "vision.frame_url", "text", { placeholder: "http://192.168.1.50:8770", hint: t("The ML API fetches each image from AMPI itself, under a random address that is valid for one check.") }),
       ] : []),
       ...pluginFieldsFor("vision", c.vision.backend, `vision.${c.vision.backend}`)),
-    cams.length ? h("div", { class: "row" }, visionPrinter, h("button", { class: "plain", type: "button", onclick: testVision }, t("Check now"))) : null,
+    cams.length ? h("div", { class: "row" }, visionPrinter, h("button", { class: "plain", type: "button", onclick: testVision }, t("Test with the current image"))) : null,
     h("h4", { class: "dev-sub" }, t("Live camera")),
     h("div", { class: "fields" },
       field(t("Frames per second in the large view"), "camera.live_fps", "num",
@@ -4284,7 +4682,7 @@ async function renderSettings(reload = true) {
     h("h4", { class: "dev-sub" }, t("AI watcher")),
     S.client.ai_ready ? null : h("p", { class: "notice" }, t("The AI watcher and the image check with an AI model only run while the assistant is on: Settings → AI, “AI on” and an active provider that answers.")),
     h("div", { class: "fields" },
-      field(t("Watch the course of every print: no progress, spool running out"), "watch.process", "bool", { wide: true }),
+      field(t("Print progress monitoring"), "watch.process", "bool", { wide: true, hint: t("Watch the course of every print: no progress, the spool running out.") }),
       field(t("Minutes without progress"), "watch.stall_min", "num", { hint: t("At least three times the longest layer so far.") }),
       field(t("Warn below this many grams on the spool"), "watch.low_filament_g", "num", { hint: t("Spools assigned in the filament library; 0 = off.") }),
       field(t("AI report with suggestions after every print"), "watch.report", "bool", { wide: true }),
@@ -4311,11 +4709,15 @@ async function renderSettings(reload = true) {
   };
   const cell = (path, type, label, opts = {}) => {
     const value = getPath(S.config, path);
+    const id = `fld-${++fieldHelpSeq}`;
+    const help = helpFor(path);
     const el = type === "bool" ? h("input", { type: "checkbox", checked: !!value, "aria-label": label })
       : h("input", { type: type === "num" ? "number" : "text", value: value ?? "", step: type === "num" ? "1" : null, min: type === "num" ? "0" : null,
-        class: type === "num" ? "num" : null, placeholder: opts.placeholder || "", "aria-label": label, title: label });
+        class: type === "num" ? "num" : null, placeholder: opts.placeholder || "", "aria-label": label });
+    el.id = id;
+    if (help) el.setAttribute("aria-describedby", `help-${id}`);
     fields.push({ path, type, el });
-    return el;
+    return help ? [el, h("span", { class: "sr-only", id: `help-${id}` }, help)] : [el];
   };
   const temps = (i, kind, name) => h("div", { class: "temps" },
     cell(`materials.profiles.${i}.${kind}`, "num", kind === "nozzle" ? t("{material}: preheat nozzle", { material: name }) : t("{material}: preheat bed", { material: name })),
@@ -4324,12 +4726,21 @@ async function renderSettings(reload = true) {
     "–",
     cell(`materials.profiles.${i}.${kind}_max`, "num", t("{material}: highest recommended", { material: name })));
   const profiles = (c.materials && c.materials.profiles) || [];
+  // The "?" of a column explains the first profile's value of that column (materials.profiles[].nozzle, …)
+  const colHelp = (key, label, help = helpFor(`materials.profiles.0.${key}`)) => {
+    const bits = helpBits(label, help);
+    return help ? [bits.label, bits.helpBtn, bits.described] : bits.label;
+  };
   const materials = h("fieldset", {}, h("legend", {}, t("Materials")),
     h("p", { class: "hint" }, t("“Preheat” in the control tab and the assistant take their temperatures from here. Per material: the preheat value, then the recommended range. A heat soak heats only the bed for that long, so a closed build chamber warms up (ABS, ASA).")),
     h("div", { class: "table-wrap" }, h("table", { class: "materials" },
       h("thead", {}, h("tr", {},
-        h("th", {}, t("Material")), h("th", {}, t("Nozzle °C")), h("th", {}, t("Bed °C")),
-        h("th", {}, t("Heat soak (min)")), h("th", {}, t("Enclosure")), h("th", {}, t("Note")), h("th", {}))),
+        h("th", {}, colHelp("name", t("Material"))), h("th", {}, colHelp("nozzle", t("Nozzle °C"),
+          t("First the nozzle temperature for preheating this material, then the range recommended by the filament maker. The assistant and “Preheat” in the control tab take the first value."))),
+        h("th", {}, colHelp("bed", t("Bed °C"),
+          t("First the bed temperature for preheating this material, then the range recommended by the filament maker."))),
+        h("th", {}, colHelp("soak_min", t("Heat soak (min)"))), h("th", {}, colHelp("enclosure", t("Enclosure"))),
+        h("th", {}, colHelp("notes", t("Note"))), h("th", {}))),
       h("tbody", {}, profiles.map((p, i) => h("tr", {},
         h("td", {}, cell(`materials.profiles.${i}.name`, "text", t("Material"), { placeholder: t("e.g. TPU Silk") })),
         h("td", {}, temps(i, "nozzle", p.name)),
@@ -4408,7 +4819,9 @@ async function renderSettings(reload = true) {
       const rates = k.rates || {};
       return Math.round((v / (rates[from] || 1)) * (rates[kcur] || 1) * 10000) / 10000;
     };
-    const opt = (label, key, step) => field(label, `costs.printers.${p.id}.${key}`, "optnum", { step, placeholder: shown(key) });
+    // The path holds the printer id, not a list index: name the help key directly
+    const opt = (label, key, step) => field(label, `costs.printers.${p.id}.${key}`, "optnum",
+      { step, placeholder: shown(key), help: helpFor(`costs.printers[].${key}`) });
     return h("div", { class: "fields cost-printer" },
       h("b", { class: "wide" }, p.name || p.id, prof.name && prof.name !== p.name ? h("small", { class: "hint" }, ` · ${t("researched as {model}", { model: prof.name })}`) : null),
       opt(t("Power while printing (W)"), "power_w", "1"), opt(t("Power with a hot bed (W)"), "power_w_hot", "1"),
@@ -4420,31 +4833,46 @@ async function renderSettings(reload = true) {
       field(t("Currency of the prices"), "costs.currency", "select", { options: curOptions, onchange: changeCurrency }),
       field(t("Show prices in"), "costs.display_currency", "select", { options: [["", t("the same currency")], ...curOptions] }),
       moneyField(t("Electricity per kWh"), "costs.electricity_per_kwh", "0.0001"),
-      moneyField(t("Labour per hour"), "costs.labour_per_h"),
-      field(t("Preparation per order (min)"), "costs.prep_min", "num", { step: "1" }),
-      field(t("Finishing per piece (min)"), "costs.post_min", "num", { step: "1" }),
-      field(t("Misprint allowance (%)"), "costs.failure_pct", "num", { step: "1" }),
-      moneyField(t("Packaging per order"), "costs.packaging"),
-      moneyField(t("Shipping per order"), "costs.shipping"),
-      moneyField(t("Setup fee per order"), "costs.setup_fee"),
-      moneyField(t("AI per image check"), "costs.ai_per_check", "0.0001"),
-      field(t("Wear factor for abrasive filament"), "costs.abrasive_factor", "num", { step: "0.1" }),
-      field(t("Markup (%)"), "costs.markup_pct", "num", { step: "1" }),
-      field(t("VAT (%)"), "costs.vat_pct", "num", { step: "0.1" }),
-      field(t("Round the gross price up to"), "costs.rounding", "select", { options: roundOptions }),
-      moneyField(t("Minimum net price per order"), "costs.minimum"),
-      field(t("Small business: no VAT (e.g. § 19 UStG)"), "costs.small_business", "bool"),
-      field(t("Use the spool's price when it is known"), "costs.use_spool_prices", "bool")),
+      moneyField(t("Labour per hour"), "costs.labour_per_h")),
     h("p", { class: "hint" }, t("AI checks count only for printers with image recognition, one per check interval. A cloud model costs about 0.0002 to 0.02 US dollars per check, a local model only electricity.")),
-    h("h4", {}, inCur(t("Filament per kg"))),
-    h("div", { class: "fields" }, Object.keys(k.filament_per_kg || {}).map((key) => field(key, `costs.filament_per_kg.${key}`, "num", { step: "0.01" })),
-      field(t("Other materials"), "costs.filament_default_per_kg", "num", { step: "0.01" })),
-    h("h4", {}, t("Printers")),
-    h("p", { class: "hint" }, t("Empty fields use the values researched for the model, shown in grey.")),
-    ...printerCosts,
-    h("h4", {}, t("Exchange rates")),
-    h("p", { class: "hint" }, t("One euro in each currency, as of {date}.", { date: fmtDay((k.rates || {}).date) })),
-    h("div", { class: "fields" }, (meta.currencies || []).filter((x) => x !== "EUR").map((x) => field(`EUR → ${x}`, `costs.rates.${x}`, "num", { step: "0.0001" }))),
+    // The rest in closed groups, each with its main values in the summary line (still read by collectConfig())
+    h("details", { class: "advanced cost-group" },
+      h("summary", {}, t("Order & shipping"), " ", h("span", { class: "muted" },
+        `${k.prep_min ?? 0} min · ${k.post_min ?? 0} min/${t("piece")}`, " · ",
+        t("misprints {pct} %", { pct: k.failure_pct ?? 0 }))),
+      h("div", { class: "fields" },
+        field(t("Preparation per order (min)"), "costs.prep_min", "num", { step: "1" }),
+        field(t("Finishing per piece (min)"), "costs.post_min", "num", { step: "1" }),
+        field(t("Misprint allowance (%)"), "costs.failure_pct", "num", { step: "1" }),
+        moneyField(t("Packaging per order"), "costs.packaging"),
+        moneyField(t("Shipping per order"), "costs.shipping"),
+        moneyField(t("Setup fee per order"), "costs.setup_fee"),
+        moneyField(t("Minimum net price per order"), "costs.minimum"),
+        moneyField(t("AI per image check"), "costs.ai_per_check", "0.0001"),
+        field(t("Wear factor for abrasive filament"), "costs.abrasive_factor", "num", { step: "0.1" }),
+        field(t("Use the spool's price when it is known"), "costs.use_spool_prices", "bool"))),
+    h("details", { class: "advanced cost-group" },
+      h("summary", {}, t("Markup & taxes"), " ", h("span", { class: "muted" },
+        t("markup {pct} %", { pct: k.markup_pct ?? 0 }), " · ",
+        k.small_business ? t("no VAT (small business)") : t("VAT {pct} %", { pct: k.vat_pct ?? 0 }))),
+      h("div", { class: "fields" },
+        field(t("Markup (%)"), "costs.markup_pct", "num", { step: "1" }),
+        field(t("VAT (%)"), "costs.vat_pct", "num", { step: "0.1" }),
+        field(t("Round the gross price up to"), "costs.rounding", "select", { options: roundOptions }),
+        field(t("Small business: no VAT (e.g. § 19 UStG)"), "costs.small_business", "bool"))),
+    h("details", { class: "advanced cost-group" },
+      h("summary", {}, inCur(t("Filament per kg")), " ", h("span", { class: "muted" },
+        `${Object.keys(k.filament_per_kg || {}).length} · ${fmtMoney(k.filament_default_per_kg ?? 0, kcur)}`)),
+      h("div", { class: "fields" }, Object.keys(k.filament_per_kg || {}).map((key) => field(key, `costs.filament_per_kg.${key}`, "num", { step: "0.01" })),
+        field(t("Other materials"), "costs.filament_default_per_kg", "num", { step: "0.01" }))),
+    h("details", { class: "advanced cost-group" },
+      h("summary", {}, t("Printers"), " ", h("span", { class: "muted" }, printerCosts.length ? printerCosts.length : t("none"))),
+      h("p", { class: "hint" }, t("Empty fields use the values researched for the model, shown in grey.")),
+      ...printerCosts),
+    h("details", { class: "advanced cost-group" },
+      h("summary", {}, t("Exchange rates"), " ", h("span", { class: "muted" }, fmtDay((k.rates || {}).date))),
+      h("p", { class: "hint" }, t("One euro in each currency, as of {date}.", { date: fmtDay((k.rates || {}).date) })),
+      h("div", { class: "fields" }, (meta.currencies || []).filter((x) => x !== "EUR").map((x) => field(`EUR → ${x}`, `costs.rates.${x}`, "num", { step: "0.0001" })))),
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: fetchRates }, t("Fetch the ECB's current rates")),
       h("button", { class: "plain", type: "button", onclick: loadDemo }, t("Load the demo prices"))),
@@ -4454,8 +4882,209 @@ async function renderSettings(reload = true) {
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
-  box.replaceChildren(h("div", { class: "settings" }, look, printers, blocks, ai, tts, stt, announce, rules, materials, costs, vision, webhooks, updates, server, save));
+  box.replaceChildren(h("div", { class: "settings" }, ...settingsSections(c, { printers, announce, tts, rules, vision, ai, stt, materials, costs, webhooks, updates, server, blocks, look })
+    .map((s) => settingsSectionEl(s)), save));
+  renderSettingsNav();
+  applySettingsSearch();
   if (S.configFresh) takeConfigBaseline();
+}
+
+/* ---------- Settings: table of contents, search and the "Advanced" part of the system section ----------
+   Only UI state lives here: nothing in this block re-renders the form, so unsaved input survives every click. */
+const SETTINGS_SECTIONS = [
+  { id: "printers", label: "Printers" },
+  { id: "announce", label: "Announcements & voice" },
+  { id: "monitoring", label: "Monitoring & camera" },
+  { id: "ai", label: "AI & speech input" },
+  { id: "materials", label: "Materials & costs" },
+  { id: "system", label: "Notifications & system" },
+  { id: "appearance", label: "Appearance & language" },
+];
+
+// One section: its title and the fieldsets it holds
+const settingsSectionEl = (s) => h("section", { class: "settings-section", id: `settings-${s.id}` },
+  h("h3", { class: "settings-title" }, t(s.label)), ...s.sets);
+
+// True while a building block from outside reports a problem – the Advanced part then starts open
+const pluginProblem = () => ((S.plugins && S.plugins.plugins) || []).some((p) => p.problem || (p.process && p.process.error));
+
+// The sections in their order. The fieldsets are built in renderSettings and handed over as they are
+// (`blocks` is null while the building blocks are not loaded; h() skips it).
+function settingsSections(c, sets) {
+  const { printers, announce, tts, rules, vision, ai, stt, materials, costs, webhooks, updates, server, blocks, look } = sets;
+  const token = !!(getPath(c, "server.access_token") || "").trim();
+  const state = token ? t("Access token set") : t("No access token");
+  const advanced = h("details", { class: "advanced", open: !token || pluginProblem() },
+    h("summary", {}, t("Advanced"), h("span", { class: "advanced-state" }, state)), server, blocks);
+  return [
+    { id: "printers", sets: [printers] },
+    { id: "announce", sets: [announce, tts] },
+    { id: "monitoring", sets: [rules, vision] },
+    { id: "ai", sets: [ai, stt] },
+    { id: "materials", sets: [materials, costs] },
+    { id: "system", sets: [webhooks, updates, advanced] },
+    { id: "appearance", sets: [look] },
+  ];
+}
+
+const SETTINGS_SEARCH = { input: null, count: null, query: "", timer: null, observer: null, lang: "", shown: "", lockUntil: 0 };
+const foldText = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").toLowerCase();
+
+// What a search term is compared with: the text around the input (label, hint, help), or its config path
+const settingsEntryText = (f) => {
+  const el = f.el;
+  const box = el.closest(".field") || el.closest("tr") || el;
+  return foldText(`${box.textContent} ${el.getAttribute("aria-label") || ""} ${f.path}`);
+};
+
+// The innermost groups a matching entry sits in: fieldset, printer box, advanced part, section
+const settingsContainers = (el) => {
+  const out = [];
+  for (let n = el.parentElement; n; n = n.parentElement) {
+    if (n.matches("fieldset, .printer-box, details, .settings-section")) out.push(n);
+    if (n.classList.contains("settings")) break;
+  }
+  return out;
+};
+
+function settingsFilter(query) {
+  const q = foldText(query.trim());
+  const scope = $("#settings");
+  if (!scope) return;
+  for (const el of scope.querySelectorAll(".search-hide")) el.classList.remove("search-hide");
+  for (const el of scope.querySelectorAll(".search-hit")) el.classList.remove("search-hit");
+  // Parts the search opened close again; parts the user opened stay as they are
+  for (const d of scope.querySelectorAll("details[data-search-opened]")) {
+    d.open = false;
+    delete d.dataset.searchOpened;
+  }
+  const nav = $("#settings-nav");
+  const chips = nav ? [...nav.querySelectorAll(".nav-item")] : [];
+  for (const b of chips) b.classList.remove("empty");
+  if (!q) {
+    if (SETTINGS_SEARCH.count) {
+      SETTINGS_SEARCH.count.textContent = "";
+      SETTINGS_SEARCH.count.hidden = true;
+    }
+    return;
+  }
+  const keep = new Set();
+  let n = 0;
+  for (const f of fields) {
+    if (!f.el.isConnected || !settingsEntryText(f).includes(q)) continue;
+    n++;
+    (f.el.closest(".field") || f.el.closest("tr") || f.el).classList.add("search-hit");
+    for (const c of settingsContainers(f.el)) keep.add(c);
+  }
+  // Every group without a match goes (fieldset, printer box, advanced part, section); a closed part with a match opens
+  for (const el of scope.querySelectorAll("fieldset, .printer-box, details, .settings-section")) {
+    if (!keep.has(el)) el.classList.add("search-hide");
+    else if (el.tagName === "DETAILS" && !el.open) {
+      el.open = true;
+      el.dataset.searchOpened = "true";
+    }
+  }
+  for (const sec of scope.querySelectorAll(".settings-section")) {
+    const chip = chips.find((b) => b.dataset.target === sec.id);
+    if (chip) chip.classList.toggle("empty", !keep.has(sec));
+  }
+  if (SETTINGS_SEARCH.count) {
+    SETTINGS_SEARCH.count.textContent = n ? t("Matches: {n}", { n }) : t("No setting found");
+    SETTINGS_SEARCH.count.hidden = false;
+  }
+}
+
+// The current query again after every renderSettings: the search field itself is not rebuilt
+function applySettingsSearch() {
+  if (SETTINGS_SEARCH.query) settingsFilter(SETTINGS_SEARCH.query);
+}
+
+function settingsScrollTo(id) {
+  const sec = document.getElementById(id);
+  if (!sec) return;
+  // The chosen entry lights up at once and stays while the smooth scroll passes other sections; a short last
+  // section never reaches the middle band of the observer, so it would not light up otherwise
+  markSettingsSection(id);
+  SETTINGS_SEARCH.lockUntil = Date.now() + 1000;
+  sec.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function markSettingsSection(id) {
+  if (SETTINGS_SEARCH.shown === id) return;
+  SETTINGS_SEARCH.shown = id;
+  for (const b of document.querySelectorAll("#settings-nav .nav-item")) {
+    const on = b.dataset.target === id;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "true");
+    else b.removeAttribute("aria-current");
+  }
+}
+
+// Which section is in view. Every section is observed with the band between the header (or the chip row) and the
+// lower part of the screen as root margin; the topmost section that crosses the middle of the screen wins.
+function observeSettingsSections() {
+  if (SETTINGS_SEARCH.observer) SETTINGS_SEARCH.observer.disconnect();
+  if (!("IntersectionObserver" in window)) return;
+  const nav = $("#settings-nav");
+  const visible = {};
+  const pick = () => {
+    if (Date.now() < SETTINGS_SEARCH.lockUntil) return;
+    const ids = SETTINGS_SECTIONS.map((s) => `settings-${s.id}`).filter((id) => visible[id]);
+    if (ids.length) markSettingsSection(ids[0]);
+  };
+  SETTINGS_SEARCH.observer = new IntersectionObserver((entries) => {
+    for (const e of entries) visible[e.target.id] = e.isIntersecting;
+    pick();
+  }, { rootMargin: "-35% 0px -55% 0px", threshold: 0 });
+  for (const s of SETTINGS_SECTIONS) {
+    const el = document.getElementById(`settings-${s.id}`);
+    if (el) SETTINGS_SEARCH.observer.observe(el);
+  }
+  if (nav) nav.dataset.observed = "true";
+}
+
+// Built once and again only when the language changed: the search text stays as it is
+function renderSettingsNav() {
+  const nav = $("#settings-nav");
+  if (!nav) return;
+  if (!SETTINGS_SEARCH.input) {
+    const input = h("input", { type: "search", class: "settings-search-input", id: "settings-search",
+      autocomplete: "off", "aria-controls": "settings", "aria-label": t("Search settings") });
+    const count = h("p", { class: "settings-search-count", role: "status", "aria-live": "polite", hidden: true });
+    SETTINGS_SEARCH.input = input;
+    SETTINGS_SEARCH.count = count;
+    input.value = SETTINGS_SEARCH.query;
+    input.addEventListener("input", () => {
+      clearTimeout(SETTINGS_SEARCH.timer);
+      SETTINGS_SEARCH.timer = setTimeout(() => {
+        SETTINGS_SEARCH.query = input.value;
+        settingsFilter(input.value);
+      }, 120);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        input.value = "";
+        SETTINGS_SEARCH.query = "";
+        clearTimeout(SETTINGS_SEARCH.timer);
+        settingsFilter("");
+      }
+    });
+  }
+  if (SETTINGS_SEARCH.lang !== I18N.lang || !nav.dataset.built) {
+    SETTINGS_SEARCH.lang = I18N.lang;
+    SETTINGS_SEARCH.shown = "";            // new chips: light the current section again
+    SETTINGS_SEARCH.input.placeholder = t("Search settings");
+    SETTINGS_SEARCH.input.setAttribute("aria-label", t("Search settings"));
+    const search = h("div", { class: "settings-search" },
+      h("label", { class: "sr-only", for: "settings-search" }, t("Search settings")), SETTINGS_SEARCH.input,
+      SETTINGS_SEARCH.count);
+    const items = SETTINGS_SECTIONS.map((s) => h("button", { type: "button", class: "nav-item",
+      "data-target": `settings-${s.id}`, onclick: () => settingsScrollTo(`settings-${s.id}`) }, t(s.label)));
+    nav.replaceChildren(search, h("div", { class: "settings-nav-items", role: "group", "aria-label": t("Settings sections") }, items));
+    nav.dataset.built = "true";
+  }
+  observeSettingsSections();
 }
 
 /* ---------- Settings changed elsewhere ----------
@@ -4509,7 +5138,7 @@ async function saveSettings(quiet = false) {
   try {
     cfg = collectConfig();
   } catch (e) {
-    toast(e.message, "warn");
+    showFieldError(e);
     return false;
   }
   S.savingConfig = true;                 // the server's notice about this very save is no news

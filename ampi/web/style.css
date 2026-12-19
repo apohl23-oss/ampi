@@ -590,16 +590,86 @@ legend {
 }
 .settings h4 { font-family: var(--font-display); text-transform: var(--display-case, none); letter-spacing: var(--display-spacing, 0); }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
-.field { display: flex; flex-direction: column; gap: 4px; }
-.field > span { font-size: 13px; color: var(--muted); }
-.field.check { flex-direction: row; align-items: center; gap: 8px; }
+/* A field is a div (label, input, “?” help): the label and its “?” share one line above the input */
+.field { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 4px 8px; }
+.field > * { flex: 1 0 100%; min-width: 0; }
+.field > label, .field > .field-help { flex: 0 1 auto; }
+.field > label { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.field > label > span { font-size: 13px; color: var(--muted); cursor: pointer; }
+.field.check { flex-wrap: nowrap; gap: 8px; }
+.field.check > * { flex: 0 1 auto; }
+.field.check > label { gap: 8px; }
+.field.check > label > span { font-size: 14px; color: var(--text); }
+.field.check input { flex: none; }
 .field.wide { grid-column: 1 / -1; }
+/* The label text alone used as a row title (no copy of the input: a <label> would toggle the checkbox twice) */
+.field > span { font-size: 13px; color: var(--muted); }
+/* The “?” of a field: drawn small, but with a hit area of about 40 × 40 px from padding and a pseudo element */
+.field-help {
+  flex: none; position: relative; width: 18px; height: 18px; padding: 0; margin: -6px 0; border: 1px solid var(--line);
+  border-radius: 50%; background: var(--panel); color: var(--muted); font: 700 11px/16px var(--font-body); text-align: center;
+  cursor: pointer; vertical-align: middle;
+}
+.field-help::before { content: ""; position: absolute; inset: -11px; border-radius: 50%; }
+.field-help:hover, .field-help:focus-visible, .field-help[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); outline: none; }
+th .field-help { margin: 0 0 0 6px; }
+td .field-help { margin-left: 6px; }
+/* The label text of a material column header explains the column like the “?” beside it */
+th > label { display: inline-flex; align-items: center; cursor: help; }
+/* One tooltip for the whole page (see app.js): above the sticky save bar and every panel, never a colour of its own */
+#tip-layer {
+  position: fixed; left: 0; top: 0; z-index: 45; display: none; max-width: min(320px, 90vw);
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text);
+  box-shadow: var(--card-shadow, none); font: 13px/1.4 var(--font-body); white-space: normal; pointer-events: none;
+}
+#tip-layer.show { display: block; }
 .hint { font-size: 12px; color: var(--muted); }
 .printer-box { border: 1px dashed var(--line-strong, var(--line)); border-radius: var(--radius-sm); padding: 12px; margin-bottom: 12px; }
 .plugin-info { flex: 1 1 18em; min-width: 0; }
 .plugin-switches { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; }
 .plugin-switches select { min-width: 11em; }
 .savebar { position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--bg) 35%); display: flex; gap: 10px; justify-content: flex-end; }
+
+/* ---------- Settings: table of contents and search (part nav) ---------- */
+.settings-layout { display: flex; flex-direction: column; gap: 10px; }
+#settings-nav {
+  position: sticky; top: var(--top-h, 0px); z-index: 4; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line);
+}
+.settings-search { position: relative; }
+.settings-search-input {
+  width: 100%; min-height: 40px; padding: 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--well, var(--panel-2)); color: var(--text); font: inherit;
+}
+.settings-search-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.settings-search-count { margin: 0; font-size: 12px; color: var(--muted); }
+.settings-search-count[hidden] { display: none; }
+.settings-nav-items { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; }
+.nav-item {
+  flex: 0 0 auto; min-height: 40px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--btn-bg, transparent); color: var(--muted); cursor: pointer; white-space: nowrap;
+  font-family: var(--font-display); font-size: 13px; text-transform: var(--display-case, none); letter-spacing: var(--display-spacing, 0);
+}
+.nav-item:hover { color: var(--text); border-color: var(--line-strong, var(--accent)); }
+.nav-item.active { color: var(--accent); border-color: var(--accent); }
+.nav-item.empty { opacity: .45; }
+.settings-section { scroll-margin-top: calc(var(--top-h, 0px) + 150px); }
+.settings-section h3 { margin: 8px 0 12px; font-family: var(--font-display); text-transform: var(--display-case, none); letter-spacing: var(--display-spacing, 0); }
+.settings-section .advanced > summary { cursor: pointer; padding: 4px 0; color: var(--muted); }
+.settings-section .advanced[open] > summary { margin-bottom: 8px; }
+.advanced-state { margin-left: 8px; font-size: 12px; }
+.search-hide { display: none !important; }
+.search-hit { outline: 1px dashed var(--accent); outline-offset: 4px; border-radius: 2px; }
+@media (min-width: 1080px) {
+  .settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
+  #settings-nav {
+    position: sticky; top: calc(var(--top-h, 0px) + 12px); max-height: calc(100vh - var(--top-h, 0px) - 24px);
+    overflow-y: auto; border-bottom: 0; padding: 4px 0;
+  }
+  .settings-nav-items { flex-direction: column; overflow: visible; }
+  .nav-item { text-align: left; border-radius: var(--radius-sm); white-space: normal; }
+  .settings-section { scroll-margin-top: calc(var(--top-h, 0px) + 16px); }
+}
 
 /* ---------- G-code check ---------- */
 #tab-gcode { display: none; flex-direction: column; gap: 14px; }
@@ -788,3 +858,17 @@ main { padding-bottom: calc(max(18px, env(safe-area-inset-bottom) + 8px) + 70px)
 }
 .price-row { gap: 8px; flex-wrap: nowrap; }
 .price-row input { flex: 1; min-width: 0; }
+
+/* ---------- Settings: groups and "Advanced" (Part simple) ---------- */
+/* A group of switches with its heading and the small All / None buttons */
+.event-group { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 4px; margin: 0; min-width: 0; }
+.event-group + .event-group { margin-top: 10px; }
+.event-group .event-group-head { align-items: center; gap: 8px; margin-bottom: 4px; }
+.event-group-head .event-group-title { font-weight: 600; padding: 0 4px; }
+button.small { min-height: 32px; padding: 2px 10px; font-size: 0.85em; }
+/* Settings in a closed <details> (Advanced, print costs): the inputs stay in the DOM and are still saved */
+details.advanced { border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; margin: 10px 0; }
+details.cost-group { margin: 8px 0; }
+details.advanced > summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+details.advanced > summary .muted { font-weight: 400; font-size: 0.9em; }
+details.advanced[open] > summary { margin-bottom: 6px; }
