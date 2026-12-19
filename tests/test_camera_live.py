@@ -159,9 +159,12 @@ def test_feed_shares_one_connection_and_stops_when_idle(monkeypatch):
         feed = CameraFeed(lambda: driver, lambda: 5)
         assert feed.latest() is None and not feed.running
         got = {"a": [], "b": []}
+        newest_then = {}
 
         async def viewer(name, count):
             async for frame in feed.watch():
+                if not got[name]:
+                    newest_then[name] = feed.latest()    # the feed's newest image when this viewer got its first
                 got[name].append(frame)
                 if len(got[name]) >= count:
                     return
@@ -169,11 +172,11 @@ def test_feed_shares_one_connection_and_stops_when_idle(monkeypatch):
         a = asyncio.create_task(viewer("a", 3))
         await asyncio.sleep(0.05)                    # a starts the producer
         assert feed.running and feed.latest() is not None
-        newest = feed.latest()
         b = asyncio.create_task(viewer("b", 3))
         await asyncio.gather(a, b)
         assert driver.calls == 1                     # one frames() call for both viewers
-        assert got["a"] and got["b"] and got["b"][0] == newest   # b got the newest image at once
+        # b got the newest image at once, not an older one (the camera may have sent a newer one before b ran)
+        assert got["a"] and got["b"] and got["b"][0] == newest_then["b"]
         await asyncio.sleep(0.4)                     # FEED_IDLE_S passed
         assert not feed.running and feed.latest() is None and driver.closed
 

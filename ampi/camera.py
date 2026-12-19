@@ -81,12 +81,20 @@ class CameraFeed:
             if fresh is not None:
                 yield fresh
             while True:
+                # asyncio.wait instead of wait_for: on Python 3.11 wait_for can swallow the viewer's cancellation
+                # when an image arrives at the same moment, and the stream handler would then never end. A get that
+                # is cancelled here leaves its image in the queue.
+                getter = asyncio.ensure_future(queue.get())
                 try:
-                    item = await asyncio.wait_for(queue.get(), timeout=VIEWER_CHECK_S)
-                except asyncio.TimeoutError:
+                    done, _ = await asyncio.wait((getter,), timeout=VIEWER_CHECK_S)
+                finally:
+                    if not getter.done():
+                        getter.cancel()
+                if not done:
                     if alive is not None and not alive():
                         return
                     continue
+                item = getter.result()
                 if item is _END:
                     return
                 yield item
