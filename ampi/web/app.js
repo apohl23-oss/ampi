@@ -400,6 +400,7 @@ async function installUpdate() {
 const TABS =["overview", "control", "filament", "gcode", "assistant", "care", "events", "settings"];
 function switchTab(tab) {
   S.tab = TABS.includes(tab) ? tab : "overview";
+  if (S.chatgpt && S.tab !== "settings") S.chatgpt.stop = true;      // leave the settings: stop polling the sign-in
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
   document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("active", s.id === `tab-${S.tab}`));
   if (S.tab === "control") renderControl();
@@ -3765,8 +3766,9 @@ const SETTINGS_HELP = {
   "ai.max_tokens": "Upper limit for the length of one answer, in tokens. Too small cuts answers off; too large only costs memory and time.",
   "ai.extra_instructions": "Text added to the assistant's system prompt, e.g. your shop's tone or house rules. Keep it short.",
   "ai.providers[].name": "A name of your choice, shown in the provider list and in error messages. The order of the list is the fallback order.",
-  "ai.providers[].kind": "The API family: OpenAI-compatible covers llama.cpp, Ollama, LM Studio, OpenAI and Gemini; Claude uses Anthropic's API.",
+  "ai.providers[].kind": "The API family: OpenAI-compatible covers llama.cpp, Ollama, LM Studio, OpenAI and Gemini; Claude uses Anthropic's API; ChatGPT plan signs in with your ChatGPT account instead of a key.",
   "ai.providers[].enabled": "Only active providers are asked. The first one that answers wins; the rest are fallbacks.",
+  "ai.providers[].profile": "The ChatGPT account this provider uses. Sign in under ChatGPT account; on a server, pick the account imported with ampi auth chatgpt import.",
   "ai.providers[].api_key": "Key for this provider. Local models usually need none; cloud providers bill per use.",
   "ai.providers[].model": "Model name as the provider expects it. Empty means the model that is currently loaded.",
   "ai.providers[].effort": "How much the model may think before answering. Low answers fastest and is good for voice commands; high is slower but more careful.",
@@ -3905,6 +3907,7 @@ const SETTINGS_HELP = {
   "updates.interval_h": "Hours between two checks. A few hours are enough; shorter intervals only add requests.",
   "server.access_token": "Password for full access to AMPI. Required as soon as AMPI is reachable from the network; empty allows access without sign-in.",
   "server.read_token": "Second password that only allows watching: status, camera, history, statistics. No control, no settings.",
+  "server.mcp_token": "Separate password for AI clients: valid only at the MCP endpoint, not for the page. Use it for Tailscale Funnel, so the internet never sees your access token.",
 };
 
 /* ---------- Settings ---------- */
@@ -3995,7 +3998,15 @@ function field(label, path, type = "text", opts = {}) {
   input.id = bits.id;
   if (bits.described) input.setAttribute("aria-describedby", bits.described.id);
   return h("div", { class: "field" + (opts.wide ? " wide" : "") }, bits.label, bits.helpBtn, input,
-    opts.hint ? h("small", { class: "hint" }, opts.hint) : null, bits.described);
+    opts.hint ? h("small", { class: "hint" }, opts.hint) : null, bits.described, opts.after || null);
+}
+
+// 24 random bytes as base64url, the same shape as secrets.token_urlsafe(24) on the server
+function randomToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 // Advanced fields in a closed <details>: a closed group keeps its inputs in the DOM, so collectConfig() reads them;
@@ -4201,6 +4212,12 @@ async function renderSettings(reload = true) {
       S.plugins = null;                 // the settings page still works without the building blocks section
     }
     try {
+      S.chatgpt = { ...(S.chatgpt || {}), data: await api("/api/ai/chatgpt"), error: "" };
+    } catch (e) {
+      S.chatgpt = { ...(S.chatgpt || {}), data: null, error: e.message };   // the AI section still shows the rest
+    }
+    if (S.chatgpt.data && S.chatgpt.data.login && S.chatgpt.data.login.active) waitChatGPTAttempt();
+    try {
       S.costMeta = await api("/api/costs");   // currencies and the researched values per printer
     } catch {
       S.costMeta = null;
@@ -4215,6 +4232,98 @@ async function renderSettings(reload = true) {
       return showFieldError(e);
     }
     renderSettings(false);
+  };
+  // Sign in with ChatGPT: the saved accounts and the pending sign-in. The page polls in the background only while
+  // an attempt runs or a button asked for a fresh answer; the sign-in needs the browser on the AMPI computer.
+  const chatgpt = S.chatgpt || { data: null, error: "", polling: false, stop: false };
+  S.chatgpt = chatgpt;
+  const onThisComputer = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const refreshChatGPT = async () => {
+    try {
+      chatgpt.data = await api("/api/ai/chatgpt");
+      chatgpt.error = "";
+    } catch (e) {
+      chatgpt.error = e.message;
+    }
+    return chatgpt.data;
+  };
+  const chatgptAccounts = () => (chatgpt.data && chatgpt.data.profiles) || [];
+  const chatgptStatus = (id) => {
+    const p = id ? chatgptAccounts().find((a) => a.id === id) : null;
+    if (!p) return id ? t("Signed out – sign in again") : "";
+    if (!p.signed_in) return t("Signed out – sign in again");
+    return p.plan_usage ? t("ChatGPT plan active") : t("Signed in, but plan usage was not allowed");
+  };
+  const waitChatGPTAttempt = async () => {
+    if (chatgpt.polling) return;
+    chatgpt.polling = true;
+    chatgpt.stop = false;
+    try {
+      let data = await refreshChatGPT();
+      let failures = 0;
+      // stops when the attempt ends, the settings are left, or AMPI stays unreachable (old data would look active)
+      while (data && data.login && data.login.active && !chatgpt.stop && failures < 5) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        data = await refreshChatGPT();
+        failures = chatgpt.error ? failures + 1 : 0;
+      }
+    } finally {
+      chatgpt.polling = false;
+      chatgpt.stop = false;
+      if (S.tab === "settings") renderSettings(false);
+    }
+  };
+  const signInChatGPT = async (i) => {
+    const out = $(`#chatgpt-result-${i}`);
+    if (out) out.textContent = t("Opening the ChatGPT sign-in …");
+    try {
+      const r = await api("/api/ai/chatgpt/login", { method: "POST", body: { profile: getPath(S.config, `ai.providers.${i}.profile`) || null } });
+      window.open(r.url, "_blank", "noopener");
+      if (out) out.textContent = t("Finish the sign-in in the new tab …");
+      waitChatGPTAttempt();
+    } catch (e) {
+      if (out) out.textContent = e.message;
+    }
+  };
+  const signOutChatGPT = async (profile, i) => {
+    const out = $(`#chatgpt-result-${i}`);
+    try {
+      await api("/api/ai/chatgpt/logout", { method: "POST", body: { profile } });
+      await refreshChatGPT();
+      if (S.tab === "settings") renderSettings(false);
+    } catch (e) {
+      if (out) out.textContent = e.message;
+    }
+  };
+  // The fields of a ChatGPT plan provider (sign in with ChatGPT): account, status, model, sign-in and sign-out
+  const chatgptPlanFields = (i, p) => {
+    const accounts = chatgptAccounts();
+    const current = p.profile || "";
+    const options = [["", t("– choose a ChatGPT account –")], ...accounts.map((a) => [a.id, `${a.email || a.id}`])];
+    if (current && !accounts.some((a) => a.id === current)) options.push([current, current]);
+    const login = (chatgpt.data && chatgpt.data.login) || {};
+    const signedIn = login.result && login.profile === null ? accounts.find((a) => a.id === login.result) : null;
+    const note = login.active ? t("Waiting for the sign-in …")
+      : login.error ? login.error
+      : signedIn ? t("Signed in as {email}", { email: signedIn.email || signedIn.id })
+      : "";
+    return [
+      field(t("ChatGPT account"), `ai.providers.${i}.profile`, "select", { options, onchange: rerender }),
+      h("p", { class: "hint", id: `chatgpt-status-${i}` }, chatgptStatus(current)),
+      field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: t("empty = first model of the plan") }),
+      h("div", { class: "row", style: "margin-top:8px" },
+        onThisComputer
+          ? h("button", { class: "plain", type: "button", onclick: () => signInChatGPT(i) }, t("Sign in with ChatGPT"))
+          : h("p", { class: "hint" }, t("AMPI runs on another computer. Sign in on your own computer with “ampi auth chatgpt login --export chatgpt.json”, copy the file to the server and run “ampi auth chatgpt import chatgpt.json” there (see the README).")),
+        current && accounts.some((a) => a.id === current)
+          ? h("button", { class: "plain", type: "button", onclick: () => signOutChatGPT(current, i) }, t("Sign out")) : null,
+        chatgpt.data && chatgpt.data.usage_url
+          ? h("a", { class: "plain", href: chatgpt.data.usage_url, target: "_blank", rel: "noopener" }, t("Manage usage"))
+          : null,
+        h("span", { class: "muted", id: `chatgpt-result-${i}` }, note)),
+      h("p", { class: "hint" }, t("Uses your ChatGPT plan (Go, Plus, Pro or Business) instead of an API key. Requests count against your ChatGPT usage limits; set a limit for AMPI under Manage usage. Camera checks by the AI watcher use the plan too.")),
+      chatgpt.error ? h("p", { class: "hint" }, chatgpt.error) : null,
+    ];
   };
   const addPrinter = (p) => () => {
     S.config = collectConfig();
@@ -4419,7 +4528,8 @@ async function renderSettings(reload = true) {
 
   const providers = c.ai.providers || [];
   const builtInKinds = [["openai", t("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)")],
-    ["anthropic", t("Claude (Anthropic API)")]];
+    ["anthropic", t("Claude (Anthropic API)")],
+    ["chatgpt_plan", t("ChatGPT plan (sign in with ChatGPT)")]];
   const efforts = [["", t("model default")], ["low", t("low (fastest)")], ["medium", t("medium")], ["high", t("high")]];
   const thinking = [["", t("model default")], ["none", t("none (fastest)")], ["low", t("low")], ["medium", t("medium")], ["high", t("high")]];
   const changeProviders = (fn) => () => {
@@ -4450,14 +4560,14 @@ async function renderSettings(reload = true) {
         field(t("Name"), `ai.providers.${i}.name`),
         field(t("Kind"), `ai.providers.${i}.kind`, "select", { options: kindOptions("ai", builtInKinds, p.kind || "openai"), onchange: rerender }),
         field(t("Provider active"), `ai.providers.${i}.enabled`, "bool"),
-        ...((p.kind || "openai") === "openai" || p.kind === "anthropic" ? [] : pluginFieldsFor("ai", p.kind, `ai.providers.${i}`)),
+        ...((p.kind || "openai") === "openai" || p.kind === "anthropic" || p.kind === "chatgpt_plan" ? [] : pluginFieldsFor("ai", p.kind, `ai.providers.${i}`)),
         ...(p.kind === "anthropic" ? [
           field(t("API key (Claude Console)"), `ai.providers.${i}.api_key`, "secret", { hint: t("Billed by usage. A Claude Pro/Max subscription does not cover third-party apps.") }),
           field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: "claude-opus-5-5" }),
           h("details", { class: "advanced" }, h("summary", {}, t("Advanced")),
             h("div", { class: "fields" },
               field(t("Thinking effort"), `ai.providers.${i}.effort`, "select", { options: efforts, hint: t("“low” answers fastest – good for voice control.") }))),
-        ] : (p.kind || "openai") === "openai" ? [
+        ] : p.kind === "chatgpt_plan" ? chatgptPlanFields(i, p) : (p.kind || "openai") === "openai" ? [
           field(t("Base URL"), `ai.providers.${i}.base_url`, "text", { placeholder: "http://localhost:11434/v1", hint: t("llama.cpp (…:8080/v1), Ollama (…:11434/v1), LM Studio (…:1234/v1), OpenAI (https://api.openai.com/v1), Gemini (https://generativelanguage.googleapis.com/v1beta/openai)") }),
           field(t("API key (if needed)"), `ai.providers.${i}.api_key`, "secret"),
           field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: t("empty = currently loaded model") }),
@@ -4477,6 +4587,7 @@ async function renderSettings(reload = true) {
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: t("AI server"), kind: "openai", base_url: "", enabled: true, send_temperature: true })) }, t("Add OpenAI-compatible provider")),
       h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: "Claude", kind: "anthropic", model: "claude-opus-5-5", effort: "low", enabled: true })) }, t("Add Claude")),
+      h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: "ChatGPT", kind: "chatgpt_plan", enabled: true })) }, t("Add ChatGPT plan")),
       ...usablePlugins("ai").map((p) => h("button", { class: "plain", type: "button",
         onclick: changeProviders((list) => list.push({ name: p.name, kind: p.key, enabled: true, ...pluginDefaults(p) })) },
         t("Add {name}", { name: p.name })))));
@@ -4577,7 +4688,14 @@ async function renderSettings(reload = true) {
   const server = h("fieldset", {}, h("legend", {}, t("Server")),
     h("div", { class: "fields" },
       field(t("Access token"), "server.access_token", "secret", { hint: t("Full access. Required while AMPI can be reached over the network; AMPI creates one there on its first start (show it with “ampi token”). Empty = no sign-in, only on this computer.") }),
-      field(t("Monitoring token (optional)"), "server.read_token", "secret", { hint: t("Shows status, camera, history and statistics, but allows no control and no settings – for a dashboard or Home Assistant.") })),
+      field(t("Monitoring token (optional)"), "server.read_token", "secret", { hint: t("Shows status, camera, history and statistics, but allows no control and no settings – for a dashboard or Home Assistant.") }),
+      field(t("Token for AI clients (MCP only)"), "server.mcp_token", "secret", {
+        hint: t("Valid only at {mcp}, not for this page. Use it for Claude and other AI clients – also when AMPI is published with Tailscale Funnel. “ampi token --mcp” creates one.", { mcp: `${location.origin}/mcp` }),
+        after: h("button", { class: "plain", type: "button", onclick: (ev) => {
+          const input = ev.target.closest(".field").querySelector("input");
+          input.value = randomToken();
+          input.dispatchEvent(new Event("input", { bubbles: true }));      // collectConfig() reads the field itself
+        } }, t("New token")) })),
     h("p", { class: "hint" }, t("For other programs, with a token as “Authorization: Bearer …”: AI clients (MCP) at {mcp}, Prometheus metrics at {metrics}.", { mcp: `${location.origin}/mcp`, metrics: `${location.origin}/metrics` })));
 
   const u = S.update || {};

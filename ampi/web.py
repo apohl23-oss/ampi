@@ -43,8 +43,12 @@ ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_f
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
-READ_ONLY_DENIED = {"/api/config", "/api/tts/voices"}   # GET requests a monitoring token must not make
+# GET requests a monitoring token must not make: the config holds keys, the account list shows e-mail addresses
+READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt"}
 READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
+# Tailscale Funnel sets this on every request that comes through it and removes client copies of it
+# (tailscale ipn/ipnlocal/serve.go, addTailscaleIdentityHeaders), so it marks an internet request.
+FUNNEL_HEADER = "Tailscale-Funnel-Request"
 
 
 def _session_value(token: str) -> str:
@@ -59,11 +63,36 @@ def _matches(request: web.Request, token: str) -> bool:
     return header.startswith("Bearer ") and hmac.compare_digest(header[7:], token)
 
 
+def _from_funnel(request: web.Request) -> bool:
+    """Tailscale Funnel marks every request it forwards from the internet; it deletes client copies of the header."""
+    return FUNNEL_HEADER in request.headers
+
+
 def access_level(request: web.Request) -> str:
     """ "full", "read" (monitoring token) or "" (not signed in). Without an access token everything is open."""
     server = request.app[HUB].config.get("server") or {}
     full, read = server.get("access_token") or "", server.get("read_token") or ""
     if not full or _matches(request, full):
+        return "full"
+    return "read" if read and _matches(request, read) else ""
+
+
+def _mcp_level(request: web.Request) -> str:
+    """The access level at /mcp: the MCP token (server.mcp_token, for AI clients) counts like the access token there.
+    It is no sign-in anywhere else, so it lives here and not in access_level()."""
+    level = access_level(request)
+    if level:
+        return level
+    token = (request.app[HUB].config.get("server") or {}).get("mcp_token") or ""
+    return "full" if token and _matches(request, token) else ""
+
+
+def _internet_level(request: web.Request) -> str:
+    """The access level of a request from the internet (Funnel): a token must really match. "No access token means
+    open" holds only inside the tailnet, so an empty token never counts here."""
+    server = request.app[HUB].config.get("server") or {}
+    full, read, mcp = (server.get(key) or "" for key in ("access_token", "read_token", "mcp_token"))
+    if (full and _matches(request, full)) or (mcp and _matches(request, mcp)):
         return "full"
     return "read" if read and _matches(request, read) else ""
 
@@ -77,9 +106,25 @@ def _read_only_allowed(request: web.Request) -> bool:
 
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
+    if _from_funnel(request):
+        # An internet request (Tailscale Funnel) reaches the MCP server and nothing else: the page, the API and the
+        # camera stay in the tailnet. The header can only take rights away, so a client faking it gains nothing.
+        if request.path != "/mcp":
+            return web.Response(status=404)
+        server = request.app[HUB].config.get("server") or {}
+        if not (server.get("access_token") or server.get("mcp_token")):
+            return web.json_response({"error": tr(
+                "AMPI has no access token. Set one before you make the MCP server reachable from the internet.")},
+                status=403)
+        level = _internet_level(request)    # access, monitoring or MCP token, never "open"
+        if not level:
+            return web.json_response({"error": tr("Login required")}, status=401)
+        if level == "read" and not _read_only_allowed(request):
+            return web.json_response({"error": tr("This access token only allows monitoring.")}, status=403)
+        return await handler(request)
     if request.path in PUBLIC_PATHS or request.path.startswith(("/static/", "/vision/frame/")):
         return await handler(request)       # frames: random one-time addresses for the Obico ML API
-    level = access_level(request)
+    level = _mcp_level(request) if request.path == "/mcp" else access_level(request)
     if level == "full" or (level == "read" and _read_only_allowed(request)):
         return await handler(request)
     if level == "read":
@@ -130,7 +175,9 @@ async def favicon(request: web.Request) -> web.FileResponse:
 
 async def auth_status(request: web.Request) -> web.Response:
     level = access_level(request)
-    return web.json_response({"required": bool(request.app[HUB].config.get("server", "access_token")),
+    server = request.app[HUB].config.get("server") or {}
+    # Only a page token makes the page ask for a sign-in; the MCP token signs in nowhere but /mcp.
+    return web.json_response({"required": bool(server.get("access_token")),
                               "ok": bool(level), "level": level, "version": __version__,
                               "language": i18n.get_language()})
 
@@ -727,6 +774,112 @@ async def ai_test(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HUB].assistant.test(provider))
 
 
+def _chatgpt_error(exc) -> web.Response:
+    """AuthError from openai_oauth as {"error": message}: 400, or the status the error carries."""
+    status = exc.status if isinstance(exc.status, int) and 400 <= exc.status < 600 else 400
+    return web.json_response({"error": exc.message}, status=status)
+
+
+async def _json_body(request: web.Request) -> dict:
+    try:
+        data = await request.json()
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def chatgpt_status(request: web.Request) -> web.Response:
+    """The saved ChatGPT accounts (e-mail, plan usage) for the settings page. Never carries tokens."""
+    from . import openai_oauth
+
+    try:
+        auth = openai_oauth.manager()
+    except openai_oauth.AuthError as exc:
+        return _chatgpt_error(exc)
+    hub = request.app[HUB]
+    if hasattr(hub, "chatgpt_login_status"):
+        login = hub.chatgpt_login_status()
+    else:
+        current = getattr(hub, "chatgpt_login", None)
+        login = ({"active": not current.get("done"), "profile": current.get("profile") if not current.get("done")
+                  else None, "result": current.get("result"), "error": current.get("error")}
+                 if isinstance(current, dict) else {"active": False, "profile": None, "result": None, "error": None})
+    return web.json_response({"profiles": auth.profiles(), "login": login, "usage_url": openai_oauth.USAGE_URL})
+
+
+async def chatgpt_login_start(request: web.Request) -> web.Response:
+    """Opens the sign-in on this host and returns the address for the browser. The address is not logged."""
+    from . import openai_oauth
+
+    data = await _json_body(request)
+    profile = data.get("profile")
+    if profile is not None and not isinstance(profile, str):
+        raise ValueError(tr("Invalid ChatGPT profile."))
+    hub = request.app[HUB]
+    try:
+        if hasattr(hub, "start_chatgpt_login"):
+            url = await hub.start_chatgpt_login(profile or None)
+        else:       # a hub that only supplies the manager (a simple test double): keep the attempt here
+            url = await _start_chatgpt_attempt(hub, profile or None)
+    except openai_oauth.AuthError as exc:
+        return _chatgpt_error(exc)
+    return web.json_response({"url": url})
+
+
+def _start_chatgpt_attempt(hub, profile_id: str | None) -> object:
+    """Fallback for a hub without the sign-in methods: one attempt, its outcome kept on the hub."""
+    from . import openai_oauth
+
+    async def run() -> str:
+        attempt = await openai_oauth.manager().start_login(profile_id, port=openai_oauth.DEFAULT_PORT)
+        record = {"attempt": attempt, "task": asyncio.current_task(), "done": False, "profile": profile_id,
+                  "result": None, "error": None}
+        hub.chatgpt_login = record
+        try:
+            record["result"] = await attempt.wait()
+        except openai_oauth.AuthError as exc:
+            record["error"] = exc.message
+        except asyncio.CancelledError:
+            attempt.cancel()
+            record["error"] = tr("ChatGPT sign-in was cancelled.")
+            raise
+        finally:
+            record["done"] = True
+        return record["result"]
+
+    return run()
+
+
+async def chatgpt_login_cancel(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    if hasattr(hub, "cancel_chatgpt_login"):
+        cancelled = hub.cancel_chatgpt_login()
+    else:           # a hub that only supplies the manager: end the attempt this process keeps for it
+        current = getattr(hub, "chatgpt_login", None)
+        cancelled = False
+        if isinstance(current, dict) and current.get("attempt") is not None and not current.get("done"):
+            current["attempt"].cancel()
+            cancelled = True
+    return web.json_response({"cancelled": cancelled, "login": hub.chatgpt_login_status()
+                              if hasattr(hub, "chatgpt_login_status") else {"active": False}})
+
+
+async def chatgpt_logout(request: web.Request) -> web.Response:
+    from . import openai_oauth
+
+    data = await _json_body(request)
+    profile = data.get("profile")
+    if not isinstance(profile, str) or not profile.strip():
+        raise ValueError(tr("Invalid ChatGPT profile."))
+    hub = request.app[HUB]
+    try:
+        if hasattr(hub, "chatgpt_logout"):
+            return web.json_response(await hub.chatgpt_logout(profile))
+        return web.json_response({"revoked": bool(await openai_oauth.manager().logout(profile.strip()))})
+    except openai_oauth.AuthError as exc:
+        return _chatgpt_error(exc)
+
+
 async def maintenance(request: web.Request) -> web.Response:
     hub = request.app[HUB]
     return web.json_response({pid: {"name": s.name, **hub.maintenance.status(pid)} for pid, s in hub.states.items()})
@@ -906,7 +1059,7 @@ async def mcp_endpoint(request: web.Request) -> web.Response:
     except ValueError:
         return web.json_response({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
                                  status=400)
-    status, body = await mcp_server.handle(request.app[HUB], message, access_level(request),
+    status, body = await mcp_server.handle(request.app[HUB], message, _mcp_level(request),
                                            request.headers.get("MCP-Protocol-Version", ""))
     return web.json_response(body, status=status) if body is not None else web.Response(status=status)
 
@@ -1012,6 +1165,10 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/audio/{id}", audio)
     r.add_get("/api/ai/models", ai_models)
     r.add_post("/api/ai/test", ai_test)
+    r.add_get("/api/ai/chatgpt", chatgpt_status)
+    r.add_post("/api/ai/chatgpt/login", chatgpt_login_start)
+    r.add_post("/api/ai/chatgpt/cancel", chatgpt_login_cancel)
+    r.add_post("/api/ai/chatgpt/logout", chatgpt_logout)
     r.add_get("/api/maintenance", maintenance)
     r.add_post("/api/maintenance/{pid}/{item}/reset", maintenance_reset)
     r.add_put("/api/maintenance/{pid}/items", maintenance_items)

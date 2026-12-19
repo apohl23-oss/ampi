@@ -551,9 +551,33 @@ Under **Settings → AI** add as many providers as you like; their order is the 
 |---|---|---|
 | OpenAI-compatible | llama.cpp/router, Ollama (`http://host:11434/v1`), LM Studio, OpenAI, Gemini (`https://generativelanguage.googleapis.com/v1beta/openai`) | local: free, otherwise API key |
 | Claude | Anthropic Messages API via the official SDK, default model `claude-opus-5-5` | API key from the Claude Console |
+| ChatGPT plan | OpenAI's Responses API with your own ChatGPT account (sign in with ChatGPT) | no API key; counts against your ChatGPT plan |
 
 With an empty model field, an OpenAI-compatible provider uses the model that is currently loaded (no model switch).
 A Claude Pro/Max subscription must not be used through third-party apps – use an API key.
+
+### ChatGPT plan instead of an API key
+
+AMPI can use your ChatGPT account instead of an API key: **Sign in with ChatGPT** is OpenAI's official sign-in for
+open-source apps that run on your own computer (still a preview from OpenAI). Leave the model field empty and AMPI
+takes the first model of the plan; *Load models* shows all that the plan offers.
+
+- **Who can use it**: ChatGPT Go, Plus, Pro and Business accounts. Whether a plan may be used in other apps is
+  decided by the plan – AMPI shows “Signed in, but plan usage was not allowed” when it is not.
+- **Limits**: requests count against your ChatGPT plan's usage, like in the ChatGPT app. On Plus, the 5-hour window
+  is shared by all apps. Set how much AMPI may use under ChatGPT → Settings → Usage (*Manage usage* next to the
+  provider).
+- **On this computer**: Settings → AI → *Add ChatGPT plan* → *Sign in with ChatGPT* (the browser opens; the answer
+  comes back to `127.0.0.1` on this computer) → *Load models* → pick a model → *Test*.
+- **On a server** (no browser on the server): on your own computer run
+  `ampi auth chatgpt login --export chatgpt.json`, copy the file with
+  `scp chatgpt.json <user>@<host>:/tmp/`, on the server run `ampi auth chatgpt import /tmp/chatgpt.json --data <data
+  folder>`, then pick the account in the settings. `ampi auth chatgpt status` lists the accounts and
+  `ampi auth chatgpt logout <profile>` signs out. After an export this computer must not use the account any more.
+- **Your password**: AMPI never sees your ChatGPT password; the sign-in happens in the browser at OpenAI.
+- **Signing out**: *Sign out* next to the provider ends the sign-in at OpenAI and removes the saved tokens from AMPI.
+- **No extra costs**: put a local model after the ChatGPT plan as a fallback rather than a paid API, so a reached
+  limit or an unavailable plan costs nothing extra.
 
 **A model for images.** The camera look, the AI watcher's image checks and report and the label photo need a model
 with image input. Small ones are enough (Ollama names). Measured with AMPI's own checks on 20 camera and failure
@@ -745,6 +769,30 @@ claude mcp add --transport http ampi http://127.0.0.1:8770/mcp --header "Authori
 
 For clients that start a local program, `ampi mcp` connects to the running AMPI and takes the token from the local
 configuration, e.g. in Claude Desktop: `{"mcpServers": {"ampi": {"command": "ampi", "args": ["mcp"]}}}`.
+
+#### From the Claude app (web, desktop, phone)
+
+Claude's custom connectors connect from Anthropic's cloud, so AMPI must be reachable from the internet on port 443.
+The connector lets you chat with your printers in the Claude app on the web, on the desktop and on the phone; that
+usage counts against your Claude plan and needs no API key.
+
+1. **Set an MCP token** – **Settings → Server → Token for AI clients (MCP only)** (or `ampi token --mcp`). It is only
+   valid at `/mcp`, never for the page.
+2. **Publish AMPI with Tailscale Funnel on 443**: `tailscale funnel --bg 8770` (the server listens on
+   `127.0.0.1:8770`; HTTPS certificates must be enabled in your tailnet). Requests from the internet then reach only
+   `/mcp` – the page, the API and the camera stay in your tailnet. `tailscale funnel status` shows the public address.
+3. **In Claude**: Settings → Connectors → Add custom connector, URL `https://<host>.<tailnet>.ts.net/mcp`, sign-in
+   method "API key", paste the MCP token and choose "Send as: Authorization: Bearer".
+4. **In a chat**: "+" → Connectors → enable AMPI. It then also appears in the phone app.
+
+Safety notes: Funnel makes `/mcp` public, and the token is the only lock – use a long random token (the "New token"
+button creates one) and never the access token of the page. Actions proposed by Claude still wait for your
+confirmation in AMPI. Turn it off again with `tailscale funnel --https=443 off`. If you reached the page through
+`tailscale serve` before, check `tailscale serve status` afterwards and run `tailscale serve --bg 8770` again when the
+tailnet address is gone.
+
+Anthropic does not allow third-party apps to sign in with a Claude subscription, so a Claude provider inside AMPI
+still needs an API key from the Claude Console; this connector is the route for a Claude Pro/Max plan.
 
 ### Prometheus and Grafana
 

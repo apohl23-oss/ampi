@@ -21,7 +21,8 @@ from .storage import read_json, restrict, slugify, write_json
 log = logging.getLogger(__name__)
 
 MASK = "********"
-SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "password", "secret", "obico_token"}
+SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "mcp_token", "password", "secret",
+               "obico_token"}
 
 # The printer types that come with AMPI, as printers.BUILT_IN lists them; anything else that is a key stands for a
 # building block (plugins.py).
@@ -117,7 +118,8 @@ DEFAULTS: dict[str, Any] = {
     # Material profiles for preheating (materials.py); hold_min: keep warm after "ready", then heaters off
     "materials": {"hold_min": DEFAULT_HOLD_MIN, "profiles": copy.deepcopy(DEFAULT_MATERIALS)},
     # access_token: full access; read_token: monitoring only (status, camera, history – no control, no settings)
-    "server": {"access_token": "", "read_token": ""},
+    # mcp_token: for AI clients, valid only at /mcp (e.g. through Tailscale Funnel); counts like the access token there
+    "server": {"access_token": "", "read_token": "", "mcp_token": ""},
     # Outgoing webhooks: {id, name, url, enabled, format: json|ntfy|discord|slack, events: important|jobs|all, secret}
     "webhooks": [],
     # Independent failure detection on the camera images, while a print runs
@@ -362,7 +364,7 @@ def normalize_camera(v: dict) -> dict:
     return {"live_fps": min(15, max(1, fps))}
 
 
-PROVIDER_KINDS = ("openai", "anthropic")
+PROVIDER_KINDS = ("openai", "anthropic", "chatgpt_plan")   # built-in kinds; anything else is a building block's key
 EFFORTS = ("", "none", "low", "medium", "high", "xhigh", "max")      # "none": OpenAI-compatible servers only
 
 
@@ -379,7 +381,8 @@ def migrate_ai(raw_ai: dict) -> dict:
 
 def normalize_provider(p: dict, existing: set[str]) -> dict:
     kind = plugin_key(p.get("kind"), PROVIDER_KINDS, "openai")
-    name = (p.get("name") or ("Claude" if kind == "anthropic" else tr("AI server"))).strip()
+    name = (p.get("name") or ("Claude" if kind == "anthropic" else "ChatGPT" if kind == "chatgpt_plan"
+                              else tr("AI server"))).strip()
     effort = p.get("effort") if p.get("effort") in EFFORTS else ""
     if kind == "anthropic" and effort == "none":
         effort = ""
@@ -392,6 +395,10 @@ def normalize_provider(p: dict, existing: set[str]) -> dict:
         # A provider from a building block keeps its own settings, filtered like a printer's. Its model, base_url or
         # effort are its own fields, of its own type: the rules of the built-in kinds below do not apply to them.
         return keep_plugin_fields(p, out, RESERVED_FIELD_KEYS["ai"])
+    if kind == "chatgpt_plan":
+        # Sign in with ChatGPT: a saved account (profile id) and a model slug; no API key and no server address
+        out.update({"profile": str(p.get("profile") or "").strip(), "model": str(p.get("model") or "").strip()})
+        return out
     out.update({"base_url": (p.get("base_url") or "").strip(), "api_key": p.get("api_key", ""),
                 "model": (p.get("model") or "").strip(), "send_temperature": bool(p.get("send_temperature", True)),
                 "effort": effort or ("low" if kind == "anthropic" and "effort" not in p else effort)})

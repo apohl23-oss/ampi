@@ -3,6 +3,8 @@
 - ``ampi serve`` (default) runs the server; ``python -m ampi --port 8770`` keeps working without "serve".
 - ``ampi open`` opens the web UI and starts AMPI first if it is not running (used by all shortcuts).
 - ``ampi install`` registers autostart and shortcuts for the current user (Linux, macOS, Windows).
+- ``ampi auth chatgpt …`` signs in with a ChatGPT plan (login, export, import, status, logout) for a server or
+  another data folder; AMPI on this computer has the same sign-in in its AI settings.
 - A frozen app started without arguments (double-click) behaves like ``ampi open``.
 """
 
@@ -19,7 +21,7 @@ import webbrowser
 
 from . import __version__
 
-COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token", "mcp", "plugin-host")
+COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token", "mcp", "plugin-host", "auth")
 
 
 def _is_loopback(host: str) -> bool:
@@ -77,6 +79,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     token = sub.add_parser("token", help="show the access token (AMPI creates one when it listens on the network)")
     token.add_argument("--data", help="data folder with config.json (default: user data folder or AMPI_DATA)")
+    token.add_argument("--mcp", action="store_true",
+                       help="show the token for AI clients at /mcp (creates one if none is set)")
 
     mcp = sub.add_parser("mcp", help="MCP over stdio for Claude Desktop and other clients (needs a running AMPI)")
     mcp.add_argument("--url", default=f"http://127.0.0.1:{os.environ.get('AMPI_PORT', '8770')}/mcp",
@@ -85,6 +89,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     uninstall = sub.add_parser("uninstall", help="remove autostart and shortcuts (keeps your data)")
     uninstall.add_argument("--dry-run", action="store_true")
+
+    auth = sub.add_parser("auth", help="sign in with a ChatGPT plan (login, import, status, logout)")
+    auth_sub = auth.add_subparsers(dest="auth_command", required=True)
+    chatgpt = auth_sub.add_parser("chatgpt", help="ChatGPT account used instead of an API key")
+    chatgpt_sub = chatgpt.add_subparsers(dest="chatgpt_command", required=True)
+    g_login = chatgpt_sub.add_parser("login", help="sign in with ChatGPT on this computer (opens the browser)")
+    g_login.add_argument("--port", type=int, default=1455,
+                         help="local callback port the sign-in comes back to (default: %(default)s)")
+    g_login.add_argument("--export", metavar="FILE",
+                         help="write the account to FILE (mode 0600) to import it on a server; this computer must "
+                              "not use the account any more then")
+    g_login.add_argument("--data", help="data folder (default: user data folder or AMPI_DATA)")
+    g_import = chatgpt_sub.add_parser("import", help="import an exported account from another computer")
+    g_import.add_argument("file", metavar="FILE", help="file written by login --export")
+    g_import.add_argument("--data", help="data folder (default: user data folder or AMPI_DATA)")
+    g_status = chatgpt_sub.add_parser("status", help="show the saved ChatGPT accounts")
+    g_status.add_argument("--data", help="data folder (default: user data folder or AMPI_DATA)")
+    g_logout = chatgpt_sub.add_parser("logout", help="sign a saved ChatGPT account out")
+    g_logout.add_argument("profile", metavar="PROFILE", help="profile id shown by status (e.g. p12ab34cd)")
+    g_logout.add_argument("--data", help="data folder (default: user data folder or AMPI_DATA)")
 
     # Started by AMPI itself for a building block in its own process; talks JSON-RPC on stdin/stdout
     host = sub.add_parser("plugin-host", help=argparse.SUPPRESS)
@@ -219,6 +243,28 @@ def show_token(args: argparse.Namespace) -> int:
     return 0
 
 
+def show_mcp_token(args: argparse.Namespace) -> int:
+    """Prints the token for AI clients at /mcp; creates one when none is set, like the access token on the network.
+
+    The token is only valid at /mcp, so it is the one to hand to an AI client – also through Tailscale Funnel."""
+    if args.data:
+        os.environ["AMPI_DATA"] = args.data
+    from .config import Config
+    from .storage import data_dir
+
+    path = data_dir() / "config.json"
+    if not path.is_file():
+        print(f"No AMPI configuration in {path.parent}. Use --data.")
+        return 1
+    config = Config(path)
+    server = config.data.get("server") or {}
+    if not server.get("mcp_token"):
+        config.update({"server": {**server, "mcp_token": secrets.token_urlsafe(24)}})
+        print("No MCP token was set, so AMPI created one.")
+    print(f"MCP token:        {config.data['server']['mcp_token']}")
+    return 0
+
+
 def mcp_bridge(args: argparse.Namespace) -> int:
     """MCP over stdio: forwards each JSON-RPC line to the /mcp endpoint of the running AMPI.
 
@@ -263,6 +309,162 @@ def mcp_bridge(args: argparse.Namespace) -> int:
     return 0
 
 
+def _chatgpt_auth(args: argparse.Namespace):
+    """The ChatGPT account store in the data folder of --data (or AMPI_DATA / the user data folder)."""
+    from pathlib import Path
+
+    from . import openai_oauth
+    from .storage import data_dir
+
+    # the folder is passed on directly: changing AMPI_DATA would outlive this call inside the same process
+    folder = Path(args.data) if args.data else Path(data_dir())
+    return openai_oauth.ChatGPTAuth(folder / "auth" / "chatgpt")
+
+
+def _chatgpt_login(args: argparse.Namespace) -> int:
+    """Signs in on this computer: opens the system browser and waits for the callback on 127.0.0.1.
+
+    Only a browser on this computer can finish the sign-in (the answer comes back to 127.0.0.1). With --export the
+    account is written to FILE (mode 0600) for another computer, e.g. a server."""
+    import asyncio
+    import stat
+    from pathlib import Path
+
+    from . import openai_oauth
+
+    auth = _chatgpt_auth(args)
+    try:
+        async def run() -> str:
+            attempt = await auth.start_login(None, port=args.port)
+            # Only the address goes to the browser, never into logs or files; the callback comes to 127.0.0.1
+            try:
+                opened = webbrowser.open(attempt.url)
+            except Exception:       # noqa: BLE001 - a headless machine has no browser: print the address instead
+                opened = False
+            if not opened:
+                print("Open this address in the browser of this computer to sign in:")
+                print(attempt.url)
+            print("Waiting for the sign-in … (Ctrl+C to stop)")
+            return await attempt.wait()
+
+        profile_id = asyncio.run(run())
+    except KeyboardInterrupt:
+        print("Sign-in stopped.")
+        return 1
+    except openai_oauth.AuthError as exc:
+        print(f"ChatGPT sign-in failed: {exc.message}")
+        return 1
+    account = auth.profile(profile_id) or {}
+    print(f"Signed in as {account.get('email') or '?'} (ChatGPT account).")
+    if account.get("plan_usage"):
+        print("Plan usage was allowed.")
+    else:
+        print("Plan usage was NOT allowed: AMPI cannot use the ChatGPT plan with this account.")
+    print("Pick this account in AMPI's AI settings (ChatGPT account); do not sign in again there.")
+    if args.export:
+        target = Path(args.export)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            # the mode above only applies to a new file: tighten an existing one before any secret goes in
+            os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            pass
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(auth.export_profile(profile_id))
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        try:
+            os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            pass
+        print(f"\nAccount written to {target}.")
+        print("Copy the file to the server and import it there with: ampi auth chatgpt import <file> --data <folder>")
+        print("This computer must not use this account any more: remove the profile file from its data folder "
+              "(or sign out here and sign in again on the server's computer).")
+        print(f"Then pick the account id {profile_id} in the AI settings of the server.")
+    return 0
+
+
+def _chatgpt_import(args: argparse.Namespace) -> int:
+    """Imports an account exported on another computer; prints the profile id to pick in the settings."""
+    from pathlib import Path
+
+    from . import openai_oauth
+
+    auth = _chatgpt_auth(args)
+    try:
+        text = Path(args.file).read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"Cannot read {args.file}: {exc.strerror or exc}")
+        return 1
+    try:
+        profile_id = auth.import_profile(text)
+    except openai_oauth.AuthError as exc:
+        print(f"Import failed: {exc.message}")
+        return 1
+    account = auth.profile(profile_id) or {}
+    email = account.get("email") or "?"
+    if not account.get("plan_usage") and not account.get("signed_in"):
+        print("The exported account is no longer signed in. Sign in again with: ampi auth chatgpt login --export FILE")
+        return 1
+    print(f"Imported the ChatGPT account {email} (profile {profile_id}).")
+    print(f"Enter this profile id in AMPI's AI settings under ChatGPT account: {profile_id}")
+    if not account.get("plan_usage"):
+        print("Note: plan usage was not allowed when this account signed in.")
+    return 0
+
+
+def _chatgpt_status(args: argparse.Namespace) -> int:
+    """Lists the saved ChatGPT accounts; never prints tokens."""
+    auth = _chatgpt_auth(args)
+    profiles = auth.profiles()
+    if not profiles:
+        print("No ChatGPT account is saved. Sign in with: ampi auth chatgpt login")
+        return 1
+    for p in profiles:
+        if not p.get("signed_in"):
+            state = "signed out – sign in again"
+        elif p.get("plan_usage"):
+            state = "plan usage allowed"
+        else:
+            state = "signed in, but plan usage was not allowed"
+        print(f"{p.get('id')}  {p.get('email') or '?'}  ({state})")
+    return 0
+
+
+def _chatgpt_logout(args: argparse.Namespace) -> int:
+    """Revokes the account's refresh token at the issuer and clears the saved tokens."""
+    import asyncio
+
+    from . import openai_oauth
+
+    auth = _chatgpt_auth(args)
+    try:
+        revoked = asyncio.run(auth.logout(args.profile))
+    except openai_oauth.AuthError as exc:
+        print(f"Sign-out failed: {exc.message}")
+        return 1
+    print(f"Signed out {args.profile}." + (" The sign-in was revoked at ChatGPT." if revoked
+                                             else " ChatGPT did not confirm the revocation; the local tokens are gone."))
+    return 0
+
+
+def chatgpt_auth(args: argparse.Namespace) -> int:
+    if args.auth_command != "chatgpt":
+        return 1
+    if args.chatgpt_command == "login":
+        return _chatgpt_login(args)
+    if args.chatgpt_command == "import":
+        return _chatgpt_import(args)
+    if args.chatgpt_command == "status":
+        return _chatgpt_status(args)
+    if args.chatgpt_command == "logout":
+        return _chatgpt_logout(args)
+    return 1
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(_normalize_argv(sys.argv[1:] if argv is None else argv))
     if args.command == "serve":
@@ -271,12 +473,14 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "diagnose":
         sys.exit(diagnose(args))
     if args.command == "token":
-        sys.exit(show_token(args))
+        sys.exit(show_mcp_token(args) if args.mcp else show_token(args))
     if args.command == "mcp":
         sys.exit(mcp_bridge(args))
     if args.command == "plugin-host":
         from .plugin_process.host import main as host_main
         sys.exit(host_main(args.id))
+    if args.command == "auth":
+        sys.exit(chatgpt_auth(args))
     from . import installer
 
     if args.command == "open":

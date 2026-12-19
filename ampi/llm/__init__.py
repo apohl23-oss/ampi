@@ -21,6 +21,7 @@ BUILT_IN = (
     ("ai.openai", "openai", N_("OpenAI-compatible (llama.cpp, Ollama, OpenAI, Gemini …)"),
      "openai_compat", "OpenAICompatProvider"),
     ("ai.anthropic", "anthropic", N_("Claude (Anthropic API)"), "anthropic_api", "AnthropicProvider"),
+    ("ai.chatgpt_plan", "chatgpt_plan", N_("ChatGPT plan (sign in with ChatGPT)"), "chatgpt_plan", "ChatGPTPlanProvider"),
 )
 BUILT_IN_API = ">=1.0,<2"
 

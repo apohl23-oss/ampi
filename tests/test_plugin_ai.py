@@ -14,7 +14,7 @@ from ampi import plugins
 from ampi import llm
 from ampi import printers
 from ampi.assistant import AIError
-from ampi.config import normalize_provider
+from ampi.config import PROVIDER_KINDS, normalize_provider
 from ampi.hub import Hub
 from ampi.llm import ProviderError, create_provider
 from ampi.llm.anthropic_api import AnthropicProvider
@@ -92,7 +92,7 @@ def discover(registry, tmp_path: Path) -> Path:
 def test_every_builtin_kind_still_gets_its_provider(registry, kind, provider_type):
     provider = create_provider({"kind": kind, "model": "test"}, {"timeout_s": 5})
     assert isinstance(provider, provider_type)
-    assert [plugin.manifest.id for plugin in registry.plugins("ai")] == ["ai.openai", "ai.anthropic"]
+    assert [plugin.manifest.id for plugin in registry.plugins("ai")] == ["ai.openai", "ai.anthropic", "ai.chatgpt_plan"]
     assert all(plugin.usable for plugin in registry.plugins("ai"))
 
 
@@ -134,6 +134,20 @@ def test_registering_the_built_ins_imports_no_provider_module():
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
                             cwd=Path(__file__).resolve().parent.parent)
     assert result.stdout.split() == ["True", "True", "False", "False"], result.stderr
+
+
+def test_normalize_provider_keeps_the_chatgpt_plan_exactly():
+    # Sign in with ChatGPT: a saved account (profile id) and a model slug, nothing of an API server
+    plan = normalize_provider({"kind": "chatgpt_plan", "name": "  My plan  ", "profile": " p12ab34cd ",
+                               "model": " gpt-5 ", "api_key": "sk-must-not-stay", "base_url": "http://localhost/v1",
+                               "extra": "weg", "effort": "high"}, set())
+    assert plan == {"id": "my-plan", "name": "My plan", "kind": "chatgpt_plan", "enabled": True,
+                    "profile": "p12ab34cd", "model": "gpt-5"}
+    assert set(plan) == {"id", "name", "kind", "enabled", "profile", "model"}
+    blank = normalize_provider({"kind": "chatgpt_plan"}, set())
+    assert blank["name"] == "ChatGPT" and blank["profile"] == "" and blank["model"] == ""
+    assert normalize_provider({"kind": "chatgpt_plan", "id": "ki"}, {"ki"})["id"] == "ki-2"
+    assert "chatgpt_plan" in PROVIDER_KINDS
 
 
 def test_normalize_provider_turns_junk_into_the_fallback():

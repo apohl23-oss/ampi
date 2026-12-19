@@ -577,9 +577,34 @@ Unter **Einstellungen → KI** beliebig viele Anbieter anlegen; ihre Reihenfolge
 |---|---|---|
 | OpenAI-kompatibel | llama.cpp/Router, Ollama (`http://rechner:11434/v1`), LM Studio, OpenAI, Gemini (`https://generativelanguage.googleapis.com/v1beta/openai`) | lokal kostenlos, sonst API-Schlüssel |
 | Claude | Anthropic Messages API über das offizielle SDK, Standardmodell `claude-opus-5-5` | API-Schlüssel aus der Claude Console |
+| ChatGPT-Abo | OpenAIs Responses API mit deinem ChatGPT-Konto (Mit ChatGPT anmelden) | kein API-Schlüssel; zählt auf dein ChatGPT-Abo |
 
 Bleibt das Modellfeld bei einem OpenAI-kompatiblen Anbieter leer, nutzt AMPI das gerade geladene Modell (kein
 Modellwechsel). Ein Claude-Pro/Max-Abo darf nicht über fremde Apps genutzt werden – dafür gibt es den API-Schlüssel.
+
+### ChatGPT-Abo statt API-Schlüssel
+
+AMPI kann dein ChatGPT-Konto statt eines API-Schlüssels nutzen: **Mit ChatGPT anmelden** ist OpenAIs offizielle
+Anmeldung für Open-Source-Apps, die auf deinem eigenen Computer laufen (noch eine Vorschau von OpenAI). Bleibt das
+Modellfeld leer, nimmt AMPI das erste Modell des Abos; *Modelle laden* zeigt alle, die das Abo anbietet.
+
+- **Wer sie nutzen kann**: ChatGPT-Konten mit Go, Plus, Pro oder Business. Ob ein Abo in anderen Apps genutzt werden
+  darf, entscheidet das Abo – AMPI zeigt „Angemeldet, aber die Nutzung des Abos wurde nicht erlaubt“, wenn nicht.
+- **Grenzen**: Anfragen zählen auf das Nutzungslimit deines ChatGPT-Abos, wie in der ChatGPT-App. Bei Plus teilen
+  sich alle Apps das 5-Stunden-Fenster. Wie viel AMPI nutzen darf, stellst du unter ChatGPT → Einstellungen →
+  Nutzung ein (*Nutzung verwalten* neben dem Anbieter).
+- **Auf diesem Computer**: Einstellungen → KI → *ChatGPT-Abo hinzufügen* → *Mit ChatGPT anmelden* (der Browser
+  öffnet sich; die Antwort kommt auf diesem Computer an `127.0.0.1` zurück) → *Modelle laden* → Modell wählen → *Test*.
+- **Auf einem Server** (ohne Browser auf dem Server): auf deinem eigenen Computer
+  `ampi auth chatgpt login --export chatgpt.json` ausführen, die Datei mit `scp chatgpt.json <user>@<host>:/tmp/`
+  kopieren, auf dem Server `ampi auth chatgpt import /tmp/chatgpt.json --data <Datenordner>` ausführen und dann das
+  Konto in den Einstellungen wählen. `ampi auth chatgpt status` listet die Konten, `ampi auth chatgpt logout <Profil>`
+  meldet ab. Nach dem Export darf dieser Computer das Konto nicht mehr nutzen.
+- **Dein Passwort**: AMPI sieht dein ChatGPT-Passwort nie; die Anmeldung findet im Browser bei OpenAI statt.
+- **Abmelden**: *Abmelden* neben dem Anbieter beendet die Anmeldung bei OpenAI und löscht die gespeicherten Token
+  aus AMPI.
+- **Keine Zusatzkosten**: setze ein lokales Modell als Rückfall hinter das ChatGPT-Abo statt einer bezahlten API, dann
+  kostet ein erreichtes Limit oder ein nicht verfügbares Abo nichts extra.
 
 **Ein Modell für Bilder.** Der Blick in die Kamera, die Bildprüfung und der Bericht des KI-Wächters und das
 Etikett-Foto brauchen ein Modell mit Bildeingabe. Kleine reichen (Namen wie in Ollama). Gemessen mit AMPIs eigenen
@@ -780,6 +805,31 @@ claude mcp add --transport http ampi http://127.0.0.1:8770/mcp --header "Authori
 
 Für Clients, die ein lokales Programm starten, verbindet sich `ampi mcp` mit dem laufenden AMPI und nimmt das Token
 aus der lokalen Konfiguration, z. B. in Claude Desktop: `{"mcpServers": {"ampi": {"command": "ampi", "args": ["mcp"]}}}`.
+
+#### Aus der Claude-App (Web, Desktop, Handy)
+
+Claudes eigene Konnektoren verbinden sich aus Anthropics Cloud, AMPI muss also aus dem Internet auf Port 443
+erreichbar sein. Mit dem Konnektor sprichst du in der Claude-App im Web, auf dem Desktop und auf dem Handy mit deinen
+Druckern; das zählt auf deinen Claude-Tarif und braucht keinen API-Schlüssel.
+
+1. **MCP-Token setzen** – **Einstellungen → Server → Token für KI-Clients (nur MCP)** (oder `ampi token --mcp`). Es
+   gilt nur unter `/mcp`, nie für die Seite.
+2. **AMPI mit Tailscale Funnel auf 443 veröffentlichen**: `tailscale funnel --bg 8770` (der Server lauscht auf
+   `127.0.0.1:8770`; HTTPS-Zertifikate müssen im Tailnet aktiviert sein). Anfragen aus dem Internet erreichen dann nur
+   `/mcp` – Seite, API und Kamera bleiben in deinem Tailnet. `tailscale funnel status` zeigt die öffentliche Adresse.
+3. **In Claude**: Einstellungen → Konnektoren → Eigenen Konnektor hinzufügen, URL `https://<host>.<tailnet>.ts.net/mcp`,
+   Anmeldemethode „API-Schlüssel“, das MCP-Token einfügen und „Senden als: Authorization: Bearer“ wählen.
+4. **Im Chat**: „+“ → Konnektoren → AMPI einschalten. Danach erscheint es auch in der Handy-App.
+
+Sicherheit: Funnel macht `/mcp` öffentlich, und das Token ist das einzige Schloss – nimm ein langes Zufallstoken
+(der Knopf „Neues Token“ erzeugt eines) und nie das Zugangstoken der Seite. Von Claude vorgeschlagene Aktionen warten
+weiterhin auf deine Bestätigung in AMPI. Abschalten mit `tailscale funnel --https=443 off`. Hast du die Seite vorher
+über `tailscale serve` erreicht, prüfe danach `tailscale serve status` und richte die Tailnet-Adresse bei Bedarf mit
+`tailscale serve --bg 8770` neu ein.
+
+Anthropic erlaubt Drittanbieter-Apps keine Anmeldung mit einem Claude-Abo, ein Claude-Anbieter in AMPI braucht
+deshalb weiterhin einen API-Schlüssel aus der Claude Console; dieser Konnektor ist der Weg für einen Claude-Pro-/
+Max-Tarif.
 
 ### Prometheus und Grafana
 
