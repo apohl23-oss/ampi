@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from ampi.i18n import tr_marked
 from ampi.printers import bambu, base, flashforge, moonraker, reprap
 from ampi.printers.bambu import BambuPrinter
 from ampi.printers.flashforge import FlashForgePrinter
@@ -314,3 +315,98 @@ def test_moonraker_webcam_without_stream_polls_snapshots(monkeypatch, cam):
         assert polls and calls == []
         await printer.close()
     asyncio.run(scenario())
+
+
+# --- Bambu RTSPS: why there is no image -------------------------------------
+class FailingProcess:
+    """ffmpeg that ends without an image and says why on stderr."""
+
+    def __init__(self, err: bytes):
+        self.err = err
+        self.returncode = 1
+
+    async def communicate(self):
+        return b"", self.err
+
+
+def rtsp_printer(**cfg) -> BambuPrinter:
+    return BambuPrinter({"id": "x1", "name": "X1C", "serial": "S", "model": "x1c", "host": "192.168.1.50",
+                         "access_code": "12345678", **cfg}, lambda state: None)
+
+
+def test_liveview_is_read_from_the_ipcam_block():
+    assert bambu.liveview({"ipcam": {"rtsp_url": "disable"}}) is False
+    assert bambu.liveview({"ipcam": {"rtsp_url": "rtsps://192.168.1.50/streaming/live/1"}}) is True
+    assert bambu.liveview({"ipcam": {"ipcam_dev": "1"}}) is None and bambu.liveview({}) is None
+
+
+def test_switched_off_liveview_hides_the_camera_with_a_note():
+    printer = rtsp_printer()
+    printer._camera_mode = "rtsp"
+    printer._store = {"ipcam": {"rtsp_url": "disable"}}
+    printer._map_camera()
+    assert printer.state.camera is False and printer.state.camera_note == tr_marked(bambu.LIVEVIEW_NOTE)
+    printer._store = {"ipcam": {"rtsp_url": "rtsps://192.168.1.50/streaming/live/1"}}   # switched on at the printer
+    printer._map_camera()
+    assert printer.state.camera is True and printer.state.camera_note == ""
+    printer._store = {}                                  # a printer that does not say: try the stream
+    printer._map_camera()
+    assert printer.state.camera is True
+
+
+def test_missing_ffmpeg_is_said_instead_of_hiding_the_camera():
+    printer = rtsp_printer()
+    printer._camera_mode = ""
+    printer._map_camera()
+    assert printer.state.camera is False and printer.state.camera_note == tr_marked(bambu.FFMPEG_NOTE)
+    a1 = BambuPrinter({"id": "a1", "name": "A1", "serial": "S", "model": "a1mini", "host": "192.168.1.50",
+                       "access_code": "12345678"}, lambda state: None)
+    a1._map_camera()                                     # port 6000: no ffmpeg needed
+    assert a1.state.camera is True and a1.state.camera_note == ""
+
+
+def test_ffmpeg_errors_are_kept_without_code_or_address(monkeypatch, caplog):
+    printer = rtsp_printer()
+    printer._camera_mode = "rtsp"
+    err = (b"rtsps://bblp:12345678@192.168.1.50:322/streaming/live/1: Connection refused\n"
+           b"Error opening input file rtsps://bblp:12345678@192.168.1.50:322/streaming/live/1.\n")
+
+    async def fake_exec(*args, **kwargs):
+        assert kwargs["stderr"] == asyncio.subprocess.PIPE
+        return FailingProcess(err)
+
+    monkeypatch.setattr(bambu.asyncio, "create_subprocess_exec", fake_exec)
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(printer.snapshot()) is None
+        asyncio.run(printer.snapshot())                  # the same reason again: logged once
+    assert printer.camera_error == "Error opening input file rtsps://<printer>."
+    logged = [r.getMessage() for r in caplog.records if "camera" in r.getMessage()]
+    assert len(logged) == 1
+    assert all("12345678" not in m and "192.168.1.50" not in m for m in logged + [printer.camera_error])
+    info = printer.camera_info()
+    assert info["mode"] == "rtsp" and info["error"] == printer.camera_error
+
+
+def test_rtsp_stream_keeps_the_reason_when_ffmpeg_gives_up(monkeypatch):
+    async def scenario():
+        printer = rtsp_printer()
+        printer._camera_mode = "rtsp"
+
+        async def fake_exec(*args, **kwargs):
+            proc = FakeProcess(b"")                      # no image at all
+            proc.stderr = asyncio.StreamReader()
+            feed(proc.stderr, b"rtsps://bblp:12345678@192.168.1.50:322/streaming/live/1: 401 Unauthorized\n")
+            return proc
+
+        monkeypatch.setattr(bambu.asyncio, "create_subprocess_exec", fake_exec)
+        assert [f async for f in printer.frames(fps=5)] == []
+        assert printer.camera_error == "rtsps://<printer>: 401 Unauthorized"
+    asyncio.run(scenario())
+
+
+def test_ffmpeg_is_found_beside_the_program(monkeypatch, tmp_path):
+    exe = tmp_path / ("ffmpeg.exe" if bambu.os.name == "nt" else "ffmpeg")
+    exe.write_bytes(b"")
+    monkeypatch.setattr(bambu.shutil, "which", lambda name: None)
+    monkeypatch.setattr(bambu.sys, "executable", str(tmp_path / "ampi.exe"))
+    assert bambu.find_ffmpeg() == str(exe)

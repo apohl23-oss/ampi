@@ -37,7 +37,7 @@ def test_report_still_maps_the_same(path):
 @pytest.mark.parametrize("path", FIXTURES, ids=[p.stem for p in FIXTURES])
 def test_report_is_complete_and_anonymous(path):
     report = load(path)
-    assert report["ampi_diagnose"] == diagnose.FORMAT and report["kind"] in ("moonraker", "bambu", "flashforge")
+    assert report["ampi_diagnose"] == diagnose.FORMAT and report["kind"] in ("moonraker", "bambu", "flashforge", "reprap")
     state = diagnose.replay(report)
     assert state.online and state.status in STATUSES
     assert any(h.kind == "nozzle" for h in state.heaters) and any(h.kind == "bed" for h in state.heaters)
@@ -58,6 +58,16 @@ def test_known_details_of_the_maintainers_printers():
     p1s = by_name["bambu-p1s-external-spool"]
     assert p1s["model"] == "p1" and p1s["status"] == "printing" and p1s["light"] is True
     assert [h[0] for h in p1s["heaters"]] == ["nozzle", "bed"]
+    # A tester's P3C (firmware 01.01.00.00) after a print: the built-in AMS has id 33 and seven slots, its HMS fan
+    # message is kept, and the chamber comes from device.ctc
+    p3c = by_name["bambu-p3c-finished"]
+    assert p3c["model"] == "p3c" and p3c["status"] == "complete" and len(p3c["filaments"]) == 7
+    assert p3c["alerts"] == ["hms-0300_3300_0001_0001"] and ["chamber", "chamber", False] in p3c["heaters"]
+    # A tester's VzBot 330 on RepRapFirmware 3.4.6: fan 1 follows the hotend (thermostatic.heaters before RRF 3.5),
+    # so AMPI must not offer to set it
+    vzbot = by_name["reprap-vzbot-rrf346"]
+    assert ["F1", False] in vzbot["fans"] and ["F0", True] in vzbot["fans"]
+    assert [h[1] for h in vzbot["heaters"]] == ["nozzle", "bed"]
     # The same P1S after a print of 1050 layers: FINISH with an empty gcode_file, print_type idle and stg_cur 255
     done = by_name["bambu-p1s-finished"]
     assert done["status"] == "complete" and done["light"] is True and done["alerts"] == []

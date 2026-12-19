@@ -110,3 +110,31 @@ def test_report_download_endpoint(tmp_path):
             assert missing.status >= 400
 
     asyncio.run(scenario())
+
+
+def test_bambu_report_says_whether_liveview_is_on_but_not_where():
+    cfg = {"type": "bambu", "name": "X1C", "model": "x1", "host": LAN_IP, "serial": "01P00A123456789",
+           "access_code": "12345678"}
+    store = {"gcode_state": "IDLE", "nozzle_temper": 21.0,
+             "ipcam": {"ipcam_dev": "1", "resolution": "1080p", "tutk_server": "disable",
+                       "rtsp_url": f"rtsps://{LAN_IP}/streaming/live/1"}}
+    report = diagnose.report_from_bambu(cfg, store)
+    assert report["camera"] == {"ipcam_dev": "1", "resolution": "1080p", "tutk_server": "disable", "liveview": True}
+    assert "ipcam" not in report["report"] and LAN_IP not in json.dumps(report)
+    store["ipcam"]["rtsp_url"] = "disable"
+    assert diagnose.report_from_bambu(cfg, store)["camera"]["liveview"] is False
+
+
+def test_downloaded_report_names_system_and_camera_state(tmp_path):
+    async def scenario():
+        hub = Hub(tmp_path)
+        cfg = {"id": "d-x1", "name": "Demo x1", "type": "demo", "model": "x1", "scenario": "idle"}
+        driver = create_driver(cfg, hub._on_state)
+        driver.refresh()
+        report = await diagnose.report_for(cfg, driver)
+        runtime = report["runtime"]
+        assert runtime["system"] and isinstance(runtime["installer"], bool) and isinstance(runtime["ffmpeg"], bool)
+        assert runtime["camera"]["shown"] is True and runtime["camera"]["note"] is False
+        assert list(report)[-1] == "expected"            # the summary stays last
+
+    asyncio.run(scenario())

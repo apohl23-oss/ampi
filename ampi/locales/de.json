@@ -806,5 +806,7 @@
   "The answer from ChatGPT was cut off.": "Die Antwort von ChatGPT wurde abgebrochen.",
   "The ChatGPT plan's usage limit is reached. Set or check the limit at chatgpt.com → Settings → Usage.": "Das Nutzungslimit des ChatGPT-Abos ist erreicht. Limit unter chatgpt.com → Settings → Usage einstellen oder prüfen.",
   "ChatGPT cannot check the plan's usage right now. Try again later.": "ChatGPT kann die Nutzung des Abos gerade nicht prüfen. Bitte später erneut versuchen.",
-  "AMPI has no access token. Set one before you make the MCP server reachable from the internet.": "AMPI hat kein Zugangstoken. Bitte eines setzen, bevor der MCP-Server aus dem Internet erreichbar wird."
+  "AMPI has no access token. Set one before you make the MCP server reachable from the internet.": "AMPI hat kein Zugangstoken. Bitte eines setzen, bevor der MCP-Server aus dem Internet erreichbar wird.",
+  "LAN liveview is switched off on the printer, so it sends no camera image. Switch it on in the printer's settings (LAN Only → LAN liveview).": "LAN-Liveview ist am Drucker ausgeschaltet, deshalb sendet er kein Kamerabild. Schalte es in den Einstellungen des Druckers ein (LAN Only → LAN-Liveview).",
+  "The camera image of this printer needs ffmpeg. Install it (Windows: winget install Gyan.FFmpeg, macOS: brew install ffmpeg, Linux: the ffmpeg package) and restart AMPI.": "Das Kamerabild dieses Druckers braucht ffmpeg. Installiere es (Windows: winget install Gyan.FFmpeg, macOS: brew install ffmpeg, Linux: das Paket ffmpeg) und starte AMPI neu."
 }

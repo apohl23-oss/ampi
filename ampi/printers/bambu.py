@@ -12,14 +12,18 @@ import hashlib
 import itertools
 import json
 import logging
+import os
 import re
 import shutil
 import ssl
 import struct
+import sys
 import time
 import uuid
+from collections import deque
 from dataclasses import asdict, replace
 from functools import partial, reduce
+from pathlib import Path
 
 import aiohttp
 
@@ -184,6 +188,10 @@ STAGES = {
 }
 XCAM_FLAGS = (("spaghetti_detector", N_("Spaghetti")), ("first_layer_inspector", N_("First layer")),
               ("buildplate_marker_detector", N_("Detect build plate")), ("print_halt", N_("Halt on error")))
+LIVEVIEW_NOTE = N_("LAN liveview is switched off on the printer, so it sends no camera image. Switch it on in the "
+                   "printer's settings (LAN Only → LAN liveview).")
+FFMPEG_NOTE = N_("The camera image of this printer needs ffmpeg. Install it (Windows: winget install Gyan.FFmpeg, "
+                 "macOS: brew install ffmpeg, Linux: the ffmpeg package) and restart AMPI.")
 CLOUD_NOTE = N_("Monitoring only: in cloud mode the printer does not accept control commands from AMPI. "
                 "Control it with Bambu Handy/Studio or enable developer mode.")
 # Object skipping: the objects come from the print's file on the printer (see bambu_files)
@@ -250,6 +258,53 @@ def _tls_context() -> ssl.SSLContext:
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     return ctx
+
+
+def find_ffmpeg() -> str | None:
+    """ffmpeg for the RTSPS cameras: on the PATH, or where the usual installers put it. An autostart may run with a
+    shorter PATH than the user's shell: launchd on macOS lacks Homebrew's folder, and Windows hands a program the
+    PATH of the login, so a fresh winget install is only on it after the next one."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    places = [Path(sys.executable).parent / exe]          # beside ampi.exe (installer) or the venv's python
+    if os.name == "nt":
+        local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        places += [local / "Microsoft" / "WinGet" / "Links" / exe,
+                   *sorted(local.glob(f"Microsoft/WinGet/Packages/Gyan.FFmpeg*/*/bin/{exe}")),
+                   Path(os.environ.get("ProgramFiles") or "C:/Program Files") / "ffmpeg" / "bin" / exe,
+                   Path("C:/ffmpeg/bin") / exe,
+                   Path(os.environ.get("ProgramData") or "C:/ProgramData") / "chocolatey" / "bin" / exe,
+                   Path.home() / "scoop" / "shims" / exe]
+    else:
+        places += [Path("/opt/homebrew/bin/ffmpeg"), Path("/usr/local/bin/ffmpeg"), Path("/usr/bin/ffmpeg")]
+    for place in places:
+        try:
+            if place.is_file():
+                return str(place)
+        except OSError:
+            continue
+    return None
+
+
+def liveview(store: dict) -> bool | None:
+    """Whether the printer serves its RTSPS stream: ipcam.rtsp_url is "disable" while LAN liveview is switched off
+    and the stream's address while it is on. None when the printer does not say."""
+    ipcam = store.get("ipcam")
+    if not isinstance(ipcam, dict) or "rtsp_url" not in ipcam:
+        return None
+    url = str(ipcam.get("rtsp_url") or "").strip().lower()
+    if url in ("disable", "disabled"):
+        return False
+    return True if url.startswith("rtsp") else None
+
+
+async def _keep_tail(stream, tail: deque) -> None:
+    """Reads ffmpeg's error output to its end, keeping the last lines (an unread pipe would block ffmpeg)."""
+    while line := await stream.readline():
+        if text := line.decode("utf-8", "replace").strip():
+            tail.append(text)
 
 
 def merge_report(store: dict, message: dict) -> None:
@@ -430,7 +485,7 @@ def _packed(value) -> tuple[float | None, float | None]:
 def _tray_label(unit_id: int, tray_id: int) -> str:
     if unit_id >= 128:                      # AMS HT: one tray per unit, ids from 128
         return tr("AMS HT {unit}", unit=unit_id - 127)
-    if unit_id >= 32:                       # the AMS built into H3C (id 32) and P3C (id 36)
+    if unit_id >= 32:                       # the AMS built into H3C (id 32) and P3C (id 33 in a tester's report)
         return tr("Built-in AMS · {slot}", slot=tray_id + 1)
     return tr("AMS {unit} · {slot}", unit=unit_id + 1, slot=tray_id + 1)
 
@@ -628,12 +683,15 @@ class BambuPrinter(PrinterDriver):
         # Elapsed time: when AMPI saw the running print start, and whether it saw the printer outside a print first
         self._started_at: float | None = None
         self._seen_idle = False
+        self._ffmpeg: str | None = None
+        self.camera_error = ""                              # why the RTSPS camera gave no image last (no secrets)
         if cfg.get("camera_url"):
             self._camera_mode = "url"
         elif self.model.startswith(JPEG_CAMERA_MODELS):
             self._camera_mode = "jpeg"
         else:
-            self._camera_mode = "rtsp" if shutil.which("ffmpeg") else ""
+            self._ffmpeg = find_ffmpeg()
+            self._camera_mode = "rtsp" if self._ffmpeg else ""
 
     # --- Connection ---------------------------------------------------
     async def run(self) -> None:
@@ -757,8 +815,22 @@ class BambuPrinter(PrinterDriver):
         self.state.can_manage_storage = self.state.can_control       # FTPS with the LAN access code
         self.state.can_list_files = self.state.can_manage_storage
         self._map_objects()
-        self.state.camera = bool(self._camera_mode)
+        self._map_camera()
         self.publish()
+
+    def _map_camera(self) -> None:
+        """Whether a camera image can be shown, and if not, what the user can do about it."""
+        note = ""
+        if self._camera_mode == "rtsp" and liveview(self._store) is False:
+            note = tr_marked(LIVEVIEW_NOTE)
+        elif not self._camera_mode:                         # an RTSPS model without ffmpeg
+            note = tr_marked(FFMPEG_NOTE)
+        self.state.camera = bool(self._camera_mode) and not note
+        self.state.camera_note = note
+
+    def camera_info(self) -> dict:
+        """For the report: how AMPI reaches this printer's camera and why it last failed."""
+        return {"mode": self._camera_mode or "none", "liveview": liveview(self._store), "error": self.camera_error}
 
     def _note_trays(self, report) -> None:
         """Keeps which trays feed which filament of the running print, and freezes them for the print that ends here.
@@ -1394,18 +1466,35 @@ class BambuPrinter(PrinterDriver):
         """The RTSP address; it holds the access code, so it must never be logged."""
         return f"rtsps://bblp:{self.cfg['access_code']}@{self.cfg['host']}:322/streaming/live/1"
 
+    def _camera_failed(self, lines) -> None:
+        """Keeps and logs (once per new reason) why ffmpeg gave no image, without the access code or address."""
+        text = next((line for line in reversed(list(lines)) if line), "") or "no image"
+        for secret, mark in ((self._rtsp_url(), "rtsps://<printer>"), (self.cfg.get("access_code") or "", "<code>"),
+                             (self.cfg.get("host") or "", "<printer>")):
+            if secret:
+                text = text.replace(secret, mark)
+        text = text[:300]
+        if text != self.camera_error:
+            log.warning("%s: the camera (RTSPS) gave no image: %s", self.state.name, text)
+        self.camera_error = text
+
     async def _rtsp_frame(self) -> tuple[bytes, str] | None:
         url = self._rtsp_url()
         proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
+            self._ffmpeg or "ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
             "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "-",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
+            out, err = await asyncio.wait_for(proc.communicate(), timeout=20)
         except asyncio.TimeoutError:
             proc.kill()
+            self._camera_failed(["no image within 20 s"])
             return None
-        return (out, "image/jpeg") if out.startswith(b"\xff\xd8") else None
+        if out and out.startswith(b"\xff\xd8"):
+            self.camera_error = ""
+            return out, "image/jpeg"
+        self._camera_failed((err or b"").decode("utf-8", "replace").splitlines())
+        return None
 
     async def frames(self, fps: float):
         if self._camera_mode == "url":
@@ -1444,22 +1533,35 @@ class BambuPrinter(PrinterDriver):
         """One long-running ffmpeg that decodes the RTSP stream into an MJPEG byte stream."""
         rate = f"{float(fps):g}"
         proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", self._rtsp_url(),
-            "-an", "-r", rate, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "-",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            self._ffmpeg or "ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp",
+            "-i", self._rtsp_url(), "-an", "-r", rate, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "-",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        tail: deque[str] = deque(maxlen=5)
+        errors = getattr(proc, "stderr", None)
+        reader = asyncio.create_task(_keep_tail(errors, tail)) if errors is not None else None
+        delivered = False
         try:
             buffer = b""
             while True:
                 try:
                     chunk = await asyncio.wait_for(proc.stdout.read(65536), timeout=20)
                 except asyncio.TimeoutError:
+                    self._camera_failed([*tail, "no image within 20 s"])
                     raise PrinterError(tr("The camera did not deliver an image in time.")) from None
                 if not chunk:                      # ffmpeg ended
+                    if reader is not None:
+                        await asyncio.wait({reader}, timeout=1)
+                    if tail or not delivered:          # not when the printer just closed a running stream
+                        self._camera_failed(tail)
                     return
                 frames, buffer = split_jpegs(buffer + chunk)
+                if frames:
+                    delivered, self.camera_error = True, ""
                 for frame in frames:
                     yield frame, "image/jpeg"
         finally:
+            if reader is not None:
+                reader.cancel()
             if proc.returncode is None:
                 try:
                     proc.kill()

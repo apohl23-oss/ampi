@@ -113,7 +113,7 @@ with your system and listens only on this computer (`http://127.0.0.1:8770`). Ad
 | Computer | anything that is on while you print: PC, Mac, home server, NAS or a [Raspberry Pi 3B or newer](docs/raspberry-pi.md) |
 | Python | 3.11 or newer – only for `pipx`; the installers and the Docker image bring their own |
 | Memory | about 50 MB with four printers; a G-code check briefly needs about twice the file size on top |
-| Camera of Bambu X1/H2/P2 | `ffmpeg` (the Docker image includes it) |
+| Camera of Bambu X1/H2/P2/H3C/P3C | `ffmpeg` (the Docker image includes it; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: the `ffmpeg` package), then restart AMPI |
 | Display | any current browser – phone, tablet or PC |
 
 Speech and AI do not run in AMPI itself: they run in the browser, on your own server or with the AI or speech
@@ -267,7 +267,10 @@ stay available to third-party software; control commands need Bambu Studio/Bambu
 
 In LAN-only mode the printer is not connected to the Bambu cloud; other tools (Home Assistant, Bambu Studio) must
 then connect over LAN with the access code. Camera: P1/A1/A1 mini directly (port 6000), X1/H2/H3C/P2/P3C via
-RTSPS (port 322, "LAN liveview" must be on, needs `ffmpeg`).
+RTSPS (port 322, "LAN liveview" must be on, needs `ffmpeg`). AMPI also finds `ffmpeg` beside `ampi.exe` and in the
+usual install folders (winget, Chocolatey, Scoop, Homebrew) when an autostart runs with a shorter PATH. If the image
+stays away, the printer card and Control say why: `ffmpeg` missing or LAN liveview switched off; the printer report
+names ffmpeg's last error (without address or access code).
 
 **Sending a print (developer mode):** check a sliced 3MF (`.gcode.3mf`, in Bambu Studio or OrcaSlicer "export plate
 sliced file") under **G-code check** for the printer and press *Send and print*. AMPI proposes an AMS slot for each

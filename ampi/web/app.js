@@ -660,8 +660,13 @@ function buildCard(s) {
         f.spool ? spoolBar(f.spool.remaining, f.spool.net_weight) : null,
         spoolAsk(s, f)))) : null,
     lightBar(s),
-    s.camera && s.online ? cameraFor(s.id) : null,
+    s.camera && s.online ? cameraFor(s.id) : camNote(s),
   );
+}
+
+// Why a printer with a camera shows no image (no ffmpeg, LAN liveview off): said where the image would be
+function camNote(s) {
+  return s.online && !s.camera && s.camera_note ? h("p", { class: "muted cam-note" }, s.camera_note) : null;
 }
 
 // AI watcher: what the last image check of the running print saw (Settings → Image recognition)
@@ -876,6 +881,7 @@ function renderControl() {
   box.replaceChildren(h("div", { class: "control-layout" + (cam ? " with-cam" : "") }, cam, h("div", { class: "control-main" }, ...[
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
       : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
+    s.online && !s.camera && s.camera_note ? h("div", { class: "notice" }, s.camera_note) : null,
     job,
     s.can_upload || (S.queue.entries || []).some((e) => e.printer_id === s.id) ? buildQueue(s) : null,
     buildObjects(),

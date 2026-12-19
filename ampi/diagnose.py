@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import platform
 import re
 import ssl
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -192,9 +194,25 @@ async def capture_moonraker(cfg: dict) -> dict:
 
 
 # --- Bambu Lab --------------------------------------------------------
+# The camera settings of a Bambu printer's "ipcam" block that say nothing about the network; rtsp_url holds the
+# printer's address, so only whether LAN liveview is on is kept of it.
+CAMERA_KEYS = ("ipcam_dev", "ipcam_record", "timelapse", "resolution", "tutk_server", "mode_bits")
+
+
+def bambu_camera(store: dict) -> dict:
+    from .printers.bambu import liveview
+
+    ipcam = store.get("ipcam") if isinstance(store.get("ipcam"), dict) else {}
+    camera = {k: ipcam[k] for k in CAMERA_KEYS if k in ipcam}
+    if "rtsp_url" in ipcam:
+        camera["liveview"] = liveview(store)
+    return camera
+
+
 def report_from_bambu(cfg: dict, store: dict, versions: dict | None = None) -> dict:
     report = _header("bambu", (cfg.get("model") or "p1").lower(), cfg.get("name", "Bambu Lab printer"))
-    report.update({"software": {"modules": versions or {}}, "control": bool(cfg.get("control")), "report": store})
+    report.update({"software": {"modules": versions or {}}, "control": bool(cfg.get("control")),
+                   "camera": bambu_camera(store), "report": store})
     return finish(report, secrets_of(cfg))
 
 
@@ -316,8 +334,31 @@ async def capture_reprap(cfg: dict) -> dict:
 
 
 # --- Entry points -----------------------------------------------------
+def runtime(driver=None) -> dict:
+    """Where AMPI runs and what it makes of the camera: a missing ffmpeg or a switched-off liveview explains a
+    camera image that never comes. Nothing here names the user or the network."""
+    from .printers.bambu import find_ffmpeg
+
+    info = {"system": platform.system().lower(), "installer": bool(getattr(sys, "frozen", False)),
+            "container": Path("/.dockerenv").exists(), "ffmpeg": find_ffmpeg() is not None}
+    if driver is not None:
+        info["camera"] = {"shown": bool(driver.state.camera), "note": bool(driver.state.camera_note),
+                          **driver.camera_info()}
+    return info
+
+
 async def report_for(cfg: dict, driver=None) -> dict:
     """Report for one configured printer; uses the running driver's data where that avoids a second connection."""
+    report = await _report_for(cfg, driver)
+    extra = sanitize({"runtime": runtime(driver)}, secrets_of(cfg))
+    expected = report.pop("expected", None)
+    report.update(extra)
+    if expected is not None:
+        report["expected"] = expected               # the summary stays last, as in the fixtures
+    return report
+
+
+async def _report_for(cfg: dict, driver=None) -> dict:
     kind = cfg.get("type", "moonraker")
     if kind == "moonraker":
         return await capture_moonraker(cfg)

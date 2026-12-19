@@ -1,0 +1,835 @@
+{
+ "ampi_diagnose": 1,
+ "ampi_version": "0.7.4",
+ "created": "2026-12-19",
+ "kind": "reprap",
+ "model": "",
+ "printer": "VzBot 330",
+ "software": {
+  "firmware": "RepRapFirmware for STM32F4 based Boards",
+  "version": "3.4.6_101",
+  "board": "stm32f4-wifi",
+  "mode": "standalone"
+ },
+ "object_model": {
+  "state": {
+   "currentTool": 0,
+   "displayMessage": "",
+   "gpOut": [
+    {
+     "pwm": 0
+    }
+   ],
+   "logFile": "",
+   "logLevel": "off",
+   "machineMode": "FFF",
+   "macroRestarted": false,
+   "msUpTime": 243,
+   "nextTool": 0,
+   "powerFailScript": "",
+   "previousTool": -1,
+   "restorePoints": [
+    {
+     "coords": [
+      0,
+      0,
+      0
+     ],
+     "extruderPos": 0,
+     "fanPwm": 0,
+     "feedRate": 50.0,
+     "toolNumber": -1
+    },
+    {
+     "coords": [
+      0,
+      0,
+      0
+     ],
+     "extruderPos": 0,
+     "fanPwm": 0,
+     "feedRate": 50.0,
+     "toolNumber": -1
+    },
+    {
+     "coords": [
+      0,
+      0,
+      0
+     ],
+     "extruderPos": 0,
+     "fanPwm": 0,
+     "feedRate": 50.0,
+     "toolNumber": -1
+    },
+    {
+     "coords": [
+      0,
+      0,
+      0
+     ],
+     "extruderPos": 0,
+     "fanPwm": 0,
+     "feedRate": 50.0,
+     "toolNumber": -1
+    },
+    {
+     "coords": [
+      0,
+      0,
+      0
+     ],
+     "extruderPos": 0,
+     "fanPwm": 0,
+     "feedRate": 50.0,
+     "toolNumber": -1
+    },
+    {
+     "coords": [
+      0,
+      0,
+      0
+     ],
+     "extruderPos": 0,
+     "fanPwm": 0,
+     "feedRate": 50.0,
+     "toolNumber": -1
+    }
+   ],
+   "status": "idle",
+   "time": "2026-12-19T15:13:03",
+   "upTime": 369
+  },
+  "job": {
+   "file": {
+    "filament": [],
+    "height": 0,
+    "layerHeight": 0,
+    "numLayers": 0,
+    "size": 0,
+    "thumbnails": []
+   },
+   "filePosition": 0,
+   "lastDuration": 0,
+   "timesLeft": {}
+  },
+  "heat": {
+   "bedHeaters": [
+    0,
+    -1,
+    -1,
+    -1
+   ],
+   "chamberHeaters": [
+    -1,
+    -1,
+    -1,
+    -1
+   ],
+   "coldExtrudeTemperature": 160.0,
+   "coldRetractTemperature": 90.0,
+   "heaters": [
+    {
+     "active": 0,
+     "avgPwm": 0,
+     "current": 22.78,
+     "max": 120.0,
+     "min": -273.1,
+     "model": {
+      "coolingExp": 1.4,
+      "coolingRate": 0.354,
+      "deadTime": 5.8,
+      "enabled": true,
+      "fanCoolingRate": 0,
+      "heatingRate": 0.316,
+      "inverted": false,
+      "maxPwm": 1.0,
+      "pid": {
+       "d": 1.551,
+       "i": 0.0211,
+       "overridden": false,
+       "p": 0.37996,
+       "used": true
+      },
+      "standardVoltage": 0
+     },
+     "monitors": [
+      {
+       "action": 0,
+       "condition": "tooHigh",
+       "limit": 120.0
+      },
+      {
+       "condition": "disabled"
+      },
+      {
+       "condition": "disabled"
+      }
+     ],
+     "sensor": 0,
+     "standby": 0,
+     "state": "off"
+    },
+    {
+     "active": 0,
+     "avgPwm": 0,
+     "current": 22.5,
+     "max": 350.0,
+     "min": -273.1,
+     "model": {
+      "coolingExp": 1.4,
+      "coolingRate": 0.365,
+      "deadTime": 7.8,
+      "enabled": true,
+      "fanCoolingRate": 0.223,
+      "heatingRate": 3.678,
+      "inverted": false,
+      "maxPwm": 1.0,
+      "pid": {
+       "d": 0.133,
+       "i": 0.0011,
+       "overridden": false,
+       "p": 0.02449,
+       "used": true
+      },
+      "standardVoltage": 22.9
+     },
+     "monitors": [
+      {
+       "action": 0,
+       "condition": "tooHigh",
+       "limit": 350.0
+      },
+      {
+       "condition": "disabled"
+      },
+      {
+       "condition": "disabled"
+      }
+     ],
+     "sensor": 1,
+     "standby": 0,
+     "state": "active"
+    }
+   ]
+  },
+  "tools": [
+   {
+    "active": [
+     0
+    ],
+    "axes": [
+     [
+      0
+     ],
+     [
+      1
+     ]
+    ],
+    "extruders": [
+     0
+    ],
+    "fans": [
+     0
+    ],
+    "feedForward": [
+     0
+    ],
+    "filamentExtruder": 0,
+    "heaters": [
+     1
+    ],
+    "isRetracted": false,
+    "mix": [
+     1.0
+    ],
+    "name": "",
+    "number": 0,
+    "offsets": [
+     0,
+     0,
+     0
+    ],
+    "offsetsProbed": 0,
+    "retraction": {
+     "extraRestart": 0,
+     "length": 1.5,
+     "speed": 120.0,
+     "unretractSpeed": 120.0,
+     "zHop": 0.2
+    },
+    "spindle": -1,
+    "spindleRpm": 0,
+    "standby": [
+     0
+    ],
+    "state": "active"
+   }
+  ],
+  "fans": [
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 2000,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 1.0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": [
+      1
+     ],
+     "highTemperature": 45.0,
+     "lowTemperature": 45.0
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   },
+   {
+    "actualValue": 0,
+    "blip": 0.1,
+    "frequency": 500,
+    "max": 1.0,
+    "min": 0.1,
+    "name": "",
+    "requestedValue": 0,
+    "rpm": -1,
+    "thermostatic": {
+     "heaters": []
+    }
+   }
+  ],
+  "move": {
+   "axes": [
+    {
+     "acceleration": 5000.0,
+     "babystep": 0,
+     "current": 450,
+     "drivers": [
+      "0"
+     ],
+     "homed": false,
+     "jerk": 900.0,
+     "letter": "X",
+     "machinePosition": 0,
+     "max": 330.0,
+     "maxProbed": false,
+     "microstepping": {
+      "interpolated": true,
+      "value": 16
+     },
+     "min": 0,
+     "minProbed": false,
+     "percentCurrent": 100,
+     "percentStstCurrent": 100,
+     "speed": 60000.0,
+     "stepsPerMm": 80.0,
+     "userPosition": 0,
+     "visible": true,
+     "workplaceOffsets": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    },
+    {
+     "acceleration": 5000.0,
+     "babystep": 0,
+     "current": 450,
+     "drivers": [
+      "1"
+     ],
+     "homed": false,
+     "jerk": 900.0,
+     "letter": "Y",
+     "machinePosition": 0,
+     "max": 330.0,
+     "maxProbed": false,
+     "microstepping": {
+      "interpolated": true,
+      "value": 16
+     },
+     "min": 0,
+     "minProbed": false,
+     "percentCurrent": 100,
+     "percentStstCurrent": 100,
+     "speed": 60000.0,
+     "stepsPerMm": 80.0,
+     "userPosition": 0,
+     "visible": true,
+     "workplaceOffsets": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    },
+    {
+     "acceleration": 20.0,
+     "babystep": 0,
+     "current": 800,
+     "drivers": [
+      "4",
+      "5"
+     ],
+     "homed": false,
+     "jerk": 60.0,
+     "letter": "Z",
+     "machinePosition": 0,
+     "max": 400.0,
+     "maxProbed": false,
+     "microstepping": {
+      "interpolated": true,
+      "value": 16
+     },
+     "min": 0,
+     "minProbed": false,
+     "percentCurrent": 100,
+     "percentStstCurrent": 100,
+     "speed": 1200.0,
+     "stepsPerMm": 400.0,
+     "userPosition": 0,
+     "visible": true,
+     "workplaceOffsets": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ]
+    }
+   ],
+   "calibration": {
+    "final": {
+     "deviation": 0,
+     "mean": 0
+    },
+    "initial": {
+     "deviation": 0,
+     "mean": 0
+    },
+    "numFactors": 0
+   },
+   "compensation": {
+    "fadeHeight": null,
+    "probeGrid": {
+     "axes": [
+      "X",
+      "Y"
+     ],
+     "maxs": [
+      310.0,
+      310.0
+     ],
+     "mins": [
+      40.0,
+      20.0
+     ],
+     "radius": -1.0,
+     "spacings": [
+      67.5,
+      72.5
+     ],
+     "xMax": 310.0,
+     "xMin": 40.0,
+     "xSpacing": 67.5,
+     "yMax": 310.0,
+     "yMin": 20.0,
+     "ySpacing": 72.5
+    },
+    "skew": {
+     "compensateXY": true,
+     "tanXY": 0,
+     "tanXZ": 0,
+     "tanYZ": 0
+    },
+    "type": "none"
+   },
+   "currentMove": {
+    "acceleration": 0,
+    "deceleration": 0,
+    "requestedSpeed": 0,
+    "topSpeed": 0
+   },
+   "extruders": [
+    {
+     "acceleration": 3000.0,
+     "current": 1200,
+     "driver": "6",
+     "factor": 1.0,
+     "filament": "",
+     "jerk": 300.0,
+     "microstepping": {
+      "interpolated": true,
+      "value": 16
+     },
+     "nonlinear": {
+      "a": 0,
+      "b": 0,
+      "upperLimit": 0.2
+     },
+     "percentCurrent": 100,
+     "percentStstCurrent": 100,
+     "position": -0.0,
+     "pressureAdvance": 0,
+     "rawPosition": 0,
+     "speed": 7200.0,
+     "stepsPerMm": 690.0
+    }
+   ],
+   "idle": {
+    "factor": 0.3,
+    "timeout": 10.0
+   },
+   "kinematics": {
+    "forwardMatrix": [
+     [
+      0.5,
+      0.5,
+      0
+     ],
+     [
+      0.5,
+      -0.5,
+      0
+     ],
+     [
+      0,
+      0,
+      1.0
+     ]
+    ],
+    "inverseMatrix": [
+     [
+      1.0,
+      1.0,
+      0
+     ],
+     [
+      1.0,
+      -1.0,
+      0
+     ],
+     [
+      0,
+      0,
+      1.0
+     ]
+    ],
+    "name": "coreXY",
+    "tiltCorrection": {
+     "correctionFactor": 1.0,
+     "lastCorrections": [],
+     "maxCorrection": 1.0,
+     "screwPitch": 0.5,
+     "screwX": [],
+     "screwY": []
+    }
+   },
+   "limitAxes": true,
+   "noMovesBeforeHoming": true,
+   "printingAcceleration": 20000.0,
+   "queue": [
+    {
+     "gracePeriod": 0.01,
+     "length": 40
+    },
+    {
+     "gracePeriod": 0.01,
+     "length": 3
+    }
+   ],
+   "rotation": {},
+   "shaping": {
+    "amplitudes": [],
+    "damping": 0.1,
+    "durations": [],
+    "frequency": 40.0,
+    "minAcceleration": 0.0,
+    "type": "none"
+   },
+   "speedFactor": 1.0,
+   "travelAcceleration": 20000.0,
+   "virtualEPos": 0,
+   "workplaceNumber": 0,
+   "workspaceNumber": 1
+  },
+  "sensors": {
+   "analog": [
+    {
+     "lastReading": 22.78,
+     "name": "",
+     "type": "thermistor"
+    },
+    {
+     "lastReading": 22.5,
+     "name": "",
+     "type": "pt1000"
+    }
+   ],
+   "endstops": [
+    {
+     "highEnd": false,
+     "triggered": false,
+     "type": "inputPin"
+    },
+    {
+     "highEnd": false,
+     "triggered": false,
+     "type": "inputPin"
+    },
+    {
+     "highEnd": false,
+     "triggered": false,
+     "type": "zProbeAsEndstop"
+    }
+   ],
+   "filamentMonitors": [],
+   "gpIn": [],
+   "probes": [
+    {
+     "calibrationTemperature": 25.0,
+     "deployedByUser": false,
+     "disablesHeaters": false,
+     "diveHeight": 5.0,
+     "lastStopHeight": 0,
+     "maxProbeCount": 1,
+     "offsets": [
+      39.1,
+      -15.11,
+      -3.23
+     ],
+     "recoveryTime": 0,
+     "speed": 60.0,
+     "speeds": [
+      60.0,
+      60.0
+     ],
+     "temperatureCoefficient": 0,
+     "temperatureCoefficients": [
+      0,
+      0
+     ],
+     "threshold": 500,
+     "tolerance": 0.03,
+     "travelSpeed": 6000.0,
+     "triggerHeight": 3.234,
+     "type": 9,
+     "value": [
+      0
+     ]
+    }
+   ]
+  },
+  "boards": [
+   {
+    "firmwareDate": "2023-08-01",
+    "firmwareFileName": "print-job.bin",
+    "firmwareName": "RepRapFirmware for STM32F4 based Boards",
+    "firmwareVersion": "3.4.6_101",
+    "iapFileNameSD": "stm32f4_iap_SD.bin",
+    "maxHeaters": 32,
+    "maxMotors": 14,
+    "mcuTemp": {
+     "current": 37.4,
+     "max": 37.5,
+     "min": 25.4
+    },
+    "name": "fly_super8",
+    "shortName": "stm32f4-wifi",
+    "supportsDirectDisplay": true,
+    "uniqueId": "<redacted>",
+    "vIn": {
+     "current": 24.1,
+     "max": 24.6,
+     "min": 24.1
+    },
+    "wifiFirmwareFileName": "print-job.bin"
+   }
+  ]
+ },
+ "expected": {
+  "status": "standby",
+  "model": "",
+  "heaters": [
+   [
+    "T0",
+    "nozzle",
+    true
+   ],
+   [
+    "bed",
+    "bed",
+    true
+   ]
+  ],
+  "fans": [
+   [
+    "F0",
+    true
+   ],
+   [
+    "F1",
+    false
+   ],
+   [
+    "F2",
+    true
+   ],
+   [
+    "F3",
+    true
+   ],
+   [
+    "F4",
+    true
+   ],
+   [
+    "F5",
+    true
+   ],
+   [
+    "F6",
+    true
+   ],
+   [
+    "F7",
+    true
+   ],
+   [
+    "F8",
+    true
+   ],
+   [
+    "F9",
+    true
+   ]
+  ],
+  "filaments": [],
+  "active_head": "T0",
+  "alerts": [],
+  "detection_flags": 0,
+  "motion": true,
+  "position": true,
+  "speed_level": 2,
+  "light": null
+ }
+}

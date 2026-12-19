@@ -291,6 +291,10 @@ class PrinterDriver(ABC):
     async def snapshot(self) -> tuple[bytes, str] | None:
         return None
 
+    def camera_info(self) -> dict:
+        """For the report: how the driver reaches the camera, if it says more than state.camera."""
+        return {}
+
     async def frames(self, fps: float) -> AsyncIterator[tuple[bytes, str]]:
         """Camera images one after another for the live view, at most fps a second (state.camera). By default
         snapshot() in a loop; a driver whose camera sends a stream reads it over one connection instead."""

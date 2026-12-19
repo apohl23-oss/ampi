@@ -187,7 +187,9 @@ def map_model(state: PrinterState, model: dict, memo: dict | None = None) -> Non
         value = _num(fan.get("actualValue"))
         if value is None or value < 0:
             value = _num(fan.get("requestedValue"))
-        thermostatic = ((fan.get("thermostatic") or {}).get("sensors")) or []
+        # Thermostatic fans follow a temperature: "sensors" since RRF 3.5, "heaters" before (3.4.6 seen)
+        control = fan.get("thermostatic") or {}
+        thermostatic = control.get("sensors") or control.get("heaters") or []
         fans.append(Fan(f"F{i}", str(fan.get("name") or "") or tr("Fan {n}", n=i),
                         round(value, 2) if value is not None else None, settable=not thermostatic))
     state.fans = fans

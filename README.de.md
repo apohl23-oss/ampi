@@ -118,7 +118,7 @@ mit dem System und lauscht nur auf diesem Rechner (`http://127.0.0.1:8770`). Dru
 | Rechner | alles, was läuft, während du druckst: PC, Mac, Heimserver, NAS oder ein [Raspberry Pi 3B oder neuer](docs/raspberry-pi.de.md) |
 | Python | 3.11 oder neuer – nur für `pipx`; die Installer und das Docker-Image bringen ihr eigenes mit |
 | Arbeitsspeicher | etwa 50 MB mit vier Druckern; eine G-Code-Prüfung braucht kurz etwa die doppelte Dateigröße zusätzlich |
-| Kamera der Bambu X1/H2/P2 | `ffmpeg` (im Docker-Image enthalten) |
+| Kamera der Bambu X1/H2/P2/H3C/P3C | `ffmpeg` (im Docker-Image enthalten; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: das Paket `ffmpeg`), danach AMPI neu starten |
 | Anzeige | ein aktueller Browser – Handy, Tablet oder PC |
 
 Sprache und KI laufen nicht in AMPI selbst, sondern im Browser, auf deinem eigenen Server oder beim KI- oder
@@ -276,7 +276,10 @@ für Drittsoftware verfügbar; Steuerbefehle brauchen Bambu Studio/Bambu Connect
 
 Im Nur-LAN-Modus ist der Drucker nicht mit der Bambu-Cloud verbunden; andere Programme (Home Assistant, Bambu Studio)
 müssen ihn dann im LAN mit Zugangscode ansprechen. Kamera: P1/A1/A1 mini direkt (Port 6000), X1/H2/H3C/P2/P3C über
-RTSPS (Port 322, „LAN-Liveview“ muss an sein, braucht `ffmpeg`).
+RTSPS (Port 322, „LAN-Liveview“ muss an sein, braucht `ffmpeg`). AMPI findet `ffmpeg` auch neben `ampi.exe` und in
+den üblichen Installationsordnern (winget, Chocolatey, Scoop, Homebrew), wenn ein Autostart mit kürzerem PATH läuft.
+Bleibt das Bild aus, sagen Druckerkarte und Steuerung, warum: `ffmpeg` fehlt oder LAN-Liveview ist aus; der
+Druckerbericht nennt den letzten Fehler von ffmpeg (ohne Adresse und Zugangscode).
 
 **Druck senden (Entwicklermodus):** Eine geslicte 3MF (`.gcode.3mf`, in Bambu Studio oder OrcaSlicer „Geslicte
 Druckplatte exportieren“) unter **G-Code prüfen** für den Drucker prüfen und *Senden und drucken* drücken. AMPI schlägt
