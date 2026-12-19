@@ -16,7 +16,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from . import __version__
-from .assistant import _SLOTS, print_objects, queue_entries, skip_params, summarize_state
+from .assistant import _SLOTS, print_objects, queue_entries, skip_params, spool_list, summarize_state
 from .gcode_check import cost_for_ai
 from .i18n import tr
 
@@ -98,10 +98,27 @@ TOOLS = [
     _tool("confirm_plate_clear", "Build plate clear", "Proposes to confirm that the build plate is clear, so the "
           "next copy in the printer's queue starts. Only when the user says they have cleared it. Needs "
           "confirmation in AMPI.", _PRINTER, [], False),
+    _tool("list_spools", "List spools", "The spools of the user's filament library (not archived): number, name, "
+          "material, colour, what is left and the printer slot it is in. Use the number with set_slot.",
+          {"query": {"type": "string", "description": "Optional words to look for in name, vendor, material or "
+                                                      "colour"}}, [], True),
+    _tool("set_slot", "Set slot filament", "Proposes to enter the filament of a printer slot, as the device view does: "
+          "material and colour of a Bambu AMS tray, a FlashForge head, a Happy Hare gate or an AFC lane. With spool, a "
+          "spool of the filament library goes into the slot: AMPI takes its material and colour (material and color "
+          "then override them) and assigns the spool there, so prints are charged to it; on printers that cannot "
+          "store a slot's filament (such as the Snapmaker U1) only the library assignment is made. Writing to the "
+          "printer only while it is idle. Needs confirmation in AMPI.",
+          {**_PRINTER, "slot": {"type": "string", "description": "Slot exactly as named under filament in the printer "
+                                                                 "state"},
+           "material": {"type": "string", "description": "e.g. PLA, PETG; optional with spool"},
+           "color": {"type": "string", "description": "#RRGGBB or a colour name; optional with spool"},
+           "spool": {"type": "integer", "minimum": 1, "description": "Spool number from list_spools"}},
+          ["slot"], False),
 ]
 CONTROL = {"pause_print": "pause", "resume_print": "resume", "cancel_print": "cancel", "heaters_off": "heaters_off",
            "set_temperature": "set_temperature", "start_print": "start_print", "preheat": "preheat",
-           "skip_print_objects": "skip_objects", "queue_file": "queue_file", "confirm_plate_clear": "plate_clear"}
+           "skip_print_objects": "skip_objects", "queue_file": "queue_file", "confirm_plate_clear": "plate_clear",
+           "set_slot": "set_slot"}
 
 
 def _result(mid, result: dict) -> dict:
@@ -178,6 +195,8 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
                                  for e in list(hub.events)[-limit:]]})
     if name == "list_queue" and not str(args.get("printer") or "").strip():
         return _text(queue_entries(hub))
+    if name == "list_spools":                        # the library needs no printer
+        return _text(spool_list(hub, str(args.get("query") or "")))
     state = hub.assistant._resolve(args.get("printer"))
     if name == "list_queue":
         return _text(queue_entries(hub, state))
@@ -217,6 +236,9 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
     elif action == "queue_file":
         params = await hub.queue_proposal(state.id, str(args.get("file") or ""), args.get("copies") or 1,
                                           str(args.get("reference") or ""))
+    elif action == "set_slot":
+        params = await hub.slot_request(state.id, args.get("slot"), args.get("material"), args.get("color"),
+                                        args.get("spool"))
     pending = await hub.propose(state.id, action, params, source="mcp")
     return _text({"status": "waiting for confirmation in AMPI", "action": pending.description,
                   "valid_seconds": round(pending.expires - pending.created)})

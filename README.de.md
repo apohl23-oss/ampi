@@ -291,6 +291,12 @@ Spule vor, die du dem Platz in der Filament-Bibliothek zugewiesen hast, trägt d
 Profil ein (etwa „Generic PETG HF“) und wählt dessen Flusswert, so wie Bambu Studio; der Drucker bestätigt die
 Änderung. Jede Farbe ist möglich. Für Drucker mit einer Düse; an einem A1 mini mit AMS lite bestätigt.
 
+Das kann der Assistent auf Zuruf genauso („an AMS 1 Platz 2 ist jetzt rotes PETG“, „steck Spule Rainbow in Gate 2“),
+immer erst nach deiner Bestätigung in AMPI. Auch eine Spule aus der Filament-Bibliothek lässt sich in einen Platz
+legen: AMPI trägt Material und Farbe der Spule ein und weist die Spule dort zu, sodass jeder Druck auf sie gebucht
+wird – bei Druckern, die das Filament eines Platzes nicht speichern können, etwa dem Snapmaker U1, nur in der
+Bibliothek.
+
 Modellreihen in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (auch H2D Pro), H2S, H2C und H3C. Die Reihe bestimmt den
 Bauraum für die G-Code-Prüfung und die Temperaturgrenzen beim Vorheizen. Die H2-Generation und die Werkzeugwechsler
 H3C und P3C melden Temperaturen in einem neueren Format, das AMPI ausliest; bei H2D und H2C erscheinen beide Düsen
@@ -760,10 +766,11 @@ Ereignisse eines Drucks tragen zusätzlich seine `job`-ID, die eines eingereihte
 ### MCP-Server für KI-Clients
 
 AMPI bietet seine Drucker KI-Clients wie Claude Code oder Claude Desktop als MCP-Server unter `/mcp` an. Sie können
-Status, Dateien, Kamerabilder, Ereignisse, die Objekte eines laufenden Drucks und die Warteschlange lesen, Dateien
-prüfen und Aktionen vorschlagen (auch das Überspringen von Objekten, das Einreihen einer Datei und „Platte frei“). Eine vorgeschlagene
-Aktion wartet in AMPI, bis du sie dort bestätigst (innerhalb von 90 Sekunden), und vor jedem Druckstart läuft die
-G-Code-Prüfung. Ein Überwachungstoken sieht und nutzt nur die lesenden Werkzeuge.
+Status, Dateien, Kamerabilder, Ereignisse, die Objekte eines laufenden Drucks, die Warteschlange und die Spulen der
+Filament-Bibliothek lesen, Dateien prüfen und Aktionen vorschlagen (auch das Eintragen des Filaments eines Platzes
+oder das Einlegen einer Bibliotheks-Spule dort, das Überspringen von Objekten, das Einreihen einer Datei und „Platte
+frei“). Eine vorgeschlagene Aktion wartet in AMPI, bis du sie dort bestätigst (innerhalb von 90 Sekunden), und vor
+jedem Druckstart läuft die G-Code-Prüfung. Ein Überwachungstoken sieht und nutzt nur die lesenden Werkzeuge.
 
 ```
 claude mcp add --transport http ampi http://127.0.0.1:8770/mcp --header "Authorization: Bearer <token>"

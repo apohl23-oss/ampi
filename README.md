@@ -282,6 +282,11 @@ assigned to that slot in the filament library, enters the material with Bambu's 
 PETG HF") and selects that profile's flow value, as Bambu Studio does; the printer confirms the change. Any colour
 works. For printers with one nozzle; confirmed on an A1 mini with AMS lite.
 
+The assistant does the same on request ("AMS 1 slot 2 now holds red PETG", "put spool Rainbow into gate 2"), always
+after you confirm it in AMPI. A spool from the filament library can go into a slot as well: AMPI enters the spool's
+material and colour and assigns the spool there, so every print is charged to it – on printers that cannot store a
+slot's filament, such as the Snapmaker U1, only in the library.
+
 Model series in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (also H2D Pro), H2S, H2C and H3C. The series sets the
 build volume for the G-code check and the temperature limits for preheating. The H2 generation and the tool changers
 H3C and P3C report temperatures in a newer format, which AMPI reads; on H2D and H2C both nozzles appear separately
@@ -726,10 +731,11 @@ Events of a print also carry its `job` id, those of a queued print a `queue` obj
 ### MCP server for AI clients
 
 AMPI offers its printers to AI clients such as Claude Code or Claude Desktop as an MCP server at `/mcp`. They can
-read status, files, camera images, events, the objects of a running print and the print queue, check files, and
-propose actions (including skipping objects, queuing a file and confirming a clear plate). A proposed action waits in AMPI
-until you confirm it there (within 90 seconds), and the G-code check runs before every print start. A monitoring
-token only sees and uses the reading tools.
+read status, files, camera images, events, the objects of a running print, the print queue and the spools of the
+filament library, check files, and propose actions (including entering the filament of a slot or placing a library
+spool in it, skipping objects, queuing a file and confirming a clear plate). A proposed action waits in AMPI until
+you confirm it there (within 90 seconds), and the G-code check runs before every print start. A monitoring token only
+sees and uses the reading tools.
 
 ```
 claude mcp add --transport http ampi http://127.0.0.1:8770/mcp --header "Authorization: Bearer <token>"

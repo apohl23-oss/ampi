@@ -16,6 +16,7 @@ from .llm import ChatProvider, Image, ProviderError, create_provider
 from .model import ACTIVE, status_label
 from .gcode_check import color_words, colors_of, cost_for_ai
 from .speech import dauer_kurz, farbname
+from .spools import spool_material
 
 if TYPE_CHECKING:
     from .hub import Hub
@@ -112,6 +113,22 @@ TOOLS = [
     _tool("confirm_plate_clear", "Tells AMPI that the build plate of the printer is clear, so the next copy in its "
           "print queue may start. Only when the user says they have cleared the plate; never assume it. "
           f"{_CONFIRM}", _P, ["printer"]),
+    _tool("list_spools", "Lists the spools of the user's filament library (not archived): number, name, material, "
+          "colour, what is left and the printer slot it is in. Use the number with set_slot.",
+          {"query": {"type": "string", "description": "Optional words to look for in name, vendor, material or "
+                                                      "colour"}}, []),
+    _tool("set_slot", "Enters the filament of a printer slot, as the device view does: material and colour of a Bambu "
+          "AMS tray, a FlashForge head, a Happy Hare gate or an AFC lane. With spool, a spool of the filament library "
+          "goes into the slot: AMPI takes its material and colour (material and color then override them) and assigns "
+          "the spool there, so prints are charged to it; on printers that cannot store a slot's filament (such as the "
+          "Snapmaker U1) only the library assignment is made. Writing to the printer only while it is idle. "
+          f"{_CONFIRM}",
+          {**_P, "slot": {"type": "string", "description": "Slot exactly as named under filament in the printer state"},
+           "material": {"type": "string", "description": "e.g. PLA, PETG; optional with spool"},
+           "color": {"type": "string", "description": "#RRGGBB or a colour name in the language of the conversation; "
+                                                      "optional with spool"},
+           "spool": {"type": "integer", "description": "Spool number from list_spools"}},
+          ["printer", "slot"]),
 ]
 
 REVIEW_PROMPT = N_(
@@ -201,6 +218,30 @@ def queue_entries(hub: "Hub", state=None) -> dict:
     return {"entries": entries, "plate_clear": {s.name: bool(hub.plates.get(s.id)) for s in printers}}
 
 
+def spool_list(hub: "Hub", query: str = "") -> dict:
+    """The spools of the filament library (not archived), filtered by words in name, vendor, material or colour, for
+    the model and MCP: the number is what set_slot takes, the place what the assignment would change."""
+    words = str(query or "").casefold().split()
+    names = {s.id: s.name for s in hub.states.values()}
+    items = []
+    for s in hub.spools.list():
+        text = " ".join(str(s.get(k) or "") for k in ("name", "vendor", "material", "color_name")).casefold()
+        if not all(w in text for w in words):
+            continue
+        place = tr("not in a printer")
+        if s.get("printer_id") and s.get("slot"):
+            state = hub.states.get(s["printer_id"])
+            label = next((f.label for f in state.filaments if f.slot == s["slot"]), s["slot"]) if state else s["slot"]
+            place = f"{names.get(s['printer_id'], s['printer_id'])} {label}"
+        remaining = s.get("remaining")
+        items.append({"number": s["id"], "name": s["name"], "material": spool_material(s),
+                      "colour": color_words(s) or "", "left": f"{round(remaining)} g" if remaining is not None
+                      else tr("unknown"), "place": place})
+        if len(items) >= 40:
+            break
+    return {"spools": items}
+
+
 def summarize_state(state, maintenance: dict | None = None) -> dict:
     """Printer state for the model: English keys, values in the current language."""
     out = {"id": state.id, "name": state.name, "status": status_label(state.status)}
@@ -221,6 +262,8 @@ def summarize_state(state, maintenance: dict | None = None) -> dict:
         out["fans"] = {f.label: f"{round((f.speed or 0) * 100)} %" for f in state.fans}
     if state.filaments:
         out["filament"] = {f.label: _filament(f) for f in state.filaments}
+    if state.filaments and state.can_set_slots:
+        out["slots_settable"] = tr("material and colour can be entered while the printer is idle")
     if not state.can_control:
         out["control"] = tr("not possible, monitoring only (cloud mode)")
     if state.alerts:
@@ -368,6 +411,8 @@ class Assistant:
         try:
             if name == "get_queue" and not str(args.get("printer") or "").strip():
                 return queue_entries(self.hub)
+            if name == "list_spools":                # the library needs no printer
+                return spool_list(self.hub, str(args.get("query") or ""))
             state = self._resolve(args.get("printer"))
             if name == "get_queue":
                 return queue_entries(self.hub, state)
@@ -415,6 +460,9 @@ class Assistant:
                     state.id, str(args.get("file") or ""), args.get("copies") or 1, str(args.get("reference") or ""))
             elif name == "confirm_plate_clear":
                 action, params = "plate_clear", {}
+            elif name == "set_slot":
+                action, params = "set_slot", await self.hub.slot_request(
+                    state.id, args.get("slot"), args.get("material"), args.get("color"), args.get("spool"))
             else:
                 return {"error": tr("Unknown tool {name}", name=name)}
             pending = await self.hub.propose(state.id, action, params, source="ai", turn=self._turn)

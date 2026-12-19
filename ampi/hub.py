@@ -728,13 +728,39 @@ class Hub:
                 return tr("{name}: stay on after the print", name=name)
             return tr("{name}: switch off {minutes} min after the print", name=name, minutes=minutes)
         if action == "set_slot":
-            if not state.online or state.status in (*ACTIVE, "busy", "offline"):
-                raise PrinterError(tr("{name}: the filament of a slot can only be set while the printer is idle.",
-                                      name=name))
-            label, material, _color, color_name = await plugins.settle(self.driver(printer_id).check_slot(
-                str(params.get("slot", "")), str(params.get("material", "")), str(params.get("color", ""))))
-            return tr("{name}: {slot} holds {material}, {color}", name=name, slot=label, material=material,
-                      color=color_name)
+            slot_id = str(params.get("slot", ""))
+            spool = (self._slot_spool(self.driver(printer_id), slot_id, self._spool_number(params["spool_id"]))
+                     if params.get("spool_id") not in (None, "") else None)
+            if "material" not in params and spool is not None:
+                # library only: a printer that cannot store a slot's filament, or one that is not idle (the device
+                # view assigns spools at any time too)
+                filament = next((f for f in state.filaments if f.slot == slot_id), None)
+                if filament is None:
+                    raise PrinterError(tr("{name} has no slot “{slot}”. Name one of: {slots}", name=name, slot=slot_id,
+                                          slots=", ".join(f.label for f in state.filaments)))
+                text = tr("{name}: put the spool “{spool}” into {slot} (filament library only; the printer keeps its "
+                          "own setting)", name=name, spool=spool["name"], slot=filament.label)
+            else:
+                if not state.online or state.status in (*ACTIVE, "busy", "offline"):
+                    raise PrinterError(tr("{name}: the filament of a slot can only be set while the printer is idle.",
+                                          name=name))
+                label, material, _color, color_name = await plugins.settle(self.driver(printer_id).check_slot(
+                    slot_id, str(params.get("material", "")), str(params.get("color", ""))))
+                text = tr("{name}: {slot} holds {material}, {color}", name=name, slot=label, material=material,
+                          color=color_name)
+                if spool is not None:
+                    text += " – " + tr("spool “{spool}”", spool=spool["name"])
+            if spool is not None:                       # what the assignment does to the library
+                if spool.get("printer_id") and spool.get("slot") and \
+                        (spool["printer_id"], str(spool["slot"])) != (printer_id, slot_id):
+                    other = self.states.get(spool["printer_id"])
+                    at = next((f.label for f in other.filaments if f.slot == spool["slot"]), None) if other else None
+                    text += " " + tr("(moves from {place})", place=f"{other.name if other else spool['printer_id']} "
+                                                                  f"{at or spool['slot']}")
+                there = self.spools.in_slot(printer_id, slot_id)
+                if there is not None and there["id"] != spool["id"]:
+                    text += " " + tr("(“{spool}” comes out)", spool=there["name"])
+            return text
         if action == "start_print":
             text = tr("{name}: print file “{file}”", name=name, file=params.get("file", ""))
             slots = [str(w) for w in params.get("slots") or []]      # fixed by start_proposal
@@ -858,7 +884,11 @@ class Hub:
         elif action == "set_auto_off":
             await driver.set_auto_off(*check_auto_off(params.get("on"), params.get("minutes")))
         elif action == "set_slot":
-            await driver.set_slot(str(params["slot"]), str(params["material"]), str(params["color"]))
+            if "material" in params:
+                await driver.set_slot(str(params["slot"]), str(params["material"]), str(params["color"]))
+            if params.get("spool_id") not in (None, ""):    # only after the printer took the filament
+                self.spools.assign(self._spool_number(params["spool_id"]), printer_id, str(params["slot"]))
+                self.spools_changed()
         elif action == "skip_objects":
             await driver.skip_objects([o.id for o in self.skip_targets(driver.state, params)])
         elif action == "queue_file":                   # read back from the printer and checked again on queuing
@@ -1429,6 +1459,87 @@ class Hub:
             slots.append({"slot": f.slot, "label": f.label, "material": material, "color": color,
                           "spool": spool.get("name") or "", "now": {"material": f.material, "color": f.color}})
         return {**options, "slots": slots}
+
+    async def slot_request(self, printer_id: str, slot, material=None, color=None, spool=None) -> dict:
+        """The params of set_slot for what an AI or an MCP client said: a slot named by its label, a material and a
+        colour as words or as #RRGGBB, and optionally a spool of the filament library to put there.
+
+        Everything is turned into what the printer can store (a FlashForge colour snaps to its palette), so the
+        proposal names what really ends up in the slot. Idle and the printer's own check are left to describe()."""
+        driver = self.driver(printer_id)
+        state = driver.state
+        wanted = " ".join(str(slot or "").split()).casefold()
+        filament = next((f for f in state.filaments if " ".join(f.label.split()).casefold() == wanted), None)
+        if filament is None:                            # label only: slot ids differ from what users say
+            raise PrinterError(tr("{name} has no slot “{slot}”. Name one of: {slots}", name=state.name,
+                                  slot=str(slot or ""), slots=", ".join(f.label for f in state.filaments)))
+        spool_id = self._spool_number(spool) if spool not in (None, "") else None
+        record = self._slot_spool(driver, filament.slot, spool_id) if spool_id is not None else None
+        if not self._slots_writable(driver):
+            if record is None:
+                raise NotSupported(tr("AMPI cannot write the filament of a slot to this printer."))
+            return {"slot": filament.slot, "spool_id": spool_id}     # library only: material and colour ignored
+        options = driver.slot_options()
+        materials = list(options.get("materials") or [])
+        word = str(material or "").strip() or (spool_material(record) if record is not None else "")
+        if not word:
+            raise PrinterError(tr("Name a material: {materials}", materials=", ".join(materials)))
+        known = next((m for m in materials if m.casefold() == word.casefold()), None)
+        material_final = known or (await plugins.settle(driver.slot_suggestion(word, "")))[0]
+        if not material_final:
+            raise PrinterError(tr("The printer only knows these materials: {materials}",
+                                  materials=", ".join(materials)))
+        names = ", ".join(c["name"] for c in options.get("colors") or [])
+        word = str(color or "").strip() or (str(record.get("color") or "") if record is not None else "")
+        if not word:
+            raise PrinterError(tr("Name a colour as #RRGGBB or by name: {colors}", colors=names))
+        match = re.fullmatch(r"#?[0-9A-Fa-f]{6}", word)
+        if match:
+            colour = "#" + word.lstrip("#").upper()
+        else:
+            said = " ".join(word.split()).casefold()
+            found = next((c for c in options.get("colors") or [] if c["name"].casefold() == said), None)
+            if found is None:
+                raise PrinterError(tr("Name a colour as #RRGGBB or by name: {colors}", colors=names))
+            colour = found["hex"].upper()
+        _m, stored = await plugins.settle(driver.slot_suggestion(material_final, colour))
+        params = {"slot": filament.slot, "material": material_final, "color": stored or colour}
+        if spool_id is not None:
+            params["spool_id"] = spool_id
+        return params
+
+    @staticmethod
+    def _spool_number(value) -> int:
+        """A spool number as an AI or an MCP client sends it: an integer or digits, never true or "eins"."""
+        if isinstance(value, bool):
+            raise PrinterError(tr("Name the spool by its number from the filament library."))
+        if isinstance(value, int):
+            number = value
+        elif isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():   # not "²"
+            number = int(value.strip())
+        else:
+            raise PrinterError(tr("Name the spool by its number from the filament library."))
+        if number < 1:
+            raise PrinterError(tr("Name the spool by its number from the filament library."))
+        return number
+
+    def _slot_spool(self, driver: PrinterDriver, slot_id: str, spool_id: int) -> dict:
+        """The spool of the filament library that goes into a slot, checked: not archived, and not a spool the
+        printer reads by itself (spool_watch would assign that one anyway, and a wrong tag would win)."""
+        record = self.spools.get(spool_id)
+        if record.get("archived"):
+            raise PrinterError(tr("The spool “{spool}” is archived.", spool=record["name"]))
+        filament = next((f for f in driver.state.filaments if f.slot == slot_id), None)
+        tag = (filament.rfid or {}).get("tag") if filament is not None else None
+        if tag and tag != record.get("tag"):
+            raise PrinterError(tr("{slot} holds a spool with an RFID tag; AMPI recognises it by itself.",
+                                  slot=filament.label))
+        return record
+
+    @staticmethod
+    def _slots_writable(driver: PrinterDriver) -> bool:
+        """Whether the printer can store a slot's filament now (a Snapmaker U1 cannot at all)."""
+        return bool(driver.slot_options()) and driver.state.can_set_slots
 
     # --- G-code check --------------------------------------------------
     def gcode_target(self, printer_id: str, heads: dict[int, int] | None = None) -> dict:
