@@ -40,6 +40,13 @@ def _tool(name: str, description: str, props: dict, required: list[str]) -> dict
 # Tool descriptions are model-facing and stay English in every language.
 _P = {"printer": {"type": "string", "description": "ID or name of the printer"}}
 _CONFIRM = "Only takes effect after the user confirms."
+_SLOTS = {"type": "array", "description": "Optional, only when the user names a head or slot: which head or slot "
+          "prints a filament of the file. Filaments left out use AMPI's proposal.",
+          "items": {"type": "object", "properties": {
+              "filament": {"type": "integer", "description": "Filament number of the file, from 1"},
+              "slot": {"type": "string", "description": "Head or slot exactly as named under filament in the printer "
+                                                        "state, e.g. 'Head 2'"}},
+                    "required": ["filament", "slot"], "additionalProperties": False}}
 TOOLS = [
     _tool("get_printer_status", "Returns all details about the current state of a printer.", _P, ["printer"]),
     _tool("list_files", "Lists the print files on the printer, newest first.", _P, ["printer"]),
@@ -68,8 +75,12 @@ TOOLS = [
            "soak": {"type": "boolean", "description": "Use the heat soak of the profile, if it has one "
                                                       "(default true)"}},
           ["printer"]),
-    _tool("start_print", f"Starts a print file. {_CONFIRM}",
-          {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"}},
+    _tool("start_print", "Starts a print file. On printers that print each filament from a chosen head or slot "
+          "(Snapmaker U1 heads, Bambu AMS trays) AMPI picks the heads or slots that hold the file's material and names "
+          "them in the confirmation, so a file never needs slicing again just to use another head. When the user "
+          f"names a head or slot for a filament, pass it in slots. {_CONFIRM}",
+          {**_P, "file": {"type": "string", "description": "File name exactly as returned by list_files"},
+           "slots": _SLOTS},
           ["printer", "file"]),
     _tool("skip_objects", "Leaves objects of the running print out for the rest of it, e.g. one that came loose, "
           "while the others go on printing. Cannot be undone. Use the object names from the printer state (objects). "
@@ -391,7 +402,8 @@ class Assistant:
                 action, params = "set_fan", {"fan": args.get("fan", ""),
                                              "speed": max(0.0, min(100.0, float(args.get("percent", 0)))) / 100}
             elif name == "start_print":
-                action, params = "start_print", {"file": args.get("file", "")}
+                action, params = "start_print", await self.hub.start_proposal(
+                    state.id, str(args.get("file") or ""), args.get("slots"))
             elif name == "preheat":
                 action, params = "preheat", {"material": str(args.get("material") or ""),
                                              "head": str(args.get("head") or ""),

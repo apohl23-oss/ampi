@@ -736,7 +736,9 @@ class Hub:
             return tr("{name}: {slot} holds {material}, {color}", name=name, slot=label, material=material,
                       color=color_name)
         if action == "start_print":
-            return tr("{name}: print file “{file}”", name=name, file=params.get("file", ""))
+            text = tr("{name}: print file “{file}”", name=name, file=params.get("file", ""))
+            slots = [str(w) for w in params.get("slots") or []]      # fixed by start_proposal
+            return f"{text} – {', '.join(slots)}" if slots else text
         if action == "pause":
             return tr("{name}: pause print", name=name)
         if action == "resume":
@@ -829,9 +831,12 @@ class Hub:
         elif action == "set_fan":
             await driver.set_fan(params["fan"], float(params["speed"]))
         elif action == "start_print":
-            if driver.start_needs_mapping:
+            # Bambu always; the Snapmaker U1 with a head assignment (the send card for a stored file, start_proposal):
+            # checked with the chosen slots and started with them
+            if driver.start_needs_mapping or (driver.remaps_gcode and isinstance(params.get("mapping"), dict)):
                 words = await self._start_stored(driver, printer_id, params, forced)
-                description += f" ({', '.join(words)})" if words else ""
+                if words and not params.get("slots"):          # a proposal of start_proposal names them already
+                    description += f" ({', '.join(words)})"
             else:
                 # Binding check before every print start, whoever asks for it; only a user may skip it.
                 if not forced and driver.provides("start_print"):
@@ -1209,6 +1214,64 @@ class Hub:
             params.update(mapping=chosen, slots=words)
         return params
 
+    async def start_proposal(self, printer_id: str, filename: str, slots=None) -> dict:
+        """What an AI or an MCP client proposes to print from a printer's storage. Where the start takes a filament →
+        slot mapping (the Snapmaker U1's heads; a Bambu printer's AMS trays for a sliced 3MF), the file is checked now
+        with the slots it will use – AMPI's proposal, or the slot the user named for a filament – and they are fixed in
+        the proposal and named in its description: the person who confirms sees what each filament prints from."""
+        driver = self.driver(printer_id)
+        filename = str(filename or "")
+        params: dict = {"file": filename}
+        if not (driver.remaps_gcode or (driver.start_needs_mapping and filename.lower().endswith(".3mf"))):
+            if slots:
+                raise PrinterError(tr("{name} prints every filament from the slot the file names; AMPI cannot choose "
+                                      "one.", name=driver.state.name))
+            return params
+        data = await driver.download(filename)
+        report = await self.analyze_printer_file(printer_id, filename, data)
+        tools = report.get("tools") or []
+        chosen = dict(await plugins.settle(driver.slot_proposal(tools)))
+        chosen.update(self._named_slots(driver, tools, slots))
+        # refuses an unknown or empty slot before anybody is asked
+        mappings, words = await plugins.settle(driver.filament_mapping(tools, chosen))
+        heads = await plugins.settle(driver.mapped_heads(mappings))
+        if heads:                                   # check the heads this start uses, as send_file does
+            report = await self.analyze_printer_file(printer_id, filename, data, heads=heads)
+        if report.get("verdict") == "fehler":       # the AI is told before anybody is asked
+            errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
+            raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
+                                  name=driver.state.name, errors=" ".join(errors[:3]) or "?"), "gcode_check")
+        params.update(mapping=chosen, slots=words, leveling=True)     # as the send card: measure the bed first
+        return params
+
+    @staticmethod
+    def _named_slots(driver: PrinterDriver, tools: list[dict], slots) -> dict[str, str]:
+        """The slots an AI or an MCP client named, [{"filament": n (from 1), "slot": name}], as {filament index: value
+        of slot_proposal}. A slot is named as under filament in the printer state (its label, e.g. "Head 2"); case
+        and spaces do not count. Anything else is refused, so a bare number can never pick the wrong head."""
+        chosen: dict[str, str] = {}
+        if not slots:
+            return chosen
+        if not isinstance(slots, list):
+            raise PrinterError(tr("Name the slots as a list of filament and slot."))
+        used = {int(t["index"]) for t in tools}
+        names = {" ".join(f.label.split()).casefold(): f for f in driver.state.filaments}
+        for item in slots:
+            item = item if isinstance(item, dict) else {}
+            raw = item.get("filament")
+            if isinstance(raw, bool) or not str(raw).strip().isdigit():     # not true, 1.5 or "eins"
+                raise PrinterError(tr("Name the filament as a number, e.g. 1."))
+            number = int(str(raw).strip())
+            if number - 1 not in used:
+                raise PrinterError(tr("The file does not use filament {n}.", n=number))
+            filament = names.get(" ".join(str(item.get("slot") or "").split()).casefold())
+            if filament is None:
+                raise PrinterError(tr("{name} has no slot “{slot}”. Name one of: {slots}", name=driver.state.name,
+                                      slot=str(item.get("slot") or ""),
+                                      slots=", ".join(f.label for f in driver.state.filaments)))
+            chosen[str(number - 1)] = driver.slot_value(filament.slot)
+        return chosen
+
     async def confirm_plate_clear(self, printer_id: str, source: str = "user") -> str:
         """Somebody cleared the plate: the next queued copy may start."""
         state = self.driver(printer_id).state
@@ -1413,9 +1476,10 @@ class Hub:
         return copy.deepcopy(report)
 
     async def _start_stored(self, driver: PrinterDriver, printer_id: str, params: dict, forced: bool) -> list[str]:
-        """Prints a file already on a printer whose start needs the filament → slot mapping (Bambu): read back from the
-        printer, checked like a file being sent, started with the plate of that check and the slots chosen in the
-        G-code check. Without a chosen mapping the driver refuses: the AI and the MCP server choose no slots."""
+        """Prints a file already on a printer whose start needs the filament → slot mapping (Bambu; the Snapmaker U1
+        with a head assignment): read back from the printer, checked like a file being sent, started with the plate
+        of that check and the slots chosen in the G-code check. Without a chosen mapping a Bambu driver refuses; an AI
+        or an MCP client brings the slots of start_proposal."""
         name = str(params.get("file") or "")
         if not isinstance(params.get("mapping"), dict):
             await driver.start_print(name)               # explains where such prints are started
@@ -1425,6 +1489,13 @@ class Hub:
         data = await driver.download(name)
         report = await self.analyze_printer_file(printer_id, name, data)
         mappings, words = await plugins.settle(driver.filament_mapping(report.get("tools") or [], params["mapping"]))
+        proposed = params.get("slots")
+        if proposed and [str(w) for w in proposed] != words:     # the file changed since an AI or MCP client proposed
+            raise PrinterError(tr("{name}: “{file}” changed since the proposal. Please ask again.",
+                                  name=driver.state.name, file=name))
+        heads = await plugins.settle(driver.mapped_heads(mappings))
+        if heads:                       # check the heads this start uses, not those the file would use (as send_file)
+            report = await self.analyze_printer_file(printer_id, name, data, heads=heads)
         if not forced and report.get("verdict") == "fehler":
             errors = [f["text"] for f in report.get("findings") or [] if f.get("level") == "fehler"]
             raise CheckBlocked(tr("{name}: print not started – the G-code check found errors: {errors}",
@@ -1434,7 +1505,7 @@ class Hub:
                                   name=driver.state.name))
         await driver.start_print(name, mappings=mappings, leveling=bool(params.get("leveling")),
                                  plate=report.get("plate"))
-        self._note_heads(printer_id, name, await plugins.settle(driver.mapped_heads(mappings)))
+        self._note_heads(printer_id, name, heads)
         return words
 
     def _note_heads(self, printer_id: str, filename: str, heads: dict[int, int] | None) -> None:

@@ -232,9 +232,11 @@ a fitting colour, else the head with that material whose colour comes nearest �
 file over Moonraker and starts it the way Snapmaker's own app does: `server.files.start_local_print` (WebSocket) with
 the map table (`MAP_TABLE`, filament → head, from `Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`) and
 bed levelling (`BED_LEVEL`), so the U1 also prints a file sliced for other heads with the heads you chose. The G-code
-check then looks at the chosen heads. A plain start from the printer's file list keeps the printer's own order
-(filament 1 → head 1 …). Confirmed on a real U1 (firmware 2.0.0.205, 14 Dec 2026): a four-colour print with PLA and
-PETG came out with every part in the right colour and material, and AMPI showed the active head at each change.
+check then looks at the chosen heads. A file already on the U1 starts the same way: *Print …* in the printer's file
+list under Control opens the G-code check with the same head choice. When you ask the assistant to print a file, AMPI
+proposes the heads the same way, or takes the head you name, and shows them in the confirmation. Confirmed on a real U1
+(firmware 2.0.0.205, 14 Dec 2026): a four-colour print with PLA and PETG came out with every part in the right colour
+and material, and AMPI showed the active head at each change.
 
 ### Bambu Lab
 

@@ -16,7 +16,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from . import __version__
-from .assistant import print_objects, queue_entries, skip_params, summarize_state
+from .assistant import _SLOTS, print_objects, queue_entries, skip_params, summarize_state
 from .gcode_check import cost_for_ai
 from .i18n import tr
 
@@ -73,7 +73,9 @@ TOOLS = [
            "head": {"type": "string", "description": "Print head name or id; empty = the active head"},
            "soak": {"type": "boolean", "description": "Use the profile's heat soak (default true)"}}, [], False),
     _tool("start_print", "Start print", "Proposes to print a file stored on the printer. Needs confirmation in "
-          "AMPI; the G-code check runs before the start.", {**_PRINTER, **_FILE}, ["file"], False),
+          "AMPI; the G-code check runs before the start. On printers that print each filament from a chosen head or "
+          "slot (Snapmaker U1 heads, Bambu AMS trays) AMPI proposes them and names them in the confirmation; slots "
+          "chooses them for the filaments it names.", {**_PRINTER, **_FILE, "slots": _SLOTS}, ["file"], False),
     _tool("list_print_objects", "List print objects", "The labelled objects of the running print with their status "
           "(active, printing now, skipped), and whether this printer can skip objects.", _PRINTER, [], True),
     _tool("skip_print_objects", "Skip print objects", "Proposes to leave objects of the running print out for the "
@@ -206,7 +208,7 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
     if action == "set_temperature":
         params = {"heater": str(args.get("heater") or ""), "target": float(args.get("target") or 0)}
     elif action == "start_print":
-        params = {"file": str(args.get("file") or "")}
+        params = await hub.start_proposal(state.id, str(args.get("file") or ""), args.get("slots"))
     elif action == "preheat":
         params = {"material": str(args.get("material") or ""), "head": str(args.get("head") or ""),
                   "soak": args.get("soak", True) is not False}

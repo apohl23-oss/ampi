@@ -240,8 +240,10 @@ wenn er dieses Material in passender Farbe hält, sonst den Kopf mit diesem Mate
 ändern kannst. Die Datei geht per Moonraker auf den Drucker und startet so wie in Snapmakers eigener App:
 `server.files.start_local_print` (WebSocket) mit der Zuordnungstabelle (`MAP_TABLE`, Filament → Kopf, aus
 `Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`) und der Bettvermessung (`BED_LEVEL`). So druckt der U1
-auch eine für andere Köpfe geslicte Datei mit den gewählten Köpfen, und die G-Code-Prüfung prüft genau diese Köpfe. Ein
-Start aus der Dateiliste des Druckers behält dessen eigene Reihenfolge (Filament 1 → Kopf 1 …). Am echten U1 bestätigt
+auch eine für andere Köpfe geslicte Datei mit den gewählten Köpfen, und die G-Code-Prüfung prüft genau diese Köpfe.
+Eine Datei, die schon auf dem U1 liegt, startet genauso: *Drucken …* in der Dateiliste des Druckers unter Steuerung
+öffnet die G-Code-Prüfung mit derselben Kopfwahl. Bittest du den Assistenten, eine Datei zu drucken, schlägt AMPI die
+Köpfe ebenso vor oder nimmt den Kopf, den du nennst, und zeigt sie in der Rückfrage. Am echten U1 bestätigt
 (Firmware 2.0.0.205, 14.12.2026): ein Vierfarbdruck mit PLA und PETG kam mit jedem Teil in der richtigen Farbe und im
 richtigen Material heraus, und AMPI zeigte bei jedem Wechsel den aktiven Kopf an.
 

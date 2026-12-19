@@ -192,6 +192,10 @@ class PrinterDriver(ABC):
         """The slot (as in state.filaments) that a value of slot_proposal names."""
         return value
 
+    def slot_value(self, slot: str) -> str:
+        """The value slot_proposal and filament_mapping use for a slot of state.filaments (proposal_slot reversed)."""
+        return slot
+
     def tool_slots(self) -> dict[int, str]:
         """The slot each slicer tool (T0, T1, …) prints from right now, {tool: slot}; {} without such a mapping."""
         return {}

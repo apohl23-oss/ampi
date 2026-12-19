@@ -732,9 +732,11 @@ function renderControl() {
         onclick: act("firmware_restart", {}, t("{name}: restart the firmware? Do it only when the cause of the stop is cleared.", { name: s.name })) },
         t("Restart firmware")) : null));
 
-  // Bambu: the sliced 3MF files of the main folder and the cache. A print needs the AMS slots, so "Print …" opens the
-  // G-code check of the file, where they are chosen; files of the storage (f.path) can be downloaded.
+  // Bambu: the sliced 3MF files of the main folder and the cache. A print needs the AMS slots (on the U1 the heads), so
+  // "Print …" opens the G-code check of the file, where they are chosen; files of the storage (f.path) can be
+  // downloaded.
   const bambu = s.kind === "bambu";
+  const u1 = s.kind === "moonraker" && s.model === "u1";   // starts a stored file with a head assignment
   const list = h("div", { class: "files", id: "files" },
     h("p", { class: "muted" }, s.can_list_files ? t("“Load” fetches the file list from the printer.") : (s.control_note || t("Not available for this printer."))));
   const loadFiles = async () => {
@@ -748,7 +750,7 @@ function renderControl() {
         h("div", { class: "row" },
           s.kind === "flashforge" ? null : h("button", { class: "ghost", "data-keep": "1", onclick: () => checkRemote(id, f.name) }, t("Check")),
           f.path && S.access !== "read" ? h("button", { class: "ghost", "data-keep": "1", onclick: () => downloadStored(id, f.path) }, t("Download")) : null,
-          !bambu ? h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print"))
+          !(bambu || u1) ? h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print"))
             : s.can_upload ? h("button", { class: "plain", onclick: () => checkRemote(id, f.name) }, t("Print …")) : null)))
         : [h("p", { class: "muted" }, t("No files found."))]));
       // The Creator 5's LAN interface only lists the most recent files (10 seen) and has no other file listing
@@ -2860,7 +2862,7 @@ $("#gcode-run").addEventListener("click", () => {
 async function checkRemote(pid, file) {
   switchTab("gcode");
   $("#gcode-printer").value = pid;
-  G.reportFile = { name: file, stored: true };   // a file on the printer: nothing to send, Bambu prints it from there
+  G.reportFile = { name: file, stored: true };   // on the printer: Bambu and the U1 print it from there
   await runGcodeCheck(file, () => api(`/api/printers/${encodeURIComponent(pid)}/files/analyze`, { method: "POST", body: { file } }));
 }
 async function runGcodeCheck(label, call) {
@@ -2936,11 +2938,13 @@ function renderGcodeReport() {
 
 // Sends the checked file to the printer it was checked for and, if wanted, prints it. On a material station each
 // filament of a .3mf goes to a chosen slot (the printer's own default: filament 1 → slot 1 …).
-// file: the local file the report is of, or { name, stored: true } for a file on the printer. Only Bambu printers get a
-// card for a stored file (its start needs the AMS slots); the others print stored files with "Print" in the controls.
+// file: the local file the report is of, or { name, stored: true } for a file on the printer. Bambu printers and the
+// Snapmaker U1 get a card for a stored file (its start takes the AMS slots or the heads); the others print stored files
+// with "Print" in the controls.
 function sendCard(r, file) {
   const s = S.states[r.printer_id];
-  if (!s || !file || (file.stored && s.kind !== "bambu")) return null;
+  const u1 = !!s && s.kind === "moonraker" && s.model === "u1";
+  if (!s || !file || (file.stored && s.kind !== "bambu" && !u1)) return null;
   // Sending switched off on purpose (e.g. FlashForge until a firmware question is settled): say why instead
   if (!s.can_upload) return s.upload_note ? h("div", { class: "notice" }, s.upload_note) : null;
   const stored = !!file.stored;
@@ -2949,7 +2953,6 @@ function sendCard(r, file) {
   // The U1 prints G-code and takes the head assignment with the start; the others take it for sliced 3MF files only.
   // Other Klipper printers and RepRapFirmware print G-code as sliced: no choice, bed levelling is up to the slicer's
   // start G-code.
-  const u1 = s.kind === "moonraker" && s.model === "u1";
   const gcodeOnly = s.kind === "moonraker" || s.kind === "reprap";
   const asSliced = gcodeOnly && !u1;
   const heads = s.kind === "flashforge" || u1;
