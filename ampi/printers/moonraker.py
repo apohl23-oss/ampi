@@ -21,7 +21,7 @@ from ..materials import DEFAULT_MATERIALS, find_profile
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from ..speech import farbname
 from .bambu import SLOT_COLORS
-from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target
+from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target, url_frames
 
 log = logging.getLogger(__name__)
 
@@ -622,6 +622,8 @@ class MoonrakerPrinter(PrinterDriver):
         self._calls: dict[int, asyncio.Future] = {}
         self._call_id = 100
         self._monitor_camera = False      # camera = U1 monitor.jpg that has to be woken
+        self._stream_url: str | None = None       # MJPEG stream of the webcam whose snapshot is used
+        self._target_fps: float | None = None     # that webcam's own frame rate
         self._camera_owned = False        # AMPI woke the camera, so AMPI puts it back to sleep
         self._woken_at = float("-inf")
         self._sleep_task: asyncio.Task | None = None
@@ -831,8 +833,25 @@ class MoonrakerPrinter(PrinterDriver):
             self._apply()
 
     async def _detect_camera(self) -> None:
-        self._camera_url = self.cfg.get("camera_url") or await self._find_camera()
+        self._stream_url = None
+        self._target_fps = None
+        if self.cfg.get("camera_url"):                 # the user chose an address: use it as it is
+            self._camera_url = self.cfg["camera_url"]
+        else:
+            self._camera_url = await self._find_camera()
         self._monitor_camera = bool(self._camera_url) and self._camera_url.endswith(MONITOR_FILE)
+
+    def _absolute(self, url: str) -> str:
+        return url if url.startswith("http") else self.base + "/" + url.lstrip("/")
+
+    def _remember_webcam(self, cam: dict) -> None:
+        """The MJPEG stream and frame rate of a webcam, if it offers a stream."""
+        fps = cam.get("target_fps")
+        if isinstance(fps, (int, float)) and not isinstance(fps, bool) and fps > 0:
+            self._target_fps = float(fps)
+        stream = cam.get("stream_url") or ""
+        if cam.get("service") == "mjpegstreamer" and stream:
+            self._stream_url = self._absolute(stream)
 
     async def _find_camera(self) -> str | None:
         try:
@@ -840,7 +859,8 @@ class MoonrakerPrinter(PrinterDriver):
             for cam in cams:
                 url = cam.get("snapshot_url") or ""
                 if url:
-                    return url if url.startswith("http") else self.base + "/" + url.lstrip("/")
+                    self._remember_webcam(cam)
+                    return self._absolute(url)
             # The U1 writes monitor.jpg only once its camera has been woken, so it may still be missing.
             if self._machine.get("model") == "u1":
                 return self.base + MONITOR_FILE
@@ -865,6 +885,17 @@ class MoonrakerPrinter(PrinterDriver):
         # The camera serves an old image (e.g. it is asleep): the web view says from when it is.
         self.stale_image_time = shot.taken if shot.age is not None and not shot.live else None
         return shot.body, shot.content_type
+
+    async def frames(self, fps: float):
+        capped = min(fps, self._target_fps) if self._target_fps else fps
+        if self._stream_url:
+            session = await self._ensure_session()
+            async for frame in url_frames(session, self._stream_url, capped, headers=self._headers):
+                yield frame
+            return
+        # Snapshot polling (the U1 monitor.jpg included): its wake and keep-awake logic still applies.
+        async for frame in super().frames(capped):
+            yield frame
 
     async def _fetch_image(self) -> Shot | None:
         session = await self._ensure_session()

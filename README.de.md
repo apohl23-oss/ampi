@@ -30,7 +30,9 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 
 - **Übersicht** – Status, Fortschritt, Restzeit, Schicht, Temperaturen (mehrere Köpfe und Kammer), Filament mit Farbe,
   AMS-Plätze, Kamerabild. Jede Druckerkarte trägt eine Statuslampe: grün druckt, bernstein pausiert, rot Fehler. Ein
-  Tipp auf die Karte öffnet den Drucker in der Steuerung, ein Tipp auf das Kamerabild zeigt es groß und live.
+  Tipp auf die Karte öffnet den Drucker in der Steuerung, ein Tipp auf das Kamerabild zeigt es groß und live: als
+  flüssiger Stream (5 Bilder pro Sekunde, bis 15 unter *Einstellungen → Live-Kamera*) über eine einzige
+  Kameraverbindung pro Drucker, egal wie viele Geräte zuschauen.
 - **Not-Aus** – ein roter Knopf auf jeder Seite stoppt alle Drucker auf einmal: jeder Druck abgebrochen, jede Heizung
   aus, Vorheizen beendet, Warteschlangen angehalten. Klipper- und RepRapFirmware-Drucker lassen sich auch hart
   stoppen (M112).

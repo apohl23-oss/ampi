@@ -284,6 +284,8 @@
   "This heater cannot be set on Bambu printers.": "Diese Heizung lässt sich bei Bambu-Druckern nicht setzen.",
   "Invalid camera image received.": "Ungültiges Kamerabild empfangen.",
   "The camera did not deliver a JPEG.": "Kamera lieferte kein JPEG.",
+  "The camera answered with status {status}.": "Die Kamera antwortete mit Status {status}.",
+  "The camera did not deliver an image in time.": "Die Kamera lieferte nicht rechtzeitig ein Bild.",
   "Clean the build plate thoroughly": "Druckplatte gründlich reinigen",
   "Check and clean the nozzles": "Düsen prüfen und reinigen",
   "Lubricate the guides and lead screws": "Führungen und Spindeln schmieren",

@@ -31,11 +31,12 @@ from ..object_use import ObjectUse
 from ..printer_files import stream_blocking
 from ..speech import farbname
 from . import bambu_files, bambu_hms
-from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
+from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target, split_jpegs, url_frames
 
 log = logging.getLogger(__name__)
 
 JPEG_CAMERA_MODELS = ("p1", "a1")          # camera image via TLS socket on port 6000 (also a1mini); others: RTSPS 322
+_frame_clock = time.monotonic               # when a camera image arrived (tests replace it)
 CHAMBER_MODELS = ("x1", "h2", "p2", "h3", "p3")    # models with a real chamber sensor
 FAN_CODES = {"part": "P1", "aux": "P2", "chamber": "P3"}
 # Maximum nozzle and bed temperature per model series (Bambu spec sheets, wiki and Bambu Studio's printer
@@ -1358,25 +1359,43 @@ class BambuPrinter(PrinterDriver):
         return None
 
     async def _jpeg_frame(self) -> bytes:
+        reader, writer = await self._open_camera()
+        try:
+            return await self._read_jpeg(reader)
+        finally:
+            writer.close()
+
+    async def _open_camera(self):
+        """TLS connection to the port-6000 camera, with the login block sent (bblp / access code)."""
         reader, writer = await asyncio.open_connection(self.cfg["host"], 6000, ssl=_tls_context())
         try:
             auth = struct.pack("<IIII", 0x40, 0x3000, 0, 0)
             auth += b"bblp".ljust(32, b"\0") + self.cfg["access_code"].encode().ljust(32, b"\0")
             writer.write(auth)
             await writer.drain()
-            header = await reader.readexactly(16)
-            size = int.from_bytes(header[0:4], "little")
-            if not 0 < size < 10_000_000:
-                raise PrinterError(tr("Invalid camera image received."))
-            frame = await reader.readexactly(size)
-            if not frame.startswith(b"\xff\xd8"):
-                raise PrinterError(tr("The camera did not deliver a JPEG."))
-            return frame
-        finally:
+        except BaseException:
             writer.close()
+            raise
+        return reader, writer
+
+    @staticmethod
+    async def _read_jpeg(reader: asyncio.StreamReader) -> bytes:
+        """One 16-byte header (little-endian size first) and the JPEG that follows it."""
+        header = await reader.readexactly(16)
+        size = int.from_bytes(header[0:4], "little")
+        if not 0 < size < 10_000_000:
+            raise PrinterError(tr("Invalid camera image received."))
+        frame = await reader.readexactly(size)
+        if not frame.startswith(b"\xff\xd8"):
+            raise PrinterError(tr("The camera did not deliver a JPEG."))
+        return frame
+
+    def _rtsp_url(self) -> str:
+        """The RTSP address; it holds the access code, so it must never be logged."""
+        return f"rtsps://bblp:{self.cfg['access_code']}@{self.cfg['host']}:322/streaming/live/1"
 
     async def _rtsp_frame(self) -> tuple[bytes, str] | None:
-        url = f"rtsps://bblp:{self.cfg['access_code']}@{self.cfg['host']}:322/streaming/live/1"
+        url = self._rtsp_url()
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
             "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "-",
@@ -1387,3 +1406,63 @@ class BambuPrinter(PrinterDriver):
             proc.kill()
             return None
         return (out, "image/jpeg") if out.startswith(b"\xff\xd8") else None
+
+    async def frames(self, fps: float):
+        if self._camera_mode == "url":
+            async with aiohttp.ClientSession() as session:
+                async for frame in url_frames(session, self.cfg["camera_url"], fps):
+                    yield frame
+        elif self._camera_mode == "jpeg":
+            async for frame in self._jpeg_frames(fps):
+                yield frame
+        elif self._camera_mode == "rtsp":
+            async for frame in self._rtsp_frames(fps):
+                yield frame
+
+    async def _jpeg_frames(self, fps: float):
+        """One connection to the port-6000 camera, frame after frame; images beyond fps are dropped."""
+        reader, writer = await asyncio.wait_for(self._open_camera(), timeout=12)
+        try:
+            interval = 1 / max(0.2, fps)
+            last: float | None = None
+            while True:
+                try:
+                    frame = await asyncio.wait_for(self._read_jpeg(reader), timeout=15)
+                except (asyncio.IncompleteReadError, ConnectionError):
+                    return                     # the camera closed the connection
+                except asyncio.TimeoutError:
+                    raise PrinterError(tr("The camera did not deliver an image in time.")) from None
+                now = _frame_clock()
+                if last is not None and now - last < interval - 0.002:   # margin for the read and loop time
+                    continue
+                last = now
+                yield frame, "image/jpeg"
+        finally:
+            writer.close()
+
+    async def _rtsp_frames(self, fps: float):
+        """One long-running ffmpeg that decodes the RTSP stream into an MJPEG byte stream."""
+        rate = f"{float(fps):g}"
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", self._rtsp_url(),
+            "-an", "-r", rate, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "-",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            buffer = b""
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(proc.stdout.read(65536), timeout=20)
+                except asyncio.TimeoutError:
+                    raise PrinterError(tr("The camera did not deliver an image in time.")) from None
+                if not chunk:                      # ffmpeg ended
+                    return
+                frames, buffer = split_jpegs(buffer + chunk)
+                for frame in frames:
+                    yield frame, "image/jpeg"
+        finally:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+            await proc.wait()

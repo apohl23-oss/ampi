@@ -241,7 +241,10 @@ let ws, wsTimer;
 function connect() {
   if (ws && ws.readyState <= 1) return;
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => $("#conn").classList.add("ok");
+  ws.onopen = () => {
+    $("#conn").classList.add("ok");
+    if (bigLive.key) startBigLive();      // AMPI restarted: its camera stream ended without the image noticing
+  };
   ws.onclose = () => {
     $("#conn").classList.remove("ok");
     clearTimeout(wsTimer);
@@ -452,6 +455,10 @@ function cameraFor(pid, place = "card") {
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openCamera(pid); } },
     };
     cams[key] = { pid, box: h("div", { class: "camera-box", ...open }, img, note), img, note };
+    // An error on the large image while it streams: the stream failed, so poll snapshots for a while
+    img.addEventListener("error", () => {
+      if (key === bigLive.key && bigLive.live && !bigLive.closing && $("#camera-dialog").open) bigLiveFailed();
+    });
     refreshCam(key);
   }
   return cams[key].box;
@@ -463,25 +470,29 @@ const fmtTaken = (ts) => (new Date(ts * 1000).toDateString() === new Date().toDa
 async function refreshCam(key) {
   const cam = cams[key];
   if (!cam || cam.img.dataset.loading) return;
+  if (key === bigLive.key && bigLive.live) return; // the stream owns the image
   cam.img.dataset.loading = "1";
   try {
     const res = await fetch(`/api/printers/${encodeURIComponent(cam.pid)}/snapshot`, { cache: "no-store", credentials: "same-origin" });
-    if (res.ok) {
+    const inLive = (k) => k === bigLive.key && bigLive.live;
+    if (res.ok && !inLive(key)) {
       // The server sends X-Image-Time only when the camera served an old image (e.g. it is asleep)
       const taken = Number(res.headers.get("X-Image-Time")) || 0;
-      const url = URL.createObjectURL(await res.blob());
+      const body = await res.blob();
+      if (inLive(key)) return; // live mode started while the snapshot was in flight
+      const url = URL.createObjectURL(body);
       const old = cam.img.src;
       cam.img.src = url;
       if (old.startsWith("blob:")) URL.revokeObjectURL(old);
       cam.note.textContent = taken ? t("Not live – image from {time}", { time: fmtTaken(taken) }) : "";
-      cam.note.hidden = !taken;
+      cam.note.hidden = !taken || inLive(key);
     }
   } catch { /* next attempt */ } finally {
     delete cam.img.dataset.loading;
   }
 }
 // Images on screen: the overview cards or the camera beside the controls (a hidden tab has no offsetParent).
-// The large view has its own, faster timer.
+// The large view streams live (or polls once a second while the stream does not work).
 function refreshVisibleCams() {
   if (document.hidden) return;
   for (const [key, cam] of Object.entries(cams)) {
@@ -491,25 +502,89 @@ function refreshVisibleCams() {
 }
 setInterval(refreshVisibleCams, 5000);
 
-// Large camera view: tapping an image opens it, refreshed every two seconds while it is open
-let bigCamTimer = null;
+// Large camera view: tapping an image opens it as a live stream (multipart/x-mixed-replace in the <img>). While the
+// page is visible the image streams without reloading; if the stream ends it falls back to snapshots every second and
+// retries the stream after 30 s. Closing the dialog or hiding the page ends the connection.
+const LIVE_RETRY_MS = 30000, LIVE_POLL_MS = 1000;
+const bigLive = { pid: null, key: null, live: false, retryTimer: null, pollTimer: null, closing: false, badge: null };
+
+// Live mode: the stream owns the big image, no polling, no "not live" note, a "Live" badge on it
+function startBigLive() {
+  const cam = cams[bigLive.key];
+  if (!cam || document.hidden || !$("#camera-dialog").open) return;
+  clearTimeout(bigLive.retryTimer);
+  clearTimeout(bigLive.pollTimer);
+  bigLive.retryTimer = bigLive.pollTimer = null;
+  bigLive.closing = false;
+  bigLive.live = true;
+  delete cam.img.dataset.loading; // a snapshot still in flight must not count later
+  if (!bigLive.badge) bigLive.badge = h("span", { class: "camera-live", title: t("Live image from the camera") }, t("Live"));
+  if (!bigLive.badge.isConnected) cam.box.appendChild(bigLive.badge);
+  cam.note.hidden = true;
+  cam.img.src = `/api/printers/${encodeURIComponent(cam.pid)}/stream?t=${Date.now()}`;
+}
+
+// Ends the stream for real: the flag keeps the resulting error event from counting as a failure
+function stopStreamImg() {
+  bigLive.closing = true;
+  bigLive.live = false;
+  const cam = cams[bigLive.key];
+  if (cam) {
+    cam.img.src = "data:,"; // aborts the stream request
+    if (bigLive.badge) bigLive.badge.remove();
+  }
+}
+// Leaves the dialog altogether: stream, poll and retry timer stop
+function stopBigLive() {
+  clearTimeout(bigLive.retryTimer);
+  clearTimeout(bigLive.pollTimer);
+  bigLive.retryTimer = bigLive.pollTimer = null;
+  stopStreamImg();
+  bigLive.closing = false;
+  bigLive.pid = bigLive.key = null;
+}
+// The stream ended (camera closed it, printer offline…): snapshots every second, stream again later
+function bigLiveFailed() {
+  stopStreamImg();
+  bigLive.closing = false;
+  const key = bigLive.key;
+  const poll = async () => {
+    bigLive.pollTimer = null;
+    if (bigLive.key !== key || bigLive.live || document.hidden) return; // visible again: startBigLive takes over
+    await refreshCam(key); // self-paced: next attempt when this one is done
+    if (bigLive.key === key && !bigLive.live && !document.hidden) bigLive.pollTimer = setTimeout(poll, LIVE_POLL_MS);
+  };
+  poll();
+  bigLive.retryTimer = setTimeout(() => { if (bigLive.key === key) startBigLive(); }, LIVE_RETRY_MS);
+}
 function openCamera(pid) {
   const s = S.states[pid];
   if (!s) return;
   const d = $("#camera-dialog");
   const key = `big:${pid}`;
+  if (bigLive.key !== key) stopBigLive(); // another printer: stop its stream first
   d.replaceChildren(
     h("div", { class: "card-head" }, h("h2", {}, lamp(s.status), h("span", {}, s.name)),
       h("button", { class: "ghost close", type: "button", "aria-label": t("Close"), onclick: () => d.close() }, "×")),
     cameraFor(pid, "big"),
     h("div", { class: "row camera-actions" }, lightBar(s),
       h("button", { class: "plain", type: "button", onclick: () => { d.close(); openControl(pid); } }, t("Open in Control"))));
-  refreshCam(key);
-  clearInterval(bigCamTimer);
-  bigCamTimer = setInterval(() => { if (!document.hidden) refreshCam(key); }, 2000);
-  d.onclose = () => clearInterval(bigCamTimer);
+  bigLive.pid = pid;
+  bigLive.key = key;
+  d.onclose = () => { if (bigLive.key === key) stopBigLive(); };
   d.showModal();
+  startBigLive();
 }
+// A hidden page must not keep the camera connection (phones, tablets); visible again: live on
+document.addEventListener("visibilitychange", () => {
+  if (!bigLive.key) return;
+  if (document.hidden) {
+    clearTimeout(bigLive.retryTimer); // no snapshots and no retries for a page nobody sees
+    clearTimeout(bigLive.pollTimer);
+    bigLive.retryTimer = bigLive.pollTimer = null;
+    stopStreamImg();
+  } else startBigLive();
+});
 $("#camera-dialog").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 // Tapping a printer card opens it in Control; buttons, switches and the camera image keep their own job
@@ -3164,11 +3239,52 @@ $("#chat-reset").addEventListener("click", () => api("/api/chat/reset", { method
 /* ---------- Speech output ---------- */
 const sayQueue = [];
 let saying = false;
+// Announcements this device did not play: switched off here (some devices stay silent on purpose, so only the
+// button shows it), or blocked by the browser until the page is tapped (then a toast, and the last two minutes
+// are played after the tap). Before, both went unnoticed: the server had announced, the device stayed silent.
+const missedSay = { count: 0, reason: "", replay: [] };
+const REPLAY_MS = 120000;
 function renderSound() {
   const b = $("#sound-toggle");
-  b.textContent = S.sound ? t("Voice on") : t("Voice off");
+  const n = missedSay.count;
+  b.textContent = (S.sound ? t("Voice on") : t("Voice off")) + (n ? ` · ${n}` : "");
   b.setAttribute("aria-pressed", String(S.sound));
+  b.classList.toggle("missed", n > 0);
+  b.title = !n ? t("Spoken announcements on this device. Which events are announced is set under Settings → Announcements.")
+    : missedSay.reason === "blocked" ? t("The browser blocked {n} announcement(s). Tap anywhere on the page to allow sound.", { n })
+    : t("{n} announcement(s) were not played because announcements are off on this device. Tap to switch them on.", { n });
 }
+function noteMissed(reason, m) {
+  if (m.kind === "chat") return;              // a reply read aloud is in the chat anyway
+  missedSay.count += 1;
+  missedSay.reason = reason;
+  if (reason === "blocked") {
+    missedSay.replay.push({ m, at: Date.now() });
+    // after the event's own toast, which shows the same text
+    if (missedSay.replay.length === 1) {
+      setTimeout(() => toast(t("The browser blocked an announcement. Tap anywhere on the page so AMPI may play sound."), "warn"), 5500);
+    }
+  }
+  renderSound();
+}
+function clearMissed() {
+  missedSay.count = 0;
+  missedSay.reason = "";
+  missedSay.replay = [];
+  renderSound();
+}
+// The first tap or key after a blocked announcement allows sound: play what is still recent
+function replayMissed() {
+  if (missedSay.reason !== "blocked") return;
+  const recent = missedSay.replay.filter((x) => Date.now() - x.at < REPLAY_MS).map((x) => x.m);
+  clearMissed();
+  if (!S.sound || !recent.length) return;
+  unlockAudio();                               // inside the gesture, for iOS
+  sayQueue.push(...recent);
+  if (!saying) drainSay();
+}
+document.addEventListener("pointerdown", replayMissed, true);
+document.addEventListener("keydown", replayMissed, true);
 const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 function unlockAudio() {
   // iOS only allows audio and speech after they were started once inside a tap.
@@ -3181,7 +3297,7 @@ function unlockAudio() {
 $("#sound-toggle").addEventListener("click", () => {
   S.sound = !S.sound;
   localStorage.setItem("ampi-sound", S.sound ? "1" : "0");
-  renderSound();
+  clearMissed();
   if (S.sound) {
     unlockAudio();
     toast(t("Announcements are on in this browser."));
@@ -3192,7 +3308,7 @@ $("#sound-toggle").addEventListener("click", () => {
 });
 
 function speak(m) {
-  if (!S.sound) return;
+  if (!S.sound) return noteMissed("off", m);
   sayQueue.push(m);
   if (!saying) drainSay();
 }
@@ -3201,8 +3317,8 @@ async function drainSay() {
   while (sayQueue.length) {
     const m = sayQueue.shift();
     try {
-      if (m.audio) await playAudio(m.audio);
-      else await speakBrowser(m.text);
+      const played = m.audio ? await playAudio(m.audio) : await speakBrowser(m.text);
+      if (played === "blocked") noteMissed("blocked", m);
     } catch (e) {
       console.warn("Announcement failed", e);
     }
@@ -3212,9 +3328,9 @@ async function drainSay() {
 function playAudio(url) {
   return new Promise((resolve) => {
     const a = new Audio(url);
-    a.onended = resolve;
-    a.onerror = resolve;
-    a.play().catch(resolve);
+    a.onended = () => resolve("ok");
+    a.onerror = () => resolve("error");
+    a.play().catch((e) => resolve(e && e.name === "NotAllowedError" ? "blocked" : "error"));
   });
 }
 /* Browser voice: chosen per device (every device has its own voices) and stored only there.
@@ -3236,15 +3352,18 @@ function pickVoice() {
   const wanted = localStorage.getItem(VOICE_KEY) || S.client.browser_voice || "";
   return voices.find((v) => v.name === wanted) || voices[0] || null;
 }
-function speakBrowser(text) {
-  if (!("speechSynthesis" in window) || !text) return Promise.resolve();
+async function speakBrowser(text) {
+  if (!("speechSynthesis" in window) || !text) return "ok";
   // Sentence by sentence: long utterances stall or break off in several browsers
   const parts = String(text).match(/[^.!?]+[.!?]*\s*/g) || [String(text)];
-  return parts.reduce((done, part) => done.then(() => speakSentence(part.trim())), Promise.resolve());
+  for (const part of parts) {
+    if (await speakSentence(part.trim()) === "blocked") return "blocked";
+  }
+  return "ok";
 }
 function speakSentence(text) {
   return new Promise((resolve) => {
-    if (!text) return resolve();
+    if (!text) return resolve("ok");
     const u = new SpeechSynthesisUtterance(text);
     u.lang = I18N.lang === "de" ? "de-DE" : "en-US";
     const v = pickVoice();
@@ -3252,10 +3371,10 @@ function speakSentence(text) {
       u.voice = v;
       u.lang = v.lang;
     }
-    u.onend = resolve;
-    u.onerror = resolve;
+    u.onend = () => resolve("ok");
+    u.onerror = (e) => resolve(e && e.error === "not-allowed" ? "blocked" : "error");
     speechSynthesis.speak(u);
-    setTimeout(resolve, 30000);
+    setTimeout(() => resolve("ok"), 30000);
   });
 }
 
@@ -4030,6 +4149,7 @@ async function renderSettings(reload = true) {
       field(t("Announcements on"), "announce.enabled", "bool"),
       field(t("Read the assistant's replies aloud"), "announce.speak_chat_replies", "bool"),
       ...Object.entries(EVENT_LABELS).map(([k, l]) => field(t(l), `announce.events.${k}`, "bool"))),
+    h("p", { class: "hint" }, t("Announcements play on every open AMPI page whose button at the top right shows “Voice on”. That button is set per device and starts off.")),
     h("h4", {}, t("Quiet hours")),
     h("div", { class: "fields" },
       field(t("Quiet hours on"), "announce.quiet_hours.enabled", "bool"),
@@ -4157,6 +4277,10 @@ async function renderSettings(reload = true) {
       ] : []),
       ...pluginFieldsFor("vision", c.vision.backend, `vision.${c.vision.backend}`)),
     cams.length ? h("div", { class: "row" }, visionPrinter, h("button", { class: "plain", type: "button", onclick: testVision }, t("Check now"))) : null,
+    h("h4", { class: "dev-sub" }, t("Live camera")),
+    h("div", { class: "fields" },
+      field(t("Frames per second in the large view"), "camera.live_fps", "num",
+        { step: "1", hint: t("1 to 15. While the large camera view is open, AMPI holds one connection to the camera. Bambu A1, A1 mini and P1 send about one image a second, the Snapmaker U1 about four.") })),
     h("h4", { class: "dev-sub" }, t("AI watcher")),
     S.client.ai_ready ? null : h("p", { class: "notice" }, t("The AI watcher and the image check with an AI model only run while the assistant is on: Settings → AI, “AI on” and an active provider that answers.")),
     h("div", { class: "fields" },

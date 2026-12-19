@@ -139,6 +139,8 @@ DEFAULTS: dict[str, Any] = {
         "report": True,           # AI report after every print (needs an active AI provider)
         "report_min_min": 10,     # shorter prints get no report
     },
+    # Live camera in the large view (camera.py): images a second of the one feed AMPI keeps open while someone watches
+    "camera": {"live_fps": 5},
     # Update check (updater.py): asks GitHub every interval_h hours whether there is something newer
     "updates": {"check": True, "interval_h": 6},
     # Bambu Lab: load the texts of HMS messages and print errors from Bambu Lab when a printer reports one
@@ -351,6 +353,15 @@ def normalize_watch(v: dict) -> dict:
             "report_min_min": number("report_min_min", 10, 0, 600)}
 
 
+def normalize_camera(v: dict) -> dict:
+    """The live camera setting: live_fps 1–15, default 5 (as the hub and the UI read it)."""
+    try:
+        fps = int(v.get("live_fps") if v.get("live_fps") is not None else 5)
+    except (TypeError, ValueError):
+        fps = 5
+    return {"live_fps": min(15, max(1, fps))}
+
+
 PROVIDER_KINDS = ("openai", "anthropic")
 EFFORTS = ("", "none", "low", "medium", "high", "xhigh", "max")      # "none": OpenAI-compatible servers only
 
@@ -462,6 +473,7 @@ class Config:
         data["tts"] = normalize_tts(data.get("tts"))
         data["stt"] = normalize_stt(data.get("stt"))
         data["watch"] = normalize_watch(data.get("watch") if isinstance(data.get("watch"), dict) else {})
+        data["camera"] = normalize_camera(data.get("camera") if isinstance(data.get("camera"), dict) else {})
         data["materials"] = normalize_materials(data.get("materials") or {})
         bambu = data.get("bambu") if isinstance(data.get("bambu"), dict) else {}
         data["bambu"] = {"hms_texts": bambu.get("hms_texts", True) is not False}

@@ -27,7 +27,7 @@ from yarl import URL
 from ..gcode_check import MAX_BYTES
 from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
-from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target, fetch_snapshot
+from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target, fetch_snapshot, url_frames
 
 log = logging.getLogger(__name__)
 
@@ -574,3 +574,9 @@ class RepRapPrinter(PrinterDriver):
             return None                              # the camera URL is a setting of the web UI, not of RRF
         return await fetch_snapshot(await self._ensure_session(), self.cfg["camera_url"],
                                     timeout=aiohttp.ClientTimeout(total=10))
+
+    async def frames(self, fps: float):
+        if not self.cfg.get("camera_url"):
+            return
+        async for frame in url_frames(await self._ensure_session(), self.cfg["camera_url"], fps):
+            yield frame

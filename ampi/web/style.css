@@ -218,6 +218,7 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .spool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .spool-summary .total { font-family: var(--font-display); font-weight: 700; margin-right: 4px; }
 .pill.warn { color: var(--warn); }
+.pill.missed { border-color: var(--warn); color: var(--warn); }   /* announcements this device did not play */
 .pill.warn[aria-pressed="true"] { border-color: var(--warn); box-shadow: 0 0 10px color-mix(in srgb, var(--warn) 35%, transparent); }
 .spool-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .spool-filters input[type="search"] { flex: 1 1 220px; }
@@ -241,6 +242,11 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 /* Old image (camera asleep): says from when it is, so nobody takes it for the live view */
 .camera-note { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: var(--radius-sm);
   font-size: 13px; color: #fff; background: rgba(0, 0, 0, .72); border-left: 3px solid var(--warn); }
+/* Live image of the camera stream in the large view: a red dot says the picture moves */
+.camera-live { position: absolute; top: 8px; left: 8px; display: flex; align-items: center; gap: 6px; padding: 3px 8px;
+  border-radius: var(--radius-sm); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: #fff; background: rgba(0, 0, 0, .72); pointer-events: none; }
+.camera-live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
 .notice { padding: 8px 12px; border-radius: var(--radius-sm); font-size: 14px; color: var(--warn);
   background: color-mix(in srgb, var(--warn) 12%, transparent); border-left: 3px solid var(--warn); }
 .notice.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); border-left-color: var(--bad); }

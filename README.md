@@ -30,7 +30,9 @@ send, print queues and the filament of an AMS tray.
 
 - **Overview** – status, progress, time left, layer, temperatures (multiple heads and chamber), filament with colors,
   AMS slots, camera image. Every printer card carries a status lamp: green printing, amber paused, red error. Tap a
-  card to open that printer in Control, tap its camera image for a large live view.
+  card to open that printer in Control, tap its camera image for a large live view: a smooth stream (5 frames a
+  second by default, up to 15 under *Settings → Live camera*) over one camera connection per printer, however
+  many devices watch.
 - **Emergency stop** – a red button on every tab stops all printers at once: every print cancelled, every heater off,
   preheating ended, print queues held. Klipper and RepRapFirmware printers can also be stopped hard (M112).
 - **Announcements** – print started/finished/paused/cancelled, errors, milestones, temperature problems, maintenance,

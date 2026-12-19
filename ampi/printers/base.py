@@ -291,6 +291,12 @@ class PrinterDriver(ABC):
     async def snapshot(self) -> tuple[bytes, str] | None:
         return None
 
+    async def frames(self, fps: float) -> AsyncIterator[tuple[bytes, str]]:
+        """Camera images one after another for the live view, at most fps a second (state.camera). By default
+        snapshot() in a loop; a driver whose camera sends a stream reads it over one connection instead."""
+        async for frame in poll_frames(self.snapshot, fps):
+            yield frame
+
     async def keep_heaters_on(self, seconds: float) -> None:
         """A preheat needs the heaters this long. Only printers that switch idle heaters off act on it."""
 
@@ -308,6 +314,76 @@ def first_jpeg(data: bytes) -> bytes | None:
         return None
     end = data.find(b"\xff\xd9", start + 2)
     return data[start:end + 2] if end >= 0 else None
+
+
+def split_jpegs(buffer: bytes) -> tuple[list[bytes], bytes]:
+    """The complete JPEG images in a piece of an MJPEG stream, and the rest that still waits for its end."""
+    frames = []
+    while True:
+        start = buffer.find(b"\xff\xd8")
+        if start < 0:                       # keep a lone 0xFF: the start marker may continue in the next piece
+            return frames, buffer[-1:] if buffer.endswith(b"\xff") else b""
+        end = buffer.find(b"\xff\xd9", start + 2)
+        if end < 0:
+            rest = buffer[start:]
+            return frames, rest if len(rest) <= MAX_FRAME else b""
+        frames.append(buffer[start:end + 2])
+        buffer = buffer[end + 2:]
+
+
+FRAME_RETRY_S = 2.0       # no image: ask again after this long
+
+
+async def poll_frames(fetch: Callable, fps: float, seen: bytes | None = None) -> AsyncIterator[tuple[bytes, str]]:
+    """Live images from a function that fetches one image: at most fps a second, the same image only once
+    (a camera that writes a file more slowly than it is read). seen: an image the caller already sent."""
+    interval = 1 / max(0.2, fps)
+    last = seen
+    if seen is not None:
+        await asyncio.sleep(interval)
+    while True:
+        started = time.monotonic()
+        try:
+            shot = await fetch()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("Camera image failed: %s", exc)
+            shot = None
+        if not shot:
+            await asyncio.sleep(FRAME_RETRY_S)
+            continue
+        if shot[0] != last:
+            last = shot[0]
+            yield shot
+        await asyncio.sleep(max(0.0, interval - (time.monotonic() - started)))
+
+
+async def url_frames(session: aiohttp.ClientSession, url: str, fps: float, **kwargs) -> AsyncIterator[tuple[bytes, str]]:
+    """Live images from a camera address: an MJPEG stream is read over one connection (images beyond fps are
+    dropped), a snapshot address is fetched again and again. Ends when the camera closes the stream."""
+    interval = 1 / max(0.2, fps)
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=20)
+    first = None
+    async with session.get(url, timeout=timeout, **kwargs) as resp:
+        if resp.status != 200:
+            raise PrinterError(tr("The camera answered with status {status}.", status=resp.status))
+        kind = resp.headers.get("Content-Type", "")
+        if kind.startswith("image/"):
+            first = await resp.read()
+            yield first, kind.split(";")[0]
+        else:
+            buffer, sent = b"", 0.0
+            async for chunk in resp.content.iter_any():
+                frames, buffer = split_jpegs(buffer + chunk)
+                if frames and time.monotonic() - sent >= interval:
+                    sent = time.monotonic()
+                    yield frames[-1], "image/jpeg"
+    if first is not None:                  # a snapshot address: fetch it again and again
+        async def one() -> tuple[bytes, str] | None:
+            return await fetch_snapshot(session, url, timeout=aiohttp.ClientTimeout(total=10), **kwargs)
+        async for frame in poll_frames(one, fps, seen=first):
+            yield frame
 
 
 async def fetch_snapshot(session: aiohttp.ClientSession, url: str, **kwargs) -> tuple[bytes, str] | None:

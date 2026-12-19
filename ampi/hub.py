@@ -18,6 +18,7 @@ from typing import AsyncIterator
 
 from . import costs, gcode_check, i18n, plugin_process, plugins
 from .assistant import Assistant
+from .camera import CameraFeeds
 from .colorimetry import ColourCatalogue
 from .config import Config
 from .db import Database
@@ -171,6 +172,7 @@ class Hub:
         self.webhooks = Webhooks(self)
         self.vision = Vision(self)
         self.watch = ProcessWatch(self)
+        self.cameras = CameraFeeds(self)               # live camera feeds, one connection per watched camera
         self.preheater = Preheater(self)
         self.updater = Updater(self)
         self.maintenance = Maintenance(data_dir / "maintenance.json")
@@ -201,6 +203,7 @@ class Hub:
             log.debug("light show: not stopped in time", exc_info=True)
         for task in self._tasks:
             task.cancel()
+        await self.cameras.stop()               # the feeds use the drivers, so they end before them
         for driver in list(self.drivers.values()):
             await driver.stop()
         self.drivers.clear()
@@ -211,6 +214,7 @@ class Hub:
         to stop, and a second reload in between would find printers gone that its own list still holds."""
         async with self._reload_lock:
             await self._reload_printers()
+            await self.cameras.restart()        # a replaced driver: its live camera connects again, viewers stay
 
     async def _reload_printers(self) -> None:
         plugins.REGISTRY.configure(self.config.get("plugins"))    # which printer types exist right now

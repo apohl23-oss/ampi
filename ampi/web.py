@@ -602,7 +602,20 @@ async def printer_report(request: web.Request) -> web.Response:
 
 
 async def printer_snapshot(request: web.Request) -> web.Response:
-    driver = request.app[HUB].driver(request.match_info["pid"])
+    hub = request.app[HUB]
+    pid = request.match_info["pid"]
+    driver = hub.driver(pid)
+    live = hub.cameras.latest(pid)       # a running live feed: no second connection to the camera
+    if live:
+        body, content_type = live
+        return web.Response(body=body, content_type=content_type.split(";")[0], headers={"Cache-Control": "no-store"})
+    if hub.cameras.running(pid):         # the feed holds the camera (some serve one client only): its last image
+        old = hub.cameras.newest(pid)
+        if not old:
+            return web.json_response({"error": tr("No camera image available")}, status=404)
+        body, content_type, taken = old
+        return web.Response(body=body, content_type=content_type.split(";")[0],
+                            headers={"Cache-Control": "no-store", "X-Image-Time": f"{taken:.0f}"})
     try:
         result = await driver.snapshot()
     except Exception as exc:
@@ -615,6 +628,37 @@ async def printer_snapshot(request: web.Request) -> web.Response:
     if driver.stale_image_time:              # old image (camera asleep): the UI shows from when
         headers["X-Image-Time"] = f"{driver.stale_image_time:.0f}"
     return web.Response(body=body, content_type=content_type.split(";")[0], headers=headers)
+
+
+STREAM_BOUNDARY = "ampiframe"
+
+
+async def printer_stream(request: web.Request) -> web.StreamResponse:
+    """The live camera of a printer as an MJPEG stream (multipart/x-mixed-replace), fed by one shared camera
+    connection per printer."""
+    hub = request.app[HUB]
+    pid = request.match_info["pid"]
+    driver = hub.driver(pid)
+    if not driver.state.camera:
+        return web.json_response({"error": tr("No camera image available")}, status=404)
+    resp = web.StreamResponse(status=200, headers={
+        "Content-Type": f"multipart/x-mixed-replace; boundary={STREAM_BOUNDARY}",
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
+    })
+    await resp.prepare(request)
+
+    def alive() -> bool:                      # a closed view is noticed even while the camera sends nothing
+        return request.transport is not None and not request.transport.is_closing()
+
+    try:
+        async for body, kind in hub.cameras.feed(pid).watch(alive):
+            part = (f"--{STREAM_BOUNDARY}\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\n\r\n"
+                    .encode("latin-1") + body + b"\r\n")
+            await resp.write(part)
+    except (ConnectionResetError, ConnectionError):
+        pass                                  # the client is gone; watch() unregisters it in its finally
+    return resp
 
 
 async def chat(request: web.Request) -> web.Response:
@@ -956,6 +1000,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/printers/{pid}/storage/download", storage_download)
     r.add_put("/api/printers/{pid}/storage/settings", storage_settings)
     r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
+    r.add_get("/api/printers/{pid}/stream", printer_stream)
     r.add_get("/api/printers/{pid}/report", printer_report)
     r.add_post("/api/chat", chat)
     r.add_post("/api/chat/reset", chat_reset)
@@ -992,12 +1037,17 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     async def on_cleanup(app: web.Application) -> None:
         await app[HUB].stop()
 
+    async def on_shutdown(app: web.Application) -> None:
+        # Long-lived stream handlers would otherwise hold the stop: end every feed, so each stream returns
+        await app[HUB].cameras.stop()
+
     async def revalidate_static(request: web.Request, response: web.StreamResponse) -> None:
         # Otherwise the browser keeps a stale app.js from its cache after an update
         if request.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache"
 
     app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)
     app.on_response_prepare.append(revalidate_static)
     return app

@@ -30,7 +30,7 @@ import aiohttp
 from ..gcode_check import color_distance, model_info, plate_gcode
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
-from .base import NotSupported, PrinterDriver, PrinterError, check_target, fetch_snapshot
+from .base import NotSupported, PrinterDriver, PrinterError, check_target, fetch_snapshot, url_frames
 from .base import first_jpeg  # noqa: F401  (re-exported for callers of the FlashForge module)
 
 log = logging.getLogger(__name__)
@@ -586,7 +586,14 @@ class FlashForgePrinter(PrinterDriver):
         if data.get("code") not in (0, "0"):
             raise PrinterError(api_error(data.get("code"), str(data.get("message") or "")))
 
+    def _camera_address(self) -> str:
+        return (self.cfg.get("camera_url") or str(self._detail.get("cameraStreamUrl") or "")
+                or f"http://{self.cfg.get('host', '')}:{CAMERA_PORT}/?action=stream")
+
     async def snapshot(self) -> tuple[bytes, str] | None:
-        url = (self.cfg.get("camera_url") or str(self._detail.get("cameraStreamUrl") or "")
-               or f"http://{self.cfg.get('host', '')}:{CAMERA_PORT}/?action=stream")
-        return await fetch_snapshot(await self._ensure_session(), url)
+        return await fetch_snapshot(await self._ensure_session(), self._camera_address())
+
+    async def frames(self, fps: float):
+        # The 8080 server serves one client at a time: the live view holds that one connection.
+        async for frame in url_frames(await self._ensure_session(), self._camera_address(), fps):
+            yield frame
