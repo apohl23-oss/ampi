@@ -12,7 +12,8 @@ from .printers.base import PrinterDriver
 log = logging.getLogger(__name__)
 
 FEED_IDLE_S = 10        # last viewer gone: keep the camera connection this long (reopening the view is instant)
-FEED_RESTART_S = 3      # frames() ended or failed: start it again after this long while someone still watches
+FEED_RESTART_S = 3      # frames() ended or failed: first wait before starting it again while someone watches
+FEED_RESTART_MAX_S = 60  # the wait doubles after every attempt that brought no image, up to this
 LATEST_MAX_AGE_S = 3    # a snapshot request gets the running feed's newest image when it is at most this old
 VIEWER_CHECK_S = 5      # no image this long: check whether the viewer is still connected
 
@@ -175,6 +176,7 @@ class CameraFeed:
 
     async def _produce(self) -> None:
         failed = False
+        delay = FEED_RESTART_S
         while self._viewers:
             driver = self._driver = self._driver_for()
             if driver is None:            # the printer is gone (e.g. settings reload): the feed ends
@@ -189,6 +191,7 @@ class CameraFeed:
             try:
                 async for body, kind in gen:
                     failed = False
+                    delay = FEED_RESTART_S             # an image resets the wait
                     self._latest = (body, kind, time.monotonic())
                     for queue in list(self._viewers):
                         self._put(queue, (body, kind))
@@ -209,7 +212,8 @@ class CameraFeed:
                         pass
             if not self._viewers:
                 break
-            await asyncio.sleep(FEED_RESTART_S)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, FEED_RESTART_MAX_S)
 
 
 class CameraFeeds:

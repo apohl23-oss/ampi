@@ -21,6 +21,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+from .proc import no_window
 from .storage import data_dir, platform_dir
 
 APP = "AMPI"
@@ -339,7 +340,7 @@ def _win_startup_dir() -> Path:
 def _win_desktop_dir() -> Path:
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
-                             capture_output=True, text=True, timeout=15).stdout.strip()
+                             capture_output=True, text=True, timeout=15, **no_window()).stdout.strip()
         if out:
             return Path(out)
     except (OSError, subprocess.SubprocessError):
@@ -366,7 +367,7 @@ def _win_shortcut(path: Path, args: list[str], description: str) -> None:
            "AMPI_DESC": description, "AMPI_ICON": _win_icon()}
     path.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=env, check=True,
-                   capture_output=True, timeout=60)
+                   capture_output=True, timeout=60, **no_window())
 
 
 def _windows_install(host: str, port: int, autostart: bool, shortcuts: bool, dry_run: bool) -> list[str]:

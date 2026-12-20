@@ -42,6 +42,7 @@ import aiohttp
 from . import __version__, _build
 from .i18n import tr
 from .model import ACTIVE
+from .proc import no_window
 
 if TYPE_CHECKING:
     from .hub import Hub
@@ -82,7 +83,7 @@ def install_kind(root: Path = ROOT) -> str:
 def run(args: list[str], cwd: Path | None = None, timeout: float = 120) -> str:
     """Runs a command; its output, or an UpdateError with the end of its error output."""
     try:
-        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout, **no_window())
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise UpdateError(tr("{command} could not run: {error}", command=args[0], error=exc)) from exc
     if done.returncode != 0:

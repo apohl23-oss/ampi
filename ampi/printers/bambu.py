@@ -33,6 +33,7 @@ from ..materials import DEFAULT_MATERIALS, find_profile
 from ..model import ACTIVE, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
 from ..object_use import ObjectUse
 from ..printer_files import stream_blocking
+from ..proc import no_window, reap
 from ..speech import farbname
 from . import bambu_files, bambu_hms
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target, split_jpegs, url_frames
@@ -1483,13 +1484,14 @@ class BambuPrinter(PrinterDriver):
         proc = await asyncio.create_subprocess_exec(
             self._ffmpeg or "ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
             "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "-",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **no_window())
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=20)
         except asyncio.TimeoutError:
-            proc.kill()
             self._camera_failed(["no image within 20 s"])
             return None
+        finally:
+            await reap(proc)
         if out and out.startswith(b"\xff\xd8"):
             self.camera_error = ""
             return out, "image/jpeg"
@@ -1535,7 +1537,7 @@ class BambuPrinter(PrinterDriver):
         proc = await asyncio.create_subprocess_exec(
             self._ffmpeg or "ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp",
             "-i", self._rtsp_url(), "-an", "-r", rate, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "-",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **no_window())
         tail: deque[str] = deque(maxlen=5)
         errors = getattr(proc, "stderr", None)
         reader = asyncio.create_task(_keep_tail(errors, tail)) if errors is not None else None
@@ -1562,9 +1564,4 @@ class BambuPrinter(PrinterDriver):
         finally:
             if reader is not None:
                 reader.cancel()
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-            await proc.wait()
+            await reap(proc)

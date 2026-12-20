@@ -8,6 +8,7 @@ import os
 
 from . import __version__, plugins
 from .i18n import N_, get_language, tr, tr_marked
+from .proc import no_window, reap
 from .speech import sprechtext
 
 log = logging.getLogger(__name__)
@@ -70,14 +71,16 @@ async def run_ssh(cfg: dict, remote_command: str, data: bytes, timeout: float) -
     argv = ssh_argv(cfg) + [remote_command]
     try:
         proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.PIPE,
-                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                                                    **no_window())
     except FileNotFoundError as exc:
         raise VoiceError(tr("The ssh program was not found.")) from exc
     try:
         out, err = await asyncio.wait_for(proc.communicate(data), timeout=timeout)
     except asyncio.TimeoutError as exc:
-        proc.kill()
         raise VoiceError(tr("Timed out after {seconds:.0f} s", seconds=timeout)) from exc
+    finally:
+        await reap(proc)        # ended already, or killed after a timeout or when the caller gave up
     if proc.returncode != 0:
         detail = err.decode("utf-8", "replace").strip()[-300:]
         raise VoiceError(tr("SSH command failed ({code}): {detail}", code=proc.returncode, detail=detail))

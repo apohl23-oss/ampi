@@ -328,6 +328,9 @@ class FailingProcess:
     async def communicate(self):
         return b"", self.err
 
+    async def wait(self):
+        return self.returncode
+
 
 def rtsp_printer(**cfg) -> BambuPrinter:
     return BambuPrinter({"id": "x1", "name": "X1C", "serial": "S", "model": "x1c", "host": "192.168.1.50",
