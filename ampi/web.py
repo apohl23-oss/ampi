@@ -47,6 +47,7 @@ ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_f
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
 # GET requests a monitoring token must not make: the config holds keys, the account list shows e-mail addresses
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")   # what a web page may send to any server, and only reads
 READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
                     "/api/spools/export"}     # the whole library with prices and notes: no monitoring download
 READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
@@ -136,6 +137,11 @@ def _read_only_allowed(request: web.Request) -> bool:
 
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
+    # A foreign web page in the same browser must not change anything here: without an access token everything local
+    # is open, and a plain form or fetch() from another site would heat a printer. Reading stays as it was (a foreign
+    # page cannot read the answers), and /mcp answers in JSON-RPC itself.
+    if request.method not in SAFE_METHODS and request.path != "/mcp" and not _origin_allowed(request):
+        return web.json_response({"error": "Origin not allowed"}, status=403)
     if _from_funnel(request):
         # An internet request (Tailscale Funnel) reaches the MCP server and nothing else: the page, the API and the
         # camera stay in the tailnet. The header can only take rights away, so a client faking it gains nothing.
@@ -484,8 +490,6 @@ async def spools_import(request: web.Request) -> web.Response:
     """Imports a filament library file sent as the body. Query: mode (add, merge, replace), assignments, tags,
     materials (1 = take them from the file) and dry_run (1 = only tell what would happen). Nothing is written
     unless every entry could be read; "replace" saves the whole library to the data folder first."""
-    if not _origin_allowed(request):    # without an access token a foreign page could replace the library
-        return web.json_response({"error": "Origin not allowed"}, status=403)
     hub = request.app[HUB]
     too_big = tr("The file is larger than {size} MB.", size=spool_io.MAX_BYTES // (1024 * 1024))
     if request.content_length and request.content_length > spool_io.MAX_BYTES:

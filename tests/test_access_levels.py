@@ -1,5 +1,6 @@
 """Access levels end to end: the level auth_middleware works out is the one /mcp and /ws use, a monitoring token
-gets no chat, pending actions or control tools, and no foreign web page reaches the WebSocket or /mcp."""
+gets no chat, pending actions or control tools, and no foreign web page reaches the WebSocket or /mcp or changes
+anything."""
 
 import asyncio
 
@@ -174,6 +175,32 @@ def test_ws_refuses_a_foreign_web_page_also_without_any_token(tmp_path):
             await ws.close()
             with pytest.raises(aiohttp.WSServerHandshakeError):       # sandboxed frames and file pages say "null"
                 await client.ws_connect("/ws", headers={"Origin": "null"})
+
+    asyncio.run(scenario())
+
+
+def test_no_foreign_web_page_changes_anything_also_without_any_token(tmp_path):
+    """A form or fetch() on another site is sent with the browser's access: every request that changes something
+    is refused when it comes from a foreign page, the page's own requests and programs without Origin are not."""
+    async def scenario():
+        hub = _hub(tmp_path, read="", mcp="")
+        async with TestClient(TestServer(create_app(hub))) as client:
+            spool = {"vendor": "Sunlu", "material": "PLA"}
+            for origin in ("http://evil.example", "null"):
+                foreign = {"Origin": origin}
+                assert (await client.post("/api/spools", json=spool, headers=foreign)).status == 403
+                assert (await client.post("/api/login", data="token=x", headers=foreign)).status == 403
+            assert hub.spools.list() == []
+            created = await (await client.post("/api/spools", json=spool, headers={"Origin": _own(client)})).json()
+            assert (await client.post("/api/spools", json=spool)).status == 200          # curl, Home Assistant
+            path = f"/api/spools/{created['id']}"
+            assert (await client.delete(path, headers={"Origin": "http://evil.example"})).status == 403
+            assert (await client.put(path, json={"notes": "x"}, headers={"Origin": "http://evil.example"})
+                    ).status == 403
+            assert len(hub.spools.list()) == 2
+            assert (await client.get("/api/spools", headers={"Origin": "http://evil.example"})).status == 200
+            proxied = {"Origin": "https://ampi.example.org", "X-Forwarded-Host": "ampi.example.org"}
+            assert (await client.post("/api/spools", json=spool, headers=proxied)).status == 200
 
     asyncio.run(scenario())
 

@@ -198,9 +198,10 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
 - **Monitoring token (optional).** Under **Settings → Server** a second token opens status, camera, history and
   statistics, but no control, no assistant and no settings – for a dashboard or Home Assistant, also as
   `Authorization: Bearer <token>`.
-- **No foreign web pages.** The live connection (WebSocket) and `/mcp` only accept AMPI's own page, also without a
-  token: another web site open in the same browser cannot read along. Behind a reverse proxy that changes the
-  address, enter the address you open AMPI at in `config.json` as
+- **No foreign web pages.** The live connection (WebSocket), `/mcp` and every request that changes something only
+  accept AMPI's own page, also without a token: another web site open in the same browser can neither read along nor
+  heat a printer or change spools. Programs that send no web page address (Home Assistant, scripts, MCP clients) are
+  not affected. Behind a reverse proxy that changes the address, enter the address you open AMPI at in `config.json` as
   `"server": {"allowed_origins": ["https://ampi.example.org"]}`; `tailscale serve` needs nothing.
 - **Not on the internet.** Do not forward AMPI's port on your router; use Tailscale or a VPN.
 
