@@ -1312,7 +1312,9 @@ function drawFilament() {
   const spools = S.spools || [];
   const ctl = S.access !== "read";
   const toolbar = h("div", { class: "toolbar" },
-    h("button", { class: "primary", type: "button", disabled: !ctl, onclick: () => editSpool(null) }, t("Add spool")));
+    h("button", { class: "primary", type: "button", disabled: !ctl, onclick: () => editSpool(null) }, t("Add spool")),
+    h("button", { class: "ghost", type: "button", disabled: !ctl, onclick: exportLibrary }, t("Export…")),
+    h("button", { class: "ghost", type: "button", disabled: !ctl, onclick: importLibrary }, t("Import…")));
   if (!spools.length) {
     box.replaceChildren(toolbar, h("p", { class: "muted" }, t("No spools yet. Add your spools here: AMPI then shows the rest under each filament and warns when a print needs more than is left.")));
     return;
@@ -1395,6 +1397,135 @@ function spoolCard(sp, ctl) {
         if (!(await confirmBox(t("Archive “{name}”? It disappears from the list and from its printer.", { name: sp.name }), t("Archive")))) return;
         await spoolCall(`/api/spools/${sp.id}`, "DELETE");
       } }, t("Archive"))));
+}
+
+/* ---------- Filament library: export and import ----------
+   A file to keep, to move the library to another AMPI or to open in a spreadsheet (spool_io.py). Printer slots and
+   RFID tags only go along on request: another AMPI would put these spools into its own printers. */
+function libCheck(text, checked = false, hint = "") {
+  const input = h("input", { type: "checkbox", checked, id: `fld-${++fieldHelpSeq}` });
+  const el = h("div", { class: "lib-option" },
+    h("div", { class: "field check" }, input, h("label", { for: input.id }, h("span", {}, text))),
+    hint ? h("small", { class: "hint" }, hint) : null);
+  return { el, input };
+}
+
+function libChoice(options, value) {
+  const name = `lib-${++fieldHelpSeq}`;
+  const items = options.map(([v, text, hint]) => {
+    const input = h("input", { type: "radio", name, value: v, checked: v === value, id: `fld-${++fieldHelpSeq}` });
+    return { input, el: h("div", { class: "lib-option" },
+      h("div", { class: "field check" }, input, h("label", { for: input.id }, h("span", {}, text))),
+      hint ? h("small", { class: "hint" }, hint) : null) };
+  });
+  return { els: items.map((x) => x.el), inputs: items.map((x) => x.input),
+    value: () => (items.find((x) => x.input.checked) || items[0]).input.value };
+}
+
+function saveBlob(blob, name) {
+  const a = h("a", { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+function exportLibrary() {
+  const format = libChoice([["json", t("JSON – to import again")], ["csv", t("CSV – for a spreadsheet (spools only)")]], "json");
+  const archived = libCheck(t("Include archived spools"));
+  const materials = libCheck(t("Include material profiles"), true);
+  const moving = libCheck(t("Include printer slots and RFID tags"), false,
+    t("Only for a move to the same printers: another AMPI would put these spools into its own slots."));
+  format.inputs.forEach((r) => r.addEventListener("change", () => { materials.input.disabled = format.value() === "csv"; }));
+  const form = h("div", {}, h("fieldset", {}, h("legend", {}, t("Format")), format.els), archived.el, materials.el, moving.el);
+  spoolDialog(t("Export filament library"), form, async () => {
+    const json = format.value() === "json";
+    const q = new URLSearchParams({ format: format.value(), archived: +archived.input.checked,
+      materials: +(json && materials.input.checked), assignments: +moving.input.checked, tags: +moving.input.checked });
+    try {
+      const res = await api(`/api/spools/export?${q}`, { raw: true });
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || `ampi-filament.${format.value()}`;
+      saveBlob(await res.blob(), name);
+      toast(t("Filament library saved as {file}.", { file: name }));
+      return true;
+    } catch (e) {
+      toast(e.message, "warn");
+      return false;
+    }
+  }, t("Export"));
+}
+
+let libraryFile = null;      // one hidden file field, kept: a cancelled file picker fires no event to remove it
+function importLibrary() {
+  if (!libraryFile) {
+    libraryFile = h("input", { type: "file", accept: ".json,application/json", hidden: true });
+    libraryFile.addEventListener("change", () => {
+      const chosen = libraryFile.files && libraryFile.files[0];
+      libraryFile.value = "";
+      if (chosen) importDialog(chosen);
+    });
+    document.body.append(libraryFile);
+  }
+  libraryFile.click();
+}
+
+function importCounts(r) {
+  const parts = [t("{new} new, {updated} updated", r)];
+  if (r.skipped) parts.push(t("{skipped} skipped", r));
+  if (r.materials_new || r.materials_updated) parts.push(t("material profiles: {materials_new} new, {materials_updated} changed", r));
+  return parts.join("; ");
+}
+
+// The server reads the file and answers what an import would do (dry run) on every change of the choices; only
+// "Import" writes, and "Replace" asks once more.
+function importDialog(chosen) {
+  const mode = libChoice([
+    ["add", t("Add as new spools")],
+    ["merge", t("Update matching spools, add the rest"), t("A spool matches when name, manufacturer, material and colour are the same.")],
+    ["replace", t("Replace the whole library"), t("Every spool here is removed first. AMPI saves the current library to its data folder before.")],
+  ], "add");
+  const materials = libCheck(t("Take material profiles from the file"), true);
+  const moving = libCheck(t("Take printer slots and RFID tags from the file"), false,
+    t("Only for a file from your own AMPI with the same printers."));
+  const result = h("div", { class: "lib-result" }, h("p", { class: "muted" }, t("Loading …")));
+  const query = (dry) => new URLSearchParams({ mode: mode.value(), materials: +materials.input.checked,
+    assignments: +moving.input.checked, tags: +moving.input.checked, dry_run: +dry });
+  let seq = 0;
+  let readable = false;
+  const preview = async () => {
+    const mine = ++seq;
+    readable = false;
+    try {
+      const r = await api(`/api/spools/import?${query(true)}`, { method: "POST", body: chosen });
+      if (mine !== seq) return;
+      readable = true;
+      // replaceChildren() would insert null as the text "null", so filter first
+      result.replaceChildren(...[h("p", {}, importCounts(r)),
+        r.warnings && r.warnings.length ? h("ul", { class: "muted" }, r.warnings.map((w) => h("li", {}, w))) : null,
+      ].filter(Boolean));
+    } catch (e) {
+      if (mine === seq) result.replaceChildren(h("p", { class: "notice warn" }, e.message));
+    }
+  };
+  [...mode.inputs, materials.input, moving.input].forEach((el) => el.addEventListener("change", preview));
+  const form = h("div", {}, h("p", {}, h("b", {}, chosen.name)),
+    h("fieldset", {}, h("legend", {}, t("How to import")), mode.els), materials.el, moving.el, result);
+  spoolDialog(t("Import filament library"), form, async () => {
+    if (!readable) return false;
+    if (mode.value() === "replace"
+        && !(await confirmBox(t("Replace the whole filament library with the file? The spools here are removed."), t("Replace")))) return false;
+    try {
+      const r = await api(`/api/spools/import?${query(false)}`, { method: "POST", body: chosen });
+      toast(t("Imported: {counts}", { counts: importCounts(r) }));
+      if (r.backup) toast(t("The previous library was saved as {file}.", { file: r.backup }));
+      renderFilament();
+      return true;
+    } catch (e) {
+      toast(e.message, "warn");
+      return false;
+    }
+  }, t("Import"));
+  preview();
 }
 
 async function spoolCall(path, method, body) {

@@ -215,6 +215,11 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .spool-dialog .catalog .row + .row { margin-top: 8px; }
 .spool-dialog .catalog input[type="search"] { flex: 1 1 200px; }
 .spool-dialog .notice { margin: 0 0 12px; }
+/* Filament library export/import: an option with its hint below it, the dry-run answer with its notes */
+.lib-option { margin: 8px 0; }
+.lib-option > .hint { display: block; margin: 2px 0 0 26px; }
+.lib-result { margin-top: 12px; }
+.lib-result ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
 /* Inventory: totals per material, then search, filters and sorting */
 .spool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .spool-summary .total { font-family: var(--font-display); font-weight: 700; margin-right: 4px; }

@@ -808,5 +808,17 @@
   "ChatGPT cannot check the plan's usage right now. Try again later.": "ChatGPT kann die Nutzung des Abos gerade nicht prüfen. Bitte später erneut versuchen.",
   "AMPI has no access token. Set one before you make the MCP server reachable from the internet.": "AMPI hat kein Zugangstoken. Bitte eines setzen, bevor der MCP-Server aus dem Internet erreichbar wird.",
   "LAN liveview is switched off on the printer, so it sends no camera image. Switch it on in the printer's settings (LAN Only → LAN liveview).": "LAN-Liveview ist am Drucker ausgeschaltet, deshalb sendet er kein Kamerabild. Schalte es in den Einstellungen des Druckers ein (LAN Only → LAN-Liveview).",
-  "The camera image of this printer needs ffmpeg. Install it (Windows: winget install Gyan.FFmpeg, macOS: brew install ffmpeg, Linux: the ffmpeg package) and restart AMPI.": "Das Kamerabild dieses Druckers braucht ffmpeg. Installiere es (Windows: winget install Gyan.FFmpeg, macOS: brew install ffmpeg, Linux: das Paket ffmpeg) und starte AMPI neu."
+  "The camera image of this printer needs ffmpeg. Install it (Windows: winget install Gyan.FFmpeg, macOS: brew install ffmpeg, Linux: the ffmpeg package) and restart AMPI.": "Das Kamerabild dieses Druckers braucht ffmpeg. Installiere es (Windows: winget install Gyan.FFmpeg, macOS: brew install ffmpeg, Linux: das Paket ffmpeg) und starte AMPI neu.",
+  "The file is larger than {size} MB.": "Die Datei ist größer als {size} MB.",
+  "The file is not an AMPI filament library.": "Die Datei ist keine AMPI-Filamentbibliothek.",
+  "This filament library comes from a newer AMPI (format version {version}). Update AMPI first.": "Diese Filamentbibliothek stammt aus einem neueren AMPI (Formatversion {version}). Aktualisiere AMPI zuerst.",
+  "The file has more than {count} spools.": "Die Datei enthält mehr als {count} Spulen.",
+  "Unknown import mode: {mode}": "Unbekannte Importart: {mode}",
+  "Entry {number} is not a spool and was skipped.": "Eintrag {number} ist keine Spule und wurde übersprungen.",
+  "{name}: unknown currency {currency}, the price was kept without a currency.": "{name}: unbekannte Währung {currency}, der Preis wurde ohne Währung übernommen.",
+  "{name}: the printer {printer} does not exist here, the spool was imported without a slot.": "{name}: Den Drucker {printer} gibt es hier nicht, die Spule wurde ohne Platz übernommen.",
+  "{name}: slot {slot} of {printer} is already taken by another spool in the file, the spool was imported without a slot.": "{name}: Platz {slot} von {printer} ist schon von einer anderen Spule aus der Datei belegt, die Spule wurde ohne Platz übernommen.",
+  "{name}: the RFID tag is not valid and was not imported.": "{name}: Das RFID-Tag ist ungültig und wurde nicht übernommen.",
+  "{name}: the RFID tag is already used by another spool and was not imported.": "{name}: Das RFID-Tag gehört schon zu einer anderen Spule und wurde nicht übernommen.",
+  "… and {count} more notes.": "… und {count} weitere Hinweise."
 }

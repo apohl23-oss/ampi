@@ -283,6 +283,40 @@ class SpoolStore:
         self._refresh()
         return [self.get(spool_id) for spool_id in used]
 
+    def apply_import(self, creates: list[dict], updates: list[tuple[int, dict]], replace: bool = False) -> int:
+        """Writes an import plan (from spool_io.plan_import) in one transaction: all spools or none.
+        Returns the number of rows written."""
+        now = time.time()
+        with self._conn() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                if replace:
+                    con.execute("DELETE FROM spools")
+                placed: list[tuple[int, dict]] = []
+                for spool_id, row in updates:
+                    keys = [k for k in FIELDS if k in row]
+                    con.execute(f"UPDATE spools SET {', '.join(f'{k} = ?' for k in keys)}, updated = ? WHERE id = ?",
+                                (*[self._stored(row, k) for k in keys], now, int(spool_id)))
+                    placed.append((int(spool_id), row))
+                for row in creates:
+                    keys = [k for k in FIELDS if k in row]
+                    cur = con.execute(f"INSERT INTO spools ({', '.join(keys)}, created, updated) "
+                                      f"VALUES ({', '.join('?' for _ in keys)}, ?, ?)",
+                                      (*[self._stored(row, k) for k in keys], now, now))
+                    placed.append((cur.lastrowid, row))
+                for spool_id, row in placed:          # a slot holds one spool: its earlier one goes out
+                    if row.get("printer_id") and row.get("slot"):
+                        con.execute("UPDATE spools SET printer_id = '', slot = '' "
+                                    "WHERE printer_id = ? AND slot = ? AND id != ?",
+                                    (row["printer_id"], str(row["slot"]), spool_id))
+                written = len(placed)
+                con.execute("COMMIT")
+            except Exception:
+                con.execute("ROLLBACK")
+                raise
+        self._refresh()
+        return written
+
     def assigned(self, printer_id: str) -> dict[str, int]:
         """slot → spool id of the spools in this printer."""
         return {slot: spool["id"] for (pid, slot), spool in self._slots.items() if pid == printer_id}

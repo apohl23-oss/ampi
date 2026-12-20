@@ -9,6 +9,8 @@ import json
 import logging
 import mimetypes
 import re
+import time
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -18,7 +20,7 @@ from . import __version__, costs, i18n
 from . import colorimetry
 from . import label as spool_label
 from . import mcp as mcp_server
-from . import metrics, openspool, plugins
+from . import metrics, openspool, plugins, spool_io
 from .assistant import AIError
 from .config import OWN_ROUTE_SECTIONS, normalize_printer, restore_secrets
 from .cost_presets import ECB_URL
@@ -31,6 +33,7 @@ from .printers import PrinterError
 from .printers.probe import check_connection
 from .spoolman_db import ATTRIBUTION, CatalogError
 from .spools import SIZES, TYPICAL_TARE
+from .storage import write_json
 from .voice import VoiceError, list_voices, synthesize, transcribe
 
 log = logging.getLogger(__name__)
@@ -44,7 +47,8 @@ ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_f
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
 # GET requests a monitoring token must not make: the config holds keys, the account list shows e-mail addresses
-READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt"}
+READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
+                    "/api/spools/export"}     # the whole library with prices and notes: no monitoring download
 READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
 # Tailscale Funnel sets this on every request that comes through it and removes client copies of it
 # (tailscale ipn/ipnlocal/serve.go, addTailscaleIdentityHeaders), so it marks an internet request.
@@ -446,6 +450,79 @@ async def spool_archive(request: web.Request) -> web.Response:
     hub.spools.archive(int(request.match_info["sid"]))
     hub.spools_changed()
     return web.json_response({"ok": True})
+
+
+# --- Filament library: export and import -----------------------------------
+def _flag(request: web.Request, name: str) -> bool:
+    return request.query.get(name, "") in ("1", "true", "yes")
+
+
+def _library(hub: Hub, *, archived: bool, assignments: bool, tags: bool, materials: bool) -> dict:
+    spools = hub.spools.list() + (hub.spools.list(archived=True) if archived else [])
+    return spool_io.export_library(spools, hub.config.get("materials", default={}) if materials else None,
+                                   app_version=__version__,
+                                   exported=datetime.now().astimezone().isoformat(timespec="seconds"),
+                                   assignments=assignments, tags=tags)
+
+
+async def spools_export(request: web.Request) -> web.Response:
+    """The filament library as a file: JSON to import again (optionally with archived spools, printer slots, RFID
+    tags and material profiles), or CSV for a spreadsheet. Full access only: it holds prices and notes."""
+    doc = _library(request.app[HUB], archived=_flag(request, "archived"), assignments=_flag(request, "assignments"),
+                   tags=_flag(request, "tags"), materials=_flag(request, "materials"))
+    day = time.strftime("%Y-%m-%d")
+    if request.query.get("format") == "csv":               # German spreadsheets expect ";" and a decimal comma
+        body = spool_io.to_csv(doc, decimal_comma=i18n.get_language() == "de")
+        return web.Response(body=body, content_type="text/csv", charset="utf-8",
+                            headers={"Content-Disposition": attachment(f"ampi-filament-{day}.csv")})
+    body = json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8")
+    return web.Response(body=body, content_type="application/json", charset="utf-8",
+                        headers={"Content-Disposition": attachment(f"ampi-filament-{day}.json")})
+
+
+async def spools_import(request: web.Request) -> web.Response:
+    """Imports a filament library file sent as the body. Query: mode (add, merge, replace), assignments, tags,
+    materials (1 = take them from the file) and dry_run (1 = only tell what would happen). Nothing is written
+    unless every entry could be read; "replace" saves the whole library to the data folder first."""
+    if not _origin_allowed(request):    # without an access token a foreign page could replace the library
+        return web.json_response({"error": "Origin not allowed"}, status=403)
+    hub = request.app[HUB]
+    too_big = tr("The file is larger than {size} MB.", size=spool_io.MAX_BYTES // (1024 * 1024))
+    if request.content_length and request.content_length > spool_io.MAX_BYTES:
+        raise ValueError(too_big)
+    raw = bytearray()                   # read in pieces: a body without Content-Length stops at the limit too
+    async for chunk in request.content.iter_chunked(64 * 1024):
+        raw += chunk
+        if len(raw) > spool_io.MAX_BYTES:
+            raise ValueError(too_big)
+    raw = bytes(raw)
+    doc = await asyncio.get_running_loop().run_in_executor(None, spool_io.parse, raw)
+    plan = spool_io.plan_import(
+        doc, existing=hub.spools.list() + hub.spools.list(archived=True),
+        printers={str(p.get("id")) for p in hub.config.get("printers", default=[]) or [] if isinstance(p, dict)}
+        | set(hub.drivers),
+        materials=hub.config.get("materials", default={}), mode=request.query.get("mode", "add"),
+        assignments=_flag(request, "assignments"), tags=_flag(request, "tags"),
+        with_materials=_flag(request, "materials"),
+        currency=(hub.config.get("costs") or {}).get("currency") or "EUR")
+    answer = plan.summary()
+    if _flag(request, "dry_run"):
+        return web.json_response({**answer, "dry_run": True})
+    if plan.replace:                    # the library as it was, complete, so a wrong file costs nothing
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup = hub.data_dir / "backups" / f"filament-{stamp}.json"
+        number = 1
+        while backup.exists():          # a second replace in the same second keeps the first backup
+            number += 1
+            backup = backup.with_name(f"filament-{stamp}-{number}.json")
+        write_json(backup, _library(hub, archived=True, assignments=True, tags=True, materials=True), private=True)
+        answer["backup"] = str(backup)
+    # Profiles first: writing them twice changes nothing, so if the spools fail, the same import can simply run again
+    if plan.materials is not None:
+        hub.config.update({"materials": plan.materials})
+    hub.spools.apply_import(plan.creates, plan.updates, plan.replace)
+    hub.spools_changed()
+    return web.json_response(answer)
 
 
 async def spool_openspool_read(request: web.Request) -> web.Response:
@@ -1161,6 +1238,8 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/materials", materials)
     r.add_get("/api/spools", spools_list)
     r.add_post("/api/spools", spool_create)
+    r.add_get("/api/spools/export", spools_export)
+    r.add_post("/api/spools/import", spools_import)
     r.add_post("/api/spools/label", read_spool_label)
     r.add_post("/api/colour/measure", colour_measure)
     r.add_get("/api/colour/catalogue", colour_catalogue_get)

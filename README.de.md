@@ -581,6 +581,18 @@ Der Reiter **Filament** listet deine Spulen: Hersteller, Material, Farbe, Durchm
   einen leeren NTAG215- oder NTAG216-Tag (Material, Farbe, Hersteller und die Düsentemperaturen des Materialprofils).
   Das braucht AMPI über HTTPS (oder localhost); iPhones können es nicht, weil Safari kein Web NFC hat. Die Drucker
   selbst lesen diese Tags nicht.
+- **Export und Import.** *Exportieren …* speichert die Bibliothek als Datei: JSON zum erneuten Importieren (als
+  Sicherung, auf einem anderen Rechner oder für jemand anderen), wahlweise mit archivierten Spulen und deinen
+  Materialprofilen, oder CSV für eine Tabellenkalkulation (nur Spulen; mit `;` und Dezimalkomma, wenn AMPI Deutsch
+  spricht). Druckerplätze und RFID-Tags kommen nur mit, wenn du sie anhakst – für einen Umzug mit denselben Druckern;
+  ein anderes AMPI würde die Spulen sonst in seine eigenen Plätze legen. *Importieren …* liest eine solche JSON-Datei
+  und zeigt zuerst, was es tun würde: *Als neue Spulen hinzufügen*, *Passende Spulen aktualisieren, den Rest
+  hinzufügen* (eine Spule passt, wenn Name, Hersteller, Material und Farbe übereinstimmen; unter gleichen Spulen
+  entscheidet das RFID-Tag oder der Platz aus der Datei) oder *Ganze Bibliothek ersetzen* (AMPI sichert die bisherige
+  Bibliothek vorher unter `backups/` in seinem Datenordner). Ein Import wird ganz oder gar nicht geschrieben. Ein
+  Preis ohne Währung bekommt die Währung der Druckkosten; Plätze eines Druckers, den es hier nicht gibt, und
+  RFID-Tags, die schon eine andere Spule hat, bleiben mit einem Hinweis weg. Der Export enthält Preise und Notizen
+  und braucht deshalb vollen Zugang; mit dem Überwachungstoken lässt er sich nicht laden.
 
 ## KI
 

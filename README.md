@@ -555,6 +555,17 @@ head, an AMS tray, the external spool), and the overview shows the rest under th
   (material, colour, brand and the nozzle temperatures of the material profile). This needs AMPI over HTTPS (or
   localhost); iPhone browsers cannot do it, because Safari has no Web NFC. The printers themselves do not read these
   tags.
+- **Export and import.** *Export…* saves the library as a file: JSON to import again (as a backup, on another
+  computer or for someone else), optionally with archived spools and your material profiles, or CSV for a spreadsheet
+  (spools only; with `;` and a decimal comma when AMPI speaks German). Printer slots and RFID tags go along only when
+  you tick them – for a move to the same printers; another AMPI would otherwise put the spools into its own slots.
+  *Import…* reads such a JSON file and first shows what it would do: *Add as new spools*, *Update matching spools,
+  add the rest* (a spool matches when name, manufacturer, material and colour are the same; among equal spools the
+  RFID tag or the slot in the file decides) or *Replace the whole library* (AMPI saves the current library to
+  `backups/` in its data folder before). An import is written completely or not at all. A price without a currency
+  gets the currency of the print costs; slots of a printer that does not exist here and RFID tags another spool
+  already has are left out, with a note. The export holds prices and notes, so it needs full access; the monitoring
+  token cannot download it.
 
 ## AI
 
