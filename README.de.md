@@ -205,6 +205,10 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
 - **Überwachungstoken (optional).** Unter **Einstellungen → Server** öffnet ein zweites Token Status, Kamera, Verlauf
   und Statistik, aber kein Steuern, keinen Assistenten und keine Einstellungen – für ein Dashboard oder Home
   Assistant, auch als `Authorization: Bearer <token>`.
+- **Keine fremden Webseiten.** Die Live-Verbindung (WebSocket) und `/mcp` nehmen nur die Seite von AMPI selbst an,
+  auch ohne Token: Eine andere Webseite im selben Browser kann nicht mitlesen. Hinter einem Reverse-Proxy, der die
+  Adresse ändert, trägst du die Adresse, unter der du AMPI öffnest, in `config.json` ein:
+  `"server": {"allowed_origins": ["https://ampi.example.org"]}`; `tailscale serve` braucht das nicht.
 - **Nicht ins Internet.** Den Port von AMPI nicht im Router freigeben; dafür gibt es Tailscale oder ein VPN.
 
 ## Drucker

@@ -49,6 +49,9 @@ READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on th
 # Tailscale Funnel sets this on every request that comes through it and removes client copies of it
 # (tailscale ipn/ipnlocal/serve.go, addTailscaleIdentityHeaders), so it marks an internet request.
 FUNNEL_HEADER = "Tailscale-Funnel-Request"
+# The access level auth_middleware worked out for a request, once: "full", "read" or "" (handlers read only this)
+LEVEL = web.RequestKey("ampi_level", str) if hasattr(web, "RequestKey") else "ampi_level"   # aiohttp < 3.12: a str
+_REFUSED_ORIGINS: set[str] = set()     # foreign web pages already named in the log
 
 
 def _session_value(token: str) -> str:
@@ -97,6 +100,29 @@ def _internet_level(request: web.Request) -> str:
     return "read" if read and _matches(request, read) else ""
 
 
+def _origin_allowed(request: web.Request) -> bool:
+    """A browser names the page that opens a connection in Origin. A foreign web page must not use the browser of
+    someone who has AMPI open to reach it (its WebSocket and /mcp): only AMPI's own address counts, as the browser
+    asked for it (Host), as a reverse proxy passed it on (X-Forwarded-Host, which a page cannot set) or as listed in
+    server.allowed_origins. A request without Origin does not come from a web page."""
+    origin = request.headers.get("Origin")
+    if not origin:
+        return True
+    netloc = urlparse(origin).netloc.lower()
+    forwarded = (h for value in request.headers.getall("X-Forwarded-Host", ()) for h in value.split(","))
+    hosts = {request.host.lower(), *(h.strip().lower() for h in forwarded)}
+    extra = (request.app[HUB].config.get("server") or {}).get("allowed_origins") or []
+    if isinstance(extra, list):
+        hosts.update((urlparse(str(o)).netloc or str(o).strip()).lower() for o in extra)
+    if netloc and netloc in hosts:
+        return True
+    if origin not in _REFUSED_ORIGINS and len(_REFUSED_ORIGINS) < 50:     # once per page, a loop cannot flood the log
+        _REFUSED_ORIGINS.add(origin)
+        log.warning("Refused a connection to %s from the web page %s; if AMPI runs behind a reverse proxy, add that "
+                    "address to server.allowed_origins", request.path, origin[:100])
+    return False
+
+
 def _read_only_allowed(request: web.Request) -> bool:
     if request.path == "/mcp":          # the MCP server itself only offers read tools to a monitoring token
         return True
@@ -121,10 +147,12 @@ async def auth_middleware(request: web.Request, handler):
             return web.json_response({"error": tr("Login required")}, status=401)
         if level == "read" and not _read_only_allowed(request):
             return web.json_response({"error": tr("This access token only allows monitoring.")}, status=403)
+        request[LEVEL] = level
         return await handler(request)
     if request.path in PUBLIC_PATHS or request.path.startswith(("/static/", "/vision/frame/")):
         return await handler(request)       # frames: random one-time addresses for the Obico ML API
     level = _mcp_level(request) if request.path == "/mcp" else access_level(request)
+    request[LEVEL] = level
     if level == "full" or (level == "read" and _read_only_allowed(request)):
         return await handler(request)
     if level == "read":
@@ -196,18 +224,21 @@ async def login(request: web.Request) -> web.Response:
 
 async def websocket(request: web.Request) -> web.WebSocketResponse:
     hub = request.app[HUB]
+    if not _origin_allowed(request):
+        return web.json_response({"error": "Origin not allowed"}, status=403)
+    level = request.get(LEVEL, "read")       # a monitoring token gets no chat, no pending actions, no spool questions
     ws = web.WebSocketResponse(heartbeat=30)
     await ws.prepare(request)
-    hub.clients.add(ws)
+    hub.clients[ws] = level
     try:
-        await ws.send_json(hub.hello())
+        await ws.send_json(hub.hello(level))
         async for msg in ws:
             if msg.type == WSMsgType.TEXT and msg.data == "ping":
                 await ws.send_str("pong")
             elif msg.type == WSMsgType.ERROR:
                 break
     finally:
-        hub.clients.discard(ws)
+        hub.clients.pop(ws, None)
     return ws
 
 
@@ -1050,8 +1081,7 @@ async def mcp_endpoint(request: web.Request) -> web.Response:
     """MCP over Streamable HTTP: one JSON-RPC message per POST, answered as plain JSON (no SSE stream)."""
     if request.method != "POST":
         return web.Response(status=405, headers={"Allow": "POST"})
-    origin = request.headers.get("Origin")
-    if origin and urlparse(origin).netloc != request.host:     # protection against DNS rebinding
+    if not _origin_allowed(request):
         return web.json_response({"jsonrpc": "2.0", "id": None,
                                   "error": {"code": -32600, "message": "Origin not allowed"}}, status=403)
     try:
@@ -1059,7 +1089,9 @@ async def mcp_endpoint(request: web.Request) -> web.Response:
     except ValueError:
         return web.json_response({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
                                  status=400)
-    status, body = await mcp_server.handle(request.app[HUB], message, _mcp_level(request),
+    # The level auth_middleware worked out, never a second time with other rules: through Tailscale Funnel a
+    # monitoring token stays a monitoring token even when no access token is set.
+    status, body = await mcp_server.handle(request.app[HUB], message, request.get(LEVEL, ""),
                                            request.headers.get("MCP-Protocol-Version", ""))
     return web.json_response(body, status=status) if body is not None else web.Response(status=status)
 

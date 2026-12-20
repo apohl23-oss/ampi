@@ -67,6 +67,10 @@ QUEUE_START_GRACE_S = 180.0   # a copy sent this long ago without a print showin
 MAX_DELETE = 500              # files in one delete request
 EMERGENCY_WAIT_S = 20.0       # the emergency stop answers after this; slower printers (RRF pauses first) carry on
 AI_PROBE_S = 300.0            # how often AMPI checks that the AI providers answer (chat button, AI watcher)
+# WebSocket messages a page signed in with a monitoring token gets: the printers, their events and announcements –
+# not the assistant's chat, the actions waiting for confirmation or the spool questions. A new message type stays
+# with full access until it is listed here.
+MONITOR_MESSAGES = {"printers", "state", "event", "queue", "client", "config", "update", "lightshow", "say"}
 
 
 class CheckBlocked(PrinterError):
@@ -182,7 +186,7 @@ class Hub:
         self.assistant = Assistant(self)
         self.pending: dict[str, PendingAction] = {}
         self.chat_log: deque[dict] = deque(maxlen=40)
-        self.clients: set = set()
+        self.clients: dict = {}       # WebSocket → access level of its page ("full" or "read")
         self.audio: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
         self._dirty: set[str] = set()
         self._tasks: list[asyncio.Task] = []
@@ -1942,19 +1946,33 @@ class Hub:
                 "ai_ready": self.assistant.ready,
                 "language": i18n.get_language(), "language_setting": self.config.get("general", "language")}
 
-    def hello(self) -> dict:
+    def hello(self, level: str = "full") -> dict:
+        """The first WebSocket message. A page with a monitoring token gets empty chat, pending actions and spool
+        questions (see MONITOR_MESSAGES)."""
         for state in self.states.values():
             state.job = (self.jobs.current(state.id) or {}).get("uid", "")
+        full = level == "full"
         return {"type": "hello", "states": [s.to_dict() for s in self.states.values()],
-                "events": list(self.events)[-80:], "chat": list(self.chat_log),
-                "pending": [p.to_dict() for p in self.pending.values()], "client": self.client_config(),
-                "spool_questions": self.spool_watch.list(),
+                "events": list(self.events)[-80:], "chat": list(self.chat_log) if full else [],
+                "pending": [p.to_dict() for p in self.pending.values()] if full else [],
+                "client": self.client_config(),
+                "spool_questions": self.spool_watch.list() if full else [],
                 "lightshow": self.lightshow.status(),
                 "update": self.updater.status}
 
+    @staticmethod
+    def visible(message: dict, level: str) -> bool:
+        """Whether a WebSocket message goes to a page with this access level."""
+        if level == "full":
+            return True
+        return message.get("type") in MONITOR_MESSAGES and not (
+            message.get("type") == "say" and message.get("kind") == "chat")    # a spoken chat answer is chat
+
     async def broadcast(self, message: dict) -> None:
-        for ws in list(self.clients):
+        for ws, level in list(self.clients.items()):
+            if not self.visible(message, level):
+                continue
             try:
                 await ws.send_json(message)
             except Exception:
-                self.clients.discard(ws)
+                self.clients.pop(ws, None)

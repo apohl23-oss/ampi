@@ -140,6 +140,12 @@ def _text(data, is_error: bool = False) -> dict:
     return result
 
 
+def allowed(tool: dict, level: str) -> bool:
+    """Whether an access level may use a tool: full access everything, any other level (a monitoring token, or none)
+    only the read tools."""
+    return level == "full" or bool(tool["annotations"].get("readOnlyHint"))
+
+
 async def handle(hub: "Hub", message, level: str, header_version: str = "") -> tuple[int, dict | None]:
     """One JSON-RPC message; returns the HTTP status and the answer (None = 202 without body)."""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -170,12 +176,14 @@ async def handle(hub: "Hub", message, level: str, header_version: str = "") -> t
     if method == "ping":
         return 200, _result(mid, {})
     if method == "tools/list":                       # a monitoring token only sees what it may use
-        return 200, _result(mid, {"tools": [t for t in TOOLS
-                                            if level == "full" or t["annotations"]["readOnlyHint"]]})
+        return 200, _result(mid, {"tools": [t for t in TOOLS if allowed(t, level)]})
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
-        if not isinstance(name, str) or name not in {t["name"] for t in TOOLS}:
+        tool = next((t for t in TOOLS if t["name"] == name), None) if isinstance(name, str) else None
+        if tool is None:
             return 200, _error(mid, -32602, f"Unknown tool: {name}")
+        if not allowed(tool, level):                 # checked here and again before a control action (call_tool)
+            return 200, _result(mid, _text(tr("This access token only allows monitoring."), is_error=True))
         try:
             return 200, _result(mid, await call_tool(hub, name, args if isinstance(args, dict) else {}, level))
         except Exception as exc:                     # tool errors go to the model, not to the transport

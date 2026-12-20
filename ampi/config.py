@@ -119,6 +119,8 @@ DEFAULTS: dict[str, Any] = {
     "materials": {"hold_min": DEFAULT_HOLD_MIN, "profiles": copy.deepcopy(DEFAULT_MATERIALS)},
     # access_token: full access; read_token: monitoring only (status, camera, history – no control, no settings)
     # mcp_token: for AI clients, valid only at /mcp (e.g. through Tailscale Funnel); counts like the access token there
+    # allowed_origins (only in config.json, optional): further addresses of AMPI's page behind a reverse proxy that
+    # changes the Host header, e.g. ["https://ampi.example.org"] (see web._origin_allowed)
     "server": {"access_token": "", "read_token": "", "mcp_token": ""},
     # Outgoing webhooks: {id, name, url, enabled, format: json|ntfy|discord|slack, events: important|jobs|all, secret}
     "webhooks": [],
