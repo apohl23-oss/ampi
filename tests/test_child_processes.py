@@ -2,7 +2,6 @@
 (ampi.proc), and a failing camera feed backs off up to a maximum wait."""
 
 import asyncio
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +12,12 @@ from ampi.printers import bambu
 
 CREATE_NO_WINDOW = 0x08000000
 JPEG = b"\xff\xd8frame\xff\xd9"
+
+
+def on_windows(monkeypatch, platform: str = "win32") -> None:
+    """ampi.proc sees this platform. Only its own view of sys is replaced: Python itself must stay on the real
+    platform (shutil.which() calls Windows functions when sys.platform says win32, on Linux and macOS too)."""
+    monkeypatch.setattr(proc, "sys", SimpleNamespace(platform=platform))
 
 
 class FakeProcess:
@@ -60,7 +65,7 @@ def capture(monkeypatch, proc):
         return proc
 
     monkeypatch.setattr(bambu.asyncio, "create_subprocess_exec", fake_exec)
-    monkeypatch.setattr(sys, "platform", "win32")      # the Windows branch is what matters
+    on_windows(monkeypatch)                              # the Windows branch is what matters
     return calls
 
 
@@ -117,11 +122,11 @@ def test_rtsp_frame_timeout_reaps_ffmpeg(monkeypatch):
 
 # --- ampi.proc ------------------------------------------------------------------------------
 def test_no_window_on_windows_and_none_elsewhere(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "win32")
+    on_windows(monkeypatch)
     assert proc.no_window() == {"creationflags": CREATE_NO_WINDOW}
-    monkeypatch.setattr(sys, "platform", "linux")
+    on_windows(monkeypatch, "linux")
     assert proc.no_window() == {}
-    monkeypatch.setattr(sys, "platform", "darwin")
+    on_windows(monkeypatch, "darwin")
     assert proc.no_window() == {}
 
 
@@ -150,7 +155,7 @@ def test_reap_kills_and_waits_for_a_running_child():
 
 # --- ssh (voice) -----------------------------------------------------------------------------
 def test_run_ssh_timeout_reaps_the_child(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "win32")
+    on_windows(monkeypatch)
     proc_ = None
     calls = []
 
@@ -200,10 +205,10 @@ def record_run(monkeypatch, module):
 
     def fake_run(*args, **kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(returncode=0, stdout="C:\\Users\\x\\Desktop\r\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="Desktop\r\n", stderr="")
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
-    monkeypatch.setattr(sys, "platform", "win32")
+    on_windows(monkeypatch)
     return calls
 
 
@@ -224,7 +229,7 @@ def test_installer_shortcut_asks_powershell_without_a_window(monkeypatch, tmp_pa
 
 def test_updater_run_starts_git_without_a_window(monkeypatch):
     calls = record_run(monkeypatch, updater)
-    assert updater.run(["git", "rev-parse", "HEAD"]) == "C:\\Users\\x\\Desktop"
+    assert updater.run(["git", "rev-parse", "HEAD"]) == "Desktop"
     assert len(calls) == 1
     assert_no_window(calls[0])
 
