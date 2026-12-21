@@ -16,11 +16,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import costs, gcode_check, i18n, openai_oauth, plugin_process, plugins
+from . import costs, gcode_check, i18n, openai_oauth, plugin_process, plugins, policy
 from .assistant import Assistant
 from .camera import CameraFeeds
 from .colorimetry import ColourCatalogue
-from .config import Config
+from .config import MAX_LOCK_REASON, Config
 from .db import Database
 from .gcode_check import HEAD_KINDS, analyze, summary_for_ai
 from .i18n import N_, tr, tr_marked
@@ -109,6 +109,7 @@ class PendingAction:
     created: float = field(default_factory=time.time)
     turn: str = ""        # the AI answer that proposed it; a spoken "yes" only confirms that answer's actions
     expires: float = 0.0
+    job: str = ""         # the print running when it was proposed ("" = none): it is confirmed only for that print
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -285,6 +286,7 @@ class Hub:
     # --- States -------------------------------------------------------
     def _on_state(self, state: PrinterState) -> None:
         self.states[state.id] = state
+        state.locked = self.lock_of(state.id)
         if self.spool_watch.observe(state):        # a spool came, went or moved: every printer shows the library anew
             self.spools_changed()                  # (which runs this method again for every printer, this one too)
             return
@@ -634,6 +636,8 @@ class Hub:
         return name
 
     async def _auto_action(self, event: Event) -> str:
+        """The automatic reaction to an event: pause and heaters off. Both lower the risk, so the rules of policy.py
+        never hold them back – not a lock, not old data; a pause only reaches the print it was meant for."""
         driver = self.drivers.get(event.printer_id)
         if driver is None:
             return ""
@@ -700,6 +704,9 @@ class Hub:
         name = state.name
         if not state.can_control:
             raise PrinterError(f"{name}: {state.control_note or tr('This printer cannot be controlled.')}")
+        # The same rules for every way in (button, AI, MCP, voice, queue), checked again right before a confirmed
+        # action runs: heating, moving and starting need a reachable printer with fresh data that is not locked
+        policy.check(state, action, params, lock=self.lock_of(printer_id), now=time.time())
         if action == "set_temperature":
             heater = state.find_heater(params.get("heater", ""))
             if heater is None:
@@ -930,6 +937,34 @@ class Hub:
         self.webhooks.dispatch(record.to_dict())
         await self.broadcast({"type": "event", "event": record.to_dict()})
 
+    # --- Printer locks ------------------------------------------------
+    def lock_of(self, printer_id: str) -> dict | None:
+        """The printer's lock ({"reason", "since"}) or None. While it is locked AMPI does not heat, move or start it."""
+        return (self.config.get("locks") or {}).get(printer_id)
+
+    async def set_lock(self, printer_id: str, locked: bool, reason: str = "", source: str = "user") -> dict | None:
+        """Locks a printer – e.g. while somebody works on it – or unlocks it. Locked, nothing heats, moves or starts it
+        through AMPI: no button, no AI, no MCP client and no print queue. What already runs goes on, and pause, cancel,
+        heaters off and the emergency stop keep working. Locking also takes back a plate confirmed clear, so the queue
+        starts its next copy only after somebody confirms the plate again. The lock stays across restarts."""
+        state = self.driver(printer_id).state
+        locks = dict(self.config.get("locks") or {})
+        if locked:
+            reason = " ".join(str(reason or "").split())[:MAX_LOCK_REASON]
+            locks[printer_id] = {"reason": reason, "since": time.time()}
+            self.plates[printer_id] = False
+            description = tr("{name}: locked – AMPI does not heat, move or start it", name=state.name)
+            description += f" ({reason})" if reason else ""
+        elif printer_id in locks:
+            del locks[printer_id]
+            description = tr("{name}: unlocked", name=state.name)
+        else:
+            return None
+        self.config.update({"locks": locks})
+        self._queue_changed(printer_id)                # the card shows the lock, the queue the plate
+        await self._action_event(printer_id, state.name, description, source, False)
+        return self.lock_of(printer_id)
+
     # --- Emergency stop -----------------------------------------------
     async def emergency_stop(self, hard: bool = False, source: str = "user") -> dict:
         """Stops every printer: cancels what prints, switches off every heater and preheat, holds the print queues
@@ -1018,6 +1053,8 @@ class Hub:
             raise ValueError(tr("No file received."))
         if start and (state.status in ACTIVE or state.status == "busy"):
             raise PrinterError(tr("{name}: the printer is busy; nothing was sent.", name=state.name))
+        if start:
+            policy.check(state, "start_print", lock=self.lock_of(printer_id), now=time.time())
         forced = bool(force) and source == "user"
         report = await self.analyze_printer_file(printer_id, name, data)
         mappings, words, heads = None, [], None
@@ -1319,6 +1356,7 @@ class Hub:
         state = self.driver(printer_id).state
         if not state.online or state.status not in QUEUE_READY:
             raise PrinterError(tr("{name}: the plate can only be confirmed while the printer is ready.", name=state.name))
+        policy.check(state, "plate_clear", lock=self.lock_of(printer_id), now=time.time())   # it starts the queue
         await self.driver(printer_id).clear_plate()        # a printer that also asks on its display (FlashForge)
         self.plates[printer_id] = True
         description = tr("{name}: build plate is clear", name=state.name)
@@ -1351,6 +1389,8 @@ class Hub:
         state = driver.state
         if not (self.plates.get(printer_id) and state.online and state.can_upload and state.status in QUEUE_READY):
             return
+        if policy.refusal(state, "start_print", lock=self.lock_of(printer_id), now=time.time()):
+            return                                     # locked or old data: the copy waits instead of failing
         if self.jobs.current(printer_id) or printer_id in self._ending:
             return                                     # the last print is still being booked
         entry = self.queue.head(printer_id)
@@ -1427,7 +1467,8 @@ class Hub:
                       turn: str = "") -> PendingAction:
         description = await self.describe(printer_id, action, params)
         pending = PendingAction(uuid.uuid4().hex[:10], printer_id, self.driver(printer_id).state.name,
-                                action, params, description, source, turn=turn, expires=time.time() + PENDING_TTL)
+                                action, params, description, source, turn=turn, expires=time.time() + PENDING_TTL,
+                                job=self._job_of(printer_id))
         self.pending[pending.id] = pending
         asyncio.get_running_loop().create_task(self._send_pending())
         return pending
@@ -1439,12 +1480,29 @@ class Hub:
         if time.time() > pending.expires:
             await self._send_pending()
             return tr("This action has expired. Please ask again.")
+        if self._bound_to_print(pending) and self._job_of(pending.printer_id) != pending.job:
+            # e.g. "cancel" proposed for one print, confirmed after the next one started: it would hit the wrong print
+            await self._send_pending()
+            return tr("{name}: a different print is running now, or the print has ended – nothing was done. Please ask "
+                      "again.", name=pending.printer_name)
         try:
+            # perform() checks the rules of policy.py again: the printer as it is now, not as it was when proposed
             result = await self.perform(pending.printer_id, pending.action, pending.params, source="confirmed")
         except Exception as exc:
             result = tr("Failed: {action} – {error}", action=pending.description, error=exc)
         await self._send_pending()
         return result
+
+    def _job_of(self, printer_id: str) -> str:
+        return (self.jobs.current(printer_id) or {}).get("uid", "")
+
+    @staticmethod
+    def _bound_to_print(pending: PendingAction) -> bool:
+        """Whether a proposal holds only for the print it was made for: everything but switching heaters off, which
+        is right whatever runs."""
+        if pending.action == "set_temperature":
+            return policy.risk(pending.action, pending.params) != policy.SAFE
+        return pending.action != "heaters_off"
 
     def reject(self, pending_id: str) -> None:
         if self.pending.pop(pending_id, None) is not None:

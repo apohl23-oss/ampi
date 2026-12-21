@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Callable, TypeVar
 from .i18n import N_, tr, tr_marked
 from .llm import ChatProvider, Image, ProviderError, create_provider
 from .model import ACTIVE, status_label
+from . import policy
 from .gcode_check import color_words, colors_of, cost_for_ai
 from .speech import dauer_kurz, farbname
 from .spools import spool_material
@@ -266,6 +267,11 @@ def summarize_state(state, maintenance: dict | None = None) -> dict:
         out["slots_settable"] = tr("material and colour can be entered while the printer is idle")
     if not state.can_control:
         out["control"] = tr("not possible, monitoring only (cloud mode)")
+    elif state.locked:
+        out["control"] = tr("locked by the user: AMPI does not heat, move or start it (pause, cancel and heaters off "
+                            "still work)") + (f" – {state.locked['reason']}" if state.locked.get("reason") else "")
+    elif policy.stale(state, time.time()):
+        out["control"] = tr("no fresh data from the printer: AMPI does not heat, move or start it for now")
     if state.alerts:
         out["printer_alerts"] = [a.text for a in state.alerts]
     if state.message:

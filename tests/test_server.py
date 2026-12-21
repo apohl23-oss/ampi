@@ -124,6 +124,7 @@ def test_a_printer_that_answers_too_late_gets_a_message_not_an_empty_internal_er
         hub = Hub(tmp_path)
         async with TestClient(TestServer(create_app(hub))) as client:
             driver = add_fake_printer(hub)
+            driver.state.status = "paused"           # only a paused print can be resumed (policy.py)
 
             async def resume():
                 raise TimeoutError()             # what aiohttp raises when the printer does not answer in time

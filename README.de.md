@@ -36,6 +36,9 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 - **Not-Aus** – ein roter Knopf auf jeder Seite stoppt alle Drucker auf einmal: jeder Druck abgebrochen, jede Heizung
   aus, Vorheizen beendet, Warteschlangen angehalten. Klipper- und RepRapFirmware-Drucker lassen sich auch hart
   stoppen (M112).
+- **Sicherheitsregeln und Druckersperre** – ein Regelwerk für jeden Knopf, die KI, MCP-Clients und die Warteschlange:
+  kein Heizen, Bewegen oder Starten bei einem nicht erreichbaren Drucker oder ohne frische Daten, und ein Drucker
+  lässt sich sperren, solange du daran arbeitest. Pause, Abbrechen, Heizungen aus und der Not-Aus gehen immer durch.
 - **Ansagen** – Druckstart, -ende, Pause, Abbruch, Fehler, Meilensteine, Temperaturprobleme, Wartung, Drucker nicht
   erreichbar. Ruhezeit mit Ausnahme für kritische Meldungen. Gesprochen vom Browser, einem OpenAI-kompatiblen
   TTS-Server, ElevenLabs oder einem beliebigen Befehl per SSH.
@@ -503,6 +506,30 @@ die anderen laufen weiter. Übersprungene Objekte sind schraffiert, das gerade g
 Jedes Überspringen wird gegen den gerade laufenden Druck geprüft (Auftrag und Datei), überspringt nie die letzten
 verbliebenen Objekte (dann lieber abbrechen) und braucht eine Bestätigung. Der Assistent und MCP-Clients können
 Objekte auflisten und das Überspringen vorschlagen; du bestätigst es in AMPI wie jede andere Aktion.
+
+## Sicherheitsregeln und Druckersperre
+
+Jeder Befehl läuft durch dieselben Regeln, egal woher er kommt – ein Knopf, der Assistent, ein MCP-Client, ein
+bestätigter Vorschlag oder die Warteschlange:
+
+- **Heizen, Bewegen und Starten** (eine Temperatur über 0, Vorheizen, Verfahren, Referenzfahrt, Extrudieren, der
+  Z-Versatz, einen Druck starten oder fortsetzen, „Platte frei“) brauchen einen erreichbaren Drucker, der in den
+  letzten fünf Minuten Daten geschickt hat. Solange ein Druck läuft, startet kein anderer, und fortsetzen lässt sich
+  nur ein pausierter Druck.
+- **Pause, Abbrechen, Heizungen aus** (und eine Heizung auf 0) und der **Not-Aus** werden nie zurückgehalten – nicht
+  von einer Sperre, nicht von alten Daten, nicht bei einem Drucker, der nicht erreichbar scheint. AMPIs automatische
+  Reaktionen (Pause und Heizungen aus bei einem Spaghetti-Alarm) nutzen nur diese.
+- **Sperre** (*Steuerung → Sperre*): Während du eine Düse wechselst oder einen Stau löst, sperrst du den Drucker, auf
+  Wunsch mit Grund. AMPI heizt, bewegt und startet ihn dann nicht – kein Knopf, keine KI, kein MCP-Client und keine
+  Warteschlange. Licht, Lüfter, Geschwindigkeit und die Filamentplätze bleiben frei. Das Sperren nimmt eine bestätigte
+  freie Platte zurück, damit das Entsperren nie von selbst den nächsten Druck der Warteschlange startet. Die Sperre
+  übersteht einen Neustart; die Übersichtskarte und der Assistent zeigen sie an. Per REST-API:
+  `POST /api/printers/<id>/lock` mit `{"locked": true, "reason": "…"}` oder `{"locked": false}` (nicht mit dem
+  Beobachtungs-Token).
+- **Bestätigungen gehören zu ihrem Druck:** Ein Vorschlag der KI oder eines MCP-Clients („Druck abbrechen“, „auf
+  220 °C heizen“) wird nur ausgeführt, solange der Druck, für den er gemacht wurde, noch der aktuelle ist. Ist er
+  inzwischen zu Ende oder läuft ein anderer, passiert nichts, und AMPI bittet, noch einmal zu fragen. Heizungen aus ist
+  die Ausnahme: Das ist immer richtig, egal was läuft.
 
 ## Not-Aus
 

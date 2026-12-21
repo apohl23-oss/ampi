@@ -287,6 +287,10 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
   background: color-mix(in srgb, var(--warn) 12%, transparent); border-left: 3px solid var(--warn); }
 .notice.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); border-left-color: var(--bad); }
 .notice.info { color: var(--text); background: color-mix(in srgb, var(--accent) 12%, transparent); border-left-color: var(--accent); }
+/* A printer locked by the user: nothing heats, moves or starts it through AMPI */
+.notice.locked { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.notice.locked::before { content: "🔒 "; }
+.lock-card .row input[type="text"] { flex: 1 1 14em; min-width: 0; }
 .empty-state { text-align: center; padding: 60px 20px; color: var(--muted); }
 
 /* ---------- Controls ---------- */

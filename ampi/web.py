@@ -474,6 +474,16 @@ async def printer_action(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "message": result})
 
 
+async def printer_lock(request: web.Request) -> web.Response:
+    """Locks or unlocks a printer: {"locked": true, "reason": "…"} or {"locked": false}. Locked, AMPI does not heat,
+    move or start it (policy.py); pause, cancel, heaters off and the emergency stop keep working."""
+    data = await request.json()
+    if not isinstance(data, dict) or not isinstance(data.get("locked"), bool):
+        raise ValueError(tr("Send “locked”: true to lock the printer or false to unlock it."))
+    lock = await request.app[HUB].set_lock(request.match_info["pid"], data["locked"], str(data.get("reason") or ""))
+    return web.json_response({"ok": True, "locked": lock})
+
+
 async def job_report(request: web.Request) -> web.Response:
     """The AI watcher's report on a finished print."""
     report = request.app[HUB].db.job_report(request.match_info["uid"])
@@ -1450,6 +1460,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/printers/{pid}/send", printer_send)
     r.add_post("/api/printers/{pid}/queue", queue_add)
     r.add_post("/api/printers/{pid}/plate-clear", plate_clear)
+    r.add_post("/api/printers/{pid}/lock", printer_lock)
     r.add_get("/api/queue", queue_list)
     r.add_delete("/api/queue/{qid}", queue_delete)
     r.add_post("/api/queue/{qid}/move", queue_move)

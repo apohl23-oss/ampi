@@ -151,6 +151,7 @@ class PrinterState:
     plate_clear: bool = False          # print queue: somebody confirmed the plate is clear (set by the hub)
     queued: int = 0                    # print queue: entries waiting or printing (set by the hub)
     preheat: dict | None = None        # running preheat (set by the hub, not the driver): material, phase, until
+    locked: dict | None = None         # locked by the user (set by the hub): reason, since – see policy.py
     job: str = ""                      # id of the running print job (set by the hub)
     watch: dict | None = None          # AI watcher: last image check of this print (set by the hub)
     # Object skipping: the labelled objects of the running print, whether they can be skipped and, if not, why

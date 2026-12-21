@@ -647,6 +647,7 @@ function buildCard(s) {
     s.error ? h("div", { class: "notice bad" }, s.error) : s.message ? h("div", { class: "notice" }, s.message) : null,
     (s.alerts || []).map((a) => h("div", { class: `notice ${a.level === "critical" ? "bad" : ""}`, title: a.code || "" }, a.text)),
     s.preheat ? h("div", { class: "notice info" }, preheatText(s.preheat)) : null,
+    s.locked ? h("div", { class: "notice locked" }, lockedText(s)) : null,
     s.door_open ? h("div", { class: active ? "notice bad" : "notice" }, t("Door or lid is open.")) : null,
     queueLine(s),
     showJob ? h("div", { class: "file" }, printThumb(s), h("span", {}, shortFile(s.filename))) : null,
@@ -777,6 +778,43 @@ function openEmergency() {
 }
 $("#estop").addEventListener("click", openEmergency);
 
+/* ---------- Printer lock ----------
+   While somebody works on a printer it can be locked: AMPI then does not heat, move or start it – no button, no AI,
+   no MCP client, no print queue (policy.py). Pause, cancel, heaters off and the emergency stop keep working. */
+function lockedText(s) {
+  const text = t("Locked: AMPI does not heat, move or start this printer.");
+  return s.locked && s.locked.reason ? `${text} (${s.locked.reason})` : text;
+}
+function buildLock(s) {
+  const ro = S.access === "read" || s.can_control === false;
+  const send = async (locked, reason = "") => {
+    try {
+      await api(`/api/printers/${encodeURIComponent(s.id)}/lock`, { method: "POST", body: { locked, reason } });
+      toast(locked ? t("{name} is locked.", { name: s.name }) : t("{name} is unlocked.", { name: s.name }));
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  if (s.locked) {
+    const unlock = async () => {
+      if (await confirmBox(t("{name}: unlock? AMPI may then heat, move and start it again.", { name: s.name }), t("Unlock"))) send(false);
+    };
+    return h("div", { class: "card lock-card", "data-locked": "1" },
+      h("div", { class: "card-head" }, h("h3", {}, t("Lock")), h("span", { class: "chip off" }, t("Locked"))),
+      h("div", { class: "notice locked" }, lockedText(s)),
+      h("p", { class: "muted" }, s.locked.since ? `${t("Since {time}.", { time: fmtDate(s.locked.since) })} ` : "",
+        t("Pause, cancel, heaters off and the emergency stop keep working.")),
+      h("div", { class: "row" }, h("button", { class: "primary", type: "button", disabled: ro, onclick: unlock }, t("Unlock"))));
+  }
+  const reason = h("input", { type: "text", maxlength: "200", disabled: ro, "aria-label": t("Reason for the lock (optional)"),
+    placeholder: t("Reason (optional), e.g. changing the nozzle") });
+  return h("div", { class: "card lock-card", "data-locked": "" },
+    h("h3", {}, t("Lock")),
+    h("p", { class: "muted" }, t("While you work on the printer: AMPI then does not heat, move or start it – no button, no AI, no MCP client and no print queue. Pause, cancel, heaters off and the emergency stop keep working.")),
+    h("div", { class: "row" }, reason,
+      h("button", { class: "plain", type: "button", disabled: ro, onclick: () => send(true, reason.value) }, t("Lock printer"))));
+}
+
 /* ---------- Control ---------- */
 function currentControlId() {
   // Keep the saved choice while the printers are still arriving one by one
@@ -894,6 +932,7 @@ function renderControl() {
       : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     s.online && !s.camera && s.camera_note ? h("div", { class: "notice" }, s.camera_note) : null,
     job,
+    buildLock(s),
     s.can_upload || (S.queue.entries || []).some((e) => e.printer_id === s.id) ? buildQueue(s) : null,
     buildObjects(),
     buildPreheat(s, act),
@@ -941,7 +980,7 @@ function queueLine(s) {
   const ctl = s.can_control !== false && S.access !== "read";
   const ask = !s.plate_clear && s.online && QUEUE_READY.includes(s.status);
   return h("div", { class: "queue-line" }, h("span", {}, t("Queue: {n} open", { n: s.queued })),
-    ask ? h("button", { type: "button", class: "plain", disabled: !ctl, onclick: plateClear(s) }, t("Plate clear"))
+    ask ? h("button", { type: "button", class: "plain", disabled: !ctl || !!s.locked, onclick: plateClear(s) }, t("Plate clear"))
       : s.plate_clear ? h("span", { class: "chip on" }, t("Plate clear")) : null);
 }
 
@@ -989,7 +1028,8 @@ function renderQueue() {
     open.length ? h("div", { class: "queue-list" }, open.map(row))
       : h("p", { class: "muted" }, t("Nothing queued. Add a file under G-code check with “Add to queue”.")),
     h("div", { class: "row" },
-      h("button", { type: "button", class: "primary", disabled: !ctl || !ready || s.plate_clear, onclick: plateClear(s) }, t("Plate clear")),
+      h("button", { type: "button", class: "primary", disabled: !ctl || !ready || s.plate_clear || !!s.locked,  // starts a print
+        onclick: plateClear(s) }, t("Plate clear")),
       h("small", { class: "muted" }, s.plate_clear ? t("The next queued print starts as soon as the printer is ready.")
         : t("After every print: clear the plate, then press “Plate clear” – that starts the next copy."))),
     done.length ? h("details", { class: "queue-done" }, h("summary", {}, t("Finished ({n})", { n: done.length })),
@@ -1014,6 +1054,8 @@ async function fileThumbs(id, box) {
 function updateControl(s) {
   const st = $("#ctl-status");
   if (!st) return;
+  const lockCard = $("#control .lock-card");
+  if (lockCard && lockCard.dataset.locked !== (s.locked ? "1" : "")) return renderControl();   // locked or unlocked
   const active = ACTIVE.includes(s.status);
   // replaceChildren() would insert null as the text "null", so filter first
   st.replaceChildren(...[
@@ -1024,7 +1066,7 @@ function updateControl(s) {
   ].filter(Boolean));
   const ctl = s.can_control !== false && S.access !== "read";
   $("#ctl-pause").disabled = !ctl || s.status !== "printing";
-  $("#ctl-resume").disabled = !ctl || s.status !== "paused";
+  $("#ctl-resume").disabled = !ctl || s.status !== "paused" || !!s.locked;
   $("#ctl-cancel").disabled = !ctl || !active;
   const restart = $("#ctl-restart");
   if (restart) restart.hidden = s.status !== "error";
@@ -1237,7 +1279,7 @@ function buildPreheat(s, act) {
       plan.textContent = current.description;
       soakBox.hidden = !current.soak_available_min;
       soakText.textContent = t("Heat soak ({minutes} min)", { minutes: current.soak_available_min });
-      start.disabled = !ctl;
+      start.disabled = !ctl || !!s.locked;       // the card is drawn again when the lock changes
     } catch (e) {
       plan.textContent = e.message;      // e.g. "which material?" or "only while idle"
     }
@@ -2421,9 +2463,12 @@ function sv(tag, attrs = {}, ...kids) {
 const icon = (name, cls = "ico") => sv("svg", { viewBox: "0 0 24 24", class: cls, "aria-hidden": "true" }, sv("path", { d: ICONS[name] }));
 const heaterIcon = (x) => icon(x.kind === "bed" ? "bed" : x.kind === "chamber" ? "chamber" : "nozzle");
 
-function motionLock(s) {
+// Why the head cannot be moved now ("" = it can). withLock false: leaves out the user's lock, which holds back
+// heating, moving and starting but not writing a slot's filament
+function motionLock(s, withLock = true) {
   if (S.access === "read") return t("Signed in with the monitoring token: you can watch, but not control.");
   if (s.can_control === false) return s.control_note || t("This printer cannot be controlled.");
+  if (withLock && s.locked) return lockedText(s);
   if (!s.online || s.status === "offline") return t("The printer is offline.");
   if (ACTIVE.includes(s.status) || s.status === "busy") return t("Moving is locked while the printer prints or is busy.");
   return "";
@@ -2569,7 +2614,7 @@ function positionText(s) {
 
 function filamentStrip(s) {
   // Printers that store material and colour per slot (Creator 5, Bambu AMS): a tile opens the dialog while the printer is idle
-  const pick = s.can_set_slots && !motionLock(s) && PANEL.act;
+  const pick = s.can_set_slots && !motionLock(s, false) && PANEL.act;
   return h("div", { class: "fil-strip", id: "dev-filaments" }, s.filaments.map((f) => {
     const [material, ...rest] = (f.material || "").split(" ");
     const empty = f.present === false || !f.material;
@@ -2640,7 +2685,7 @@ function buildPanel(s, act) {
     h("div", { class: "card-head" }, h("h3", {}, t("Device")), lock && s.motion ? h("span", { class: "chip off", title: lock }, t("Movement locked")) : null),
     h("div", { class: "device-grid" }, readouts, motion, extruder),
     s.filaments.length ? h("div", {}, h("h4", { class: "dev-sub" }, t("Filament")), filamentStrip(s),
-      s.can_set_slots && !lock ? h("small", { class: "muted" },
+      s.can_set_slots && !motionLock(s, false) ? h("small", { class: "muted" },
         s.kind === "bambu" || s.filaments.some((f) => /^(gate\d+|lane:)/.test(f.slot))
           ? t("Tap a slot to enter its filament on the printer.")
           : t("Tap a head to enter its filament on the printer.")) : null) : null,

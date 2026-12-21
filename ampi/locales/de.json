@@ -840,5 +840,17 @@
   "Restoring the backup stopped halfway and AMPI could not put everything back. The data as it was is saved in {saved}; restore that with “ampi restore”. The files that are not back in place are in {stage}.": "Die Wiederherstellung brach mittendrin ab, und AMPI konnte nicht alles zurücklegen. Der Stand davor ist in {saved} gesichert; stelle ihn mit „ampi restore“ wieder her. Was nicht zurück an seinem Platz ist, liegt in {stage}.",
   "AMPI could not save a backup of its data first, so it did not install the update: {error}": "AMPI konnte vorher keine Sicherung seiner Daten anlegen und hat das Update deshalb nicht installiert: {error}",
   "Not while {names} is printing. Restore the backup after the print.": "Nicht, während {names} druckt. Bitte nach dem Druck wiederherstellen.",
-  "AMPI starts again and restores the backup first; the page reloads by itself.": "AMPI startet neu und stellt zuerst die Sicherung wieder her; die Seite lädt sich von selbst neu."
+  "AMPI starts again and restores the backup first; the page reloads by itself.": "AMPI startet neu und stellt zuerst die Sicherung wieder her; die Seite lädt sich von selbst neu.",
+  "{name} is locked ({reason}): AMPI does not heat, move or start it until it is unlocked.": "{name} ist gesperrt ({reason}): AMPI heizt, bewegt und startet dort nichts, bis die Sperre aufgehoben ist.",
+  "{name} is locked: AMPI does not heat, move or start it until it is unlocked.": "{name} ist gesperrt: AMPI heizt, bewegt und startet dort nichts, bis die Sperre aufgehoben ist.",
+  "{name} is not reachable: AMPI does not heat, move or start it.": "{name} ist nicht erreichbar: AMPI heizt, bewegt und startet dort nichts.",
+  "{name} has sent no data for {minutes} min: AMPI does not heat, move or start it until fresh data arrives.": "{name} hat seit {minutes} min keine Daten geschickt: AMPI heizt, bewegt und startet dort nichts, bis wieder frische Daten kommen.",
+  "{name}: a print is running or the printer is busy; nothing was started.": "{name}: Es läuft ein Druck oder der Drucker ist beschäftigt; es wurde nichts gestartet.",
+  "{name}: there is no paused print to resume.": "{name}: Es gibt keinen pausierten Druck zum Fortsetzen.",
+  "{name}: a different print is running now, or the print has ended – nothing was done. Please ask again.": "{name}: Inzwischen läuft ein anderer Druck, oder der Druck ist zu Ende – es wurde nichts ausgeführt. Bitte noch einmal fragen.",
+  "{name}: locked – AMPI does not heat, move or start it": "{name}: gesperrt – AMPI heizt, bewegt und startet dort nichts",
+  "{name}: unlocked": "{name}: Sperre aufgehoben",
+  "Send “locked”: true to lock the printer or false to unlock it.": "„locked“: true sperrt den Drucker, false hebt die Sperre auf.",
+  "locked by the user: AMPI does not heat, move or start it (pause, cancel and heaters off still work)": "vom Nutzer gesperrt: AMPI heizt, bewegt und startet dort nichts (Pause, Abbrechen und Heizungen aus gehen weiter)",
+  "no fresh data from the printer: AMPI does not heat, move or start it for now": "keine frischen Daten vom Drucker: AMPI heizt, bewegt und startet dort vorerst nichts"
 }

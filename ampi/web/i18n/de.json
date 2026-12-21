@@ -1196,5 +1196,18 @@
   "With access codes, keys and tokens: they replace the ones set now.": "Mit Zugangscodes, Schlüsseln und Token: Sie ersetzen die jetzt eingetragenen.",
   "Without access codes, keys and tokens: the ones set now are kept.": "Ohne Zugangscodes, Schlüssel und Token: Die jetzt eingetragenen bleiben erhalten.",
   "Made by a newer AMPI than this one: settings this version does not know may be lost.": "Erstellt mit einem neueren AMPI als diesem: Einstellungen, die diese Version nicht kennt, können verloren gehen.",
-  "Everything changed since then is replaced. AMPI saves the current state as an automatic backup first, then starts again and connects to the printers anew.": "Alles, was seitdem geändert wurde, wird ersetzt. AMPI legt vorher den jetzigen Stand als automatische Sicherung ab, startet dann neu und verbindet sich wieder mit den Druckern."
+  "Everything changed since then is replaced. AMPI saves the current state as an automatic backup first, then starts again and connects to the printers anew.": "Alles, was seitdem geändert wurde, wird ersetzt. AMPI legt vorher den jetzigen Stand als automatische Sicherung ab, startet dann neu und verbindet sich wieder mit den Druckern.",
+  "Locked: AMPI does not heat, move or start this printer.": "Gesperrt: AMPI heizt, bewegt und startet diesen Drucker nicht.",
+  "{name} is locked.": "{name} ist gesperrt.",
+  "{name} is unlocked.": "Die Sperre von {name} ist aufgehoben.",
+  "{name}: unlock? AMPI may then heat, move and start it again.": "{name}: Sperre aufheben? AMPI darf ihn dann wieder heizen, bewegen und starten.",
+  "Unlock": "Entsperren",
+  "Lock": "Sperre",
+  "Locked": "Gesperrt",
+  "Since {time}.": "Seit {time}.",
+  "Pause, cancel, heaters off and the emergency stop keep working.": "Pause, Abbrechen, Heizungen aus und der Not-Aus funktionieren weiter.",
+  "Reason for the lock (optional)": "Grund für die Sperre (optional)",
+  "Reason (optional), e.g. changing the nozzle": "Grund (optional), z. B. Düsenwechsel",
+  "While you work on the printer: AMPI then does not heat, move or start it – no button, no AI, no MCP client and no print queue. Pause, cancel, heaters off and the emergency stop keep working.": "Während du am Drucker arbeitest: AMPI heizt, bewegt und startet ihn dann nicht – kein Knopf, keine KI, kein MCP-Client und keine Warteschlange. Pause, Abbrechen, Heizungen aus und der Not-Aus funktionieren weiter.",
+  "Lock printer": "Drucker sperren"
 }

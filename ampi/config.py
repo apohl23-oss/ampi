@@ -155,6 +155,9 @@ DEFAULTS: dict[str, Any] = {
     # Printer building blocks by plugin id: {"<id>": {"enabled": bool}}; one from outside starts switched off.
     # Changed only through /api/plugins/{id}, never by saving the settings page (like storage).
     "plugins": {},
+    # Printers locked by the user by printer id: {"reason": str, "since": unix time} – AMPI does not heat, move or start
+    # them (policy.py). Changed only through /api/printers/{id}/lock, never by saving the settings page (like storage).
+    "locks": {},
     # Print costs of the G-code check (costs.py): prices, currency, VAT and values per printer; empty = demo prices
     "costs": {},
 }
@@ -434,9 +437,27 @@ def restore_secrets(new: Any, old: Any) -> Any:
     return new
 
 
+MAX_LOCK_REASON = 200
+
+
+def normalize_locks(raw, printers: set[str]) -> dict:
+    """The printer locks: {printer id: {"reason": str, "since": float}}, only for printers that exist."""
+    out: dict[str, dict] = {}
+    for pid, lock in (raw.items() if isinstance(raw, dict) else []):
+        if pid not in printers or not isinstance(lock, dict):
+            continue
+        reason = " ".join(str(lock.get("reason") or "").split())[:MAX_LOCK_REASON]
+        try:
+            since = float(lock.get("since") or 0)
+        except (TypeError, ValueError):
+            since = 0.0
+        out[pid] = {"reason": reason, "since": since}
+    return out
+
+
 # Sections with routes of their own: PUT /api/config drops them (a settings page opened earlier holds old values), so
 # they are not part of the revision either – changing one never makes a settings page's save stale.
-OWN_ROUTE_SECTIONS = ("storage", "plugins")
+OWN_ROUTE_SECTIONS = ("storage", "plugins", "locks")
 
 
 class Config:
@@ -488,6 +509,7 @@ class Config:
         data["bambu"] = {"hms_texts": bambu.get("hms_texts", True) is not False}
         storage = data.get("storage") if isinstance(data.get("storage"), dict) else {}
         data["storage"] = {pid: normalize_storage(v) for pid, v in storage.items() if pid in seen}
+        data["locks"] = normalize_locks(data.get("locks"), seen)
         data["plugins"] = normalize_plugins(data.get("plugins"))   # building block switches, see plugins.py
         data["costs"] = costs.normalize(data.get("costs"))
         return data

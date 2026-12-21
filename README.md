@@ -35,6 +35,9 @@ send, print queues and the filament of an AMS tray.
   many devices watch.
 - **Emergency stop** – a red button on every tab stops all printers at once: every print cancelled, every heater off,
   preheating ended, print queues held. Klipper and RepRapFirmware printers can also be stopped hard (M112).
+- **Safety rules and printer lock** – one rule book for every button, the AI, MCP clients and the print queue: no
+  heating, moving or starting on an unreachable printer or one without fresh data, and a printer can be locked while
+  you work on it. Pause, cancel, heaters off and the emergency stop always go through.
 - **Announcements** – print started/finished/paused/cancelled, errors, milestones, temperature problems, maintenance,
   printer unreachable. Quiet hours with an exception for critical alerts. Spoken by the browser, an OpenAI-compatible
   TTS server, ElevenLabs or any command over SSH.
@@ -480,6 +483,28 @@ hatched; the one being printed is highlighted.
 Every skip is checked against the print running now (job and file), never skips the last objects left (cancel
 instead), and needs a confirmation. The assistant and MCP clients can list objects and propose a skip, which you
 confirm in AMPI like any other action.
+
+## Safety rules and printer lock
+
+Every command passes the same rules, wherever it comes from – a button, the assistant, an MCP client, a confirmed
+proposal or the print queue:
+
+- **Heating, moving and starting** (a temperature above 0, preheating, jogging, homing, extruding, the Z offset,
+  starting or resuming a print, "plate clear") need a printer that is reachable and has sent data within the last
+  five minutes. A print is not started while another one runs, and only a paused print can be resumed.
+- **Pause, cancel, heaters off** (and a heater set to 0) and the **emergency stop** are never held back – not by a
+  lock, not by old data, not on a printer that looks unreachable. AMPI's automatic reactions (pause and heaters off on
+  a spaghetti alarm) use only these.
+- **Lock** (*Control → Lock*): while you change a nozzle or clear a jam, lock the printer, with a reason if you like.
+  AMPI then does not heat, move or start it – no button, no AI, no MCP client and no queue. The lights, fans, speed and
+  the filament slots stay free. Locking takes back a confirmed clear plate, so unlocking never starts the next queued
+  print by itself. The lock survives a restart; the overview card and the assistant show it. Over the REST API:
+  `POST /api/printers/<id>/lock` with `{"locked": true, "reason": "…"}` or `{"locked": false}` (not with the
+  monitoring token).
+- **Confirmations belong to their print:** a proposal of the AI or an MCP client ("cancel the print", "heat to
+  220 °C") is carried out only while the print it was made for is still the current one. If that print ended or
+  another started in the meantime, nothing happens and AMPI asks you to ask again. Heaters off is the exception: it is
+  right whatever runs.
 
 ## Emergency stop
 
