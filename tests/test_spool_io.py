@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -398,3 +399,21 @@ def test_an_unknown_rest_in_the_file_keeps_the_weighed_rest(tmp_path):
     st.apply_import(plan.creates, plan.updates)
     assert st.get(half["id"])["remaining"] == 400 and st.get(half["id"])["notes"] == "checked"
     assert plan.creates[0]["remaining"] == 750                         # a new spool is still full
+
+
+def test_own_export_merged_back_changes_nothing(tmp_path, monkeypatch):
+    """The export lists spools as the page shows them (latest change first), the merge pairs equal spools oldest
+    first: the file must list them oldest first too, or merging a library's own export swaps the rests."""
+    clock = iter(range(1000, 2000))                   # Windows' clock ticks every 15 ms: give every write its own time
+    monkeypatch.setattr("ampi.spools.time", SimpleNamespace(time=lambda: next(clock)))
+    st = store(tmp_path)
+    spool = {"name": "Sunlu PETG", "vendor": "Sunlu", "material": "PETG", "color": "#EFF0F1"}
+    older = st.create(dict(spool, remaining=850))
+    newer = st.create(dict(spool, remaining=900))
+    st.update(newer["id"], {"notes": "weighed again"})           # changed last: first in list(), first in the file
+    assert [s["id"] for s in st.list()] == [newer["id"], older["id"]]
+    doc = parse(as_file(export_library(st.list(), None, app_version="9.9", exported="2026-12-21")))
+    plan = plan_import(doc, existing=existing(st), printers=set(), materials=None, mode="merge")
+    st.apply_import(plan.creates, plan.updates)
+    assert (st.get(older["id"])["remaining"], st.get(newer["id"])["remaining"]) == (850, 900)
+    assert st.get(older["id"])["notes"] == "" and st.get(newer["id"])["notes"] == "weighed again"

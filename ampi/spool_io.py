@@ -79,7 +79,9 @@ def export_library(spools: list[dict], materials: dict | None, *, app_version: s
                    assignments: bool = False, tags: bool = False) -> dict:
     """The file content for these spools (as SpoolStore.list() gives them) and, if given, the material profiles."""
     out = []
-    for spool in spools:
+    # Oldest first, the order in which a merge pairs equal spools: the page's order (latest change first) would make
+    # a library's own export swap the rests of two equal spools when it is merged back
+    for spool in sorted(spools, key=lambda s: s.get("id") or 0):
         row = {name: spool.get(name, False if name == "archived" else None) for name in USER_FIELDS}
         row["colors"] = list(row["colors"] or [])
         row["archived"] = 1 if row["archived"] else 0
