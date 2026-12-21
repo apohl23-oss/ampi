@@ -63,4 +63,4 @@ body:
     id: ampi
     attributes:
       label: AMPI version
-      placeholder: "0.8.1"
+      placeholder: "0.8.2"
