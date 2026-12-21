@@ -1199,7 +1199,9 @@ class MoonrakerPrinter(PrinterDriver):
         """Stores a file in the printer's gcodes folder without starting it (Moonraker file upload)."""
         if not filename.lower().endswith(".gcode"):
             raise PrinterError(tr_marked(GCODE_ONLY))
-        form = aiohttp.FormData()
+        # Moonraker keeps the part's file name as written: aiohttp would percent-encode it by default
+        # ("AMPI - Begrüßt" stored as "AMPI%20-%20Begr%C3%BC%C3%9Ft"), and the start with the real name then fails
+        form = aiohttp.FormData(quote_fields=False)
         form.add_field("root", "gcodes")
         form.add_field("file", data, filename=filename, content_type="application/octet-stream")
         session = await self._ensure_session()

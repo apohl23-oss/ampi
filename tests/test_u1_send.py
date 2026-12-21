@@ -164,6 +164,31 @@ def test_upload_and_start_with_map_table_and_levelling():
     assert requests == [("POST", "/printer/print/start", {"filename": "alt.gcode"})]
 
 
+def test_the_file_name_reaches_moonraker_as_it_is():
+    """Moonraker stores a file under the name of its upload part as written: aiohttp's default percent-encoding
+    of that name stored “AMPI%20-%20…”, and the start with the real name then found no file."""
+    name = "AMPI - Begrüßt \"V1\"_PLA.gcode"
+
+    async def scenario():
+        received = {}
+
+        async def upload(request):
+            received["raw"] = await request.read()
+            return web.json_response({"result": {"item": {"path": name, "root": "gcodes"}, "action": "create_file"}})
+
+        app = web.Application()
+        app.router.add_post("/server/files/upload", upload)
+        async with TestServer(app) as server:
+            driver = u1()
+            driver.base = str(server.make_url("")).rstrip("/")
+            await driver.upload(name, FILE)
+            await driver.close()
+        return received["raw"]
+    raw = asyncio.run(scenario())
+    assert 'filename="AMPI - Begrüßt \\"V1\\"_PLA.gcode"'.encode() in raw      # quotes escaped, nothing encoded
+    assert b"%20" not in raw and b"%C3" not in raw
+
+
 # --- The check looks at the chosen heads -------------------------------------------------
 def test_the_check_follows_the_chosen_heads():
     target = {"name": "U1", "kind": "moonraker", "model": "u1", "nozzles": 4,
