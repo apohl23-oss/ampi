@@ -10,6 +10,8 @@ on:
 permissions:
   contents: write
   packages: write
+  id-token: write        # signed build provenance (Sigstore) for the release files and the image
+  attestations: write
 
 jobs:
   bundles:
@@ -106,13 +108,20 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest
-      - uses: docker/build-push-action@v6
+      - id: push
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}   # links the image to this repository on GitHub
+      # gh attestation verify oci://ghcr.io/apohl23-oss/ampi:<version> -R apohl23-oss/ampi
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/ampi
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   # Publishes as soon as Windows, Linux and the Python package are built: GitHub's macOS runners are sometimes not
   # available for hours (0.4.1 and 0.6.0 waited on them). The disk image follows when its job is run again – that
@@ -144,6 +153,10 @@ jobs:
           name: python-package
       # The Windows update only runs an installer whose SHA-256 matches this list
       - run: cd artifacts && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      # Proves that each file was built by this workflow from this tag: gh attestation verify FILE -R apohl23-oss/ampi
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: artifacts/*
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

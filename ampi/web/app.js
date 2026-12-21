@@ -217,6 +217,7 @@ function applyAccess(level) {
   if (settings) settings.hidden = S.access === "read";
   if (S.access === "read" && S.tab === "settings") switchTab("overview");
   $("#estop").hidden = S.access === "read";          // a monitoring token may watch, not stop
+  $("#logout").hidden = !S.signIn;                    // only where AMPI asks for a sign-in
 }
 
 function showLogin() {
@@ -228,10 +229,20 @@ $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
     const r = await api("/api/login", { method: "POST", body: { token: $("#login-token").value } });
+    S.signIn = true;
     applyAccess(r.level);
     $("#login-dialog").close();
     connect();
     switchTab(S.tab);
+  } catch (err) {
+    toast(err.message, "warn");
+  }
+});
+
+$("#logout").addEventListener("click", async () => {
+  try {
+    await api("/api/logout", { method: "POST" });
+    location.reload();                                // starts again at the sign-in
   } catch (err) {
     toast(err.message, "warn");
   }
@@ -5490,6 +5501,7 @@ async function testTTS() {
   try {
     const a = await api("/api/auth");
     if (a.language && a.language !== I18N.lang) await setLanguage(a.language);
+    S.signIn = !!a.required;
     if (a.required && !a.ok) showLogin();
     else {
       applyAccess(a.level);

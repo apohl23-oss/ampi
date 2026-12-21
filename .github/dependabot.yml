@@ -1,0 +1,15 @@
+# Python dependencies are lower bounds (an install takes the newest versions), so they are watched by the
+# pip-audit workflow instead; Dependabot keeps the workflow actions and the Docker base image current.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly

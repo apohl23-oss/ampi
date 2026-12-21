@@ -70,6 +70,7 @@ a { color: var(--accent-2); }
 .pill:hover { border-color: var(--line-strong, var(--accent)); }
 .pill[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 35%, transparent); }
 .pill.lang { min-width: 44px; font-family: var(--font-mono); font-weight: 700; }
+.pill.logout { padding: 6px 10px; line-height: 0; }   /* no display here: it would show the hidden button */
 .theme-pick select { padding: 6px 8px; font-size: 13px; border-radius: 999px; max-width: 150px; }
 .mic {
   width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: var(--btn-bg);
@@ -88,6 +89,11 @@ a { color: var(--accent-2); }
 .estop:not(:disabled):hover { background: #e31b25; border-color: #fff; box-shadow: 0 0 14px rgba(227, 27, 37, .6); }
 .estop[hidden] { display: none; }
 @media (max-width: 420px) { .estop span { display: none; } .estop { padding: 8px; } }
+@media (max-width: 480px) {
+  /* A phone: closer buttons and a narrower design list; still too narrow, they wrap instead of running off */
+  .top-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+  .theme-pick select { max-width: 84px; }
+}
 .estop-dialog { max-width: 560px; border-color: #d0161f; box-shadow: 0 0 30px rgba(208, 22, 31, .35); }
 .estop-dialog h2 { display: flex; align-items: center; gap: 10px; color: var(--bad); }
 .estop-ico { width: 34px; height: 34px; color: #d0161f; }

@@ -103,7 +103,9 @@ Questions, ideas or your setup to show? Join the [Discussions](https://github.co
 antivirus programs (Avira, for example) flag the setup or `ampi.exe` as suspicious; Windows Defender does not. This is
 a false positive that unsigned Python programs packed with PyInstaller often get: compare the file with the release's
 `SHA256SUMS` (`Get-FileHash AMPI-Setup-<version>.exe` in PowerShell), then allow it in your antivirus and report it to
-the vendor as a false positive.
+the vendor as a false positive. Each release file and the Docker image also carry a signed build provenance:
+`gh attestation verify AMPI-Setup-<version>.exe -R apohl23-oss/ampi` proves the file was built by this repository's
+release workflow ([SECURITY.md](SECURITY.md#verifying-a-download)).
 
 Downloads are on the **Releases** page of this repository. Step by step from installation to phone access:
 **[Setup guide](docs/setup.md)**.
@@ -198,12 +200,17 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
 - **Monitoring token (optional).** Under **Settings → Server** a second token opens status, camera, history and
   statistics, but no control, no assistant and no settings – for a dashboard or Home Assistant, also as
   `Authorization: Bearer <token>`.
+- **Guessing takes long.** After five different wrong tokens AMPI makes that client wait before each further try
+  (1 s, then twice as long each time, at most a minute). A browser stays signed in for 30 days after its last visit;
+  the **Sign out** button at the top (door icon) ends it on that device. A reverse proxy other than `tailscale serve`
+  should set `X-Forwarded-For`, so that its clients are counted apart.
 - **No foreign web pages.** The live connection (WebSocket), `/mcp` and every request that changes something only
   accept AMPI's own page, also without a token: another web site open in the same browser can neither read along nor
   heat a printer or change spools. Programs that send no web page address (Home Assistant, scripts, MCP clients) are
   not affected. Behind a reverse proxy that changes the address, enter the address you open AMPI at in `config.json` as
   `"server": {"allowed_origins": ["https://ampi.example.org"]}`; `tailscale serve` needs nothing.
 - **Not on the internet.** Do not forward AMPI's port on your router; use Tailscale or a VPN.
+- **Found a security problem?** Please report it privately, not as an issue: see [SECURITY.md](SECURITY.md).
 
 ## Printers
 

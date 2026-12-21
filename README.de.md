@@ -108,7 +108,10 @@ Fragen, Ideen oder deine Einrichtung zeigen? Dafür gibt es die [Discussions](ht
 → Trotzdem ausführen**. Manche Virenscanner (zum Beispiel Avira) stufen das Setup oder `ampi.exe` als verdächtig ein,
 der Windows Defender nicht. Das ist ein Fehlalarm, den unsignierte, mit PyInstaller gepackte Python-Programme häufig
 bekommen: Vergleiche die Datei mit den `SHA256SUMS` des Releases (`Get-FileHash AMPI-Setup-<version>.exe` in
-PowerShell), erlaube sie dann im Virenscanner und melde sie dem Hersteller als Fehlalarm.
+PowerShell), erlaube sie dann im Virenscanner und melde sie dem Hersteller als Fehlalarm. Jede Release-Datei und das
+Docker-Image tragen außerdem einen signierten Herkunftsnachweis: `gh attestation verify AMPI-Setup-<version>.exe -R
+apohl23-oss/ampi` belegt, dass die Datei vom Release-Workflow dieses Repositorys gebaut wurde
+([SECURITY.md](SECURITY.md#verifying-a-download)).
 
 Die Downloads liegen auf der **Releases**-Seite dieses Repositorys. Schritt für Schritt von der Installation bis zum
 Zugriff vom Handy: **[Einrichtungsanleitung](docs/einrichtung.md)**.
@@ -205,12 +208,17 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
 - **Überwachungstoken (optional).** Unter **Einstellungen → Server** öffnet ein zweites Token Status, Kamera, Verlauf
   und Statistik, aber kein Steuern, keinen Assistenten und keine Einstellungen – für ein Dashboard oder Home
   Assistant, auch als `Authorization: Bearer <token>`.
+- **Raten dauert.** Nach fünf verschiedenen falschen Tokens lässt AMPI diesen Absender vor jedem weiteren Versuch
+  warten (1 s, dann jeweils doppelt so lange, höchstens eine Minute). Ein Browser bleibt 30 Tage nach dem letzten
+  Besuch angemeldet; der Knopf **Abmelden** oben (Tür-Symbol) beendet das auf diesem Gerät. Ein anderer Reverse-Proxy
+  als `tailscale serve` sollte `X-Forwarded-For` setzen, damit AMPI seine Nutzer getrennt zählt.
 - **Keine fremden Webseiten.** Die Live-Verbindung (WebSocket), `/mcp` und jede Anfrage, die etwas ändert, nehmen
   nur die Seite von AMPI selbst an, auch ohne Token: Eine andere Webseite im selben Browser kann weder mitlesen noch
   einen Drucker heizen oder Spulen ändern. Programme, die keine Webseitenadresse mitschicken (Home Assistant,
   Skripte, MCP-Clients), betrifft das nicht. Hinter einem Reverse-Proxy, der die Adresse ändert, trägst du die Adresse, unter der du AMPI öffnest, in `config.json` ein:
   `"server": {"allowed_origins": ["https://ampi.example.org"]}`; `tailscale serve` braucht das nicht.
 - **Nicht ins Internet.** Den Port von AMPI nicht im Router freigeben; dafür gibt es Tailscale oder ein VPN.
+- **Sicherheitslücke gefunden?** Bitte privat melden, nicht als Issue: siehe [SECURITY.md](SECURITY.md).
 
 ## Drucker
 

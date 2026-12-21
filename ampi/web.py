@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
+import math
 import mimetypes
 import re
 import time
@@ -33,19 +35,32 @@ from .printers import PrinterError
 from .printers.probe import check_connection
 from .spoolman_db import ATTRIBUTION, CatalogError
 from .spools import SIZES, TYPICAL_TARE
+from .token_guard import TokenGuard
 from .storage import write_json
 from .voice import VoiceError, list_voices, synthesize, transcribe
 
 log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "ampi_session"
-PUBLIC_PATHS = {"/", "/api/login", "/api/auth", "/manifest.webmanifest", "/favicon.svg"}
+PUBLIC_PATHS = {"/", "/api/login", "/api/logout", "/api/auth", "/manifest.webmanifest", "/favicon.svg"}
+PUBLIC_PREFIXES = ("/static/", "/vision/frame/")   # frames: random one-time addresses for the Obico ML API
+SESSION_DAYS = 30          # a browser stays signed in this long after its last visit; the page renews it on start
+# Sent with every answer. No foreign page may show AMPI in a frame and trick clicks on it, links to other sites do not
+# tell them AMPI's address, and a file is only ever run as the type it is served as.
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Content-Security-Policy": "frame-ancestors 'self'",
+    "Referrer-Policy": "same-origin",
+    "Permissions-Policy": "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()",
+}
 ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
            "jog", "home", "extrude", "set_speed", "set_light", "preheat", "set_z_offset", "set_auto_off", "set_slot",
            "skip_objects", "firmware_restart")   # the AI gets none of the device-panel actions
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
+GUARD = web.AppKey("token_guard", TokenGuard)  # slows down guessing a token
 # GET requests a monitoring token must not make: the config holds keys, the account list shows e-mail addresses
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")   # what a web page may send to any server, and only reads
 READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
@@ -65,10 +80,78 @@ def _session_value(token: str) -> str:
 
 def _matches(request: web.Request, token: str) -> bool:
     cookie = request.cookies.get(COOKIE, "")
-    if cookie and hmac.compare_digest(cookie, _session_value(token)):
+    if cookie and _same(cookie, _session_value(token)):
         return True
     header = request.headers.get("Authorization", "")
-    return header.startswith("Bearer ") and hmac.compare_digest(header[7:], token)
+    return header.startswith("Bearer ") and _same(header[7:], token)
+
+
+def _same(supplied: str, expected: str) -> bool:
+    """Constant-time comparison; compare_digest refuses strings with characters beyond ASCII, so compare bytes."""
+    return hmac.compare_digest(supplied.encode(), expected.encode())
+
+
+def _client(request: web.Request) -> str:
+    """Who is asking, for the token guard: the client's address; behind a proxy on this computer (tailscale serve, a
+    reverse proxy) the address that proxy added last to X-Forwarded-For, as only that entry comes from the proxy. A
+    proxy that sets none makes all its clients one; a program on this computer could name any address here, but it
+    can read the configuration anyway."""
+    remote = request.remote or ""
+    if _loopback(remote):
+        forwarded = request.headers.getall("X-Forwarded-For", ())
+        last = forwarded[-1].split(",")[-1].strip() if forwarded else ""
+        if last:
+            return last
+    return remote
+
+
+def _loopback(address: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback     # ::ffff:127.0.0.1 too
+
+
+def _public(request: web.Request) -> bool:
+    return request.path in PUBLIC_PATHS or request.path.startswith(PUBLIC_PREFIXES)
+
+
+def _offered(request: web.Request) -> str:
+    """The credentials a request brings – its session cookie and its Authorization header – as one string."""
+    cookie, header = request.cookies.get(COOKIE, ""), request.headers.get("Authorization", "")
+    return f"{cookie}\n{header}" if cookie or header else ""
+
+
+def _checks_token(request: web.Request) -> bool:
+    """The paths whose answer depends on the token a request brings (the page, its files and the sign-in form do not;
+    the sign-in form checks its own token)."""
+    return request.path == "/api/auth" or not _public(request)
+
+
+def _signs_in(request: web.Request) -> bool:
+    """Whether a token has to match here; without an access token everything local is open, and then any
+    credential "passes" – it must not be remembered as a right one."""
+    return bool((request.app[HUB].config.get("server") or {}).get("access_token"))
+
+
+def _too_many(wait: float) -> web.Response:
+    seconds = max(1, math.ceil(wait))
+    return web.json_response({"error": tr("Too many wrong access tokens. Try again in {seconds} s.", seconds=seconds)},
+                             status=429, headers={"Retry-After": str(seconds)})
+
+
+def _https(request: web.Request) -> bool:
+    """Whether the page runs on HTTPS. Behind tailscale serve or a reverse proxy AMPI itself only sees HTTP, but the
+    browser names the page in Origin (sign-in) or Referer (page start), and proxies set X-Forwarded-Proto."""
+    headers = request.headers
+    return (request.secure or headers.get("X-Forwarded-Proto", "").lower() == "https"
+            or headers.get("Origin", "").startswith("https://") or headers.get("Referer", "").startswith("https://"))
+
+
+def _set_session(request: web.Request, response: web.StreamResponse, token: str) -> None:
+    response.set_cookie(COOKIE, _session_value(token), max_age=SESSION_DAYS * 86400, httponly=True,
+                        samesite="Strict", secure=_https(request))
 
 
 def _from_funnel(request: web.Request) -> bool:
@@ -142,11 +225,16 @@ async def auth_middleware(request: web.Request, handler):
     # page cannot read the answers), and /mcp answers in JSON-RPC itself.
     if request.method not in SAFE_METHODS and request.path != "/mcp" and not _origin_allowed(request):
         return web.json_response({"error": "Origin not allowed"}, status=403)
-    if _from_funnel(request):
-        # An internet request (Tailscale Funnel) reaches the MCP server and nothing else: the page, the API and the
-        # camera stay in the tailnet. The header can only take rights away, so a client faking it gains nothing.
-        if request.path != "/mcp":
-            return web.Response(status=404)
+    # An internet request (Tailscale Funnel) reaches the MCP server and nothing else: the page, the API and the
+    # camera stay in the tailnet. The header can only take rights away, so a client faking it gains nothing.
+    funnel = _from_funnel(request)
+    if funnel and request.path != "/mcp":
+        return web.Response(status=404)
+    guard, client = request.app[GUARD], _client(request)
+    offered = _offered(request) if _checks_token(request) else ""
+    if offered and (wait := guard.wait(client, offered)):
+        return _too_many(wait)            # checked before the token, so waiting cannot be skipped by guessing on
+    if funnel:
         server = request.app[HUB].config.get("server") or {}
         if not (server.get("access_token") or server.get("mcp_token")):
             return web.json_response({"error": tr(
@@ -154,19 +242,27 @@ async def auth_middleware(request: web.Request, handler):
                 status=403)
         level = _internet_level(request)    # access, monitoring or MCP token, never "open"
         if not level:
+            if offered:
+                guard.failed(client, offered)
             return web.json_response({"error": tr("Login required")}, status=401)
+        if offered:
+            guard.valid(offered)            # a token really matched: it never waits behind someone's guessing
         if level == "read" and not _read_only_allowed(request):
             return web.json_response({"error": tr("This access token only allows monitoring.")}, status=403)
         request[LEVEL] = level
         return await handler(request)
-    if request.path in PUBLIC_PATHS or request.path.startswith(("/static/", "/vision/frame/")):
-        return await handler(request)       # frames: random one-time addresses for the Obico ML API
+    if _public(request):
+        return await handler(request)
     level = _mcp_level(request) if request.path == "/mcp" else access_level(request)
     request[LEVEL] = level
+    if level and offered and _signs_in(request):
+        guard.valid(offered)
     if level == "full" or (level == "read" and _read_only_allowed(request)):
         return await handler(request)
     if level == "read":
         return web.json_response({"error": tr("This access token only allows monitoring.")}, status=403)
+    if offered:
+        guard.failed(client, offered)
     return web.json_response({"error": tr("Login required")}, status=401)
 
 
@@ -214,22 +310,50 @@ async def favicon(request: web.Request) -> web.FileResponse:
 async def auth_status(request: web.Request) -> web.Response:
     level = access_level(request)
     server = request.app[HUB].config.get("server") or {}
+    required = bool(server.get("access_token"))
+    if required and (offered := _offered(request)):
+        guard = request.app[GUARD]
+        if level:
+            guard.valid(offered)
+        else:
+            guard.failed(_client(request), offered)     # it answers whether a token fits: a guess
     # Only a page token makes the page ask for a sign-in; the MCP token signs in nowhere but /mcp.
-    return web.json_response({"required": bool(server.get("access_token")),
-                              "ok": bool(level), "level": level, "version": __version__,
+    resp = web.json_response({"required": required, "ok": bool(level), "level": level, "version": __version__,
                               "language": i18n.get_language()})
+    cookie = request.cookies.get(COOKIE, "")
+    for key in ("access_token", "read_token") if required and cookie else ():
+        token = server.get(key) or ""
+        if token and _same(cookie, _session_value(token)):
+            _set_session(request, resp, token)    # the page asks on every start: a browser in use stays signed in
+            break
+    return resp
 
 
 async def login(request: web.Request) -> web.Response:
     server = request.app[HUB].config.get("server") or {}
-    supplied = str((await request.json()).get("token", ""))
+    body = await request.json()
+    supplied = str(body.get("token") or "") if isinstance(body, dict) else ""
+    if not supplied:                                # nothing to check, and no guess
+        return web.json_response({"error": tr("Wrong access token")}, status=401)
+    guard, client = request.app[GUARD], _client(request)
+    if wait := guard.wait(client, supplied):
+        return _too_many(wait)
     for level in ("access_token", "read_token"):
         token = server.get(level) or ""
-        if token and hmac.compare_digest(supplied, token):
+        if token and _same(supplied, token):
+            guard.succeeded(client)
             resp = web.json_response({"ok": True, "level": "full" if level == "access_token" else "read"})
-            resp.set_cookie(COOKIE, _session_value(token), max_age=365 * 86400, httponly=True, samesite="Strict")
+            _set_session(request, resp, token)
             return resp
+    guard.failed(client, supplied)
     return web.json_response({"error": tr("Wrong access token")}, status=401)
+
+
+async def logout(request: web.Request) -> web.Response:
+    """Signs this browser out: its session cookie goes. The token itself stays valid everywhere else."""
+    resp = web.json_response({"ok": True})
+    resp.del_cookie(COOKIE)
+    return resp
 
 
 async def websocket(request: web.Request) -> web.WebSocketResponse:
@@ -1148,7 +1272,7 @@ async def gcode_review(request: web.Request) -> web.Response:
 async def image(request: web.Request) -> web.FileResponse:
     name = request.match_info["name"]
     path = request.app[HUB].image_dir / name
-    if not re.fullmatch(r"[\w.-]+\.(jpg|png)", name) or not path.is_file():
+    if not (name.endswith((".jpg", ".png")) and re.fullmatch(r"[\w.-]+", name)) or not path.is_file():
         raise web.HTTPNotFound()
     return web.FileResponse(path, headers={"Cache-Control": "max-age=86400"})
 
@@ -1205,6 +1329,11 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=MAX_BYTES + 1024 * 1024)
     app[HUB] = hub
     app[NETWORK] = network
+    app[GUARD] = TokenGuard()
+    # With X-Content-Type-Options: nosniff a browser runs app.js only if it comes as JavaScript; aiohttp before 3.10
+    # took the type from the Windows registry, where other programs sometimes enter text/plain for .js
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/css", ".css")
     r = app.router
     r.add_get("/", index)
     r.add_get("/manifest.webmanifest", manifest)
@@ -1214,6 +1343,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/ws", websocket)
     r.add_get("/api/auth", auth_status)
     r.add_post("/api/login", login)
+    r.add_post("/api/logout", logout)
     r.add_get("/api/state", get_state)
     r.add_get("/api/config", get_config)
     r.add_put("/api/config", put_config)
@@ -1313,13 +1443,15 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
         # Long-lived stream handlers would otherwise hold the stop: end every feed, so each stream returns
         await app[HUB].cameras.stop()
 
-    async def revalidate_static(request: web.Request, response: web.StreamResponse) -> None:
+    async def response_headers(request: web.Request, response: web.StreamResponse) -> None:
         # Otherwise the browser keeps a stale app.js from its cache after an update
         if request.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache"
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
 
     app.on_startup.append(on_startup)
     app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)
-    app.on_response_prepare.append(revalidate_static)
+    app.on_response_prepare.append(response_headers)
     return app

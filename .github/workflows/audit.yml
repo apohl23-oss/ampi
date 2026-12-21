@@ -1,0 +1,29 @@
+name: Dependency audit
+
+# Known vulnerabilities in the Python packages AMPI installs (the newest versions its lower bounds allow, as the
+# installers and the Docker image get them). Weekly, when the dependencies change, and by hand.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    branches: [main]
+    paths: [pyproject.toml, .github/workflows/audit.yml]
+  pull_request:
+    paths: [pyproject.toml, .github/workflows/audit.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e ".[build]" pip-audit
+      # --skip-editable: AMPI itself is not on PyPI, so there is nothing to look up for it
+      - run: pip-audit --skip-editable --progress-spinner off

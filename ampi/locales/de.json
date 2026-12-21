@@ -820,5 +820,6 @@
   "{name}: slot {slot} of {printer} is already taken by another spool in the file, the spool was imported without a slot.": "{name}: Platz {slot} von {printer} ist schon von einer anderen Spule aus der Datei belegt, die Spule wurde ohne Platz übernommen.",
   "{name}: the RFID tag is not valid and was not imported.": "{name}: Das RFID-Tag ist ungültig und wurde nicht übernommen.",
   "{name}: the RFID tag is already used by another spool and was not imported.": "{name}: Das RFID-Tag gehört schon zu einer anderen Spule und wurde nicht übernommen.",
-  "… and {count} more notes.": "… und {count} weitere Hinweise."
+  "… and {count} more notes.": "… und {count} weitere Hinweise.",
+  "Too many wrong access tokens. Try again in {seconds} s.": "Zu viele falsche Zugangstoken. Bitte in {seconds} s erneut versuchen."
 }
