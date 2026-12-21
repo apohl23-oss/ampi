@@ -8,7 +8,7 @@ G-Code vor dem Druck und lässt sich per Sprache steuern. Aktionen, die die KI v
 Bestätigung.
 
 Läuft unter Windows, macOS, Linux und in Docker (z. B. auf einer Synology-NAS). Die Weboberfläche funktioniert am
-PC und auf dem Handy und lässt sich auf iPhone und Android als App installieren. Deutsch und Englisch, neun Designs.
+PC, auf dem Tablet und auf dem Handy und lässt sich auf iPhone, iPad und Android als App installieren. Deutsch und Englisch, neun Designs.
 
 **Website:** [apohl23-oss.github.io/ampi](https://apohl23-oss.github.io/ampi/?lang=de) · *English: [README.md](README.md)*
 
@@ -221,7 +221,7 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
    aktiv sein). Danach ist AMPI unter `https://<rechner>.<tailnet>.ts.net/` erreichbar, nur im Tailnet.
 3. Unter **Einstellungen → Server** ein Zugangstoken setzen – `tailscale serve` leitet an `127.0.0.1` weiter, hier
    legt AMPI also keines von selbst an.
-4. iPhone: Adresse in Safari öffnen, anmelden, dann *Teilen → Zum Home-Bildschirm*. In der App vom Home-Bildschirm
+4. iPhone und iPad: Adresse in Safari öffnen, anmelden, dann *Teilen → Zum Home-Bildschirm*. In der App vom Home-Bildschirm
    noch einmal anmelden (iOS trennt deren Speicher von Safari). Nach dem Öffnen einmal „Ansagen an“ antippen – iOS
    gibt Ton erst nach einer Berührung frei. Das Mikrofon braucht HTTPS.
 

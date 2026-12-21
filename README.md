@@ -7,8 +7,8 @@ Bambu Lab, FlashForge Creator 5 and RepRapFirmware (Duet) printers on your netwo
 checks G-code before you print, and lets you control everything by voice. Printer actions proposed by the AI only
 run after you confirm them.
 
-Runs on Windows, macOS, Linux and in Docker (e.g. on a Synology NAS). The web UI works on desktop and phone
-and can be installed as an app on iPhone and Android. English and German, nine designs.
+Runs on Windows, macOS, Linux and in Docker (e.g. on a Synology NAS). The web UI works on desktop, tablet and phone
+and can be installed as an app on iPhone, iPad and Android. English and German, nine designs.
 
 **Website:** [apohl23-oss.github.io/ampi](https://apohl23-oss.github.io/ampi/?lang=en) · *Deutsch: [README.de.md](README.de.md)*
 
@@ -212,7 +212,7 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
    your tailnet.
 3. Set an access token under **Settings → Server** – `tailscale serve` forwards to `127.0.0.1`, so AMPI does not
    create one by itself here.
-4. iPhone: open the address in Safari, sign in, then *Share → Add to Home Screen*. Sign in once more inside the
+4. iPhone and iPad: open the address in Safari, sign in, then *Share → Add to Home Screen*. Sign in once more inside the
    home-screen app (iOS keeps its storage separate from Safari). Tap "Voice on" once after opening – iOS only plays
    sound after a tap. The microphone needs HTTPS.
 

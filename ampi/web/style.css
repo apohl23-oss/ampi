@@ -60,6 +60,28 @@ a { color: var(--accent-2); }
   .tabs button { padding: 9px 9px; }
   .tabs button::after { left: 9px; right: 9px; }
 }
+/* A tablet on its side (iPad mini 1133 px, iPad Air 1180 px) and small laptops: a little smaller, so the tabs of the
+   designs with wide capitals stay on one row and the header leaves the short screen its height */
+@media (min-width: 1100px) and (max-width: 1299px) {
+  .tabs button { padding: 9px 7px; font-size: 13px; }
+  .tabs button::after { left: 7px; right: 7px; }
+}
+/* A tablet held upright (iPad mini 744 px, iPad Air and Pro 11" 820–834 px, Android tablets about 800 px) and windows
+   of that width: the brand and the buttons share the first row, the tabs get the second as one bar of eight equal
+   columns, an icon over the label, as tablet apps have it – instead of two ragged rows of text. No letter-spacing
+   there: the spaced capitals of some designs would not fit “Einstellungen” into a column. */
+@media (min-width: 641px) and (max-width: 1099px) {
+  .top { row-gap: 8px; }
+  .top-actions { order: 2; margin-left: auto; }
+  .theme-pick select { max-width: 120px; }
+  .tabs { order: 3; flex: 1 1 100%; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 2px; }
+  .tabs button {
+    display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px 8px; min-width: 0;
+    white-space: normal; font-size: 11px; letter-spacing: 0; line-height: 1.15; text-align: center;
+  }
+  .tabs button::after { left: 22%; right: 22%; bottom: 1px; }
+  .tabs .tab-icon { display: block; width: 22px; height: 22px; }   /* .tabs: the general rule below hides it */
+}
 
 .top-actions { display: flex; align-items: center; gap: 8px; }
 .pill {
@@ -586,15 +608,17 @@ th { color: var(--muted); font-weight: 600; font-family: var(--font-display); te
 
 /* ---------- Settings ---------- */
 .settings { display: flex; flex-direction: column; gap: 16px; max-width: 980px; margin: 0 auto 80px; }
-/* Material profiles: a compact table that scrolls sideways on narrow screens */
-.table-wrap { overflow-x: auto; }
+/* Material profiles: a compact table that scrolls sideways on narrow screens. Positioned, so the screen-reader labels
+   in it (position: absolute) scroll with it instead of widening the whole page */
+.table-wrap { overflow-x: auto; position: relative; }
 table.materials td { vertical-align: middle; padding: 5px 6px; }
 table.materials input:not([type="checkbox"]) { width: 100%; min-width: 7em; }
 table.materials input.num { width: 4.6em; min-width: 0; padding-left: 6px; padding-right: 4px; }
 table.materials .temps { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 table.materials .temps input:first-child { font-weight: 700; }
+/* min-width: a fieldset is as wide as its widest content by default – the material table would widen the page */
 fieldset {
-  border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 0;
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 0; min-width: 0;
   background-color: var(--panel); background-image: var(--panel-image, none); box-shadow: var(--card-shadow, none);
   backdrop-filter: var(--panel-blur, none); -webkit-backdrop-filter: var(--panel-blur, none);
 }
@@ -637,7 +661,7 @@ th > label { display: inline-flex; align-items: center; cursor: help; }
   box-shadow: var(--card-shadow, none); font: 13px/1.4 var(--font-body); white-space: normal; pointer-events: none;
 }
 #tip-layer.show { display: block; }
-.hint { font-size: 12px; color: var(--muted); }
+.hint { font-size: 12px; color: var(--muted); overflow-wrap: break-word; }   /* a long path or address breaks */
 .printer-box { border: 1px dashed var(--line-strong, var(--line)); border-radius: var(--radius-sm); padding: 12px; margin-bottom: 12px; }
 .plugin-info { flex: 1 1 18em; min-width: 0; }
 .plugin-switches { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; }

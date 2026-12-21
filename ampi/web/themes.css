@@ -500,6 +500,17 @@
   [data-theme="lime"] .top-actions .pill { font-size: 12px; padding: 6px 4px; }
   [data-theme="lime"] .mic, [data-theme="lime"] .conn { align-self: center; }
   [data-theme="lime"] .toast { left: calc(50% + 56px); }
+  /* Too short for everything (a tablet on its side): the tabs scroll, the buttons below – the emergency stop
+     first – always stay in sight */
+  [data-theme="lime"] .tabs { min-height: 0; overflow-y: auto; }
+}
+/* Shorter than 1000 px (tablets on their side: 744–834 px, less in a browser): a tighter rail, so all of it fits */
+@media (min-width: 1100px) and (max-height: 1000px) {
+  [data-theme="lime"] .top { gap: 8px; padding-top: 10px; padding-bottom: 10px; }
+  [data-theme="lime"] .tabs { gap: 2px; }
+  [data-theme="lime"] .tabs button { padding: 5px 4px; gap: 3px; font-size: 11px; }
+  [data-theme="lime"] .tab-icon { width: 24px; height: 24px; }
+  [data-theme="lime"] .top-actions { gap: 6px; }
 }
 
 /* ======================================================================
