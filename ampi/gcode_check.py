@@ -1127,6 +1127,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         if best:
             thumb = f"data:{best[1]};base64,{best[2]}"
     support = cfg.get("enable_support")
+    tower = cfg.get("enable_prime_tower", cfg.get("wipe_tower"))    # Bambu/Orca, Prusa
     order = {"fehler": 0, "warnung": 1, "hinweis": 2}
     findings.sort(key=lambda f: order.get(f["level"], 3))
     verdict = "fehler" if any(f["level"] == "fehler" for f in findings) else \
@@ -1151,6 +1152,8 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
         "bed_type": cfg.get("curr_bed_type", ""),
         "support": None if support is None else support not in ("0", "false"),
         "support_type": cfg.get("support_type", ""),
+        "support_style": cfg.get("support_style", ""),
+        "prime_tower": None if tower is None else tower not in ("0", "false"),
         "infill": cfg.get("sparse_infill_density", ""),
         "walls": cfg.get("wall_loops", ""),
         "objects": s.objects,

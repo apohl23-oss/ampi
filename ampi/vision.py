@@ -40,9 +40,11 @@ log = logging.getLogger(__name__)
 
 # Model-facing, therefore English; the reason comes back in the AMPI language.
 PROMPT = (
-    "You check a camera image of a running 3D print for print failures: spaghetti (loose, tangled filament "
-    "strands), the part detached from the bed or knocked over, a blob of plastic around the nozzle, printing into "
-    "the air, a clear layer shift. Normal and NOT a failure: support structures, purge lines or a purge tower, a "
+    "You check a camera image of a running 3D print for print failures: spaghetti (a loose, disordered nest of "
+    "filament that hangs, curls or piles up, often at the nozzle or dragged across the bed), the part detached from "
+    "the bed or knocked over, a blob of plastic around the nozzle, printing into the air, a clear layer shift. Normal "
+    "and NOT a failure: support structures (also tree or organic supports, whose thin, curved branches rise in "
+    "an orderly way from the bed or the part and fork under overhangs), purge lines, a purge or prime tower, a "
     "partly finished part, motion blur, reflections. Answer only with this JSON and nothing else: "
     '{{"visible": true|false, "failure": true|false, "confidence": 0.0-1.0, "reason": "at most eight words in '
     '{language}"}}. visible = false if the image is too dark or does not show the print. Write the reason in '
@@ -56,6 +58,7 @@ LOOK_PROMPT = (
     "layer shift, warping or stringing. Say plainly when the image is too dark or blurred to tell. Answer the "
     "question if there is one. At most four sentences in {language}, no Markdown."
 )
+TREE_STYLES = ("organic", "tree")          # support_type tree(auto), tree(manual); support_style organic, tree_*
 HISTORY = 60                  # image checks kept per print for its report
 AI_THRESHOLD = 0.7            # confidence needed for a hit
 AI_HITS = 2                   # hits in a row for an alarm
@@ -213,8 +216,11 @@ class Vision:
                 raise ValueError(tr("{name}: the camera image is not current.", name=state.name))
             data, mime = shot
             backend = str(self.cfg.get("backend") or "ai")
-            engine = self._engine(backend)
-            result = await asyncio.wait_for(engine(self).check(data, mime), CHECK_TIMEOUT_S)
+            instance = self._engine(backend)(self)
+            # Only the built-in AI check takes the print's context: building blocks keep check(data, mime)
+            pending = (instance.check(data, mime, context=self.context_note(pid)) if isinstance(instance, AiCheck)
+                       else instance.check(data, mime))
+            result = await asyncio.wait_for(pending, CHECK_TIMEOUT_S)
             if not _valid_result(result):
                 raise ValueError(tr("The image check gave no usable result."))
             result["time"], result["job"] = time.time(), uid
@@ -236,6 +242,23 @@ class Vision:
         finally:
             self._busy.discard(pid)
             self.hub.refresh_state(pid)            # the card shows the new result
+
+    def context_note(self, pid: str) -> str:
+        """What the slicer put on the bed besides the parts, as a sentence for the model (English, model-facing), from
+        the G-code check of the running file; "" when AMPI did not check that file or it prints neither."""
+        context = self.hub.print_context(pid) or {}
+        things = []
+        if context.get("support"):
+            style = f"{context.get('support_type') or ''} {context.get('support_style') or ''}".lower()
+            things.append("tree supports (thin, curved, branching columns that rise from the bed and fork under the "
+                          "part)" if any(word in style for word in TREE_STYLES) else "support structures under "
+                          "overhangs")
+        if context.get("prime_tower"):
+            things.append("a prime tower (a separate block or column beside the part)")
+        if not things:
+            return ""
+        return ("The slicer settings of this print add " + " and ".join(things)
+                + ". They are expected in the image and are not a failure.")
 
     def assess(self, result: dict) -> dict:
         """A check as the printer card and the report show it: level ok / warn / off, a short text and when."""
@@ -286,6 +309,9 @@ class Vision:
                    + (f", file {state.filename}" if state.filename else "")
                    + (", the camera image is older (the camera was asleep)" if getattr(driver, "stale_image_time", None)
                       else ""))
+        note = self.context_note(pid)
+        if note:
+            context += "\n" + note
         prompt = LOOK_PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
         language = LANGUAGES.get(get_language(), "English")
         small = await asyncio.to_thread(for_ai, data, mime)          # the stored image keeps its size
@@ -348,8 +374,9 @@ class AiCheck:
         """Only runs while the assistant is on and has an active provider that answers."""
         return self.vision.hub.assistant.ready
 
-    async def check(self, data: bytes, mime: str) -> dict:
-        prompt = PROMPT.format(language=LANGUAGES.get(get_language(), "English"))
+    async def check(self, data: bytes, mime: str, context: str = "") -> dict:
+        """context: what the slicer adds besides the parts (Vision.context_note), so the model expects it."""
+        prompt = PROMPT.format(language=LANGUAGES.get(get_language(), "English")) + (f" {context}" if context else "")
         language = LANGUAGES.get(get_language(), "English")
         small = await asyncio.to_thread(for_ai, data, mime)          # an alarm stores the full image
         answer, provider = await self.vision.hub.assistant.ask_image(

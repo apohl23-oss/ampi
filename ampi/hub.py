@@ -86,6 +86,12 @@ UPLOAD_SUFFIXES = (".gcode", ".gco", ".g", ".3mf")
 MAX_UPLOAD_NAME = 120
 
 
+def _base_name(name: str) -> str:
+    """A file name without its folders: the printer may report "folder/part.gcode" for a file AMPI checked as
+    "part.gcode"."""
+    return re.split(r"[\\/]", str(name or ""))[-1]
+
+
 def upload_name(name: str) -> str:
     """The name a file is stored under on the printer: no folders, no control characters, a known ending."""
     base = re.split(r"[\\/]", str(name or ""))[-1]
@@ -197,6 +203,9 @@ class Hub:
         self._reload_lock = asyncio.Lock()     # settings, plugin switches and rescans reload the printers
         self._chat_lock = asyncio.Lock()
         self._checks: OrderedDict[str, dict] = OrderedDict()   # G-code check results by file and printer state
+        # What a checked file prints besides its parts (supports, a prime tower), by printer and file name: the image
+        # check of the print tells the model, so tree supports are not taken for spaghetti
+        self._print_context: OrderedDict[tuple[str, str], dict] = OrderedDict()
         self._stop_epoch = 0          # counts emergency stops: a print being sent while one happens does not start
 
     # --- Lifecycle ----------------------------------------------------
@@ -1658,7 +1667,23 @@ class Hub:
             self._checks[key] = report
             while len(self._checks) > 20:
                 self._checks.popitem(last=False)
+        self._note_print_context(printer_id, filename, report)
         return copy.deepcopy(report)
+
+    def _note_print_context(self, printer_id: str, filename: str, report: dict) -> None:
+        context = {k: report.get(k) for k in ("support", "support_type", "support_style", "prime_tower")}
+        key = (printer_id, _base_name(filename))
+        self._print_context.pop(key, None)
+        self._print_context[key] = context
+        while len(self._print_context) > 40:
+            self._print_context.popitem(last=False)
+
+    def print_context(self, printer_id: str) -> dict | None:
+        """Supports and prime tower of the file the printer prints now, if AMPI checked that file (None: unknown)."""
+        state = self.states.get(printer_id)
+        if state is None or not state.filename:
+            return None
+        return self._print_context.get((printer_id, _base_name(state.filename)))
 
     async def _start_stored(self, driver: PrinterDriver, printer_id: str, params: dict, forced: bool) -> list[str]:
         """Prints a file already on a printer whose start needs the filament → slot mapping (Bambu; the Snapmaker U1
