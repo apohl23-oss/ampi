@@ -28,6 +28,12 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 
 ## Funktionen
 
+- **Einrichtungs-Assistent** – beim ersten Start führt dich Ampi, ein kleiner Helfer, durch die Einrichtung: ein
+  kurzer Systemcheck, der Fehlendes (etwa `ffmpeg`) unter Windows und macOS selbst installiert und unter Linux den
+  Befehl zeigt, die Suche nach deinen Druckern im Heimnetz (Bambu Lab und Klipper/Moonraker; FlashForge und Duet über
+  die Adresse) und die Wahl der KI: auf diesem Rechner (Ollama, LM Studio oder llama.cpp; Ollama samt passendem Modell
+  auf Wunsch installiert) oder dein ChatGPT-Abo. *Einstellungen → Einrichtung* öffnet ihn jederzeit wieder, und Ampi
+  bleibt dir als Gesicht des Chats erhalten.
 - **Übersicht** – Status, Fortschritt, Restzeit, Schicht, Temperaturen (mehrere Köpfe und Kammer), Filament mit Farbe,
   AMS-Plätze, Kamerabild. Jede Druckerkarte trägt eine Statuslampe: grün druckt, bernstein pausiert, rot Fehler. Ein
   Tipp auf die Karte öffnet den Drucker in der Steuerung, ein Tipp auf das Kamerabild zeigt es groß und live: als
@@ -120,7 +126,8 @@ Die Downloads liegen auf der **Releases**-Seite dieses Repositorys. Schritt für
 Zugriff vom Handy: **[Einrichtungsanleitung](docs/einrichtung.md)**.
 
 Nach der Installation AMPI über das Startmenü, das Desktop-Symbol oder `ampi open` öffnen. AMPI startet automatisch
-mit dem System und lauscht nur auf diesem Rechner (`http://127.0.0.1:8770`). Drucker unter
+mit dem System und lauscht nur auf diesem Rechner (`http://127.0.0.1:8770`). Beim ersten Start hilft dir
+Ampi, der Einrichtungs-Assistent, deine Drucker hinzuzufügen und eine KI zu wählen; Drucker lassen sich auch unter
 **Einstellungen → Drucker** eintragen.
 
 ### Systemvoraussetzungen
@@ -130,7 +137,7 @@ mit dem System und lauscht nur auf diesem Rechner (`http://127.0.0.1:8770`). Dru
 | Rechner | alles, was läuft, während du druckst: PC, Mac, Heimserver, NAS oder ein [Raspberry Pi 3B oder neuer](docs/raspberry-pi.de.md) |
 | Python | 3.11 oder neuer – nur für `pipx`; die Installer und das Docker-Image bringen ihr eigenes mit |
 | Arbeitsspeicher | etwa 50 MB mit vier Druckern; eine G-Code-Prüfung braucht kurz etwa die doppelte Dateigröße zusätzlich |
-| Kamera der Bambu X1/H2/P2/H3C/P3C | `ffmpeg` (im Docker-Image enthalten; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: das Paket `ffmpeg`), danach AMPI neu starten |
+| Kamera der Bambu X1/H2/P2/H3C/P3C | `ffmpeg` (im Docker-Image enthalten; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: das Paket `ffmpeg`), danach AMPI neu starten. Unter Windows und macOS installiert ihn der Einrichtungs-Assistent für dich. |
 | Anzeige | ein aktueller Browser – Handy, Tablet oder PC |
 
 Sprache und KI laufen nicht in AMPI selbst, sondern im Browser, auf deinem eigenen Server oder beim KI- oder

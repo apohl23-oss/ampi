@@ -34,6 +34,7 @@ from .printers import (NotSupported, PrinterDriver, PrinterError, bambu_hms, cre
 from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, file_list, normalize_settings,
                             same_print, size_text)
 from .printqueue import PrintQueue, check_copies, clean_reference
+from .setup_jobs import Installer
 from .printers.base import check_auto_off, check_extrude, check_jog, check_level, check_z_offset
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
@@ -185,6 +186,7 @@ class Hub:
         self.updater = Updater(self)
         self.maintenance = Maintenance(data_dir / "maintenance.json")
         self.assistant = Assistant(self)
+        self.setup_jobs = Installer(self.broadcast)    # what the setup assistant installs, one job at a time
         self.pending: dict[str, PendingAction] = {}
         self.chat_log: deque[dict] = deque(maxlen=40)
         self.clients: dict = {}       # WebSocket → access level of its page ("full" or "read")
@@ -206,6 +208,8 @@ class Hub:
 
     async def stop(self) -> None:
         self.cancel_chatgpt_login()             # the callback listener of a pending sign-in closes with AMPI
+        if self.setup_jobs.task is not None:    # an installer AMPI started ends with it
+            self.setup_jobs.task.cancel()
         try:                                    # a running light show sets the lights back while the drivers still run
             await asyncio.wait_for(self.lightshow.stop(), 3)
         except Exception:
@@ -2002,6 +2006,8 @@ class Hub:
                 "speak_chat_replies": self.config.get("announce", "speak_chat_replies"),
                 "ai_enabled": self.config.get("ai", "enabled"),
                 "ai_ready": self.assistant.ready,
+                # the setup assistant opens by itself until it was finished or skipped, while no printer is set up
+                "setup_open": not self.config.get("setup", "done") and not self.config.get("printers"),
                 "language": i18n.get_language(), "language_setting": self.config.get("general", "language")}
 
     def hello(self, level: str = "full") -> dict:

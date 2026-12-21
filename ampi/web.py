@@ -24,7 +24,7 @@ from . import __version__, costs, i18n
 from . import colorimetry
 from . import label as spool_label
 from . import mcp as mcp_server
-from . import backup, metrics, openspool, plugins, spool_io
+from . import backup, metrics, openspool, plugins, setup_api, spool_io
 from .assistant import AIError
 from .config import OWN_ROUTE_SECTIONS, normalize_printer, restore_secrets
 from .cost_presets import ECB_URL
@@ -68,7 +68,8 @@ GUARD = web.AppKey("token_guard", TokenGuard)  # slows down guessing a token
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")   # what a web page may send to any server, and only reads
 READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
                     "/api/spools/export",     # the whole library with prices and notes: no monitoring download
-                    "/api/backup", "/api/backups"}     # all data of this AMPI, and what is kept of it
+                    "/api/backup", "/api/backups",     # all data of this AMPI, and what is kept of it
+                    "/api/setup/check", "/api/setup/jobs"}     # the setup assistant: for whoever sets AMPI up
 READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
 # Tailscale Funnel sets this on every request that comes through it and removes client copies of it
 # (tailscale ipn/ipnlocal/serve.go, addTailscaleIdentityHeaders), so it marks an internet request.
@@ -1532,6 +1533,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/vision/frame/{token}", vision_frame)
     r.add_post("/api/vision/{pid}/test", vision_test)
     r.add_post("/api/webhooks/{id}/test", webhook_test)
+    setup_api.add_routes(app, HUB)
 
     async def on_startup(app: web.Application) -> None:
         await app[HUB].start()

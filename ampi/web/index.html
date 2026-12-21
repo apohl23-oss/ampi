@@ -104,7 +104,7 @@
           <button type="submit" class="primary" data-i18n="Send">Send</button>
         </form>
         <div class="chat-tools">
-          <span id="chat-busy" class="muted" hidden data-i18n="AMPI is thinking …">AMPI is thinking …</span>
+          <span id="chat-busy" class="chat-busy muted" hidden><span id="chat-ampi" class="ampi-slot"></span><span data-i18n="Ampi is thinking …">Ampi is thinking …</span></span>
           <button id="chat-reset" type="button" class="ghost" data-i18n="Start a new conversation">Start a new conversation</button>
         </div>
       </div>
@@ -117,13 +117,13 @@
   </main>
 
   <!-- The assistant on every tab: the button opens the same chat in a side panel (app.js moves it there) -->
-  <button id="chat-fab" class="chat-fab" type="button" hidden data-i18n-title="Ask AMPI" data-i18n-aria-label="Ask AMPI" title="Ask AMPI" aria-label="Ask AMPI">
-    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4zM9 10.5h.01M12 10.5h.01M15 10.5h.01" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <button id="chat-fab" class="chat-fab" type="button" hidden data-i18n-title="Ask Ampi" data-i18n-aria-label="Ask Ampi" title="Ask Ampi" aria-label="Ask Ampi">
+    <span class="fab-face" aria-hidden="true"></span>
     <span class="dot" hidden></span>
   </button>
   <aside id="chat-drawer" class="chat-drawer" hidden data-i18n-aria-label="Assistant" aria-label="Assistant">
     <div class="drawer-head">
-      <b data-i18n="Assistant">Assistant</b>
+      <div class="drawer-title"><span id="drawer-ampi" class="ampi-slot"></span><b>Ampi</b><span class="muted" data-i18n="Assistant">Assistant</span></div>
       <button id="chat-drawer-close" class="ghost" type="button" data-i18n-aria-label="Close" aria-label="Close">×</button>
     </div>
   </aside>
@@ -149,6 +149,8 @@
   <!-- Large camera view (filled by app.js) -->
   <dialog id="camera-dialog" class="camera-dialog"></dialog>
 
+  <!-- The setup assistant: Ampi leads through checking the computer, the printers and the AI (app.js draws it) -->
+  <dialog id="setup-dialog" class="setup-dialog" data-i18n-aria-label="Setup assistant" aria-label="Setup assistant"></dialog>
   <dialog id="login-dialog">
     <form id="login-form">
       <h2 data-i18n="Sign in">Sign in</h2>

@@ -31,6 +31,9 @@ nur einen API-Schlüssel. Alle Voraussetzungen: [Systemvoraussetzungen](../READM
 3. **Zugangstoken:** Bis du den Host auf `0.0.0.0` stellst, lauscht AMPI nur auf dem Rechner selbst. Ab dann läuft
    es nie ohne Zugangstoken: Es legt beim ersten Start eines an, `ampi token` zeigt es. Unter **Einstellungen →
    Server** kannst du es ändern oder ein Überwachungstoken anlegen, das nur zuschauen darf.
+4. **Einrichtungs-Assistent:** Beim ersten Start öffnet sich Ampi und führt dich durch einen Systemcheck, die
+   Druckersuche und die Wahl der KI. Was du dort überspringst, erledigen die Schritte unten von Hand;
+   *Einstellungen → Einrichtung* öffnet den Assistenten wieder.
 
 ## 3. Drucker hinzufügen
 

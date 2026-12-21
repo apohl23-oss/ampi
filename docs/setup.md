@@ -31,6 +31,9 @@ All requirements: [System requirements](../README.md#system-requirements).
 3. **Access token:** AMPI listens only on the computer itself until you change the host to `0.0.0.0`. From then
    on it never runs without an access token: it creates one on its first start, `ampi token` shows it. Under
    **Settings → Server** you can change it or add a monitoring token that can only watch.
+4. **Setup assistant:** on the first start Ampi opens and walks you through a system check, the printer search and
+   the choice of AI. Whatever you skip there, the steps below do by hand; *Settings → Setup* opens the assistant
+   again.
 
 ## 3. Add your printers
 

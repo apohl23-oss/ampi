@@ -28,6 +28,11 @@ send, print queues and the filament of an AMS tray.
 
 ## Features
 
+- **Setup assistant** – on the first start Ampi, a small helper, walks you through the setup: a short system check
+  that installs what is missing (such as `ffmpeg`) on Windows and macOS and shows the command on Linux, a search for
+  your printers in your home network (Bambu Lab and Klipper/Moonraker; FlashForge and Duet by address) and the choice
+  of AI: on this computer (Ollama, LM Studio or llama.cpp; Ollama and a matching model installed on request) or your
+  ChatGPT plan. *Settings → Setup* opens it again at any time, and Ampi stays with you as the face of the chat.
 - **Overview** – status, progress, time left, layer, temperatures (multiple heads and chamber), filament with colors,
   AMS slots, camera image. Every printer card carries a status lamp: green printing, amber paused, red error. Tap a
   card to open that printer in Control, tap its camera image for a large live view: a smooth stream (5 frames a
@@ -114,8 +119,8 @@ Downloads are on the **Releases** page of this repository. Step by step from ins
 **[Setup guide](docs/setup.md)**.
 
 After installing, open AMPI from the start menu, the desktop icon or with `ampi open`. AMPI starts automatically
-with your system and listens only on this computer (`http://127.0.0.1:8770`). Add your printers under
-**Settings → Printers**.
+with your system and listens only on this computer (`http://127.0.0.1:8770`). On the first start Ampi, the setup
+assistant, helps you add your printers and choose an AI; printers can also be added under **Settings → Printers**.
 
 ### System requirements
 
@@ -124,7 +129,7 @@ with your system and listens only on this computer (`http://127.0.0.1:8770`). Ad
 | Computer | anything that is on while you print: PC, Mac, home server, NAS or a [Raspberry Pi 3B or newer](docs/raspberry-pi.md) |
 | Python | 3.11 or newer – only for `pipx`; the installers and the Docker image bring their own |
 | Memory | about 50 MB with four printers; a G-code check briefly needs about twice the file size on top |
-| Camera of Bambu X1/H2/P2/H3C/P3C | `ffmpeg` (the Docker image includes it; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: the `ffmpeg` package), then restart AMPI |
+| Camera of Bambu X1/H2/P2/H3C/P3C | `ffmpeg` (the Docker image includes it; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: the `ffmpeg` package), then restart AMPI. On Windows and macOS the setup assistant installs it for you. |
 | Display | any current browser – phone, tablet or PC |
 
 Speech and AI do not run in AMPI itself: they run in the browser, on your own server or with the AI or speech

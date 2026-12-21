@@ -16,8 +16,10 @@ def settings_sections() -> list[str]:
     return re.findall(r'id: "([a-z]+)"', block.group(1))
 
 
-def test_seven_sections_in_order():
-    assert settings_sections() == ["printers", "announce", "monitoring", "ai", "materials", "system", "appearance"]
+def test_eight_sections_in_order():
+    # the setup assistant first: whoever looks for help in the settings finds it at the top
+    assert settings_sections() == ["setup", "printers", "announce", "monitoring", "ai", "materials", "system",
+                                   "appearance"]
 
 
 def test_every_fieldset_is_in_a_section():
@@ -25,8 +27,8 @@ def test_every_fieldset_is_in_a_section():
     body = src[src.index("function settingsSections("):]
     body = body[:body.index("\n}\n")]
     fieldsets = set(re.findall(r"const (\w+) = (?:S\.plugins \? )?h\(\"fieldset\"", src))
-    assert {"printers", "announce", "tts", "rules", "vision", "ai", "stt", "materials", "costs", "webhooks",
-            "updates", "server", "blocks", "look"} <= fieldsets
+    assert {"wizard", "printers", "announce", "tts", "rules", "vision", "ai", "stt", "materials", "costs",
+            "webhooks", "updates", "server", "blocks", "look"} <= fieldsets
     for name in fieldsets:
         assert re.search(rf"\b{name}\b", body), f"fieldset {name} is in no section"
 
@@ -57,7 +59,7 @@ def test_no_rerender_from_navigation():
 def test_german_entries_present():
     import json
     catalog = json.loads((WEB / "i18n" / "de.json").read_text(encoding="utf-8"))
-    for key in ("Printers", "Announcements & voice", "Monitoring & camera", "AI & speech input", "Materials & costs",
+    for key in ("Setup", "Setup assistant", "Printers", "Announcements & voice", "Monitoring & camera", "AI & speech input", "Materials & costs",
                 "Notifications & system", "Appearance & language", "Advanced", "Search settings", "Matches: {n}",
                 "No setting found", "Access token set", "No access token", "Settings sections"):
         assert key in catalog, key

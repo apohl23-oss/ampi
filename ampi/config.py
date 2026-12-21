@@ -36,6 +36,8 @@ _PLUGIN_FIELD_RE = re.compile(FIELD_KEY_PATTERN)
 
 DEFAULTS: dict[str, Any] = {
     "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, the setup language, then the system locale)
+    # The setup assistant: done = finished or skipped, so it no longer opens by itself (its own routes write this)
+    "setup": {"done": False, "skipped": False},
     "printers": [],
     "ai": {
         "enabled": True,
@@ -460,7 +462,7 @@ def normalize_locks(raw, printers: set[str]) -> dict:
 
 # Sections with routes of their own: PUT /api/config drops them (a settings page opened earlier holds old values), so
 # they are not part of the revision either – changing one never makes a settings page's save stale.
-OWN_ROUTE_SECTIONS = ("storage", "plugins", "locks")
+OWN_ROUTE_SECTIONS = ("storage", "plugins", "locks", "setup")
 
 
 class Config:
@@ -517,6 +519,8 @@ class Config:
         data["locks"] = normalize_locks(data.get("locks"), seen)
         data["plugins"] = normalize_plugins(data.get("plugins"))   # building block switches, see plugins.py
         data["costs"] = costs.normalize(data.get("costs"))
+        setup = data.get("setup") if isinstance(data.get("setup"), dict) else {}
+        data["setup"] = {"done": setup.get("done") is True, "skipped": setup.get("skipped") is True}
         return data
 
     def get(self, *keys: str, default: Any = None) -> Any:

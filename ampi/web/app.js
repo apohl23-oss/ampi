@@ -93,6 +93,7 @@ async function setLanguage(lang) {
     if (S.tab === "settings" && S.config) renderSettings(false);
     if (S.tab === "care") renderCare();
     if (S.tab === "gcode" && G.report) renderGcodeReport();
+    if (setupDialog.open) renderSetup();
   }
 }
 
@@ -294,6 +295,7 @@ function handle(m) {
       renderFab();
       loadQueue();
       askSpool();
+      maybeOpenSetup();
       break;
     case "spool_questions":
       S.spoolQuestions = m.questions;
@@ -354,6 +356,10 @@ function handle(m) {
       S.client = m.client;
       renderFab();
       if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
+      maybeOpenSetup();
+      break;
+    case "setup_job":
+      setupJobChanged(m.job);
       break;
     case "config":
       configChanged(m.revision);
@@ -3348,9 +3354,10 @@ function sendCard(r, file) {
 /* ---------- Assistant ---------- */
 function renderChat() {
   const log = $("#chat-log");
+  renderAmpiChat();
   if (!S.chat.length) {
-    log.replaceChildren(h("p", { class: "muted" },
-      t("Ask about your printers or have AMPI do something, e.g. “How long until the print is done?” or “Pause the print”. AMPI only carries out actions after you confirm them.")));
+    log.replaceChildren(h("div", { class: "chat-hello" }, ampiFigure("wave", 84),
+      h("p", {}, t("Hi, I am Ampi. Ask me about your printers or let me do something, e.g. “How long until the print is done?” or “Pause the print”. I only carry out actions after you confirm them."))));
     return;
   }
   // Camera images the assistant looked at (look_at_camera) come with its answer; a tap opens the full image
@@ -3358,8 +3365,12 @@ function renderChat() {
     const src = `/api/images/${encodeURIComponent(name)}`;
     return h("a", { class: "chat-image", href: src, target: "_blank", rel: "noopener" }, h("img", { src, alt: t("Camera image"), loading: "lazy" }));
   });
-  log.replaceChildren(...S.chat.map((m) => h("div", { class: `bubble ${m.role}` + (m.ok === false ? " failed" : "") }, m.text, pics(m),
-    m.role === "assistant" && m.provider ? h("small", { class: "via" }, m.provider) : null)));
+  log.replaceChildren(...S.chat.map((m) => {
+    const bubble = h("div", { class: `bubble ${m.role}` + (m.ok === false ? " failed" : "") }, m.text, pics(m),
+      m.role === "assistant" && m.provider ? h("small", { class: "via" }, m.provider) : null);
+    if (m.role !== "assistant") return bubble;
+    return h("div", { class: "chat-row" }, ampiFigure(m.ok === false ? "bad" : "ok", 34, { face: true, label: false }), bubble);
+  }));
   if (S.tab === "assistant" || S.drawer) log.lastElementChild.scrollIntoView({ block: "end" });
 }
 
@@ -3414,12 +3425,14 @@ async function sendChat(text) {
   text = (text || "").trim();
   if (!text) return;
   $("#chat-busy").hidden = false;
+  renderAmpiChat();
   try {
     await api("/api/chat", { method: "POST", body: { text, speak: true } });
   } catch (e) {
     toast(e.message, "warn");
   } finally {
     $("#chat-busy").hidden = true;
+    renderAmpiChat();
   }
 }
 $("#chat-form").addEventListener("submit", (e) => {
@@ -4638,6 +4651,11 @@ async function renderSettings(reload = true) {
 
   const themeSelect = h("select", { onchange: (e) => applyTheme(e.target.value) },
     THEMES.map(([k, label]) => h("option", { value: k, selected: k === currentTheme() }, t(label))));
+  // The setup assistant, again at any time: it adds to what is set up and changes nothing it is not asked to
+  const wizard = h("fieldset", {}, h("legend", {}, t("Setup assistant")),
+    h("div", { class: "setup-settings" }, ampiFigure("wave", 52, { label: false }),
+      h("div", {}, h("p", { class: "hint" }, t("Ampi leads you through the setup again: it checks the computer, finds printers in your network and helps you choose the AI. Nothing you set up so far is lost.")),
+        h("button", { class: "plain", type: "button", onclick: () => openSetup(true) }, t("Start the setup assistant")))));
   const look = h("fieldset", {}, h("legend", {}, t("Appearance")),
     h("div", { class: "fields" },
       elementField(t("Colour scheme (this device)"), themeSelect,
@@ -5203,7 +5221,7 @@ async function renderSettings(reload = true) {
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
-  box.replaceChildren(h("div", { class: "settings" }, ...settingsSections(c, { printers, announce, tts, rules, vision, ai, stt, materials, costs, webhooks, updates, backups, server, blocks, look })
+  box.replaceChildren(h("div", { class: "settings" }, ...settingsSections(c, { wizard, printers, announce, tts, rules, vision, ai, stt, materials, costs, webhooks, updates, backups, server, blocks, look })
     .map((s) => settingsSectionEl(s)), save));
   renderSettingsNav();
   applySettingsSearch();
@@ -5213,6 +5231,7 @@ async function renderSettings(reload = true) {
 /* ---------- Settings: table of contents, search and the "Advanced" part of the system section ----------
    Only UI state lives here: nothing in this block re-renders the form, so unsaved input survives every click. */
 const SETTINGS_SECTIONS = [
+  { id: "setup", label: "Setup" },
   { id: "printers", label: "Printers" },
   { id: "announce", label: "Announcements & voice" },
   { id: "monitoring", label: "Monitoring & camera" },
@@ -5358,12 +5377,13 @@ function waitForRestart() {
 }
 
 function settingsSections(c, sets) {
-  const { printers, announce, tts, rules, vision, ai, stt, materials, costs, webhooks, updates, backups, server, blocks, look } = sets;
+  const { wizard, printers, announce, tts, rules, vision, ai, stt, materials, costs, webhooks, updates, backups, server, blocks, look } = sets;
   const token = !!(getPath(c, "server.access_token") || "").trim();
   const state = token ? t("Access token set") : t("No access token");
   const advanced = h("details", { class: "advanced", open: !token || pluginProblem() },
     h("summary", {}, t("Advanced"), h("span", { class: "advanced-state" }, state)), server, blocks);
   return [
+    { id: "setup", sets: [wizard] },
     { id: "printers", sets: [printers] },
     { id: "announce", sets: [announce, tts] },
     { id: "monitoring", sets: [rules, vision] },
@@ -5732,6 +5752,830 @@ async function testTTS() {
   } catch (e) {
     out.textContent = e.message;
   }
+}
+
+/* ---------- Ampi, the little helper ----------
+   One figure for two jobs: it leads through the setup assistant and it is the face of the AI assistant (chat, the
+   round button, the side panel). Drawn from AMPI's logo, the three lamps of a printer's signal tower: the lit lamp,
+   the eyes and the mouth show the mood – wave and ok green, think and warn yellow, bad red. */
+const AMPI_LIT = { red: "#ff4b3e", yellow: "#ffb21a", green: "#5cff4e" };
+const AMPI_DIM = { red: "#3d1a17", yellow: "#3a2e12", green: "#173a1a" };
+const AMPI_MOUTH = { wave: "M61 49 Q70 56 79 49", ok: "M61 49 Q70 56 79 49", think: "M66 51 L74 51",
+  warn: "M62 51 L78 51", bad: "M61 54 Q70 47 79 54" };
+const AMPI_ARM = { fill: "none", stroke: "#5b646c", "stroke-width": 8, "stroke-linecap": "round" };
+
+function ampiLabel(mood) {
+  return { wave: t("Ampi waves"), ok: t("Ampi: all good"), think: t("Ampi is thinking"),
+    warn: t("Ampi needs you for a moment"), bad: t("Ampi: something is wrong here") }[mood];
+}
+
+// face: only the head (chat, round button); label false: next to a text that already says what it shows
+function ampiFigure(mood = "wave", size = 140, { face = false, label = true } = {}) {
+  if (!AMPI_MOUTH[mood]) mood = "wave";
+  const lamp = mood === "bad" ? "red" : mood === "warn" || mood === "think" ? "yellow" : "green";
+  const glow = AMPI_LIT[lamp];
+  const lampY = { red: 84, yellow: 116, green: 148 }[lamp];
+  const think = mood === "think", wave = mood === "wave";
+  const parts = [];
+  if (!face) {
+    parts.push(sv("ellipse", { cx: 70, cy: 212, rx: 48, ry: 8, fill: glow, opacity: 0.3 }),
+      sv("path", { d: "M30 100 Q8 108 12 132", ...AMPI_ARM }), sv("circle", { cx: 12, cy: 134, r: 7, fill: "#8c9891" }),
+      sv("g", { class: wave ? "ampi-arm waving" : "ampi-arm" },
+        sv("path", { d: wave ? "M110 96 Q134 84 130 58" : "M110 100 Q132 108 128 132", ...AMPI_ARM }),
+        sv("circle", { cx: wave ? 130 : 128, cy: wave ? 54 : 134, r: 7, fill: "#8c9891" })),
+      sv("rect", { x: 54, y: 168, width: 32, height: 12, fill: "#3a4046" }),
+      sv("polygon", { points: "54,180 86,180 81,192 59,192", fill: "#c39a3f", stroke: "#6e4e15", "stroke-width": 1.5 }),
+      sv("polygon", { points: "59,192 81,192 70,207", fill: "#e7c56a", stroke: "#6e4e15", "stroke-width": 1.5 }));
+  }
+  parts.push(sv("rect", { x: 26, y: 12, width: 88, height: 160, rx: 26, fill: "#262b30", stroke: "#5b646c", "stroke-width": 3 }),
+    sv("rect", { x: 38, y: 22, width: 64, height: 36, rx: 14, fill: "#0d100e", stroke: "#3b4249", "stroke-width": 2 }),
+    sv("g", { class: "ampi-eyes" },
+      sv("ellipse", { cx: 57, cy: think ? 36 : 40, rx: 5, ry: think ? 4 : 6, fill: glow }),
+      sv("ellipse", { cx: 83, cy: think ? 36 : 40, rx: 5, ry: think ? 4 : 6, fill: glow })),
+    sv("path", { d: AMPI_MOUTH[mood], fill: "none", stroke: glow, "stroke-width": 2.6, "stroke-linecap": "round" }));
+  if (!face) {
+    parts.push(sv("circle", { cx: 70, cy: lampY, r: 23, fill: glow, opacity: 0.2, class: "ampi-halo" }));
+    for (const [name, y] of [["red", 84], ["yellow", 116], ["green", 148]]) {
+      parts.push(sv("circle", { cx: 70, cy: y, r: 17, fill: "#121513" }),
+        sv("circle", { cx: 70, cy: y, r: 12, fill: name === lamp ? AMPI_LIT[name] : AMPI_DIM[name],
+          class: name === lamp ? "ampi-lit" : null }));
+    }
+    parts.push(sv("circle", { cx: 66, cy: lampY - 4, r: 3, fill: "#ffffff", opacity: 0.55 }));
+  }
+  const box = face ? [24, 8, 92, 56] : [0, 0, 140, 224];
+  return sv("svg", { viewBox: box.join(" "), width: size, height: Math.round((size * box[3]) / box[2]),
+    class: `ampi-fig ${mood}${face ? " face" : ""}`, focusable: "false", role: label ? "img" : null,
+    "aria-label": label ? ampiLabel(mood) : null, "aria-hidden": label ? null : "true" }, ...parts);
+}
+
+// Ampi in the chat: thinking while an answer is on its way, unhappy after a failed one, content otherwise
+function chatMood() {
+  if (!$("#chat-busy").hidden) return "think";
+  const last = S.chat[S.chat.length - 1];
+  return last && last.role === "assistant" && last.ok === false ? "bad" : "ok";
+}
+function renderAmpiChat() {
+  $("#drawer-ampi").replaceChildren(ampiFigure(chatMood(), 40, { face: true }));
+}
+$("#chat-ampi").replaceChildren(ampiFigure("think", 34, { face: true, label: false }));
+$("#chat-fab .fab-face").replaceChildren(ampiFigure("ok", 44, { face: true, label: false }));
+
+/* ---------- Setup assistant ----------
+   Leads a newcomer through the setup in five steps, with Ampi explaining each: a short check of the computer (it
+   installs ffmpeg where AMPI can), the printers in the home network, and which AI fits the computer. It opens by
+   itself on a fresh AMPI (no printer yet) until it was finished or skipped, and any time under Settings → Setup.
+   Everything it sets goes through /api/setup/*; the server checks each field again. */
+const SETUP = { step: 0, reached: 0, check: null, checkError: "", found: null, searching: false, searchError: "",
+  container: false, cards: {}, manual: null, jobs: {}, ai: null, aiBusy: "", aiError: "", aiResult: null,
+  later: false, finished: false };
+const setupDialog = $("#setup-dialog");
+const setupLocal = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+const FFMPEG_FREE = /^(p1|a1)/;         // Bambu models whose camera sends JPEG frames (no ffmpeg needed)
+const OLLAMA_URL = "http://127.0.0.1:11434/v1";
+const BAMBU_SERIES = [["p1", "P1P / P1S"], ["a1", "A1"], ["a1mini", "A1 mini"], ["x1", "X1 / X1C / X1E"], ["p2", "P2S"],
+  ["p3c", "P3C"], ["h2", "H2D / H2D Pro"], ["h2s", "H2S"], ["h2c", "H2C"], ["h3c", "H3C"]];
+const setupStepLabel = (i) => [t("Welcome"), t("System"), t("Printers"), t("AI"), t("Finished")][i];
+
+function maybeOpenSetup() {
+  if (S.client.setup_open && S.access !== "read" && !SETUP.later && !setupDialog.open
+    && !document.querySelector("dialog[open]")) openSetup();
+}
+
+function openSetup(fresh = false) {
+  if (S.access === "read") return;
+  if (fresh) {
+    Object.assign(SETUP, { step: 0, reached: 0, cards: {}, manual: null, ai: null, aiError: "", aiResult: null,
+      finished: false });
+  } else if (!setupDialog.open) {
+    SETUP.step = Math.min(4, Math.max(0, Number(localStorage.getItem("ampi-setup-step")) || 0));
+    SETUP.reached = Math.max(SETUP.reached, SETUP.step);
+  }
+  if (!setupDialog.open) setupDialog.showModal();
+  renderSetup();
+  loadSetupCheck();
+  if (!SETUP.searching) setupSearch();
+}
+
+// "Continue later": the step is kept, the assistant opens again at the next visit while nothing is set up
+function closeSetup() {
+  SETUP.later = true;
+  if (setupDialog.open) setupDialog.close();
+}
+setupDialog.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  closeSetup();
+});
+
+async function finishSetup(skipped) {
+  SETUP.finished = true;
+  localStorage.removeItem("ampi-setup-step");
+  try {
+    await api("/api/setup/finish", { method: "POST", body: { skipped } });
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+}
+
+async function setupSkip() {
+  await finishSetup(true);
+  closeSetup();
+}
+
+function setupGo(step) {
+  SETUP.step = Math.max(0, Math.min(4, step));
+  SETUP.reached = Math.max(SETUP.reached, SETUP.step);
+  localStorage.setItem("ampi-setup-step", String(SETUP.step));
+  if (SETUP.step === 4 && !SETUP.finished) finishSetup(false);      // done: it no longer opens by itself
+  renderSetup(true);
+  if (SETUP.step === 1 || SETUP.step === 3) loadSetupCheck();       // fresh figures: something may be installed now
+}
+
+async function setupLanguage(lang) {
+  try {
+    const client = await api("/api/language", { method: "POST", body: { language: lang } });
+    S.client = client;
+    await setLanguage(client.language || lang);
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  renderSetup();
+}
+
+async function loadSetupCheck() {
+  const models = (SETUP.found || []).filter((f) => f.type === "bambu" && f.model).map((f) => f.model);
+  try {
+    SETUP.check = await api(`/api/setup/check?models=${encodeURIComponent(models.join(","))}`);
+    SETUP.checkError = "";
+    for (const job of SETUP.check.jobs || []) {
+      if (job.state === "running" && !SETUP.jobs[job.what]) {
+        SETUP.jobs[job.what] = job;
+        waitSetupJob(job.what);
+      }
+    }
+  } catch (e) {
+    SETUP.checkError = e.message;
+  }
+  renderSetup();
+}
+
+async function setupSearch() {
+  SETUP.searching = true;
+  SETUP.searchError = "";
+  renderSetup();
+  try {
+    const r = await api("/api/setup/discover", { method: "POST", body: {} });
+    SETUP.found = r.printers || [];
+    SETUP.container = !!r.container;
+  } catch (e) {
+    SETUP.searchError = e.message;
+    SETUP.found = SETUP.found || [];
+  }
+  SETUP.searching = false;
+  renderSetup();
+  if (SETUP.found.some((f) => f.type === "bambu" && f.model)) loadSetupCheck();   // ffmpeg: which camera needs it
+}
+
+// One installation: the server reports its progress as "setup_job" messages; the poll covers a lost connection
+async function setupInstall(what, model = "") {
+  try {
+    SETUP.jobs[what] = (await api("/api/setup/install", { method: "POST", body: { what, model } })).job;
+  } catch (e) {
+    SETUP.jobs[what] = { what, state: "failed", message: e.message, percent: null };
+  }
+  renderSetup();
+  return waitSetupJob(what);
+}
+async function waitSetupJob(what) {
+  while (SETUP.jobs[what] && SETUP.jobs[what].state === "running" && setupDialog.open) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      const mine = (await api("/api/setup/jobs")).jobs.filter((j) => j.what === what).pop();
+      if (mine && SETUP.jobs[what] && mine.id === SETUP.jobs[what].id) setupJobChanged(mine);
+    } catch {
+      // AMPI out of reach for a moment: the next poll tries again
+    }
+  }
+  const job = SETUP.jobs[what];
+  if (job && job.state === "done" && what === "ffmpeg") loadSetupCheck();
+  return job;
+}
+// A job's news: a new state draws the page again, plain progress only moves its bar (an input keeps its focus)
+function setupJobChanged(job) {
+  const before = SETUP.jobs[job.what];
+  if (before && before.id && before.id !== job.id) return;       // an older job of the same kind
+  SETUP.jobs[job.what] = job;
+  if (!setupDialog.open) return;
+  const bar = setupDialog.querySelector(`[data-job="${job.what}"]`);
+  if (!before || before.state !== job.state || !bar) return renderSetup();
+  bar.querySelector(".setup-bar > div").style.width = `${job.percent ?? 0}%`;
+  bar.classList.toggle("indeterminate", job.percent === null || job.percent === undefined);
+  const text = bar.querySelector(".setup-job-text");
+  if (text) text.textContent = setupJobText(job);
+}
+const setupJobText = (job) => [job.percent !== null && job.percent !== undefined ? `${job.percent} %` : "",
+  job.message || ""].filter(Boolean).join(" · ");
+
+/* -- Drawing -- */
+function setupIcon(kind, size = 26) {
+  const parts = {
+    ok: [sv("circle", { cx: 12, cy: 12, r: 10 }), sv("path", { d: "M7.5 12.5l3 3 6-6.5" })],
+    warn: [sv("path", { d: "M12 3l10 18H2z" }), sv("path", { d: "M12 10v5" }), sv("path", { d: "M12 18h.01" })],
+    busy: [sv("circle", { cx: 12, cy: 12, r: 10, "stroke-dasharray": "4 3" }), sv("path", { d: "M12 7v5l3 2" })],
+    info: [sv("circle", { cx: 12, cy: 12, r: 10 }), sv("path", { d: "M12 11v6" }), sv("path", { d: "M12 7.5h.01" })],
+    bad: [sv("circle", { cx: 12, cy: 12, r: 10 }), sv("path", { d: "M15 9l-6 6M9 9l6 6" })],
+    check: [sv("path", { d: "M5 12.5l4.5 4.5L19 7" })],
+    printer: [sv("rect", { x: 3, y: 3, width: 18, height: 18, rx: 2 }), sv("path", { d: "M3 8h18" }),
+      sv("path", { d: "M10 8v4l2 2 2-2V8" }), sv("path", { d: "M7 18h10" })],
+  }[kind];
+  return sv("svg", { viewBox: "0 0 24 24", width: size, height: size, class: `setup-ico ${kind}`, "aria-hidden": "true",
+    fill: "none", stroke: "currentColor", "stroke-width": kind === "printer" ? 1.6 : kind === "check" ? 2.6 : 2,
+    "stroke-linecap": "round", "stroke-linejoin": "round" }, ...parts);
+}
+
+function renderSetup(newStep = false) {
+  if (!setupDialog.open) return;
+  const active = setupDialog.contains(document.activeElement) ? document.activeElement : null;
+  const keep = active && active.id && !newStep
+    ? { id: active.id, start: active.selectionStart, end: active.selectionEnd } : null;
+  if (!setupDialog.querySelector(".setup")) {
+    setupDialog.replaceChildren(h("div", { class: "setup" },
+      h("header", { class: "setup-head" }),
+      h("div", { class: "setup-main" },
+        h("aside", { class: "setup-aside" },
+          h("div", { class: "setup-bubble" }, h("div", { class: "setup-bubble-name" }, "Ampi"),
+            h("p", { class: "setup-say", "aria-live": "polite" })),
+          h("div", { class: "setup-figure" })),
+        h("section", { class: "setup-panel", "aria-labelledby": "setup-title" }))));
+  }
+  const [mood, say] = setupSay();
+  setupDialog.querySelector(".setup-head").replaceChildren(...setupHeader());
+  const sayEl = setupDialog.querySelector(".setup-say");
+  if (sayEl.textContent !== say) sayEl.textContent = say;
+  const fig = setupDialog.querySelector(".setup-figure");
+  if (fig.dataset.mood !== mood || fig.dataset.lang !== I18N.lang) {
+    fig.replaceChildren(ampiFigure(mood, 150));
+    fig.dataset.mood = mood;
+    fig.dataset.lang = I18N.lang;
+  }
+  const panel = setupDialog.querySelector(".setup-panel");
+  // replaceChildren() would write an empty entry as the text "null": only what h() would keep goes in
+  const body = [setupWelcome, setupSystem, setupPrinters, setupAi, setupDone][SETUP.step]().flat(Infinity)
+    .filter((kid) => kid !== null && kid !== undefined && kid !== false);
+  panel.replaceChildren(h("div", { class: "setup-count" }, t("Step {n} of 5", { n: SETUP.step + 1 })), ...body);
+  if (newStep) {
+    setupDialog.scrollTop = 0;
+    const title = $("#setup-title");
+    if (title) title.focus({ preventScroll: true });
+  } else if (keep) {
+    const el = document.getElementById(keep.id);
+    if (el) {
+      el.focus({ preventScroll: true });
+      try {
+        el.setSelectionRange(keep.start, keep.end);
+      } catch {
+        // not a text field
+      }
+    }
+  }
+}
+
+function setupHeader() {
+  return [
+    h("div", { class: "setup-brand" }, h("span", { class: "setup-word" }, "AMPI"), h("span", { class: "muted" }, t("Setup"))),
+    h("nav", { class: "setup-steps", "aria-label": t("Steps of the setup") }, [0, 1, 2, 3, 4].map((i) => [
+      i ? h("span", { class: "setup-line", "aria-hidden": "true" }) : null,
+      h("button", { type: "button", class: `setup-stepbtn${i < SETUP.step ? " done" : i === SETUP.step ? " current" : ""}`,
+        disabled: i > SETUP.reached || !!SETUP.aiBusy, "aria-current": i === SETUP.step ? "step" : null,
+        onclick: () => setupGo(i) },
+      h("span", { class: "setup-dot" }, i < SETUP.step ? setupIcon("check", 16) : String(i + 1)), setupStepLabel(i))])),
+    h("button", { type: "button", class: "ghost setup-later", onclick: closeSetup }, t("Continue later")),
+  ];
+}
+
+const setupTitle = (text) => h("h1", { id: "setup-title", tabindex: "-1" }, text);
+const setupLead = (text) => h("p", { class: "setup-lead" }, text);
+
+function setupNav(step, { next, label, disabled = false } = {}) {
+  return h("div", { class: "setup-foot" },
+    h("button", { type: "button", class: "plain setup-back", disabled: !!SETUP.aiBusy, onclick: () => setupGo(step - 1) },
+      t("Back")),
+    h("button", { type: "button", class: "primary setup-next", disabled, onclick: next || (() => setupGo(step + 1)) },
+      label || t("Next")));
+}
+
+// A command to copy, for what AMPI cannot install itself (Linux needs the admin password)
+function setupCommand(command) {
+  const code = h("code", {}, command);
+  const copy = h("button", { type: "button", class: "plain", onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+    } catch {          // no clipboard over plain http from another computer: select the text instead
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.execCommand("copy");
+    }
+    copy.textContent = t("Copied");
+    setTimeout(() => (copy.textContent = t("Copy")), 2000);
+  } }, t("Copy"));
+  return h("div", { class: "setup-command" }, code, copy);
+}
+
+// One line of the check: its sign, what it is, the details and anything below them, and on the right a word or a button
+function setupRow(kind, title, detail, side, below = []) {
+  return h("div", { class: `setup-row ${kind}` }, setupIcon(kind),
+    h("div", { class: "setup-row-text" }, h("div", { class: "setup-row-title" }, title),
+      detail ? h("div", { class: "setup-row-detail" }, detail) : null, below),
+    side ? h("div", { class: "setup-row-side" }, side) : null);
+}
+
+function setupProgress(job) {
+  const unknown = job.percent === null || job.percent === undefined;
+  return h("div", { class: `setup-job${unknown ? " indeterminate" : ""}`, "data-job": job.what },
+    h("div", { class: "setup-bar" }, h("div", { style: `width:${unknown ? 0 : job.percent}%` })),
+    h("div", { class: "setup-job-text" }, setupJobText(job)));
+}
+
+// The Bambu printer found in the network whose camera needs ffmpeg, as the ffmpeg row and Ampi name it
+function setupCameraPrinter() {
+  const f = (SETUP.found || []).find((p) => p.type === "bambu" && p.model && !FFMPEG_FREE.test(p.model));
+  return f ? f.product || f.name : "";
+}
+
+/* -- Step 1: welcome -- */
+function setupWelcome() {
+  const item = (n, strong, rest) => h("li", {}, h("span", { class: "setup-num" }, String(n)),
+    h("span", {}, h("strong", {}, strong), " ", rest));
+  const lang = (code, label) => h("button", { type: "button", class: "setup-pick", "aria-pressed": String(I18N.lang === code),
+    onclick: () => setupLanguage(code) }, label);
+  return [
+    setupTitle(t("Welcome to AMPI")),
+    setupLead(t("Ampi sets everything up with you. It only takes a few minutes, and you do not need to know your way around.")),
+    h("ol", { class: "setup-list" },
+      item(1, t("Check the computer"), t("and install what is missing, where possible")),
+      item(2, t("Find printers"), t("in your home network")),
+      item(3, t("Choose the AI:"), t("on your computer or with ChatGPT"))),
+    h("div", { class: "setup-lang" }, h("span", { class: "setup-lang-label" }, t("Language")),
+      lang("de", "Deutsch"), lang("en", "English")),
+    h("p", { class: "setup-small" }, t("You can stop at any time. Ampi remembers where you were.")),
+    h("div", { class: "setup-foot" },
+      h("button", { type: "button", class: "link setup-link", onclick: setupSkip }, t("I know my way around: skip the setup")),
+      h("button", { type: "button", class: "primary setup-next", onclick: () => setupGo(1) }, t("Let’s go"))),
+  ];
+}
+
+/* -- Step 2: system check -- */
+function setupCheckRow(item) {
+  const job = item.install ? SETUP.jobs[item.install] : null;
+  if (job && job.state === "running") {
+    return setupRow("busy", item.title, item.detail, t("Installing …"), [setupProgress(job)]);
+  }
+  if (item.status === "ok") return setupRow("ok", item.title, item.detail, t("Fine"));
+  if (item.status === "info") {
+    return setupRow("info", item.title, item.detail,
+      item.id === "hardware" ? t("Important for the AI") : item.id === "ampi" ? t("Update available") : "");
+  }
+  let detail = item.detail;
+  const cam = item.id === "ffmpeg" ? setupCameraPrinter() : "";
+  if (cam) detail += ` ${t("In your network I saw a {name}.", { name: cam })}`;
+  const extra = [];
+  if (job && job.state === "failed") extra.push(h("p", { class: "setup-error" }, job.message));
+  if (item.install && !item.auto && item.command) {
+    extra.push(setupCommand(item.command),
+      h("p", { class: "setup-small" }, t("Open a terminal, paste the command and enter your password. Then press “Check again”.")));
+  }
+  const side = item.install && item.auto
+    ? h("button", { type: "button", class: item.status === "missing" ? "primary setup-act" : "plain setup-act",
+      onclick: () => setupInstall(item.install) }, job && job.state === "failed" ? t("Try again") : t("Install it for me"))
+    : item.status === "optional" ? t("Optional") : "";
+  return setupRow(item.status === "missing" ? "warn" : "info", item.title, detail, side, extra);
+}
+
+function setupSystem() {
+  const c = SETUP.check;
+  const head = [setupTitle(t("A short system check")),
+    setupLead(t("I checked your computer. If something is missing, I install it for you, where possible."))];
+  if (!c) {
+    return [...head, SETUP.checkError ? h("p", { class: "setup-error" }, SETUP.checkError)
+      : h("div", { class: "setup-job indeterminate" }, h("div", { class: "setup-bar" }, h("div"))), setupNav(1)];
+  }
+  const rows = c.items.map(setupCheckRow);
+  rows.splice(rows.length - 1, 0, setupRow("info", t("Speakers and microphone"),
+    t("For voice control. You can set it up later."), t("Optional")));
+  const commands = c.items.some((i) => i.install && !i.auto && i.command && i.status !== "ok");
+  return [...head, h("div", { class: "setup-rows" }, rows),
+    h("div", { class: "setup-under" },
+      h("p", { class: "setup-small" }, t("What I cannot install myself, I explain to you step by step.")),
+      commands ? h("button", { type: "button", class: "link setup-link", onclick: loadSetupCheck }, t("Check again")) : null),
+    setupNav(1)];
+}
+
+/* -- Step 3: printers -- */
+function setupCardKey(f) {
+  return f.serial || `${f.type}-${f.host}-${f.port || ""}`;
+}
+
+async function setupConnect(entry, card) {
+  card.state = "busy";
+  card.message = card.hint = "";
+  renderSetup();
+  try {
+    const r = await api("/api/setup/printer", { method: "POST", body: { ...entry, access_code: card.code || "",
+      model: card.model || entry.model || "" } });
+    if (r.added) {
+      card.state = "added";
+      card.label = entry.product || entry.name || entry.host;
+      if (card === SETUP.manual) {        // a printer entered by hand joins the list of found ones
+        SETUP.found = [...(SETUP.found || []), { ...entry, name: entry.name || card.label, known: false }];
+        SETUP.cards[setupCardKey(entry)] = { ...card };
+        SETUP.manual = null;
+      }
+    } else {
+      card.state = "failed";
+      card.message = r.message || "";
+      card.hint = r.hint || "";
+    }
+  } catch (e) {
+    card.state = "failed";
+    card.message = e.message;
+  }
+  renderSetup();
+}
+
+function setupCodeFields(card, key, needModel, connect) {
+  const id = `setup-code-${key.replace(/[^A-Za-z0-9]/g, "")}`;
+  const ready = () => card.code.length === 8 && !!card.model;
+  const btn = h("button", { type: "button", class: "primary", disabled: !ready() || card.state === "busy", onclick: connect },
+    t("Connect"));
+  const input = h("input", { id, class: "setup-code", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+    maxlength: "8", value: card.code || "", oninput: (e) => {
+      card.code = e.target.value.replace(/[^A-Za-z0-9]/g, "").slice(0, 8);
+      e.target.value = card.code;
+      btn.disabled = !ready();
+    }, onkeydown: (e) => {
+      if (e.key === "Enter" && ready()) connect();
+    } });
+  const model = needModel ? h("div", { class: "setup-field" }, h("label", { for: `${id}-model` }, t("Model series")),
+    h("select", { id: `${id}-model`, onchange: (e) => {
+      card.model = e.target.value;
+      btn.disabled = !ready();
+    } }, h("option", { value: "" }, t("– choose –")),
+    BAMBU_SERIES.map(([v, label]) => h("option", { value: v, selected: card.model === v }, label)))) : null;
+  return h("div", { class: "setup-code-box" }, model,
+    h("div", { class: "setup-field" }, h("label", { for: id }, t("Access code (8 characters)")), input), btn,
+    h("p", { class: "setup-small" }, t("The printer shows the code on its screen in the network settings. It stays on this computer.")));
+}
+
+function setupPrinterCard(f) {
+  const key = setupCardKey(f);
+  const card = SETUP.cards[key] || (SETUP.cards[key] = { state: f.known ? "known" : "new", code: "", model: f.model || "" });
+  const bambu = f.type === "bambu";
+  const sub = card.state === "added" ? f.host : [f.host, card.state === "known" ? t("already set up")
+    : bambu ? t("needs the access code") : t("no password needed")].join(" · ");
+  let side = null;
+  if (card.state === "added" || card.state === "known") {
+    side = h("span", { class: "setup-connected" }, setupIcon("check", 20), card.state === "added" ? t("Connected")
+      : f.known_name || t("Set up"));
+  } else if (card.state === "busy") {
+    side = h("span", { class: "setup-wait" }, t("Connecting …"));
+  } else if (card.state === "new" || (card.state === "failed" && !bambu)) {
+    side = h("button", { type: "button", class: "primary setup-act", onclick: () => {
+      if (!bambu) return setupConnect(f, card);
+      card.state = "code";
+      renderSetup();
+      const input = setupDialog.querySelector(`#setup-code-${key.replace(/[^A-Za-z0-9]/g, "")}`);
+      if (input) input.focus();
+    } }, card.state === "failed" ? t("Try again") : t("Add"));
+  }
+  const parts = [setupIcon("printer", 34), h("div", { class: "setup-card-text" },
+    h("div", { class: "setup-card-name" }, f.name || f.product), h("div", { class: "muted" }, sub)), side];
+  if (card.state === "failed" && card.message) {
+    parts.push(h("p", { class: "setup-error setup-wide" }, card.message, card.hint ? ` ${card.hint}` : ""));
+  }
+  if (bambu && ["code", "failed", "busy"].includes(card.state)) {
+    parts.push(h("div", { class: "setup-wide" }, setupCodeFields(card, key, !f.model, () => setupConnect(f, card))));
+  }
+  if (bambu && card.state === "added") {
+    parts.push(h("p", { class: "setup-small setup-wide" },
+      t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")));
+  }
+  return h("div", { class: `setup-card ${card.state}` }, parts);
+}
+
+function setupManualForm() {
+  const m = SETUP.manual;
+  const field = (label, key, attrs = {}) => {
+    const id = `setup-manual-${key}`;
+    return h("div", { class: "setup-field" }, h("label", { for: id }, label),
+      h("input", { id, value: m[key] || "", autocomplete: "off", ...attrs, oninput: (e) => { m[key] = e.target.value.trim(); } }));
+  };
+  const types = [["moonraker", "Klipper / Moonraker"], ["bambu", "Bambu Lab (LAN)"],
+    ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"]];
+  const type = h("div", { class: "setup-field" }, h("label", { for: "setup-manual-type" }, t("Type")),
+    h("select", { id: "setup-manual-type", onchange: (e) => {
+      SETUP.manual = { ...m, type: e.target.value, state: "new", message: "" };
+      renderSetup();
+    } }, types.map(([v, label]) => h("option", { value: v, selected: m.type === v }, label))));
+  const fields = [type, field(t("Name"), "name", { placeholder: t("optional") }),
+    field(t("Address (IP or host name)"), "host", { placeholder: "192.168.1.50", inputmode: "url" })];
+  if (m.type === "moonraker" || m.type === "reprap") fields.push(field(t("Port"), "port", { placeholder: "80", inputmode: "numeric" }));
+  if (m.type === "bambu" || m.type === "flashforge") fields.push(field(t("Serial number"), "serial"));
+  if (m.type === "reprap") fields.push(field(t("Password (optional)"), "password", { type: "password" }));
+  const connect = () => setupConnect({ type: m.type, host: m.host || "", port: m.port || "", serial: m.serial || "",
+    name: m.name || "", password: m.password || "" }, m);
+  const parts = [h("div", { class: "setup-manual-fields" }, fields)];
+  if (m.type === "bambu" || m.type === "flashforge") {
+    if (m.type === "flashforge") m.model = "flashforge";        // no series to choose: the code fields need one
+    parts.push(setupCodeFields(m, "manual", m.type === "bambu", connect));
+  } else {
+    parts.push(h("button", { type: "button", class: "primary setup-act", disabled: m.state === "busy", onclick: connect },
+      m.state === "busy" ? t("Connecting …") : t("Connect")));
+  }
+  if (m.state === "failed" && m.message) parts.push(h("p", { class: "setup-error" }, m.message, m.hint ? ` ${m.hint}` : ""));
+  return h("div", { class: "setup-card setup-manual" }, h("div", { class: "setup-card-name setup-wide" },
+    t("Enter the printer by hand")), h("div", { class: "setup-wide" }, parts));
+}
+
+function setupPrinters() {
+  const found = SETUP.found || [];
+  const fresh = found.filter((f) => !f.known).length;
+  let lead;
+  if (SETUP.searching) lead = t("I am searching your home network for printers …");
+  else if (!found.length && SETUP.container) lead = t("AMPI runs in Docker and cannot search your home network from there. Enter your printer by hand.");
+  else if (!found.length) lead = t("I searched your home network but found no printer.");
+  else if (found.length === 1) lead = t("I searched your home network and found 1 printer.");
+  else lead = t("I searched your home network and found {n} printers.", { n: found.length });
+  return [
+    setupTitle(t("Your printers")), setupLead(lead),
+    SETUP.searching ? h("div", { class: "setup-job indeterminate" }, h("div", { class: "setup-bar" }, h("div"))) : null,
+    SETUP.searchError ? h("p", { class: "setup-error" }, SETUP.searchError) : null,
+    found.length ? h("div", { class: "setup-cards" }, found.map(setupPrinterCard)) : null,
+    h("div", { class: "setup-links" },
+      h("button", { type: "button", class: "link setup-link", disabled: SETUP.searching, onclick: setupSearch }, t("Search once more")),
+      h("button", { type: "button", class: "link setup-link", "aria-expanded": String(!!SETUP.manual), onclick: () => {
+        SETUP.manual = SETUP.manual ? null : { type: "moonraker", state: "new", code: "", model: "" };
+        renderSetup();
+      } }, t("My printer is not listed"))),
+    SETUP.manual ? setupManualForm() : null,
+    !fresh && !found.length && !SETUP.searching && !SETUP.manual
+      ? h("p", { class: "setup-small" }, t("Check that the printer is switched on and in the same network as this computer.")) : null,
+    setupNav(2),
+  ];
+}
+
+/* -- Step 4: AI -- */
+const setupServer = () => ((SETUP.check && SETUP.check.ai.servers) || []).find((s) => s.models.length);
+function setupLocalModel(server) {
+  const wanted = SETUP.check.ai.model;
+  return server.models.find((m) => m === wanted) || server.models.find((m) => m.includes("gemma3")) || server.models[0];
+}
+
+function setupAiNote() {
+  const c = SETUP.check, ai = c.ai;
+  const account = (c.accounts || [])[0];
+  if (SETUP.aiBusy === "login") return [t("Waiting for the sign-in …")];
+  if (!SETUP.ai) return [t("Your AI is already set up. Choose something only if you want to change it.")];
+  if (SETUP.ai === "chatgpt") {
+    if (account) return [t("You are already signed in as {email}. After “Next” I use this account.", { email: account.email || account.id })];
+    return [setupLocal() ? t("After “Next” the OpenAI sign-in opens. You enter your password only there, never in AMPI.")
+      : t("AMPI runs on another computer. Sign in on your own computer with “ampi auth chatgpt login --export chatgpt.json”, copy the file to the server and run “ampi auth chatgpt import chatgpt.json” there (see the README).")];
+  }
+  if (SETUP.ai === "local") {
+    const server = setupServer();
+    if (server) return [t("After “Next” I use {model} in {name}.", { model: setupLocalModel(server), name: server.name })];
+    if (ai.disk_free_gb < ai.disk_gb) return [t("The model needs about {gb} GB of free disk space, but there is less. Free some space, then press “Check again”.", { gb: Math.round(ai.disk_gb) }),
+      h("button", { type: "button", class: "link setup-link", onclick: loadSetupCheck }, t("Check again"))];
+    if (ai.ollama || ai.ollama_auto) {
+      return [t("After “Next” I install the AI program and a suitable model ({model}, about {gb} GB). That takes a while, I show you the progress.",
+        { model: ai.model, gb: Math.round(ai.model_gb) })];
+    }
+    return [t("Install Ollama with this command, then press “Check again”."), ai.ollama_command ? setupCommand(ai.ollama_command) : null,
+      h("button", { type: "button", class: "link setup-link", onclick: loadSetupCheck }, t("Check again"))];
+  }
+  return [t("No problem. You can choose later under Settings → AI.")];
+}
+
+async function setupChatGPTSignIn() {
+  const r = await api("/api/ai/chatgpt/login", { method: "POST", body: { profile: null } });
+  window.open(r.url, "_blank", "noopener");
+  for (let i = 0; i < 300 && setupDialog.open; i++) {             // the sign-in may take up to 10 minutes
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    let data;
+    try {
+      data = await api("/api/ai/chatgpt");
+    } catch {
+      continue;
+    }
+    const login = data.login || {};
+    if (login.active) continue;
+    if (login.error) throw new Error(login.error);
+    const account = (data.profiles || []).find((p) => p.id === login.result);
+    if (account && account.signed_in && account.plan_usage) return account;
+    if (account && account.signed_in) throw new Error(t("Signed in, but plan usage was not allowed"));
+    break;
+  }
+  throw new Error(t("The sign-in was not finished."));
+}
+
+async function setupAiNext() {
+  const c = SETUP.check;
+  if (!SETUP.ai) return setupGo(4);                                  // the AI that is set up stays
+  SETUP.aiError = "";
+  try {
+    if (SETUP.ai === "later") {
+      SETUP.aiBusy = "save";
+      renderSetup();
+      await api("/api/setup/ai", { method: "POST", body: { choice: "later" } });
+      SETUP.aiResult = { choice: "later" };
+    } else if (SETUP.ai === "chatgpt") {
+      let account = (c.accounts || [])[0];
+      if (!account && !setupLocal()) {
+        SETUP.aiResult = { choice: "chatgpt", pending: true };      // signed in later with the CLI
+      } else {
+        if (!account) {
+          SETUP.aiBusy = "login";
+          renderSetup();
+          account = await setupChatGPTSignIn();
+        }
+        SETUP.aiBusy = "save";
+        renderSetup();
+        await api("/api/setup/ai", { method: "POST", body: { choice: "chatgpt", profile: account.id } });
+        SETUP.aiResult = { choice: "chatgpt", email: account.email || "" };
+      }
+    } else {
+      let server = setupServer();
+      if (!server) {
+        SETUP.aiBusy = "ollama";
+        const ollama = await setupInstall("ollama");
+        if (!ollama || ollama.state !== "done") throw new Error((ollama && ollama.message) || t("The installation failed."));
+        SETUP.aiBusy = "model";
+        const model = await setupInstall("model", c.ai.model);
+        if (!model || model.state !== "done") throw new Error((model && model.message) || t("The installation failed."));
+        server = { name: "Ollama", base_url: OLLAMA_URL, models: [c.ai.model] };
+      }
+      SETUP.aiBusy = "save";
+      renderSetup();
+      const model = setupLocalModel(server);
+      await api("/api/setup/ai", { method: "POST", body: { choice: "local", base_url: server.base_url, model } });
+      SETUP.aiResult = { choice: "local", model };
+    }
+    SETUP.aiBusy = "";
+    setupGo(4);
+  } catch (e) {
+    SETUP.aiBusy = "";
+    SETUP.aiError = e.message;
+    renderSetup();
+  }
+}
+
+function setupAi() {
+  const c = SETUP.check;
+  const head = [setupTitle(t("Which AI should help you?")),
+    setupLead(t("The AI answers your questions and looks at the camera image, for example whether a print is failing."))];
+  if (!c) {
+    return [...head, SETUP.checkError ? h("p", { class: "setup-error" }, SETUP.checkError)
+      : h("div", { class: "setup-job indeterminate" }, h("div", { class: "setup-bar" }, h("div"))), setupNav(3)];
+  }
+  const ai = c.ai, hw = c.hardware;
+  if (SETUP.ai === null) SETUP.ai = S.client.ai_ready ? "" : ai.recommended;
+  const server = setupServer();
+  const tiers = [t("Too weak"), t("Small model"), t("Large model")];
+  const tier = { none: 0, slow: 1, small: 1, large: 2 }[ai.tier] ?? 0;
+  const tierText = {
+    none: t("There is too little memory for an AI on this computer. ChatGPT works anyway."),
+    slow: t("A small model runs, but slowly: an answer takes a while, a camera image much longer."),
+    small: t("A small model runs smoothly. A large one would need more graphics memory."),
+    large: t("Even a large model runs smoothly."),
+  }[ai.tier];
+  const figure = (value, label) => h("div", {}, h("span", { class: "setup-figure-value" }, value), " ",
+    h("span", { class: "muted" }, label));
+  const hardware = h("div", { class: "setup-hw" },
+    h("div", { class: "setup-hw-figs" }, h("div", { class: "setup-hw-title" }, t("Your computer")),
+      figure(`${Math.round(hw.ram_gb)} GB`, t("memory")),
+      figure(hw.gpu ? `${Math.round(hw.vram_gb)} GB` : "–", hw.unified ? t("shared with the graphics") : t("graphics card")),
+      figure(String(hw.cores), t("processor cores"))),
+    h("div", { class: "setup-meter", role: "img", "aria-label": t("Rating: {tier}", { tier: tiers[tier] }) },
+      tiers.map((label, i) => h("div", { class: i === tier ? "on" : "" }, label))),
+    h("p", { class: "setup-small" }, tierText));
+  const options = [
+    { id: "chatgpt", title: t("ChatGPT plan"),
+      text: t("You have ChatGPT Plus or Pro? Sign in once, done. Best at reading camera images. Needs the internet.") },
+    { id: "local", title: t("On this computer"), disabled: ai.tier === "none" && !server,
+      text: server ? t("Free and without the internet. I found {name} on your computer.", { name: server.name })
+        : t("Free and without the internet. Good for questions, weaker with camera images. I download everything for you.") },
+    { id: "later", title: t("No AI for now"),
+      text: t("AMPI watches and controls your printers without AI too. You can switch it on at any time.") },
+  ].map((o) => h("button", { type: "button", class: "setup-option", "aria-pressed": String(SETUP.ai === o.id),
+    disabled: o.disabled || !!SETUP.aiBusy, onclick: () => {
+      SETUP.ai = SETUP.ai === o.id && S.client.ai_ready ? "" : o.id;
+      SETUP.aiError = "";
+      renderSetup();
+    } },
+  o.id === ai.recommended && !S.client.ai_ready ? h("span", { class: "setup-tag" }, t("Recommended for you")) : null,
+  h("span", { class: "setup-option-title" }, o.title), h("span", { class: "setup-option-text" }, o.text)));
+  const job = SETUP.jobs[SETUP.aiBusy];
+  const blocked = SETUP.ai === "local" && !server && ((!ai.ollama && !ai.ollama_auto) || ai.disk_free_gb < ai.disk_gb);
+  return [...head, hardware, h("div", { class: "setup-options" }, options),
+    h("div", { class: "setup-note" }, setupAiNote()),
+    job && job.state === "running" ? h("div", { class: "setup-row busy" }, setupIcon("busy"),
+      h("div", { class: "setup-row-text" }, h("div", { class: "setup-row-title" }, job.label), setupProgress(job))) : null,
+    SETUP.aiError ? h("p", { class: "setup-error" }, SETUP.aiError) : null,
+    h("button", { type: "button", class: "link setup-link", disabled: !!SETUP.aiBusy, onclick: () => {
+      closeSetup();
+      switchTab("settings");
+      setTimeout(() => settingsScrollTo("settings-ai"), 300);
+    } }, t("Use another provider with an API key (for experienced users)")),
+    setupNav(3, { next: setupAiNext, disabled: !!SETUP.aiBusy || blocked,
+      label: SETUP.aiBusy ? t("One moment …") : t("Next") })];
+}
+
+/* -- Step 5: done -- */
+function setupDone() {
+  const c = SETUP.check;
+  const missing = c ? c.items.filter((i) => i.status === "missing") : [];
+  const ffmpeg = SETUP.jobs.ffmpeg && SETUP.jobs.ffmpeg.state === "done";
+  const added = Object.values(SETUP.cards).filter((card) => card.state === "added").map((card) => card.label);
+  const printers = Object.keys(S.states).length;
+  const r = SETUP.aiResult;
+  let ai;
+  if (r && r.choice === "chatgpt") {
+    ai = r.pending ? [false, t("ChatGPT: the sign-in is still missing. Sign in as described under Settings → AI.")]
+      : [true, r.email ? t("ChatGPT plan ({email})", { email: r.email }) : t("ChatGPT plan")];
+  } else if (r && r.choice === "local") ai = [true, t("Local model: {model}", { model: r.model })];
+  else if (r && r.choice === "later") ai = [false, t("Off. At any time under Settings → AI")];
+  else ai = S.client.ai_ready ? [true, t("Set up and ready")] : [false, t("Not set up yet. At any time under Settings → AI")];
+  const rows = [
+    [t("Computer"), !missing.length, !missing.length ? (ffmpeg ? t("Checked, ffmpeg installed") : t("Checked, everything is there"))
+      : t("Checked. Still missing: {list}", { list: missing.map((i) => i.title).join(", ") })],
+    [t("Printers"), added.length > 0 || printers > 0, added.length ? t("{names} connected", { names: added.join(", ") })
+      : printers ? t("{n} set up", { n: printers }) : t("None yet. You can add one at any time.")],
+    [t("AI"), ai[0], ai[1]],
+  ];
+  const leave = (tab) => {
+    closeSetup();
+    switchTab(tab);
+  };
+  return [
+    setupTitle(t("All set!")), setupLead(t("This is what you set up:")),
+    h("div", { class: "setup-cards" }, rows.map(([title, ok, text]) => h("div", { class: "setup-row" },
+      setupIcon(ok ? "ok" : "warn", 28), h("div", { class: "setup-row-text" }, h("div", { class: "setup-row-title" }, title),
+        h("div", { class: "setup-row-detail" }, text))))),
+    h("div", { class: "setup-done-actions" },
+      h("button", { type: "button", class: "primary setup-next", onclick: () => leave("overview") }, t("To the overview")),
+      S.client.ai_ready ? h("button", { type: "button", class: "plain setup-big", onclick: () => leave("assistant") },
+        t("Ask Ampi something")) : null),
+    h("p", { class: "setup-small" }, t("You find Ampi at any time under Settings → Setup, also when something is missing later.")),
+    h("button", { type: "button", class: "link setup-link", onclick: () => openSetup(true) }, t("Start again from the beginning")),
+  ];
+}
+
+/* -- What Ampi says -- */
+function setupSay() {
+  const s = SETUP.step, c = SETUP.check;
+  if (s === 0) return ["wave", t("Hello, I am Ampi! I help you set everything up. I explain every step.")];
+  if (s === 1) {
+    if (!c) return SETUP.checkError ? ["bad", t("I cannot reach AMPI right now. Try again in a moment.")]
+      : ["think", t("I am looking at your computer …")];
+    const job = SETUP.jobs.ffmpeg;
+    if (job && job.state === "running") return ["think", t("I am installing ffmpeg. One moment, you do not need to do anything.")];
+    if (job && job.state === "failed") return ["bad", t("That did not work. I wrote down why, in red.")];
+    const missing = c.items.filter((i) => i.status === "missing");
+    const ff = missing.find((i) => i.id === "ffmpeg");
+    if (ff && !ff.auto) return ["warn", t("Almost everything is fine! Only ffmpeg is missing. I cannot install it here myself, but I show you how.")];
+    if (ff) {
+      const cam = setupCameraPrinter();
+      return ["warn", cam ? t("Almost everything is fine! Only ffmpeg is missing. With it I show you the camera image of your {name}. Shall I install it?", { name: cam })
+        : t("Almost everything is fine! Only ffmpeg is missing. With it I show you the camera image of your Bambu printer. Shall I install it?")];
+    }
+    if (missing.length) return ["warn", t("Something needs your attention. Look at the yellow line.")];
+    return ["ok", t("Great, your computer is ready. Now we look for your printers.")];
+  }
+  if (s === 2) {
+    const cards = [...Object.values(SETUP.cards), ...(SETUP.manual ? [SETUP.manual] : [])];
+    const found = SETUP.found || [];
+    if (SETUP.searching) return ["think", t("I am searching your home network for printers …")];
+    if (cards.some((x) => x.state === "busy")) return ["think", t("I am connecting to the printer …")];
+    if (cards.some((x) => x.state === "failed")) return ["bad", t("I could not connect. Look at the note at the printer.")];
+    if (cards.some((x) => x.state === "code")) return ["warn", t("For Bambu printers I need the access code. It is shown on the printer’s screen.")];
+    if (cards.some((x) => x.state === "added")) return ["ok", t("Connected! You can add another printer or go on.")];
+    const fresh = found.filter((f) => !f.known).length;
+    if (found.length && !fresh) return ["ok", t("Your printers are already set up. You can go on.")];
+    if (fresh === 1) return ["wave", t("I found 1 printer. Tap “Add” next to your printer.")];
+    if (fresh) return ["wave", t("I found {n} printers. Tap “Add” next to your printer.", { n: fresh })];
+    return ["warn", t("I found no printer. Is it switched on and in the same network? You can also enter it by hand.")];
+  }
+  if (s === 3) {
+    if (!c) return ["think", t("I am looking at your computer …")];
+    if (SETUP.aiBusy === "ollama") return ["think", t("I am setting up the AI program. That takes a while, you do not need to do anything.")];
+    if (SETUP.aiBusy === "model") return ["think", t("I am downloading the AI model. That takes a while, you do not need to do anything.")];
+    if (SETUP.aiBusy === "login") return ["think", t("Sign in with OpenAI in the new window. I wait here.")];
+    if (SETUP.aiError) return ["bad", t("That did not work. I wrote down below why.")];
+    if (S.client.ai_ready && !SETUP.ai) return ["ok", t("Your AI already works. You can keep it or choose another one.")];
+    return ["ok", t("I checked your computer and marked a recommendation for you. You can change it later at any time.")];
+  }
+  return ["wave", t("Done! If you need help, just ask me.")];
 }
 
 /* ---------- Start ---------- */
