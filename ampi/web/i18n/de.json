@@ -204,7 +204,6 @@
   "API key (Claude Console)": "API-Schlüssel (Claude Console)",
   "Billed by usage. A Claude Pro/Max subscription does not cover third-party apps.": "Abrechnung nach Verbrauch. Ein Claude-Pro/Max-Abo gilt für fremde Apps nicht.",
   "Model": "Modell",
-  "empty = first model of the plan": "leer = erstes Modell des Abos",
   "ChatGPT account": "ChatGPT-Konto",
   "Thinking effort": "Nachdenken",
   "“low” answers fastest – good for voice control.": "„niedrig“ antwortet am schnellsten – gut für Sprachsteuerung.",
@@ -1209,5 +1208,13 @@
   "Reason for the lock (optional)": "Grund für die Sperre (optional)",
   "Reason (optional), e.g. changing the nozzle": "Grund (optional), z. B. Düsenwechsel",
   "While you work on the printer: AMPI then does not heat, move or start it – no button, no AI, no MCP client and no print queue. Pause, cancel, heaters off and the emergency stop keep working.": "Während du am Drucker arbeitest: AMPI heizt, bewegt und startet ihn dann nicht – kein Knopf, keine KI, kein MCP-Client und keine Warteschlange. Pause, Abbrechen, Heizungen aus und der Not-Aus funktionieren weiter.",
-  "Lock printer": "Drucker sperren"
+  "Lock printer": "Drucker sperren",
+  "First model of the plan": "Erstes Modell des Abos",
+  "Choose from the list …": "Aus der Liste wählen …",
+  "Choose a model from the list": "Ein Modell aus der Liste wählen",
+  "Provider for images": "Anbieter für Bilder",
+  "Same order as the list": "Wie die Reihenfolge der Liste",
+  "{name} (switched off)": "{name} (ausgeschaltet)",
+  "Camera checks, a look at a camera and label photos. If it cannot answer, the others follow in their order.": "Kamera-Prüfungen, ein Blick in eine Kamera und Etikett-Fotos. Antwortet er nicht, folgen die anderen in ihrer Reihenfolge.",
+  "Who looks at images: camera checks, the assistant's look at a camera, label photos and the report's picture. If it fails or is off, the others follow in order. The chat keeps the list's order.": "Wer Bilder ansieht: Kamera-Prüfungen, der Blick des Assistenten in eine Kamera, Etikett-Fotos und das Bild im Bericht. Fällt er aus oder ist er aus, folgen die anderen. Der Chat bleibt bei der Liste."
 }

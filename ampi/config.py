@@ -48,6 +48,9 @@ DEFAULTS: dict[str, Any] = {
         "max_tokens": 900,
         "use_tools": True,
         "extra_instructions": "",
+        # Provider id asked first about an image (camera checks, a look at a camera, label photos, the picture of the
+        # report after a print); the other active providers follow in their order. "" = the order of the chain.
+        "image_provider": "",
     },
     "tts": {
         # browser = speech output of the browser, openai = /v1/audio/speech, ssh = command on a remote machine,
@@ -483,6 +486,8 @@ class Config:
                 known.add(norm["id"])
                 providers.append(norm)
         data["ai"]["providers"] = providers
+        image = str(data["ai"].get("image_provider") or "")
+        data["ai"]["image_provider"] = image if image in known else ""    # a removed provider: the chain again
         seen: set[str] = set()
         printers = []
         for p in data.get("printers") or []:

@@ -639,13 +639,20 @@ Under **Settings → AI** add as many providers as you like; their order is the 
 | ChatGPT plan | OpenAI's Responses API with your own ChatGPT account (sign in with ChatGPT) | no API key; counts against your ChatGPT plan |
 
 With an empty model field, an OpenAI-compatible provider uses the model that is currently loaded (no model switch).
-A Claude Pro/Max subscription must not be used through third-party apps – use an API key.
+A Claude Pro/Max subscription must not be used through third-party apps – use an API key. *Load models* lists what a
+provider offers next to the *Model* field.
+
+**Provider for images**: the AI watcher's camera checks, the assistant's look at a camera, label photos from the
+phone and the picture in the report after a print go to the provider chosen here, e.g. the ChatGPT plan for the
+images and Claude for the chat. If it cannot answer (a usage limit, a model without image input) or is switched off,
+the other active providers follow in their order. Left on *Same order as the list*, images follow the chain like the
+chat.
 
 ### ChatGPT plan instead of an API key
 
 AMPI can use your ChatGPT account instead of an API key: **Sign in with ChatGPT** is OpenAI's official sign-in for
-open-source apps that run on your own computer (still a preview from OpenAI). Leave the model field empty and AMPI
-takes the first model of the plan; *Load models* shows all that the plan offers.
+open-source apps that run on your own computer (still a preview from OpenAI). Once you are signed in, the *Model*
+list shows every model the plan offers; *First model of the plan* lets AMPI take the first one.
 
 - **Who can use it**: ChatGPT Go, Plus, Pro and Business accounts. Whether a plan may be used in other apps is
   decided by the plan – AMPI shows “Signed in, but plan usage was not allowed” when it is not.
@@ -653,7 +660,7 @@ takes the first model of the plan; *Load models* shows all that the plan offers.
   is shared by all apps. Set how much AMPI may use under ChatGPT → Settings → Usage (*Manage usage* next to the
   provider).
 - **On this computer**: Settings → AI → *Add ChatGPT plan* → *Sign in with ChatGPT* (the browser opens; the answer
-  comes back to `127.0.0.1` on this computer) → *Load models* → pick a model → *Test*.
+  comes back to `127.0.0.1` on this computer) → pick a model in the list → *Test*.
 - **On a server** (no browser on the server): on your own computer run
   `ampi auth chatgpt login --export chatgpt.json`, copy the file with
   `scp chatgpt.json <user>@<host>:/tmp/`, on the server run `ampi auth chatgpt import /tmp/chatgpt.json --data <data

@@ -671,12 +671,20 @@ Unter **Einstellungen → KI** beliebig viele Anbieter anlegen; ihre Reihenfolge
 
 Bleibt das Modellfeld bei einem OpenAI-kompatiblen Anbieter leer, nutzt AMPI das gerade geladene Modell (kein
 Modellwechsel). Ein Claude-Pro/Max-Abo darf nicht über fremde Apps genutzt werden – dafür gibt es den API-Schlüssel.
+*Modelle laden* zeigt neben dem Feld *Modell* eine Liste dessen, was ein Anbieter anbietet.
+
+**Anbieter für Bilder**: Die Kamera-Prüfungen des KI-Wächters, der Blick des Assistenten in eine Kamera,
+Etikett-Fotos vom Smartphone und das Bild im Bericht nach einem Druck gehen an den hier gewählten Anbieter, z. B. das
+ChatGPT-Abo für die Bilder und Claude für den Chat. Antwortet er nicht (Nutzungslimit, Modell ohne Bildeingabe) oder
+ist er ausgeschaltet, folgen die anderen aktiven Anbieter in ihrer Reihenfolge. Bleibt *Wie die Reihenfolge der
+Liste* eingestellt, folgen Bilder wie der Chat der Rückfallkette.
 
 ### ChatGPT-Abo statt API-Schlüssel
 
 AMPI kann dein ChatGPT-Konto statt eines API-Schlüssels nutzen: **Mit ChatGPT anmelden** ist OpenAIs offizielle
-Anmeldung für Open-Source-Apps, die auf deinem eigenen Computer laufen (noch eine Vorschau von OpenAI). Bleibt das
-Modellfeld leer, nimmt AMPI das erste Modell des Abos; *Modelle laden* zeigt alle, die das Abo anbietet.
+Anmeldung für Open-Source-Apps, die auf deinem eigenen Computer laufen (noch eine Vorschau von OpenAI). Nach der
+Anmeldung zeigt die Liste *Modell* alle Modelle, die das Abo anbietet; mit *Erstes Modell des Abos* nimmt AMPI das
+erste.
 
 - **Wer sie nutzen kann**: ChatGPT-Konten mit Go, Plus, Pro oder Business. Ob ein Abo in anderen Apps genutzt werden
   darf, entscheidet das Abo – AMPI zeigt „Angemeldet, aber die Nutzung des Abos wurde nicht erlaubt“, wenn nicht.
@@ -684,7 +692,7 @@ Modellfeld leer, nimmt AMPI das erste Modell des Abos; *Modelle laden* zeigt all
   sich alle Apps das 5-Stunden-Fenster. Wie viel AMPI nutzen darf, stellst du unter ChatGPT → Einstellungen →
   Nutzung ein (*Nutzung verwalten* neben dem Anbieter).
 - **Auf diesem Computer**: Einstellungen → KI → *ChatGPT-Abo hinzufügen* → *Mit ChatGPT anmelden* (der Browser
-  öffnet sich; die Antwort kommt auf diesem Computer an `127.0.0.1` zurück) → *Modelle laden* → Modell wählen → *Test*.
+  öffnet sich; die Antwort kommt auf diesem Computer an `127.0.0.1` zurück) → Modell in der Liste wählen → *Test*.
 - **Auf einem Server** (ohne Browser auf dem Server): auf deinem eigenen Computer
   `ampi auth chatgpt login --export chatgpt.json` ausführen, die Datei mit `scp chatgpt.json <user>@<host>:/tmp/`
   kopieren, auf dem Server `ampi auth chatgpt import /tmp/chatgpt.json --data <Datenordner>` ausführen und dann das

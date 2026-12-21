@@ -291,6 +291,8 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .notice.locked { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .notice.locked::before { content: "🔒 "; }
 .lock-card .row input[type="text"] { flex: 1 1 14em; min-width: 0; }
+/* The list of loaded models under a model name field (settings → AI) */
+.field > .model-pick { margin-top: 6px; }
 .empty-state { text-align: center; padding: 60px 20px; color: var(--muted); }
 
 /* ---------- Controls ---------- */

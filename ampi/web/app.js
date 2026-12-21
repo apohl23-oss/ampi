@@ -3954,6 +3954,7 @@ const SETTINGS_HELP = {
   "bambu.hms_texts": "Lets AMPI load Bambu Lab's HMS texts once per model, so messages read as text instead of a code. Applies to all Bambu printers.",
   "ai.enabled": "Turns the assistant, the AI image check and the AI watcher on or off. Needs at least one active provider below.",
   "ai.use_tools": "Allows the assistant to control printers through AMPI, always after your confirmation. Off means it only answers and reads status.",
+  "ai.image_provider": "Who looks at images: camera checks, the assistant's look at a camera, label photos and the report's picture. If it fails or is off, the others follow in order. The chat keeps the list's order.",
   "ai.timeout_s": "How long AMPI waits for an answer before giving up. Raise it for slow local models or large models.",
   "ai.temperature": "Sampling temperature for OpenAI-compatible providers: low answers more uniformly, high more variably. Only sent when the provider has it switched on.",
   "ai.max_tokens": "Upper limit for the length of one answer, in tokens. Too small cuts answers off; too large only costs memory and time.",
@@ -4503,7 +4504,7 @@ async function renderSettings(reload = true) {
     return [
       field(t("ChatGPT account"), `ai.providers.${i}.profile`, "select", { options, onchange: rerender }),
       h("p", { class: "hint", id: `chatgpt-status-${i}` }, chatgptStatus(current)),
-      field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: t("empty = first model of the plan") }),
+      planModelField(i, p, accounts.some((a) => a.id === current)),
       h("div", { class: "row", style: "margin-top:8px" },
         onThisComputer
           ? h("button", { class: "plain", type: "button", onclick: () => signInChatGPT(i) }, t("Sign in with ChatGPT"))
@@ -4756,20 +4757,20 @@ async function renderSettings(reload = true) {
         ...((p.kind || "openai") === "openai" || p.kind === "anthropic" || p.kind === "chatgpt_plan" ? [] : pluginFieldsFor("ai", p.kind, `ai.providers.${i}`)),
         ...(p.kind === "anthropic" ? [
           field(t("API key (Claude Console)"), `ai.providers.${i}.api_key`, "secret", { hint: t("Billed by usage. A Claude Pro/Max subscription does not cover third-party apps.") }),
-          field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: "claude-opus-5-5" }),
+          modelField(i, p, "claude-opus-5-5"),
           h("details", { class: "advanced" }, h("summary", {}, t("Advanced")),
             h("div", { class: "fields" },
               field(t("Thinking effort"), `ai.providers.${i}.effort`, "select", { options: efforts, hint: t("“low” answers fastest – good for voice control.") }))),
         ] : p.kind === "chatgpt_plan" ? chatgptPlanFields(i, p) : (p.kind || "openai") === "openai" ? [
           field(t("Base URL"), `ai.providers.${i}.base_url`, "text", { placeholder: "http://localhost:11434/v1", hint: t("llama.cpp (…:8080/v1), Ollama (…:11434/v1), LM Studio (…:1234/v1), OpenAI (https://api.openai.com/v1), Gemini (https://generativelanguage.googleapis.com/v1beta/openai)") }),
           field(t("API key (if needed)"), `ai.providers.${i}.api_key`, "secret"),
-          field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder: t("empty = currently loaded model") }),
+          modelField(i, p, t("empty = currently loaded model")),
           h("details", { class: "advanced" }, h("summary", {}, t("Advanced")),
             h("div", { class: "fields" },
               field(t("Send temperature"), `ai.providers.${i}.send_temperature`, "bool"),
               field(t("Thinking effort"), `ai.providers.${i}.effort`, "select", { options: thinking, hint: t("Models such as qwen3.5 or gemma4 think before every answer. “none” answers faster; image checks always run without thinking.") }))),
         ] : [])),
-      h("datalist", { id: `models-${i}` }),
+      h("datalist", { id: `models-${i}` }, (AI_MODELS[p.id] || []).map((m) => h("option", { value: m.id }, modelLabel(m)))),
       h("div", { class: "row", style: "margin-top:8px" },
         h("button", { class: "plain", type: "button", onclick: () => loadModels(i) }, t("Load models")),
         h("button", { class: "plain", type: "button", onclick: () => testAI(i) }, t("Test")),
@@ -4783,7 +4784,14 @@ async function renderSettings(reload = true) {
       h("button", { class: "plain", type: "button", onclick: changeProviders((list) => list.push({ name: "ChatGPT", kind: "chatgpt_plan", enabled: true })) }, t("Add ChatGPT plan")),
       ...usablePlugins("ai").map((p) => h("button", { class: "plain", type: "button",
         onclick: changeProviders((list) => list.push({ name: p.name, kind: p.key, enabled: true, ...pluginDefaults(p) })) },
-        t("Add {name}", { name: p.name })))));
+        t("Add {name}", { name: p.name })))),
+    // Images may go to another provider than the chat, e.g. the ChatGPT plan for the camera and Claude for the chat;
+    // only saved providers have an id to choose
+    h("div", { class: "fields" },
+      field(t("Provider for images"), "ai.image_provider", "select", {
+        options: [["", t("Same order as the list")], ...providers.filter((p) => p.id).map((p) => [p.id, p.enabled === false
+          ? t("{name} (switched off)", { name: p.name || p.id }) : p.name || p.id])],
+        hint: t("Camera checks, a look at a camera and label photos. If it cannot answer, the others follow in their order.") })));
 
   const tp = c.tts.provider;
   const tts = h("fieldset", {}, h("legend", {}, t("Speech output")),
@@ -5601,6 +5609,67 @@ async function saveSettings(quiet = false) {
   }
 }
 
+/* ---------- Model choice ----------
+   The models a provider offered ("Load models", or by itself for a ChatGPT plan), by provider id. They stay while
+   the page is open, so drawing the settings again or saving them does not lose the list. */
+const AI_MODELS = {};
+const AI_MODELS_ASKED = new Set();        // a ChatGPT plan asked by itself once per page, not on every redraw
+const modelLabel = (m) => {
+  const name = m.name && m.name.toLowerCase() !== m.id.toLowerCase() ? `${m.name} · ${m.id}` : m.name || m.id;
+  return m.running ? `${name} (${t("running")})` : name;
+};
+const modelOptions = (models) => models.map((m) => h("option", { value: m.id }, modelLabel(m)));
+
+// A model name with the browser's suggestions and, once the models are loaded, a list to choose from next to it.
+// A name that is not on the list (a new model, an OpenRouter route) can still be typed in.
+function modelField(i, p, placeholder) {
+  const models = AI_MODELS[p.id] || [];
+  const pick = h("select", { class: "model-pick", "data-models-for": String(i), "data-pick": "1", hidden: !models.length,
+    "aria-label": t("Choose a model from the list") }, h("option", { value: "" }, t("Choose from the list …")), modelOptions(models));
+  pick.addEventListener("change", () => {
+    const input = pick.closest(".field").querySelector("input");
+    if (pick.value && input) input.value = pick.value;
+    pick.value = "";
+  });
+  return field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder, after: pick });
+}
+
+// The ChatGPT plan offers a short, fixed list: a real list to choose from, filled by itself once an account is chosen
+function planModelField(i, p, signedIn) {
+  const models = AI_MODELS[p.id] || [];
+  const current = p.model || "";
+  const options = [["", t("First model of the plan")], ...models.map((m) => [m.id, modelLabel(m)])];
+  if (current && !models.some((m) => m.id === current)) options.push([current, current]);
+  const box = field(t("Model"), `ai.providers.${i}.model`, "select", { options });
+  box.querySelector("select").dataset.modelsFor = String(i);
+  if (p.id && signedIn && !AI_MODELS[p.id] && !AI_MODELS_ASKED.has(p.id)) {
+    AI_MODELS_ASKED.add(p.id);
+    api(`/api/ai/models?provider=${encodeURIComponent(p.id)}`).then((list) => {
+      AI_MODELS[p.id] = list;
+      showModels(i, list);
+    }, () => {});                         // not signed in on the server yet: "Load models" shows why
+  }
+  return box;
+}
+
+// Puts loaded models into a provider's fields: the suggestions, the list next to a text field, or the plan's list
+// (keeping what is chosen there)
+function showModels(i, models) {
+  const list = $(`#models-${i}`);
+  if (list) list.replaceChildren(...modelOptions(models));
+  document.querySelectorAll(`#settings [data-models-for="${i}"]`).forEach((sel) => {
+    if (sel.dataset.pick) {
+      sel.replaceChildren(h("option", { value: "" }, t("Choose from the list …")), ...modelOptions(models));
+      sel.hidden = !models.length;
+      return;
+    }
+    const value = sel.value;
+    const options = [["", t("First model of the plan")], ...models.map((m) => [m.id, modelLabel(m)])];
+    if (value && !models.some((m) => m.id === value)) options.push([value, value]);
+    sel.replaceChildren(...options.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+  });
+}
+
 // New providers only get their id when saved, so save first and then look them up by index.
 async function loadModels(i) {
   if (!(await saveSettings(true))) return;
@@ -5609,7 +5678,8 @@ async function loadModels(i) {
   try {
     const id = S.config.ai.providers[i].id;
     const models = await api(`/api/ai/models?provider=${encodeURIComponent(id)}`);
-    $(`#models-${i}`).replaceChildren(...models.map((m) => h("option", { value: m.id }, `${m.name}${m.running ? ` (${t("running")})` : ""}`)));
+    AI_MODELS[id] = models;
+    showModels(i, models);
     out.textContent = t("{count} models – pick one in the “Model” field.", { count: models.length });
   } catch (e) {
     out.textContent = e.message;

@@ -320,6 +320,13 @@ class Assistant:
     def active_ids(self) -> list[str]:
         return [p["id"] for p in self.settings.get("providers", []) if p.get("enabled", True)]
 
+    def image_ids(self) -> list[str]:
+        """The active providers in the order they are asked about an image: the one chosen for images first (when it
+        is active), then the others in their order – so a camera check still runs when that one cannot answer."""
+        ids = self.active_ids()
+        first = self.settings.get("image_provider") or ""
+        return [first, *(i for i in ids if i != first)] if first in ids else ids
+
     @property
     def ready(self) -> bool:
         """The assistant is really switched on: AI on, an active provider, and one of them answered the last check
@@ -349,7 +356,7 @@ class Assistant:
         Tries the active providers in order and skips one that fails or whose answer `parse` rejects with a
         ValueError, e.g. a model without image input.
         """
-        ids = self.active_ids()
+        ids = self.image_ids()
         if not ids:
             raise ValueError(tr("No AI provider is active. Set one up under Settings → AI."))
         settings = {**self.settings, "max_tokens": max_tokens, "reasoning": "none"}   # a short answer: no thinking
@@ -537,8 +544,9 @@ class Assistant:
     async def analyze(self, prompt: str, text: str, image: Image | None = None,
                       max_tokens: int = 1500) -> tuple[str, str]:
         """One assessment without history or tools (e.g. the report after a print): the answer and the provider's
-        name. With an image, a provider whose model refuses it is asked again without the image."""
-        ids = self.active_ids()
+        name. With an image, a provider whose model refuses it is asked again without the image, and the provider
+        chosen for images is asked first."""
+        ids = self.image_ids() if image else self.active_ids()
         if not ids:
             raise AIError(tr("No AI provider is active. Set one up under Settings → AI."))
         settings = {**self.settings, "max_tokens": max(max_tokens, int(self.settings.get("max_tokens") or 0))}
