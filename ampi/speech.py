@@ -140,7 +140,7 @@ _MARKDOWN = [
     (re.compile(r"\*\*([^*]+)\*\*"), r"\1"),
     (re.compile(r"__([^_]+)__"), r"\1"),
     (re.compile(r"(?<!\w)\*([^*\n]+)\*(?!\w)"), r"\1"),
-    (re.compile(r"\[([^\]]+)\]\([^)]+\)"), r"\1"),
+    (re.compile(r"\[([^\][]+)\]\([^)]+\)"), r"\1"),      # no [ inside: a run of [ stays fast
     (re.compile(r"^\s{0,3}#{1,6}\s*", re.M), ""),
     (re.compile(r"^\s*[-*•]\s+", re.M), ""),
     (re.compile(r"^\s*\d+\.\s+", re.M), ""),
@@ -250,7 +250,7 @@ def sprechtext(text: str, spell_numbers: bool = False) -> str:
     them as they are. File endings and error codes (HMS, print errors) are left out in both: the screen shows them.
     """
     german = get_language() == "de"
-    text = re.sub(r"<think>.*?</think>", " ", text or "", flags=re.S)
+    text = _tidy_space(_without_thinking(text or ""))
     for pattern, repl in _MARKDOWN:
         text = pattern.sub(repl, text)
     text = _ENDUNG.sub("", text)
@@ -263,8 +263,24 @@ def sprechtext(text: str, spell_numbers: bool = False) -> str:
         text = pattern.sub(repl, text)
     if german and spell_numbers:
         text = _ZAHL.sub(_zahl, text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r" +([.,;:!?)])", r"\1", text)          # where a code or an ending was taken out
+    text = _tidy_space(text)
+    text = re.sub(r" ([.,;:!?)])", r"\1", text)           # where a code or an ending was taken out
     text = re.sub(r"\.{2,}", ".", text)
-    text = re.sub(r"\s*\n\s*", "\n", text)
     return text.strip()
+
+
+def _tidy_space(text: str) -> str:
+    """One space for every run of white space, no blank lines, no spaces at line ends. Done first as well: many
+    patterns here begin with \\s*, which gets slow on a long run of spaces (an AI answer that ran off into blanks)."""
+    return "\n".join(line for line in (" ".join(part.split()) for part in text.split("\n")) if line)
+
+
+def _without_thinking(text: str) -> str:
+    """Takes out what a reasoning model thought (<think>…</think>); an opening without its end stays. With find
+    rather than a lazy pattern, which gets slow on a long text with many openings and no end."""
+    parts, pos = [], 0
+    while (start := text.find("<think>", pos)) >= 0 and (end := text.find("</think>", start)) >= 0:
+        parts += [text[pos:start], " "]
+        pos = end + len("</think>")
+    parts.append(text[pos:])
+    return "".join(parts)

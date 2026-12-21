@@ -57,6 +57,16 @@ def test_sprechtext():
     assert spoken == "Noch einundzwanzig Komma fünf Grad bis vierzehn Uhr"
     assert "192.168.1.50" in sprechtext("Adresse 192.168.1.50", spell_numbers=True)
     assert sprechtext("<think>intern</think>Hallo") == "Hallo"
+    assert sprechtext("<think>a<think>b</think>Hallo <think>offen") == "Hallo <think>offen"
+
+
+def test_sprechtext_stays_fast_on_hostile_text():
+    """A reasoning model's answer with many openings and no end took 10 s with the old lazy pattern, blocking AMPI."""
+    import time
+    start = time.perf_counter()
+    for text in ("<think>" * 20000, "\r" * 20000 + "x", " " * 20000 + "x", "\n " * 20000, " ." * 20000, "[" * 20000):
+        sprechtext(text)
+    assert time.perf_counter() - start < 2
 
 
 def test_sprechtext_reads_announcements_as_a_person_would_say_them():
