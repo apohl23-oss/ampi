@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import io
 import json
 import logging
 import os
@@ -152,8 +153,8 @@ def create(folder: Path, target: Path, *, secrets: bool = True, reason: str = "m
                                 warnings.append("config.json is not readable JSON and was left out")
                                 continue
                             raw = json.dumps(mask_secrets(config), ensure_ascii=False, indent=2).encode("utf-8")
-                        source = Path(work) / CONFIG
-                        source.write_bytes(raw)
+                        files[rel] = _write(zf, PREFIX + rel, io.BytesIO(raw))   # no second copy on disk
+                        continue
                     try:
                         files[rel] = _add(zf, PREFIX + rel, source)
                     except FileNotFoundError:            # an old camera image AMPI removed meanwhile
@@ -475,11 +476,13 @@ def list_auto(folder: Path) -> list[dict[str, Any]]:
 
 
 def auto_path(folder: Path, name: str) -> Path:
-    """The automatic backup of that name; anything else is refused."""
-    path = Path(folder) / BACKUP_DIR / name
-    if not AUTO_NAME.fullmatch(name or "") or not path.is_file():
-        raise ValueError(tr("There is no such automatic backup."))
-    return path
+    """The automatic backup of that name; anything else is refused. The path is the one found in the folder, never
+    one built from the name."""
+    if AUTO_NAME.fullmatch(name or ""):
+        for path in (Path(folder) / BACKUP_DIR).glob("auto-*.zip"):
+            if path.name == name and path.is_file():
+                return path
+    raise ValueError(tr("There is no such automatic backup."))
 
 
 # --- Restoring at the next start -----------------------------------------------------------
