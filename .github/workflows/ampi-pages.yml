@@ -38,13 +38,13 @@ jobs:
       pages: read
     steps:
       - name: Checkout trusted website source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: main
           persist-credentials: false
 
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Assemble static site
         run: |
@@ -63,7 +63,7 @@ jobs:
             --output _site/release.json
 
       - name: Upload website only
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: "_site"
 
@@ -81,4 +81,4 @@ jobs:
     steps:
       - name: Publish project website
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
