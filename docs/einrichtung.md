@@ -146,8 +146,10 @@ Alles Persönliche liegt im **Datenordner**, nie im Programm:
 | `ampi.db`, `bilder/` | deine Ereignisse, Druckhistorie und Statistik (SQLite) und Kamerabilder |
 
 Der Datenordner ist `~/.local/share/ampi` (Linux), `~/Library/Application Support/AMPI` (macOS),
-`%APPDATA%\AMPI` (Windows) oder das, worauf `AMPI_DATA` bzw. `--data` zeigt. Sichere ihn – und halte ihn aus jedem
-Repository heraus.
+`%APPDATA%\AMPI` (Windows) oder das, worauf `AMPI_DATA` bzw. `--data` zeigt. Sichere ihn mit `ampi backup` (oder
+unter Einstellungen → Sicherung, dann ohne Zugangscodes und Schlüssel) – und halte ihn aus jedem
+Repository heraus. Eine Sicherung von `ampi backup` enthält alle Geheimnisse aus `config.json`: Sie gehört genauso
+wenig in ein Repository.
 
 Wenn du einen eigenen Fork oder eigene Änderungen teilst:
 

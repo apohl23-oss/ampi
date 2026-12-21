@@ -16,12 +16,14 @@ import logging
 import logging.handlers
 import os
 import secrets
+import sqlite3
 import sys
 import webbrowser
 
 from . import __version__
 
-COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token", "mcp", "plugin-host", "auth")
+COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token", "mcp", "plugin-host", "auth",
+            "backup", "restore")
 
 
 def _is_loopback(host: str) -> bool:
@@ -87,6 +89,17 @@ def build_parser() -> argparse.ArgumentParser:
                      help="MCP endpoint of the running AMPI (default: %(default)s)")
     mcp.add_argument("--data", help="data folder with config.json, for the access token")
 
+    backup = sub.add_parser("backup", help="save settings, filament library, history and queue to one file")
+    backup.add_argument("--data", help="data folder (default: user data folder or AMPI_DATA)")
+    backup.add_argument("--out", default=".", help="file or folder for the backup (default: current folder)")
+    backup.add_argument("--without-secrets", action="store_true",
+                        help="leave out access codes, keys, tokens and the ChatGPT sign-in (a copy to pass on)")
+
+    restore = sub.add_parser("restore", help="replace the data with a backup (quit AMPI first)")
+    restore.add_argument("file", metavar="FILE", help="backup written by ampi backup or the web UI")
+    restore.add_argument("--data", help="data folder (default: user data folder or AMPI_DATA)")
+    restore.add_argument("--yes", action="store_true", help="do not ask before replacing the data")
+
     uninstall = sub.add_parser("uninstall", help="remove autostart and shortcuts (keeps your data)")
     uninstall.add_argument("--dry-run", action="store_true")
 
@@ -126,6 +139,9 @@ def ensure_network_token(hub, network: bool) -> bool:
     return True
 
 
+_DATA_LOCK = None     # held while the server runs, so `ampi restore` can tell (backup.DataLock)
+
+
 def serve(args: argparse.Namespace) -> None:
     from aiohttp import web
 
@@ -148,6 +164,13 @@ def serve(args: argparse.Namespace) -> None:
     logging.basicConfig(level=args.log_level.upper(), handlers=handlers,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     log = logging.getLogger("ampi")
+
+    from . import backup
+    global _DATA_LOCK
+    _DATA_LOCK = backup.DataLock(folder)
+    if (restored := backup.take_folder(folder, _DATA_LOCK)) is not None:
+        log.warning("Restored the backup of %s; the state before it is saved in %s.", restored["created"],
+                    restored["saved"])
 
     from .hub import Hub
     from .web import create_app
@@ -306,6 +329,108 @@ def mcp_bridge(args: argparse.Namespace) -> int:
                                "error": {"code": -32000, "message": f"AMPI not reachable: {exc}"}})
         if body.strip() and mid is not None:
             print(body.strip(), flush=True)
+    return 0
+
+
+def _size(n: int) -> str:
+    return f"{n / 1024 / 1024:.1f} MB" if n >= 100 * 1024 else f"{max(1, round(n / 1024))} kB"
+
+
+def _contents(info: dict) -> str:
+    s = info.get("summary") or {}
+    parts = [f"{s.get('printers', 0)} printer(s)", f"{s.get('spools', 0)} spool(s)", f"{s.get('jobs', 0)} print(s)",
+             f"{s.get('events', 0)} event(s)", f"{s.get('queue', 0)} in the queue",
+             f"{s.get('images', 0)} camera image(s)"]
+    if s.get("music"):
+        parts.append("light show music")
+    if s.get("plugins"):
+        parts.append(f"{s['plugins']} own building block(s)")
+    return ", ".join(parts)
+
+
+def make_backup(args: argparse.Namespace) -> int:
+    """Writes a backup of the data folder: with secrets unless --without-secrets."""
+    import time
+    from pathlib import Path
+
+    from . import backup
+    from .storage import data_dir
+
+    folder = Path(args.data) if args.data else Path(data_dir())
+    if not ((folder / "config.json").is_file() or (folder / "ampi.db").is_file()):
+        print(f"No AMPI data in {folder}. Use --data.")
+        return 1
+    out = Path(args.out)
+    if out.is_dir() or args.out.endswith(("/", "\\")):
+        out = out / f"ampi-backup-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    if out.exists():
+        print(f"{out} exists already. Choose another name.")
+        return 1
+    secrets = not args.without_secrets
+    try:
+        manifest = backup.create(folder, out, secrets=secrets, reason="manual")
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(f"The backup failed: {exc}")
+        return 1
+    print(f"Backup written: {out.resolve()} ({_size(out.stat().st_size)})")
+    print(f"  {_contents(manifest)}")
+    for warning in manifest.get("warnings") or []:
+        print(f"  Note: {warning}")
+    if secrets:
+        print("  It holds every access code, key and token: keep it as private as the data folder.")
+    else:
+        print("  Without access codes, keys and tokens: restoring it keeps the ones set at that place.")
+    return 0
+
+
+def restore_backup(args: argparse.Namespace) -> int:
+    """Replaces the data folder with a backup, after a look at what it holds; never while AMPI runs on the folder."""
+    from pathlib import Path
+
+    from . import backup
+    from .storage import data_dir
+
+    folder = Path(args.data) if args.data else Path(data_dir())
+    try:
+        info = backup.describe(backup.inspect(Path(args.file)))
+    except FileNotFoundError:
+        print(f"{args.file} does not exist.")
+        return 1
+    except (OSError, ValueError) as exc:
+        print(str(exc))
+        return 1
+    print(f"Backup of {info['created']} by AMPI {info['app_version']} ({_size(info['size'])} unpacked)")
+    print(f"  {_contents(info)}")
+    print("  With access codes, keys and tokens: they replace the ones set now." if info["secrets"] else
+          "  Without access codes, keys and tokens: the ones set now are kept.")
+    if info["newer"]:
+        print(f"  Made by a newer AMPI than this one ({__version__}): settings only the newer one knows may be lost.")
+    lock = backup.DataLock(folder)
+    if lock.acquire() is False:
+        print(f"AMPI is running with the data folder {folder}. Quit it first, or restore the backup in the web UI "
+              "under Settings → Backup.")
+        return 1
+    try:
+        if not args.yes:
+            try:
+                answer = input(f"Replace the data in {folder} with this backup? Everything changed since then is "
+                               "replaced. [y/N] ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in ("y", "yes", "j", "ja"):
+                print("Nothing was changed.")
+                return 1
+        try:
+            result = backup.restore(folder, Path(args.file))
+        except backup.HalfRestored as exc:
+            print(exc)
+            return 1
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"The restore failed, nothing was changed: {exc}")
+            return 1
+    finally:
+        lock.release()
+    print(f"Restored. The data as it was before is saved in {result['saved']}.")
     return 0
 
 
@@ -481,6 +606,10 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(host_main(args.id))
     if args.command == "auth":
         sys.exit(chatgpt_auth(args))
+    if args.command == "backup":
+        sys.exit(make_backup(args))
+    if args.command == "restore":
+        sys.exit(restore_backup(args))
     from . import installer
 
     if args.command == "open":

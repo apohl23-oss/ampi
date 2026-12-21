@@ -102,7 +102,9 @@ pipx reinstall ampi
 systemctl --user restart ampi
 ```
 
-An update never touches your data folder `~/.local/share/ampi`. To back up your setup, copy that folder.
+An update never touches your data folder `~/.local/share/ampi`, and before each update AMPI saves a backup in its
+subfolder `backups/`. `ampi backup --out ~/` writes one to take elsewhere; `ampi restore FILE` (after
+`systemctl --user stop ampi`) or Settings → Backup in the web UI brings it back.
 
 ## Alternative: Docker
 

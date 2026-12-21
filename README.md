@@ -137,6 +137,8 @@ ampi diagnose    write anonymised printer reports (--printer, --host, --replay)
 ampi serve       run the server in the foreground (--host, --port, --data, --open, --log-file, --demo)
 ampi token       show the access token (AMPI creates one when it listens on the network)
 ampi mcp         MCP over stdio for AI clients; connects to the running AMPI
+ampi backup      save settings, filament library, history and queue to one file (--out, --without-secrets)
+ampi restore     replace the data with a backup (quit AMPI first; --yes does not ask)
 ```
 
 | System | Autostart | Data folder |
@@ -172,7 +174,33 @@ top with what changed. How it can update depends on how it was installed, which 
 | Docker | releases | shows `docker compose pull && docker compose up -d` |
 
 An update is never installed while a printer prints or preheats, only with the full access token, and only from
-this project's repository. AMPI then restarts by itself (the printers are not affected) and the page reloads.
+this project's repository. AMPI saves a backup of its data first (see below), then restarts by itself (the printers
+are not affected) and the page reloads.
+
+### Backup and restore
+
+A backup is one zip file: the settings, the filament library, the print history, the queue with its print files,
+maintenance records, your colour catalogue, your own building blocks, the camera images of events and the light show
+music. What AMPI downloads again by itself (SpoolmanDB, HMS texts) and its logs stay out. The database is copied in
+one consistent state while AMPI keeps running.
+
+- **Settings → Backup → Download backup** gives you a backup *without* access codes, API keys and tokens:
+  the web UI never hands them out. Restoring it keeps the ones set at that moment, so it never locks you out.
+- **`ampi backup`** on the computer AMPI runs on writes a *complete* backup, secrets and the ChatGPT sign-in
+  included. Only its owner may read the file; keep it as private as the data folder. `--without-secrets` writes one
+  to pass on, `--out` chooses the file or folder.
+- **Restore** in the web UI with *Restore from a file …*: AMPI checks the file first and shows what it holds, then
+  restarts and restores it before it opens anything else. Not while a printer prints or preheats. On the command
+  line: quit AMPI, then `ampi restore FILE`.
+- **Automatic backups:** before every update and every restore AMPI saves a complete backup in `backups/` in its
+  data folder and keeps the last 5. Settings → Backup lists them, each with a *Restore* button – the way
+  back when an update or a restore went wrong.
+- A file AMPI did not write, a damaged one or one from a newer AMPI is refused before anything changes. A restore is
+  done completely or not at all; what it replaced is in the automatic backup made just before.
+
+Docker: `docker exec ampi ampi backup --out /data/backups/` writes a complete backup into the data volume. To restore
+from the command line, stop the container and run `docker compose run --rm ampi ampi restore /data/backups/FILE`, or
+use the web UI.
 
 ## Access from your phone
 

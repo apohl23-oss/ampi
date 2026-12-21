@@ -143,6 +143,8 @@ ampi diagnose    anonymisierte Druckerberichte schreiben (--printer, --host, --r
 ampi serve       Server im Vordergrund starten (--host, --port, --data, --open, --log-file, --demo)
 ampi token       Zugangstoken anzeigen (AMPI legt eines an, sobald es im Netz lauscht)
 ampi mcp         MCP über stdio für KI-Clients; verbindet sich mit dem laufenden AMPI
+ampi backup      Einstellungen, Filamentbibliothek, Verlauf und Warteschlange in eine Datei sichern (--out, --without-secrets)
+ampi restore     Daten durch eine Sicherung ersetzen (vorher AMPI beenden; --yes fragt nicht nach)
 ```
 
 | System | Autostart | Datenordner |
@@ -180,8 +182,35 @@ erkennt:
 | Docker | Releases | zeigt `docker compose pull && docker compose up -d` |
 
 Ein Update wird nie installiert, während ein Drucker druckt oder vorheizt, nur mit dem vollen Zugangstoken und nur
-aus dem Repository dieses Projekts. AMPI startet danach von selbst neu (die Drucker merken nichts davon), und die
-Seite lädt sich neu.
+aus dem Repository dieses Projekts. AMPI legt vorher eine Sicherung seiner Daten an (siehe unten), startet danach
+von selbst neu (die Drucker merken nichts davon), und die Seite lädt sich neu.
+
+### Sicherung und Wiederherstellung
+
+Eine Sicherung ist eine ZIP-Datei: die Einstellungen, die Filamentbibliothek, der Druckverlauf, die Warteschlange
+samt Druckdateien, die Wartungseinträge, dein Farbkatalog, deine eigenen Bausteine, die Kamerabilder zu Ereignissen
+und die Lichtshow-Musik. Was AMPI selbst wieder herunterlädt (SpoolmanDB, HMS-Texte) und seine Protokolle bleiben
+draußen. Die Datenbank wird in einem stimmigen Stand kopiert, während AMPI weiterläuft.
+
+- **Einstellungen → Sicherung → Sicherung herunterladen** liefert eine Sicherung *ohne* Zugangscodes,
+  API-Schlüssel und Token: Die Weboberfläche gibt sie nie heraus. Beim Wiederherstellen bleiben die dann
+  eingetragenen erhalten, du sperrst dich also nie aus.
+- **`ampi backup`** auf dem Rechner, auf dem AMPI läuft, schreibt eine *vollständige* Sicherung mit allen
+  Geheimnissen und der ChatGPT-Anmeldung. Nur ihr Besitzer darf die Datei lesen; bewahre sie so vertraulich auf wie
+  den Datenordner. `--without-secrets` schreibt eine zum Weitergeben, `--out` wählt Datei oder Ordner.
+- **Wiederherstellen** in der Weboberfläche mit *Aus Datei wiederherstellen …*: AMPI prüft die Datei zuerst und zeigt,
+  was sie enthält, startet dann neu und stellt sie wieder her, bevor es irgendetwas anderes öffnet. Nicht, während
+  ein Drucker druckt oder vorheizt. Auf der Befehlszeile: AMPI beenden, dann `ampi restore DATEI`.
+- **Automatische Sicherungen:** Vor jedem Update und jeder Wiederherstellung legt AMPI eine vollständige Sicherung
+  in `backups/` im Datenordner an und behält die letzten 5. Einstellungen → Sicherung listet sie, jede mit
+  einem Knopf *Wiederherstellen* – der Weg zurück, wenn ein Update oder eine Wiederherstellung schiefging.
+- Eine Datei, die nicht von AMPI stammt, eine beschädigte oder eine von einem neueren AMPI wird abgelehnt, bevor sich
+  etwas ändert. Eine Wiederherstellung geschieht ganz oder gar nicht; was sie ersetzt hat, steckt in der automatischen
+  Sicherung direkt davor.
+
+Docker: `docker exec ampi ampi backup --out /data/backups/` schreibt eine vollständige Sicherung in das Datenvolume.
+Zum Wiederherstellen auf der Befehlszeile den Container stoppen und
+`docker compose run --rm ampi ampi restore /data/backups/DATEI` ausführen, oder die Weboberfläche nutzen.
 
 ## Zugriff vom Handy
 

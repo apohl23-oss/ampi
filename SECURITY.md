@@ -35,7 +35,9 @@ click, so please update before you report.
   from another web site open in the same browser.
 - **Secrets stay local.** Tokens, printer access codes and API keys live in `config.json` in the data folder
   (readable for its owner only on Linux and macOS) and never leave the API unmasked. Printer reports and the
-  diagnosis leave out addresses and access codes.
+  diagnosis leave out addresses and access codes. A backup downloaded in the web UI holds none of them; a backup
+  written by `ampi backup` (and the automatic ones before updates and restores) holds all of them and is readable
+  for its owner only.
 
 Out of scope: the printers' own firmware and network protocols (report those to the printer's maker), and third-party
 services AMPI talks to.

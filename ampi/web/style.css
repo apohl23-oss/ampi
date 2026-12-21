@@ -226,6 +226,8 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .lib-option > .hint { display: block; margin: 2px 0 0 26px; }
 .lib-result { margin-top: 12px; }
 .lib-result ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.backup-items { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.backup-items li { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 /* Inventory: totals per material, then search, filters and sorting */
 .spool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .spool-summary .total { font-family: var(--font-display); font-weight: 700; margin-right: 4px; }

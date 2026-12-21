@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -39,7 +40,7 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 
-from . import __version__, _build
+from . import __version__, _build, backup
 from .i18n import tr
 from .model import ACTIVE
 from .proc import no_window
@@ -295,6 +296,13 @@ class Updater:
         if self.hub.preheater.active:
             raise UpdateError(tr("Not while a printer is preheating."))
         async with self._lock:
+            # The data as it was, so a release that handles it wrongly costs nothing (backup.py). No backup, no update.
+            try:
+                saved = await asyncio.to_thread(backup.auto_backup, self.hub.data_dir, "update")
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                raise UpdateError(tr("AMPI could not save a backup of its data first, so it did not install the "
+                                     "update: {error}", error=exc)) from exc
+            log.info("Saved a backup before the update: %s", saved)
             if self.kind == "git":
                 await asyncio.to_thread(self._apply_git)
             elif self.kind == "source":
@@ -400,7 +408,9 @@ class Updater:
         if exit_only:
             os._exit(0)
             return
-        args = [sys.executable, "-m", "ampi", *sys.argv[1:]]
+        # the installed app is its own program: "ampi.exe -m ampi" would be an unknown option there
+        args = [sys.executable, *sys.argv[1:]] if getattr(sys, "frozen", False) else \
+            [sys.executable, "-m", "ampi", *sys.argv[1:]]
         if os.name == "nt":                  # execv is unreliable with spaces on Windows: a helper waits for the port
             script = Path(tempfile.gettempdir()) / "ampi-restart.cmd"
             quoted = " ".join(f'"{a}"' for a in args)

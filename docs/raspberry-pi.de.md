@@ -103,7 +103,10 @@ pipx reinstall ampi
 systemctl --user restart ampi
 ```
 
-Den Datenordner `~/.local/share/ampi` fasst ein Update nie an. Zum Sichern deiner Einrichtung diesen Ordner kopieren.
+Den Datenordner `~/.local/share/ampi` fasst ein Update nie an, und vor jedem Update legt AMPI eine Sicherung in
+dessen Unterordner `backups/` an. Eine Sicherung zum Mitnehmen schreibt `ampi backup --out ~/`; zurück geht es mit
+`ampi restore DATEI` (vorher `systemctl --user stop ampi`) oder in der Weboberfläche unter Einstellungen →
+Sicherung.
 
 ## Alternative: Docker
 
