@@ -215,7 +215,8 @@ def test_every_answer_carries_the_security_headers(tmp_path, path):
             for name, value in SECURITY_HEADERS.items():
                 assert resp.headers.get(name) == value, name
             if path.endswith(".js"):
-                assert resp.content_type == "text/javascript"   # nosniff runs it only with the right type
+                # nosniff runs it only as a JavaScript type; Python 3.11 names the older one
+                assert resp.content_type in ("text/javascript", "application/javascript")
 
     run(scenario())
 
