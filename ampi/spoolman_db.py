@@ -40,6 +40,30 @@ FILE_NAME = "spoolmandb-filaments.json"
 MATERIALS_FILE = "spoolmandb-materials.json"
 ATTRIBUTION = "SpoolmanDB (MIT) – github.com/Donkie/SpoolmanDB"
 
+# The catalogue names colours in English ("Polymaker PolyLite PLA Pro Black"); a German search word for a colour also
+# finds its English names, so "Polymaker PLA Pro schwarz" finds that spool. "dunkelgrün" and "hellblau" need "dark" or
+# "light" and the colour.
+COLOR_WORDS: dict[str, tuple[str, ...]] = {
+    "schwarz": ("black",), "weiß": ("white",), "weiss": ("white",), "rot": ("red",), "blau": ("blue",),
+    "grün": ("green",), "gruen": ("green",), "gelb": ("yellow",), "grau": ("grey", "gray"), "braun": ("brown",),
+    "lila": ("purple", "lilac", "violet"), "violett": ("violet", "purple"), "rosa": ("pink", "rose"),
+    "türkis": ("turquoise", "teal"), "tuerkis": ("turquoise", "teal"), "silber": ("silver",),
+    "durchsichtig": ("transparent", "clear"), "transparent": ("clear",), "natur": ("natural",),
+}
+COLOR_SHADES = {"dunkel": "dark", "hell": "light"}
+
+
+def _token_matches(token: str, haystack: str) -> bool:
+    """Whether one lower-case search word appears in an entry's text: as it is or, for a German colour word, as one
+    of its English names (see COLOR_WORDS)."""
+    if token in haystack or any(word in haystack for word in COLOR_WORDS.get(token, ())):
+        return True
+    for shade, english in COLOR_SHADES.items():
+        color = token[len(shade):].lstrip("-")
+        if token.startswith(shade) and color in COLOR_WORDS:
+            return english in haystack and _token_matches(color, haystack)
+    return False
+
 
 # ---------------------------------------------------------------------------
 # Custom exception
@@ -439,7 +463,8 @@ class Catalog:
 
         Case-insensitive token search: every whitespace-separated token of
         *query* must appear in the entry's manufacturer, name (which carries
-        the colour, e.g. "Dark Green") or material.
+        the colour, e.g. "Dark Green") or material. A German colour word
+        also matches its English names ("schwarz" → "black", see COLOR_WORDS).
 
         If *material* is given, the entry material must equal it
         case-insensitively, or start with it followed by a non-letter
@@ -491,7 +516,7 @@ class Catalog:
                     + (entry.get("name") or "").lower() + " "
                     + (entry.get("material") or "").lower() + " "
                 )
-                if not all(token in haystack for token in query_tokens):
+                if not all(_token_matches(token, haystack) for token in query_tokens):
                     continue
 
             result.append(entry)

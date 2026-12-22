@@ -671,6 +671,29 @@ class TestCatalogSearch:
         # No query, no material -> all entries
         assert len(results) == 7
 
+    def test_search_german_colour_words(self, write_fixture: Path) -> None:
+        """The catalogue names colours in English; the German words find them, as the search field's example
+        "z. B. Polymaker PLA Pro schwarz" promises."""
+        cat = Catalog(write_fixture)
+        cat.load()
+        names = lambda q: sorted(e["name"] for e in cat.search(q))
+        assert names("3DHoJor schwarz") == ["Silk Black Gold"]
+        assert names("SCHWARZ") == names("black")                      # any case, the same as the English word
+        assert names("blau") == names("hellblau") == ["Pro Light Blue"]
+        assert names("hell-blau") == ["Pro Light Blue"]
+        assert names("dunkelblau") == []                               # dark needs "Dark" in the name
+        assert names("durchsichtig") == names("clear") != []
+        assert names("weiß") == names("weiss") == []                   # no white spool in this catalogue
+        assert names("almond") == ["Almond"]                           # other words as before
+
+    def test_token_matches(self) -> None:
+        from ampi.spoolman_db import _token_matches
+        assert _token_matches("grün", "prusament petg galaxy green petg ")
+        assert _token_matches("gruen", "x dark green y") and _token_matches("dunkelgrün", "x dark green y")
+        assert not _token_matches("hellgrün", "x dark green y")
+        assert _token_matches("grau", "space gray") and _token_matches("grau", "space grey")
+        assert not _token_matches("dunkel", "dark") and not _token_matches("dunkelfoo", "dark foo")
+
     def test_search_before_load(self, tmp_cache: Path) -> None:
         cat = Catalog(tmp_cache)
         assert cat.search("test") == []
