@@ -46,6 +46,8 @@ class _Memory:
     idle_heat_since: float | None = None
     idle_heat_reported: bool = False
     alerts: set | None = None          # None = nothing known yet (do not report old alerts at startup)
+    calibration_at: float | None = None    # time of the last calibration result reported (or seen at startup)
+    calibration_seen: bool = False
 
 
 def short_name(filename: str) -> str:
@@ -101,6 +103,26 @@ class Monitor:
                     emit("printer_alert", alert.level,
                          f"{name}: {said}" + ("" if said.endswith((".", "!", "?")) else "."))
         mem.alerts = keys
+
+        # --- A calibration the printer ran (ADR 0004) ---------------------------------------------------------------
+        result = state.calibration_result
+        at = result.get("at") if isinstance(result, dict) else None
+        if mem.calibration_seen and at is not None and at != mem.calibration_at:
+            what = result.get("label") or tr("Calibration")
+            if result.get("target_label"):
+                what += f" – {result['target_label']}"
+            if result.get("ok"):
+                text = tr("{name}: {calibration} finished: {value}.", name=name, calibration=what,
+                          value=result.get("value") or result.get("text") or tr("done"))
+                if result.get("applyable") and not result.get("applied"):
+                    text += " " + tr("Keep the result in the device view if it looks right.")
+                emit("calibration_done", "info", text)
+            else:
+                emit("calibration_done", "warn", tr("{name}: {calibration} failed: {reason}", name=name,
+                                                    calibration=what, reason=result.get("text") or tr("unknown")))
+        if at is not None:
+            mem.calibration_at = at
+        mem.calibration_seen = True
 
         # --- Status changes -------------------------------------------------
         prev, cur = mem.status, state.status

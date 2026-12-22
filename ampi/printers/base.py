@@ -11,8 +11,8 @@ from typing import AsyncIterator, Callable
 
 import aiohttp
 
-from ..i18n import N_, tr
-from ..model import SPEED_MODES, PrinterState
+from ..i18n import N_, tr, tr_marked
+from ..model import CALIBRATION_LABELS, SPEED_MODES, Calibration, PrinterState
 
 log = logging.getLogger(__name__)
 
@@ -232,6 +232,29 @@ class PrinterDriver(ABC):
     async def skip_objects(self, ids: list[str]) -> None:
         """Leaves objects of the running print out (ids of state.objects, checked by the hub)."""
         raise NotSupported(tr("This printer cannot skip objects."))
+
+    async def calibrate(self, kind: str, target: str) -> None:
+        """Starts a calibration of state.calibrations (ADR 0004; checked by the hub) and returns once the printer took
+        it, without waiting for its end. Progress and outcome go to state.calibration and state.calibration_result."""
+        raise NotSupported(tr("AMPI cannot start a calibration on this printer."))
+
+    async def apply_calibration(self) -> None:
+        """Keeps the last calibration result on the printer (state.calibration_result with applyable), or
+        PrinterError when there is nothing to keep."""
+        raise NotSupported(tr("AMPI cannot start a calibration on this printer."))
+
+    async def answer_prompt(self, prompt_id: str, answer) -> None:
+        """Answers the question of state.prompt (ADR 0005; checked by the hub with check_prompt_answer): "ok",
+        "cancel", a choice index, a number or a text."""
+        raise NotSupported(tr("AMPI cannot answer this printer's questions."))
+
+    async def list_macros(self) -> list[dict]:
+        """The macros the printer offers, [{"id", "label"}] (drivers with state.can_run_macros)."""
+        raise NotSupported(tr("AMPI cannot run macros on this printer."))
+
+    async def run_macro(self, macro_id: str) -> None:
+        """Starts one macro of list_macros (checked by the hub)."""
+        raise NotSupported(tr("AMPI cannot run macros on this printer."))
 
     async def set_z_offset(self, offset: float) -> None:
         """Sets the Z offset in mm (checked by the hub with check_z_offset; drivers that report state.z_offset)."""
@@ -531,3 +554,86 @@ def check_speed(state: PrinterState, fan_id: str, speed: float):
     if not 0 <= speed <= 1:
         raise PrinterError(tr("Fan speed must be between 0 and 100 %."))
     return fan, speed
+
+
+CALIBRATION_READY = ("standby", "complete", "cancelled")   # a calibration starts only from these (ADR 0004)
+
+
+def calibration_label(kind: str, fallback: str = "") -> str:
+    """The name of a kind of calibration in the active language."""
+    label = CALIBRATION_LABELS.get(kind)
+    return tr_marked(label) if label else (fallback or kind)
+
+
+def check_calibration(state: PrinterState, kind, target, plate_clear) -> tuple[Calibration, dict | None]:
+    """The routine and target a calibration request names, checked against what the printer offers now.
+
+    The printer must be ready (not printing, paused, busy or offline), run no calibration and no preheat; a routine
+    that uses the build plate also needs plate_clear set to True by the person who starts it."""
+    name = state.name
+    if not state.online or state.status not in CALIBRATION_READY:
+        raise PrinterError(tr("{name}: a calibration can only start while the printer is ready.", name=name))
+    if state.calibration:
+        raise PrinterError(tr("{name}: a calibration is running already.", name=name))
+    if state.preheat:
+        raise PrinterError(tr("{name}: preheating is running; stop it before calibrating.", name=name))
+    calibration = next((c for c in state.calibrations if c.kind == str(kind or "")), None)
+    if calibration is None:
+        offered = ", ".join(calibration_label(c.kind, c.label) for c in state.calibrations if c.available)
+        raise PrinterError(tr("{name} offers no such calibration. Offered: {offered}", name=name,
+                              offered=offered or tr("none")))
+    if not calibration.available:
+        raise PrinterError(f"{name}: {calibration.note or tr('This calibration is not available on this printer.')}")
+    chosen = None
+    if calibration.targets:
+        chosen = next((t for t in calibration.targets if str(t.get("id")) == str(target if target is not None else "")),
+                      None)
+        if chosen is None:
+            raise PrinterError(tr("{name}: choose one of: {targets}", name=name,
+                                  targets=", ".join(str(t.get("label") or t.get("id")) for t in calibration.targets)))
+    if calibration.clear_plate and plate_clear is not True:
+        raise PrinterError(tr("{name}: confirm first that the build plate is clear and empty.", name=name))
+    return calibration, chosen
+
+
+PROMPT_KINDS = ("info", "ok", "ok_cancel", "choice", "int", "float", "text")
+MAX_PROMPT_TEXT = 200
+
+
+def check_prompt_answer(state: PrinterState, prompt_id, answer):
+    """The answer to the question the printer shows now (state.prompt, ADR 0005), as the driver sends it: "ok",
+    "cancel", a choice index (int), a number or a text. A different prompt_id means the question changed meanwhile."""
+    name = state.name
+    prompt = state.prompt
+    if not isinstance(prompt, dict) or str(prompt.get("id")) != str(prompt_id if prompt_id is not None else ""):
+        raise PrinterError(tr("{name}: the printer no longer asks this question.", name=name))
+    kind = prompt.get("kind")
+    if answer == "cancel":
+        if kind == "ok_cancel" or prompt.get("cancel"):
+            return "cancel"
+        raise PrinterError(tr("{name}: this question cannot be cancelled.", name=name))
+    if kind in ("info", "ok", "ok_cancel"):
+        if answer == "ok":
+            return "ok"
+    elif kind == "choice":
+        choices = prompt.get("choices") or []
+        if isinstance(answer, int) and not isinstance(answer, bool) and 0 <= answer < len(choices):
+            return answer
+    elif kind in ("int", "float"):
+        try:
+            value = float(answer)
+        except (TypeError, ValueError):
+            value = None
+        if value is not None and math.isfinite(value) and (kind == "float" or value.is_integer()):
+            low, high = prompt.get("min"), prompt.get("max")
+            if (low is None or value >= low) and (high is None or value <= high):
+                return int(value) if kind == "int" else value
+            raise PrinterError(tr("{name}: the answer must lie between {low} and {high}.", name=name,
+                                  low="–" if low is None else f"{low:g}", high="–" if high is None else f"{high:g}"))
+    elif kind == "text":
+        if isinstance(answer, str) and not any(ord(c) < 32 for c in answer):
+            low, high = prompt.get("min"), prompt.get("max")
+            high = MAX_PROMPT_TEXT if high is None else min(int(high), MAX_PROMPT_TEXT)
+            if (low is None or len(answer) >= low) and len(answer) <= high:
+                return answer
+    raise PrinterError(tr("{name}: that is no answer to this question.", name=name))

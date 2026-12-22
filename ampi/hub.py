@@ -35,7 +35,8 @@ from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, 
                             same_print, size_text)
 from .printqueue import PrintQueue, check_copies, clean_reference
 from .setup_jobs import Installer
-from .printers.base import check_auto_off, check_extrude, check_jog, check_level, check_z_offset
+from .printers.base import (CALIBRATION_READY, calibration_label, check_auto_off, check_calibration, check_extrude,
+                            check_jog, check_level, check_prompt_answer, check_z_offset)
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
 # An object id goes into a G-code line (Klipper: EXCLUDE_OBJECT NAME=…): nothing in it may end the name or add a command
@@ -833,12 +834,67 @@ class Hub:
             text += f" ({params['reference']})" if params.get("reference") else ""
             slots = [str(w) for w in params.get("slots") or []]
             return f"{text} – {', '.join(slots)}" if slots else text
+        if action == "calibrate":
+            calibration, target = check_calibration(state, params.get("kind"), params.get("target"),
+                                                    params.get("plate_clear"))
+            what = calibration_label(calibration.kind, calibration.label)
+            if target is not None:
+                what += f" – {target.get('label') or target.get('id')}"
+            effects = [tr("heats") if calibration.heats else "", tr("moves") if calibration.moves else "",
+                       tr("uses the build plate") if calibration.clear_plate else ""]
+            text = tr("{name}: calibrate {what}", name=name, what=what)
+            effects = [e for e in effects if e]
+            return f"{text} ({', '.join(effects)})" if effects else text
+        if action == "answer_prompt":
+            answer = check_prompt_answer(state, params.get("id"), params.get("answer"))
+            prompt = state.prompt or {}
+            question = str(prompt.get("title") or prompt.get("message") or "")[:80]
+            if answer == "cancel":
+                return tr("{name}: cancel the question “{question}”", name=name, question=question)
+            if prompt.get("kind") == "choice":
+                answer = (prompt.get("choices") or [])[answer]
+            elif answer == "ok":
+                answer = tr("OK")
+            return tr("{name}: answer “{question}” with {answer}", name=name, question=question, answer=answer)
+        if action == "run_macro":
+            if not state.can_run_macros:
+                raise PrinterError(tr("AMPI cannot run macros on this printer."))
+            if not state.online or state.status not in CALIBRATION_READY:
+                raise PrinterError(tr("{name}: a macro can only be started while the printer is ready.", name=name))
+            macro = await self._listed_macro(printer_id, params.get("macro"))
+            return tr("{name}: run the macro “{macro}”", name=name, macro=macro["label"])
+        if action == "apply_calibration":
+            result = state.calibration_result or {}
+            if not result.get("applyable") or result.get("applied"):
+                raise PrinterError(tr("{name}: there is no calibration result to keep.", name=name))
+            if not state.online or state.status not in CALIBRATION_READY or state.calibration:
+                raise PrinterError(tr("{name}: a calibration result can only be kept while the printer is ready.",
+                                      name=name))
+            what = calibration_label(str(result.get("kind") or ""), str(result.get("label") or ""))
+            if result.get("target_label"):
+                what += f" – {result['target_label']}"
+            return tr("{name}: keep {value} ({calibration})", name=name, value=result.get("value") or "?",
+                      calibration=what)
         if action == "plate_clear":
             if not state.online or state.status not in QUEUE_READY:
                 raise PrinterError(tr("{name}: the plate can only be confirmed while the printer is ready.",
                                       name=name))
             return tr("{name}: build plate is clear", name=name)
         raise PrinterError(tr("Unknown action: {action}", action=action))
+
+    async def list_macros(self, printer_id: str) -> list[dict]:
+        driver = self.driver(printer_id)
+        if not driver.state.can_run_macros:
+            raise NotSupported(tr("AMPI cannot run macros on this printer."))
+        return await driver.list_macros()
+
+    async def _listed_macro(self, printer_id: str, macro_id) -> dict:
+        """A macro the printer lists now (ADR 0005): no other name ever reaches it."""
+        wanted = str(macro_id or "")
+        macro = next((m for m in await self.list_macros(printer_id) if str(m.get("id")) == wanted), None)
+        if macro is None:
+            raise PrinterError(tr("The printer has no macro “{macro}”.", macro=wanted))
+        return macro
 
     def skip_targets(self, state: PrinterState, params: dict) -> list[PrintObject]:
         """The objects a skip request names, checked against the print running now.
@@ -932,6 +988,17 @@ class Hub:
             if params.get("spool_id") not in (None, ""):    # only after the printer took the filament
                 self.spools.assign(self._spool_number(params["spool_id"]), printer_id, str(params["slot"]))
                 self.spools_changed()
+        elif action == "calibrate":
+            calibration, target = check_calibration(driver.state, params.get("kind"), params.get("target"),
+                                                    params.get("plate_clear"))
+            await driver.calibrate(calibration.kind, str(target["id"]) if target is not None else "")
+        elif action == "apply_calibration":
+            await driver.apply_calibration()
+        elif action == "answer_prompt":
+            await driver.answer_prompt(str(params["id"]),
+                                       check_prompt_answer(driver.state, params.get("id"), params.get("answer")))
+        elif action == "run_macro":
+            await driver.run_macro((await self._listed_macro(printer_id, params.get("macro")))["id"])
         elif action == "skip_objects":
             await driver.skip_objects([o.id for o in self.skip_targets(driver.state, params)])
         elif action == "queue_file":                   # read back from the printer and checked again on queuing

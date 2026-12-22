@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -18,10 +19,12 @@ from .. import __version__
 from ..gcode_check import COLOR_DIFFERENT, color_list, color_type, colors_of, material_key, model_info, set_distance
 from ..i18n import N_, tr, tr_marked
 from ..materials import DEFAULT_MATERIALS, find_profile
-from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, PrintObject, speed_level_for
+from ..model import (ACTIVE, SPEED_MODES, Alert, Calibration, Fan, Filament, Heater, PrinterState, PrintObject,
+                     speed_level_for)
 from ..speech import farbname
 from .bambu import SLOT_COLORS
-from .base import GCODE_ONLY, PrinterDriver, PrinterError, check_speed, check_target, url_frames
+from .base import (CALIBRATION_READY, GCODE_ONLY, PrinterDriver, PrinterError, calibration_label, check_speed,
+                   check_target, url_frames)
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +55,25 @@ U1_HEADS = 4
 U1_START_TIMEOUT_S = 120.0    # the printer may still be reading the metadata of a large upload
 GCODE_TIMEOUT_S = 60
 HOME_TIMEOUT_S = 300          # the U1 homes four heads; that can take well over a minute
+# Snapmaker U1 flow calibration (u1-klipper flow_calibrator.py): FLOW_CALIBRATE measures the pressure advance of the
+# active head, so the head is selected first with "T<n> A0" (extruder.py: A0 = the physical head). Moonraker answers
+# /printer/gcode/script only when the command has finished, so the run is a background task with a long limit.
+FLOW_TIMEOUT_S = 1200
+U1_FLOW_STATE = 4                           # machine_state_manager main_state FLOW_CALIBRATION
+U1_FLOW_ACTION = 320                        # action_code 320–323 = head 1–4 flow calibrating
+U1_FLOW_STATES = {U1_FLOW_ACTION + i: i for i in range(4)}
+FLOW_LINES = 200                            # G-code responses kept while a flow calibration runs
+COMMANDS_RETRY_S = 60                       # gcode.commands not readable at connect: asked again after this
+# How FLOW_CALIBRATE ends (flow_calibrator.py): only these messages say what happened. The pressure advance alone does
+# not: the firmware writes a candidate value at every measurement point and leaves it there when a run is cancelled.
+_NUMBER = r"(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)"
+FLOW_GOT = re.compile(r"Got pressure advance:\s*" + _NUMBER)
+FLOW_DEFAULT = re.compile(r"flow k is out of range, use default value:\s*" + _NUMBER)
+FLOW_ABORT = re.compile(r"abort calibration:\s*(.*)")
+FLOW_SKIPPED = re.compile(r"flow calibration is disabled|flow calibration of \S+ has been finished")   # while printing
+FLOW_REASONS = {"cancel_by_user": N_("cancelled at the printer"), "generic": N_("no reason given")}
+U1_FLOW_NOTE = N_("The head measures at the purge position, not on the plate. The printer keeps the result and uses "
+                  "it at every print start.")
 # Moonraker answers pause, resume and cancel only when the printer's PAUSE, RESUME or CANCEL_PRINT macro has run: the
 # U1's RESUME heats the head up again and moves back, which took longer than the 15 s of other requests
 PRINT_CONTROL_TIMEOUT_S = 300
@@ -134,6 +156,8 @@ def select_objects(available: list[str]) -> list[str]:
     chosen += [o for o in available if o.startswith(PREFIX_OBJECTS)]
     chosen += [o for o in available if o in MMU_OBJECTS or o.startswith(MMU_PREFIXES)]
     chosen += [o for o in available if is_light(o)]
+    if "machine_state_manager" in available:      # Snapmaker U1: FLOW_CALIBRATION progress
+        chosen.append("machine_state_manager")
     return chosen
 
 
@@ -584,6 +608,56 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None,
     state.objects = map_objects(exclude) if isinstance(exclude, dict) and state.status in ACTIVE else []
 
 
+def u1_flow_targets(status: dict) -> list[dict]:
+    """The heads a Snapmaker U1 can flow-calibrate now: filament type set (not "NONE" or empty: FLOW_CALIBRATE
+    refuses it without FORCE) and the head's runout sensor (filament_motion_sensor e<n>_filament) not reporting no
+    filament. Labels as build_state names the heads."""
+    task = status.get("print_task_config") or {}
+    types = task.get("filament_type") or []
+    targets: list[dict] = []
+    for i in range(U1_HEADS):
+        if i >= len(types) or str(types[i] or "").strip().upper() in ("", "NONE"):
+            continue
+        sensor = status.get(f"filament_motion_sensor e{i}_filament") or {}
+        if sensor.get("enabled") is not False and sensor.get("filament_detected") is False:
+            continue          # the firmware refuses a head whose enabled sensor reports no filament
+        targets.append({"id": f"extruder{i}" if i else "extruder", "label": tr("Head {n}", n=i + 1)})
+    return targets
+
+
+def u1_flow_head(status: dict) -> int | None:
+    """The head (0–3) a flow calibration runs on according to machine_state_manager, None if none or unknown."""
+    state = status.get("machine_state_manager")
+    if not isinstance(state, dict):
+        return None
+    return U1_FLOW_STATES.get(state.get("action_code")) if state.get("main_state") == U1_FLOW_STATE else None
+
+
+def u1_machine_state(status: dict) -> int | None:
+    """machine_state_manager's main_state (0 idle, 4 flow calibration …), None without the object."""
+    state = status.get("machine_state_manager")
+    return state.get("main_state") if isinstance(state, dict) else None
+
+
+def u1_flow_outcome(lines: list[str]) -> tuple[bool | None, float | None, str]:
+    """What the firmware said at the end of a FLOW_CALIBRATE run: (ok, k, reason). ok is None when none of its closing
+    messages is among the lines; an out-of-range measurement is no success although the printer then keeps the
+    material's default K."""
+    for line in reversed(lines):
+        if found := FLOW_GOT.search(line):
+            return True, float(found.group(1)), ""
+        if found := FLOW_DEFAULT.search(line):
+            return False, float(found.group(1)), tr("The measured value was out of range; the printer now uses the "
+                                                    "default of the material.")
+        if found := FLOW_ABORT.search(line):
+            reason = found.group(1).strip()
+            return False, None, tr("The printer stopped the measurement ({reason}).",
+                                   reason=tr_marked(FLOW_REASONS[reason]) if reason in FLOW_REASONS else reason or "?")
+        if FLOW_SKIPPED.search(line):
+            return False, None, tr("The printer did not measure because it is printing.")
+    return None, None, ""
+
+
 def http_time(value: str | None) -> float | None:
     """Epoch seconds of an HTTP date header (Date, Last-Modified), None if missing or unreadable."""
     try:
@@ -629,6 +703,13 @@ class MoonrakerPrinter(PrinterDriver):
         self._sleep_task: asyncio.Task | None = None
         self._idle_restore: float | None = None    # configured idle_timeout while a preheat extends it
         self._idle_seen_active = False
+        self._flow_task: asyncio.Task | None = None   # U1 flow calibration AMPI started (ADR 0004)
+        self._flow_run: dict | None = None            # its kind, target, labels, since, head, the printer's responses
+        self._flow_result: dict | None = None         # the last outcome
+        self._flow_seen: dict | None = None           # a flow calibration started at the printer: head, first seen
+        self._flow_ended: int | None = None           # head of AMPI's run that ended while the printer still says 4
+        self._commands_task: asyncio.Task | None = None
+        self._commands_retry_at = 0.0
 
     @property
     def _headers(self) -> dict:
@@ -644,6 +725,16 @@ class MoonrakerPrinter(PrinterDriver):
     async def stop(self) -> None:
         if self._sleep_task:
             self._sleep_task.cancel()
+        if self._commands_task:
+            self._commands_task.cancel()
+        task, self._flow_task = self._flow_task, None
+        if task:              # only AMPI's wait ends: the printer finishes the calibration on its own
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        if self._flow_run is not None:
+            self._flow_run = None
+            self.state.calibration = None
         await self._release_camera(timeout=2.0)
         await super().stop()
 
@@ -706,6 +797,14 @@ class MoonrakerPrinter(PrinterDriver):
             log.debug("Printer info not readable: %s", exc)
         volume, _open = model_info(model)
         machine["volume"] = list(volume) if volume else machine.get("travel")
+        try:            # G-code commands of the printer, e.g. FLOW_CALIBRATE on the U1 (read once per connection)
+            data = await self._request("GET", "/printer/objects/query?gcode=commands")
+            commands = data["result"]["status"]["gcode"]["commands"]
+            machine["commands"] = list(commands) if isinstance(commands, dict) else []
+        except Exception as exc:
+            log.debug("G-code commands not readable: %s", exc)
+            machine["commands"] = None            # asked again later (_flow_offered)
+            self._commands_retry_at = time.time() + COMMANDS_RETRY_S
         self._machine = machine
 
     async def _wait_klippy_ready(self) -> None:
@@ -759,6 +858,11 @@ class MoonrakerPrinter(PrinterDriver):
                     values = values if isinstance(values, dict) else {}
                     _merge(self._status.setdefault(obj, {}), values)
                 self._apply()
+            elif method == "notify_gcode_response":
+                if self._flow_run is not None:        # what FLOW_CALIBRATE says decides its result
+                    lines = self._flow_run["lines"]
+                    lines.extend(str(line) for line in data.get("params") or [])
+                    del lines[:-FLOW_LINES]
             elif method in ("notify_klippy_disconnected", "notify_klippy_shutdown"):
                 self.state.status = "busy"
                 self.state.message = tr("Klipper is restarting")
@@ -819,7 +923,171 @@ class MoonrakerPrinter(PrinterDriver):
         self.state.skip_note = lock or ("" if configured else tr_marked(NO_EXCLUDE))
         self.state.can_upload = True                  # Moonraker's file upload; a head assignment only on the U1
         self.state.can_emergency_stop = True          # /printer/emergency_stop (M112), /printer/firmware_restart
+        self._apply_calibration()
         self.publish()
+
+    # --- Calibrations (ADR 0004): Snapmaker U1 flow calibration ------------------------------------------------
+    def _flow_offered(self) -> bool:
+        """The U1 offers flow calibration when FLOW_CALIBRATE is a known command (gcode.commands, read once per
+        connection and asked again a minute later when that failed)."""
+        if not self.is_u1:
+            return False
+        commands = self._machine.get("commands")
+        if commands is None:
+            if "commands" in self._machine:        # the query failed: not known yet
+                self._retry_commands()
+            return False
+        return "FLOW_CALIBRATE" in commands
+
+    def _retry_commands(self) -> None:
+        now = time.time()
+        if now < self._commands_retry_at or (self._commands_task is not None and not self._commands_task.done()):
+            return
+        self._commands_retry_at = now + COMMANDS_RETRY_S
+        try:
+            self._commands_task = asyncio.get_running_loop().create_task(self._load_commands())
+        except RuntimeError:          # no event loop: a state built outside the driver's run
+            pass
+
+    async def _load_commands(self) -> None:
+        try:
+            data = await self._request("GET", "/printer/objects/query?gcode=commands")
+            commands = data["result"]["status"]["gcode"]["commands"]
+        except Exception as exc:
+            log.debug("G-code commands not readable: %s", exc)
+            return
+        self._machine["commands"] = list(commands) if isinstance(commands, dict) else []
+        self._apply()
+
+    def _flow_head(self, target: str) -> int | None:
+        """The head number (0–3) a target names: "extruder", "extruder1".."extruder3"."""
+        name = str(target or "")
+        if _EXTRUDER.match(name):
+            index = extruder_index(name)
+            return index if index < U1_HEADS else None
+        return None
+
+    def _flow_ready(self) -> bool:
+        """Ready for a flow calibration: no print, and the printer runs no routine of its own (main_state idle)."""
+        return (self.state.online and self.state.status in CALIBRATION_READY
+                and u1_machine_state(self._status) in (None, 0))
+
+    def _apply_calibration(self) -> None:
+        """The U1's calibration offer, the run in progress and the last result (ADR 0004): build_state knows none."""
+        self.state.calibration_result = self._flow_result
+        main = u1_machine_state(self._status)
+        printed = u1_flow_head(self._status)
+        if main != U1_FLOW_STATE:
+            self._flow_ended = self._flow_seen = None
+        run = self._flow_run
+        if run is not None:
+            if main == U1_FLOW_STATE:
+                run["seen"] = True
+            if printed == run["head"]:
+                text = tr("Measuring pressure advance of {head}", head=run["target_label"])
+            elif main == U1_FLOW_STATE:
+                text = tr("Calibrating the flow dynamics …")
+            elif run.get("seen"):
+                text = tr("Finishing the calibration …")
+            else:
+                text = tr("Switching to {head} …", head=run["target_label"])
+            self.state.calibration = self._calibration_entry(run, text)
+        elif printed is not None and printed != self._flow_ended:
+            # started at the printer's display: shown from the moment AMPI first saw it
+            if not self._flow_seen or self._flow_seen["head"] != printed:
+                self._flow_seen = {"head": printed, "since": time.time()}
+            label = tr("Head {n}", n=printed + 1)
+            target = f"extruder{printed}" if printed else "extruder"
+            self.state.calibration = {"kind": "flow_dynamics", "target": target, "target_label": label, "label": calibration_label("flow_dynamics"),
+                                      "since": self._flow_seen["since"],
+                                      "text": tr("Measuring pressure advance of {head}", head=label)}
+        else:
+            self.state.calibration = None
+        self.state.calibrations = (self._flow_calibrations()
+                                   if run is None and self.state.calibration is None and self._flow_ready() else [])
+
+    def _calibration_entry(self, run: dict, text: str) -> dict:
+        return {"kind": run["kind"], "target": run["target"], "target_label": run["target_label"],
+                "label": run["label"], "since": run["since"], "text": text}
+
+    def _flow_calibrations(self) -> list[Calibration]:
+        if not self._flow_offered():
+            return []
+        targets = u1_flow_targets(self._status)
+        if not targets:
+            return []
+        return [Calibration("flow_dynamics", calibration_label("flow_dynamics"), targets, heats=True, moves=True,
+                            clear_plate=False, minutes=4, needs_apply=False, note=tr_marked(U1_FLOW_NOTE))]
+
+    async def calibrate(self, kind: str, target: str) -> None:
+        """Starts FLOW_CALIBRATE on one head of the Snapmaker U1 (ADR 0004). It calibrates the active head, so the
+        script selects the physical head first ("T<n> A0"). Moonraker answers only when the run has ended, so this
+        returns once AMPI has started it; the outcome arrives as calibration_result."""
+        if not self._flow_offered():
+            return await super().calibrate(kind, target)
+        name = self.state.name
+        if kind != "flow_dynamics":
+            raise PrinterError(tr("{name} offers no such calibration. Offered: {offered}", name=name,
+                                  offered=calibration_label("flow_dynamics")))
+        if self._flow_run is not None or self.state.calibration:
+            raise PrinterError(tr("{name}: a calibration is running already.", name=name))
+        if not self._flow_ready():
+            raise PrinterError(tr("{name}: a calibration can only start while the printer is ready.", name=name))
+        offered = u1_flow_targets(self._status)
+        chosen = next((t for t in offered if str(t["id"]) == str(target)), None)
+        if chosen is None:
+            if offered:
+                raise PrinterError(tr("{name}: this calibration target is not offered. Offered: {targets}", name=name,
+                                      targets=", ".join(t["label"] for t in offered)))
+            raise PrinterError(tr("This calibration is not available on this printer."))
+        head = self._flow_head(chosen["id"])
+        run = {"kind": kind, "target": chosen["id"], "target_label": chosen["label"],
+               "label": calibration_label("flow_dynamics"), "since": time.time(), "head": head, "lines": [],
+               "seen": False}
+        self._flow_run, self._flow_result = run, None
+        script = f"T{head} A0\nFLOW_CALIBRATE"
+        self._flow_task = asyncio.get_running_loop().create_task(self._flow_calibrate(run, script))
+        self._apply_calibration()
+        self.publish()
+
+    async def _flow_calibrate(self, run: dict, script: str) -> None:
+        """Runs the script and records what the printer said at its end (ok, the new K, or why not)."""
+        name = self.state.name
+        error = ""
+        try:
+            if not self._flow_ready():        # checked again: a print or a routine may have started meanwhile
+                raise PrinterError(tr("{name}: a calibration can only start while the printer is ready.", name=name))
+            log.info("%s: flow calibration of %s: %s", name, run["target"], script.replace("\n", " / "))
+            await self.gcode(script, timeout=FLOW_TIMEOUT_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+        ok, k, reason = (False, None, error) if error else u1_flow_outcome(run["lines"])
+        if ok is None:                         # the WebSocket missed the end: Moonraker keeps recent responses
+            ok, k, reason = u1_flow_outcome(await self._flow_responses())
+        if ok is None:
+            ok, reason = False, tr("AMPI could not read the result; check the pressure advance on the printer.")
+        self._flow_ended = run["head"] if u1_machine_state(self._status) == U1_FLOW_STATE else None
+        self._flow_run = self._flow_task = None
+        self._flow_result = {"kind": run["kind"], "target": run["target"], "target_label": run["target_label"],
+                             "label": run["label"], "at": time.time(), "ok": ok,
+                             "value": tr("K {k}", k=f"{k:.4f}") if k is not None else "", "text": reason,
+                             "applyable": False, "applied": ok}     # the printer keeps the value itself
+        self._apply_calibration()
+        self.publish()
+
+    async def _flow_responses(self) -> list[str]:
+        """The printer's responses after the last FLOW_CALIBRATE in Moonraker's G-code store, [] if not readable."""
+        try:
+            data = await self._request("GET", "/server/gcode_store?count=200")
+            entries = data["result"]["gcode_store"]
+        except Exception as exc:
+            log.debug("G-code store not readable: %s", exc)
+            return []
+        starts = [i for i, entry in enumerate(entries)
+                  if entry.get("type") == "command" and "FLOW_CALIBRATE" in str(entry.get("message", ""))]
+        return [str(entry.get("message", "")) for entry in entries[starts[-1] + 1:]] if starts else []
 
     async def _load_metadata(self, filename: str) -> None:
         try:

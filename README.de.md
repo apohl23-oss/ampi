@@ -81,6 +81,11 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 - **Geräteansicht** – wie das Display des Druckers: Temperaturen per Ziffernblock, Lüfter, Geschwindigkeitsmodi
   (Leise, Standard, Sport, Verrückt), Licht, Fahrring für X/Y, Z-Schritte, Referenzfahrt, Extrudieren/Zurückziehen
   und das geladene Filament. Während eines Drucks ist Verfahren gesperrt; die KI kann die Ansicht nicht bedienen.
+- **Kalibrierungen, Fragen und Makros** – die Abläufe, die ein Drucker selbst ausführt, nach einer Bestätigung aus der
+  Geräteansicht gestartet: Flussdynamik je Kopf beim Snapmaker U1, Heizungsabstimmung, Bettvermessung und
+  Bettausrichtung bei RepRapFirmware. Fragt ein RepRapFirmware-Makro nach („Ist die Platte frei?“), antwortest du in
+  AMPI, und die Makros des Druckers startest du dort auch
+  ([Kompatibilität](docs/compatibility.md#calibrations-printer-questions-and-macros)).
 - **Regeln mit automatischer Reaktion** – Temperaturgrenzen (Standard: pausieren und Heizungen aus), Abweichung vom
   Sollwert, Heizung ohne Druck.
 - **Wartung und Statistik** – Wartungsplan nach Druckstunden und/oder Tagen, Druckhistorie (SQLite), Erfolgsquote.

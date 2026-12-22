@@ -108,6 +108,19 @@ at layer 44 of 50, and 4.5 g were taken off the spool where the file gives 4.54 
 implemented, not yet confirmed during a real print. An A1 mini may report the layer count of the print before for a
 while after a print starts; AMPI then looks for the print's file again once the printer reports the new count.
 
+## Calibrations, printer questions and macros
+
+The device view offers the routines a printer runs itself, only while it is idle, and asks before it starts one
+([ADR 0004](adr/0004-printer-calibrations.md), [ADR 0005](adr/0005-printer-prompts-and-macros.md)). The AI may only
+suggest them.
+
+| Printer family | Status |
+|---|---|
+| Snapmaker U1 | 🟡 flow dynamics (pressure advance) per head with the firmware's `FLOW_CALIBRATE` (head chosen with `T<n> A0`, measured at the purge position, the printer keeps the value); progress from `machine_state_manager`, the result from the firmware's closing message (a run cancelled at the printer or out of range is no success). Implemented after the open firmware (`flow_calibrator.py`), not yet run from AMPI on the printer. |
+| RepRapFirmware 3.4–3.7 | 🟡 heater tuning (`M303 T<tool>` with the tool's fans, `M303 H<n>` for bed and chamber; kept with `M500`, which config.g must load with `M501`), bed mesh (`G29 S0`, with a probe and an `M557` grid) and bed levelling (`G32`, only with a `bed.g`). Questions of the printer (`M291` boxes, all eight modes) are shown and answered with `M292` as Duet Web Control does; macros of the macro folder and one subfolder level start with `M98`. Implemented after the firmware sources (3.4/3.5) and Duet Web Control 3.6, not yet confirmed on a printer. |
+| Bambu Lab | ➖ not yet: the automatic calibrations need values of the slicer's filament profile; planned after a test on a printer. |
+| Other Klipper printers, FlashForge | ➖ not offered |
+
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
 and replayed by the test suite, so a change in AMPI cannot silently break it.
 

@@ -59,7 +59,8 @@ SECURITY_HEADERS = {
 }
 ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
            "jog", "home", "extrude", "set_speed", "set_light", "preheat", "set_z_offset", "set_auto_off", "set_slot",
-           "skip_objects", "firmware_restart")   # the AI gets none of the device-panel actions
+           "skip_objects", "firmware_restart", "calibrate", "apply_calibration", "answer_prompt",
+           "run_macro")   # the AI gets none of the device-panel actions
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
@@ -892,6 +893,11 @@ async def printer_files(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HUB].list_files(request.match_info["pid"]))
 
 
+async def printer_macros(request: web.Request) -> web.Response:
+    """The macros the printer offers (ADR 0005): [{"id", "label"}]."""
+    return web.json_response(await request.app[HUB].list_macros(request.match_info["pid"]))
+
+
 async def printer_thumbnail(request: web.Request) -> web.Response:
     """Preview image of a file on the printer (?file=…), or of the running print without a file name."""
     driver = request.app[HUB].driver(request.match_info["pid"])
@@ -1493,6 +1499,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/catalog/update", catalog_update)
     r.add_get("/api/printers/{pid}/files", printer_files)
     r.add_get("/api/printers/{pid}/thumbnail", printer_thumbnail)
+    r.add_get("/api/printers/{pid}/macros", printer_macros)
     r.add_get("/api/printers/{pid}/slots", printer_slots)
     r.add_get("/api/printers/{pid}/storage", storage_list)
     r.add_post("/api/printers/{pid}/storage/delete", storage_delete)

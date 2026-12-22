@@ -19,10 +19,10 @@ from pathlib import Path
 
 from ..gcode_check import model_info
 from ..i18n import tr, tr_marked
-from ..model import ACTIVE, SPEED_MODES, PrintObject
+from ..model import ACTIVE, SPEED_MODES, Calibration, PrintObject
 from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report, start_trays
 from .bambu_files import PlateObjects, read_plate
-from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
+from .base import NotSupported, PrinterDriver, PrinterError, calibration_label, check_speed, check_target
 from .moonraker import (GATE_SLOT, build_state, check_mmu_slot, mmu_slot_options, mmu_slot_script,
                         mmu_slot_suggestion, mmu_slots, mmu_tools, skip_lock)
 
@@ -39,6 +39,9 @@ XCAM = {"x1": {"spaghetti_detector": True, "first_layer_inspector": True, "print
 U1_FANS = {"extruder": "fan", "extruder1": "fan_generic e1_fan", "extruder2": "fan_generic e2_fan",
            "extruder3": "fan_generic e3_fan"}
 
+CALIBRATION_S = 24.0  # a demo calibration runs this long (the real ones take minutes)
+# What a finished demo calibration measured: kind → the value shown
+DEMO_RESULTS = {"flow_dynamics": "K 0.032"}
 log = logging.getLogger(__name__)
 
 DEMO_PRINTERS = [
@@ -242,6 +245,8 @@ class DemoPrinter(PrinterDriver):
         # The demo Happy Hare unit's gates: material and colour of slots 0–3, and their temperatures
         self.gates = {"gate_material": ["PLA", "PETG", "PLA", ""], "gate_color": ["dc291e", "1e5bd8", "f5f5f5", ""],
                       "gate_temperature": [210, 240, 210, 200]}
+        self.calibrating: dict | None = None    # the simulated calibration: kind, target, label, since
+        self.calibrated: dict | None = None     # and its last result
         swap = cfg.get("spool_swap_s")
         self.swap_at = self.started + float(swap) if swap and self.model == "x1" else None
 
@@ -285,6 +290,49 @@ class DemoPrinter(PrinterDriver):
         self.state.skip_supported = (self.model in KLIPPER_MODELS and not lock) or self.model in DEMO_BAMBU_OBJECTS
         self.state.skip_note = lock
         self.state.bed = [0.0, 0.0, float(self.volume[0]), float(self.volume[1])]
+        self._calibration_state()
+
+    # --- Calibrations (ADR 0004): what the real U1 and Bambu printers offer, simulated -------------------------
+    def _calibrations(self) -> list[Calibration]:
+        if self.model == "u1":      # as the real drivers: Bambu Lab printers offer none yet (ADR 0004)
+            heads = [{"id": h.id, "label": h.label} for h in self.state.heaters if h.kind == "nozzle"]
+            return [Calibration("flow_dynamics", calibration_label("flow_dynamics"), heads, minutes=3,
+                                note=tr("The head measures at the purge position, not on the plate. The printer "
+                                        "keeps the result and uses it at every print start."))]
+        return []
+
+    def _calibration_state(self) -> None:
+        if self.calibrating and time.time() - self.calibrating["since"] >= CALIBRATION_S:
+            run, self.calibrating = self.calibrating, None
+            needs = next((c.needs_apply for c in self._calibrations() if c.kind == run["kind"]), False)
+            self.calibrated = {**{k: run[k] for k in ("kind", "target", "target_label", "label")}, "at": time.time(),
+                               "ok": True, "value": DEMO_RESULTS.get(run["kind"], ""), "text": "",
+                               "applyable": needs, "applied": not needs}
+        self.state.calibrations = [] if self.active or self.halted else self._calibrations()
+        self.state.calibration = None
+        if self.calibrating:
+            self.state.status = "busy"
+            self.state.calibration = {**self.calibrating, "text": tr("Calibrating …")}
+            for heater in self.state.heaters:
+                if heater.kind == "nozzle" and (heater.id == self.calibrating["target"] or self.model != "u1"):
+                    heater.target, heater.actual = 220.0, self._temp(220.0)
+                    break
+        self.state.calibration_result = self.calibrated
+
+    async def calibrate(self, kind: str, target: str) -> None:
+        calibration = next((c for c in self._calibrations() if c.kind == kind), None)
+        if calibration is None:
+            raise NotSupported(tr("AMPI cannot start a calibration on this printer."))
+        label = next((t["label"] for t in calibration.targets if t["id"] == target), target)
+        self.calibrating = {"kind": kind, "target": target, "target_label": label, "label": calibration.label,
+                            "since": time.time()}
+        self._changed()
+
+    async def apply_calibration(self) -> None:
+        if not self.calibrated or not self.calibrated.get("applyable") or self.calibrated.get("applied"):
+            raise PrinterError(tr("There is no calibration result to keep."))
+        self.calibrated = {**self.calibrated, "applied": True}
+        self._changed()
 
     def _objects(self) -> dict:
         objects = DEMO_OBJECTS.get(self.model, [])

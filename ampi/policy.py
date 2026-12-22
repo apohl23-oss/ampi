@@ -38,8 +38,10 @@ def risk(action: str, params: dict | None = None) -> str:
         return SAFE
     if action == "set_temperature":
         return SAFE if _target(params) == 0 else HEAT
-    if action == "preheat":
+    if action in ("preheat", "calibrate", "run_macro"):    # a calibration heats and moves; a macro may do anything
         return HEAT
+    if action == "answer_prompt":            # an answer lets a waiting macro go on – unless it cancels it
+        return SAFE if params.get("answer") == "cancel" else MOVE
     if action in MOTION:
         return MOVE
     if action in ("start_print", "resume", "plate_clear"):

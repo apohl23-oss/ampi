@@ -50,7 +50,11 @@ UPLOAD_TIMEOUT_S = 600   # a large file over the printer's Wi-Fi
 # through /uploadGcode as a firmware update on its display, reporting the status "downloading" (a tester's report,
 # 16 Dec 2026). Monitoring, control and starting files that are already on the printer stay. A likely cause: the file
 # was a sliced 3MF, a ZIP archive the firmware tries to unpack (see stored_file); a 3MF now goes out as its plate's
-# G-code. Unlocked only once a tester has sent files to a Creator 5 again.
+# G-code. Checked again on 22 Dec 2026 against the community documentation of the LAN API (Parallel-7
+# flashforge-api-docs, "Creator 5 Series"): the request matches it (multipart field "gcodeFile", headers serialNumber,
+# checkCode, fileSize, printNow and levelingBeforePrint, booleans as "true"/"false" strings). That page says a .3mf is
+# unzipped on the device, and it lists firmware 2.0.0 as a third-party build whose behaviour is "not yet verified on
+# hardware" - so the cause stays open. Unlocked only once a tester has sent files to a Creator 5 again.
 UPLOAD_LOCKED = True
 UPLOAD_LOCK_NOTE = N_("AMPI does not send files to FlashForge printers for now: after a file was sent, a Creator 5 Pro "
                       "with firmware 2.0.0 offered it as a firmware update. Send files with Flash Studio or on a USB "

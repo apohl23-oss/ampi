@@ -945,6 +945,7 @@ function renderControl() {
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
       : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     s.online && !s.camera && s.camera_note ? h("div", { class: "notice" }, s.camera_note) : null,
+    buildPrompt(),
     job,
     buildLock(s),
     s.can_upload || (S.queue.entries || []).some((e) => e.printer_id === s.id) ? buildQueue(s) : null,
@@ -1086,10 +1087,50 @@ function updateControl(s) {
   if (restart) restart.hidden = s.status !== "error";
   const light = $("#control .control-cam .light-bar"), fresh = lightBar(s);   // the switch follows the printer
   if (light && fresh) light.replaceWith(fresh);
+  updatePrompt(s);
   updateObjects(s);
   updatePreheat(s);
   updatePanel(s);
   renderQueue();
+}
+
+/* ---------- A question the printer waits on (ADR 0005) ----------
+   RepRapFirmware's M291 message boxes: a macro waiting on one stops until it is answered. The card is drawn anew only
+   when the question changes, so a number or text being typed is not wiped by the next update. */
+const PROMPT = { sig: "" };
+function buildPrompt() {
+  PROMPT.sig = "";
+  return h("div", { class: "card prompt-card", id: "ctl-prompt", hidden: true });
+}
+function updatePrompt(s) {
+  const card = $("#ctl-prompt");
+  if (!card) return;
+  const p = s.prompt;
+  const sig = p ? JSON.stringify(p) : "";
+  if (sig === PROMPT.sig) return;
+  PROMPT.sig = sig;
+  card.hidden = !p;
+  if (!p) return card.replaceChildren();
+  const ctl = s.can_control !== false && S.access !== "read";
+  const answer = (value) => () => PANEL.act && PANEL.act("answer_prompt", { id: p.id, answer: value })();
+  const button = (label, value, cls = "plain") => h("button", { class: cls, type: "button", disabled: !ctl, onclick: answer(value) }, label);
+  const parts = [];
+  if (p.kind === "choice") {
+    (p.choices || []).forEach((c, i) => parts.push(button(c, i, i === p.default ? "plain" : "ghost")));
+  } else if (["int", "float", "text"].includes(p.kind)) {
+    const text = p.kind === "text";
+    const input = h("input", text ? { type: "text", maxlength: p.max ?? 200, value: p.default ?? "", "aria-label": p.title || t("Answer") }
+      : { type: "number", step: p.kind === "int" ? "1" : "any", min: p.min ?? null, max: p.max ?? null, value: p.default ?? "", "aria-label": p.title || t("Answer") });
+    parts.push(input, h("button", { class: "plain", type: "button", disabled: !ctl,
+      onclick: () => PANEL.act && PANEL.act("answer_prompt", { id: p.id, answer: text ? input.value : Number(input.value) })() }, t("OK")));
+  } else {
+    parts.push(button(p.kind === "info" ? t("Close") : t("OK"), "ok"));
+  }
+  if (p.kind === "ok_cancel" || p.cancel) parts.push(button(t("Cancel"), "cancel", "ghost"));
+  card.replaceChildren(
+    h("div", { class: "card-head" }, h("h3", {}, p.title || t("The printer asks")), h("span", { class: "chip warn" }, t("waiting for an answer"))),
+    p.message ? h("p", { class: "prompt-text" }, p.message) : null,
+    h("div", { class: "row" }, parts));
 }
 
 /* ---------- Object skipping ----------
@@ -2466,6 +2507,8 @@ const ICONS = {
   zoff: "M3 20h18M12 4v12M8.5 7.5L12 4l3.5 3.5M8.5 12.5L12 16l3.5-3.5",
   power: "M12 3v8M7 6.6a7.5 7.5 0 1 0 10 0",
   sd: "M7 3h7l4 4v14H7zM10 6v3M13 6v3",
+  calib: "M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM12 11v2",
+  macro: "M5 4h14v16H5zM8 8.5h8M8 12h8M8 15.5h5",
 };
 const SVGNS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs = {}, ...kids) {
@@ -2649,6 +2692,8 @@ function buildPanel(s, act) {
   const nozzle = activeNozzle(s);
   const nozzles = s.heaters.filter((x) => x.kind === "nozzle");
 
+  // The panel is built once and then only updated: a dialog opened from it reads the printer as it is now
+  const live = () => S.states[s.id] || s;
   const row = (ico, label, value, onclick, disabled, valueAttrs = {}) => h("button", { class: "dev-row", type: "button", onclick, disabled },
     ico, h("span", {}, h("small", {}, label), h("b", valueAttrs, value)), h("i", { class: "chev", "aria-hidden": "true" }, "›"));
   const sensor = (x) => h("div", { class: "dev-row" }, heaterIcon(x),     // a plain sensor is no button
@@ -2660,6 +2705,8 @@ function buildPanel(s, act) {
     s.z_offset === null || s.z_offset === undefined ? null
       : row(icon("zoff"), t("Z offset"), `${fmtZ(s.z_offset)} mm`, () => zDialog(s), !ctl || !s.online, { id: "dev-z" }),
     s.auto_off ? row(icon("power"), t("Switch off after print"), autoOffText(s), () => autoOffDialog(s, act), !ctl, { id: "dev-auto-off" }) : null,
+    s.can_run_macros ? row(icon("macro"), t("Macros"), t("Choose …"), () => macroDialog(live(), act), !ctl || !!motionLock(s)) : null,
+    hasCalibration(s) ? row(icon("calib"), t("Calibrate"), calibrationText(s), () => calibrationDialog(live(), act), !ctl, { id: "dev-cal" }) : null,
     s.can_manage_storage ? row(icon("sd"), t("Storage"), storageText(s), () => storageDialog(s), !s.online, { id: "dev-storage" })
       : s.disk_free_gb === null || s.disk_free_gb === undefined ? null : h("div", { class: "dev-row" }, icon("sd"),
         h("span", {}, h("small", {}, t("Storage")), h("b", { id: "dev-storage" }, storageText(s)))),
@@ -2735,6 +2782,7 @@ function updatePanel(s) {
   set("#dev-z", `${fmtZ(s.z_offset)} mm`);
   set("#z-now", `${fmtZ(s.z_offset)} mm`);
   set("#dev-auto-off", autoOffText(s));
+  set("#dev-cal", calibrationText(s));
   if (s.totals) set("#dev-totals", totalsText(s));
   set("#dev-storage", storageText(s));
   set("#dev-light-text", s.light ? t("on") : t("off"));
@@ -2851,6 +2899,82 @@ function autoOffDialog(s, act) {
     mode(!now.on, t("Stay on"), false, 0),
     [10, 30, 60].map((m) => mode(now.on && now.minutes === m, t("Switch off {n} min after the print", { n: m }), true, m)),
     h("p", { class: "muted" }, t("The printer switches itself off. AMPI then shows it as offline until it is switched on again."))));
+}
+
+// The printer's own macros (ADR 0005): listed when the dialog opens, each started after a confirmation
+async function macroDialog(s, act) {
+  const list = h("div", { class: "modes" }, h("p", { class: "muted" }, t("Loading …")));
+  openPanelDialog(t("Macros"), list,
+    h("p", { class: "muted" }, t("AMPI cannot see inside a macro: it may heat and move the printer.")));
+  let macros;
+  try {
+    macros = await api(`/api/printers/${encodeURIComponent(s.id)}/macros`);
+  } catch (e) {
+    return list.replaceChildren(h("p", { class: "muted" }, e.message));
+  }
+  if (!macros.length) return list.replaceChildren(h("p", { class: "muted" }, t("The printer has no macros.")));
+  list.replaceChildren(...macros.map((m) => h("button", { type: "button", class: "mode", onclick: async () => {
+    $("#panel-dialog").close();
+    await act("run_macro", { macro: m.id }, t("{name}: run the macro “{macro}”? It may heat and move the printer.", { name: s.name, macro: m.label }))();
+  } }, m.label)));
+}
+
+// Calibrations the printer runs itself (ADR 0004): the routines it offers, the run in progress and the last result
+const hasCalibration = (s) => !!((s.calibrations && s.calibrations.length) || s.calibration || s.calibration_result);
+function calibrationText(s) {
+  const run = s.calibration, last = s.calibration_result;
+  if (run) return t("running: {calibration}", { calibration: run.label });
+  if (last) {
+    const value = last.ok ? last.value || t("done") : t("failed");
+    return last.applyable && !last.applied ? t("{value} – not kept yet", { value }) : value;
+  }
+  return t("{n} routines", { n: (s.calibrations || []).filter((c) => c.available).length });
+}
+function calibrationDialog(s, act) {
+  const ctl = s.can_control !== false && S.access !== "read";
+  const blocked = motionLock(s) || (s.preheat ? t("Preheating is running; stop it before calibrating.") : "");
+  const run = s.calibration, last = s.calibration_result;
+  const close = () => $("#panel-dialog").close();
+  const parts = [];
+  if (run) parts.push(h("p", { class: "cal-run" }, h("b", {}, t("running: {calibration}", {
+    calibration: [run.label, run.target_label].filter(Boolean).join(" – ") })), run.text ? ` – ${run.text}` : ""));
+  if (last) {
+    const what = [last.label, last.target_label].filter(Boolean).join(" – ");
+    const keep = last.applyable && !last.applied && last.ok;
+    parts.push(h("div", { class: "cal-result" },
+      h("p", {}, h("small", {}, t("Last result")), h("br"), h("b", {}, what), ": ",
+        last.ok ? (last.value || t("done")) : `${t("failed")} – ${last.text || ""}`,
+        last.applied ? h("span", { class: "chip" }, t("kept")) : null),
+      keep ? h("button", { class: "plain", type: "button", disabled: !ctl || !!run,
+        onclick: async () => { close(); await act("apply_calibration", {}, t("{name}: keep {value} from {calibration} on the printer?",
+          { name: s.name, value: last.value || "", calibration: what }))(); } }, t("Keep result")) : null));
+  }
+  for (const c of s.calibrations || []) {
+    const target = c.targets && c.targets.length > 1 ? h("select", { "aria-label": t("Target") },
+      c.targets.map((x) => h("option", { value: x.id }, x.label))) : null;
+    const plate = c.clear_plate ? h("input", { type: "checkbox" }) : null;
+    const facts = [c.heats ? t("heats") : "", c.moves ? t("moves") : "", c.clear_plate ? t("uses the build plate") : "",
+      c.minutes ? t("about {n} min", { n: c.minutes }) : ""].filter(Boolean).join(" · ");
+    const start = h("button", { class: "plain", type: "button", disabled: !ctl || !c.available || !!blocked || !!run || !!plate }, t("Start"));
+    if (plate) plate.addEventListener("change", () => { start.disabled = !ctl || !c.available || !!blocked || !!run || !plate.checked; });
+    start.addEventListener("click", async () => {
+      const chosen = target ? c.targets.find((x) => x.id === target.value) : (c.targets || [])[0];
+      const what = [c.label, chosen ? chosen.label : ""].filter(Boolean).join(" – ");
+      close();
+      const does = c.heats && c.moves ? t("The printer heats and moves.") : c.heats ? t("The printer heats; nothing moves.")
+        : c.moves ? t("The printer moves.") : "";
+      const question = [t("{name}: start {calibration}?", { name: s.name, calibration: what }), does,
+        c.minutes ? t("It takes about {n} min.", { n: c.minutes }) : ""].filter(Boolean).join(" ");
+      await act("calibrate", { kind: c.kind, target: chosen ? chosen.id : "", plate_clear: plate ? plate.checked : false }, question)();
+    });
+    parts.push(h("div", { class: "cal-item" + (c.available ? "" : " off") },
+      h("h4", {}, c.label), facts ? h("small", { class: "muted" }, facts) : null,
+      c.note ? h("p", { class: "muted" }, c.note) : null,
+      c.available ? h("div", { class: "row" }, target,
+        plate ? h("label", { class: "check" }, plate, h("span", {}, t("The build plate is clear and empty"))) : null, start) : null));
+  }
+  if (blocked && !run) parts.push(h("p", { class: "muted" }, blocked));
+  openPanelDialog(t("Calibrate"), h("div", { class: "cal-list" }, parts));
 }
 
 // A file of the printer's storage as a download: a quick look first, so a file that has gone or a printer that is off
@@ -4025,6 +4149,7 @@ const SETTINGS_HELP = {
   "announce.events.print_resumed": "Announce when a paused print continues.",
   "announce.events.print_cancelled": "Announce when a print is cancelled.",
   "announce.events.print_error": "Announce when the printer reports an error. Keep this on if you rely on hearing problems.",
+  "announce.events.calibration_done": "Announce when a calibration started in AMPI finishes or fails, with its result.",
   "announce.events.printer_alert": "Announce alerts from the printer's own failure detection, e.g. spaghetti detection on a Bambu or Klipper printer.",
   "announce.events.vision_alert": "Announce when AMPI's own image check suspects a failed print.",
   "announce.events.printer_offline": "Announce when a printer can no longer be reached. The delay is set under Monitoring.",
@@ -4329,6 +4454,7 @@ const EVENT_LABELS = {
   milestone: "Progress milestones", temp_warning: "Temperature deviation",
   temp_limit: "Temperature limit exceeded", heating_idle: "Heating without a print", maintenance_due: "Maintenance due",
   preheat_ready: "Preheated – ready to print", preheat_end: "Preheating ended",
+  calibration_done: "Calibration finished or failed",
   queue_added: "Queue: file added", queue_started: "Queue: copy started", queue_next: "Queue: clear the plate for the next copy",
   queue_done: "Queue: series done", queue_failed: "Queue stopped",
   process_alert: "AI watcher: print stuck or spool running out", print_report: "AI watcher: report after a print",
@@ -4339,7 +4465,7 @@ const EVENT_GROUPS = [
   { label: "Print", events: ["print_started", "print_finished", "print_paused", "print_resumed", "print_cancelled",
     "print_error", "milestone", "queue_added", "queue_started", "queue_next", "queue_done", "queue_failed"] },
   { label: "Safety", events: ["printer_alert", "vision_alert", "temp_warning", "temp_limit", "emergency_stop"] },
-  { label: "Maintenance & preheating", events: ["maintenance_due", "preheat_ready", "preheat_end", "heating_idle"] },
+  { label: "Maintenance & preheating", events: ["maintenance_due", "preheat_ready", "preheat_end", "heating_idle", "calibration_done"] },
   { label: "Connection", events: ["printer_offline", "printer_online"] },
   { label: "AI watcher", events: ["process_alert", "print_report"] },
   { label: "Other", events: [] },

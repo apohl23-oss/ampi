@@ -102,6 +102,7 @@ DEFAULTS: dict[str, Any] = {
             "maintenance_due": True,
             "preheat_ready": True,
             "preheat_end": True,
+            "calibration_done": True,    # a calibration started in AMPI finished or failed
             "queue_added": False,
             "queue_started": False,
             "queue_next": True,          # a copy is done: somebody has to clear the plate

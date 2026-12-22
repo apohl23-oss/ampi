@@ -25,8 +25,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 PROBE_TIMEOUT_S = 10.0   # a provider that does not list its models within this counts as not reachable
 # Never confirmed together with other actions by one "yes": they start or end a print (queuing and a clear plate can
-# start the next copy at once) or cannot be undone.
-CRITICAL = ("start_print", "cancel", "skip_objects", "queue_file", "plate_clear")
+# start the next copy at once), cannot be undone or run a calibration on the printer.
+CRITICAL = ("start_print", "cancel", "skip_objects", "queue_file", "plate_clear", "calibrate", "apply_calibration",
+            "answer_prompt", "run_macro")
 T = TypeVar("T")
 
 

@@ -58,7 +58,7 @@ COMMANDS = ("pause", "resume", "cancel", "set_temperature", "set_fan", "heaters_
             "firmware_restart", "jog", "home", "extrude", "set_speed", "set_light", "clear_plate", "list_files",
             "start_print", "upload", "print_usage", "skip_objects", "set_z_offset", "set_auto_off", "set_slot",
             "list_storage", "delete_storage", "thumbnail", "download", "snapshot", "keep_heaters_on",
-            "end_heat_hold")
+            "end_heat_hold", "calibrate", "apply_calibration", "answer_prompt", "list_macros", "run_macro")
 HELPERS = ("mapped_heads", "slot_proposal", "filament_mapping", "slot_suggestion", "check_slot", "upload_path")
 STREAMS = ("read_storage",)
 SLOW = frozenset({"upload", "download", "start_print", "list_files", "list_storage", "delete_storage",

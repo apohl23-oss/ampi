@@ -90,6 +90,31 @@ class PrintObject:
     current: bool = False         # being printed right now
 
 
+# Calibrations a printer runs itself (ADR 0004): kind → English source label, translated with tr_marked
+CALIBRATION_LABELS = {
+    "flow_dynamics": N_("Flow dynamics (pressure advance)"),
+    "flow_ratio": N_("Flow ratio"),
+    "heater_tune": N_("Heater tuning"),
+    "bed_mesh": N_("Bed mesh"),
+    "bed_level": N_("Bed levelling"),
+}
+
+
+@dataclass
+class Calibration:
+    """A calibration routine the printer runs itself and AMPI can start (ADR 0004)."""
+    kind: str                     # a key of CALIBRATION_LABELS
+    label: str                    # in the language active when the driver listed it
+    targets: list[dict] = field(default_factory=list)   # [{"id", "label"}]: heads, slots, heaters; [] = whole printer
+    heats: bool = True
+    moves: bool = True
+    clear_plate: bool = False     # puts material on the build plate or probes it: the plate must be clear and empty
+    minutes: int | None = None    # rough duration of one run, None = unknown
+    needs_apply: bool = False     # the result is only kept after a second confirmed step (apply_calibration)
+    available: bool = True        # False: listed with its note only (e.g. a model without the automatic routine)
+    note: str = ""                # what to know before starting
+
+
 @dataclass
 class Alert:
     """An active message from the printer itself (defect detection, HMS, firmware exceptions)."""
@@ -159,6 +184,15 @@ class PrinterState:
     skip_supported: bool = False
     skip_note: str = ""
     bed: list[float] | None = None     # x_min, y_min, x_max, y_max of the bed in printer coordinates (mm)
+    # Calibrations (ADR 0004): what the printer offers, the run in progress {"kind", "target", "label", "since",
+    # "text"} and the last outcome {"kind", "target", "label", "at", "ok", "value", "text", "applyable", "applied"}
+    calibrations: list[Calibration] = field(default_factory=list)
+    calibration: dict | None = None
+    calibration_result: dict | None = None
+    # A question the printer waits on (ADR 0005): {"id", "title", "message", "kind", "choices", "default", "min",
+    # "max", "cancel"}; kind is info | ok | ok_cancel | choice | int | float | text
+    prompt: dict | None = None
+    can_run_macros: bool = False       # list_macros and run_macro work (ADR 0005)
     updated: float = 0.0
 
     def to_dict(self) -> dict:

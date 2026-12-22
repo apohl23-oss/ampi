@@ -366,7 +366,8 @@ button.dev-row:not(:disabled):hover { border-color: var(--select, var(--accent))
 button.dev-row:not(:disabled):active { transform: scale(.99); }
 .dev-row .ico { color: var(--icon, var(--muted)); }
 .dev-row small { display: block; color: var(--muted); font-size: 12px; font-family: var(--font-display); text-transform: var(--display-case, none); letter-spacing: var(--display-spacing, 0); }
-.dev-row b { font-family: var(--font-readout, var(--font-mono)); font-size: 19px; font-weight: 700; color: var(--readout, var(--text)); text-shadow: var(--glow, none); white-space: nowrap; }
+.dev-row > span { min-width: 0; }
+.dev-row b { display: block; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-readout, var(--font-mono)); font-size: 19px; font-weight: 700; color: var(--readout, var(--text)); text-shadow: var(--glow, none); white-space: nowrap; }
 .chev { font-style: normal; font-size: 22px; color: var(--muted); line-height: 1; }
 .switch {
   position: relative; width: 50px; height: 28px; border-radius: 999px; border: 1px solid var(--line); cursor: pointer;
