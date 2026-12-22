@@ -139,6 +139,17 @@ def in_quiet_hours(quiet: dict, now: datetime | None = None) -> bool:
     return start <= t < end if start <= end else (t >= start or t < end)
 
 
+def with_reaction(text: str, reaction: str) -> str:
+    """An event's text with what AMPI did about it as a sentence of its own: the reason of an image check or a rule
+    may end without a full stop. Nothing is added when there was no reaction."""
+    if not reaction:
+        return text
+    text = text.rstrip()
+    if text and text[-1] not in ".!?…":
+        text += "."
+    return f"{text} {reaction}"
+
+
 def no_upload(state: PrinterState) -> NotSupported:
     """The refusal to send a file to a printer that cannot take one, with the reason when sending is switched off."""
     text = tr("{name}: AMPI cannot send files to this printer yet.", name=state.name)
@@ -425,7 +436,7 @@ class Hub:
         if event.kind in IMAGE_EVENTS and not event.image and not event.catch_up:    # no picture of the past
             event.image = await self.capture(event.printer_id)
         if event.action in PRINTER_ACTIONS:
-            event.text += " " + await self._auto_action(event)
+            event.text = with_reaction(event.text, await self._auto_action(event))
         record = event.to_dict()
         self.events.append(record)
         self.db.add_event(record)

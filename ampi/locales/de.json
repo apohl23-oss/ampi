@@ -573,7 +573,7 @@
   "{name}: the print has made no progress for {minutes} min (layer {layer}, {percent} %). Is it stuck?": "{name}: Der Druck kommt seit {minutes} min nicht voran (Schicht {layer}, {percent} %). Hängt er?",
   "{name}: the print has made no progress for {minutes} min ({percent} %). Is it stuck?": "{name}: Der Druck kommt seit {minutes} min nicht voran ({percent} %). Hängt er?",
   "{name}: {done}.": "{name}: {done}.",
-  "{name}: {slot} has only about {amount} of filament left – the print may run out.": "{name}: Auf {slot} sind nur noch etwa {amount} Filament – es könnte vor dem Druckende ausgehen.",
+  "{name}: {slot} has only about {amount} of filament left – the print may run out.": "{name}: {slot} hat nur noch etwa {amount} Filament – es könnte vor dem Druckende ausgehen.",
   "{title} by {source}: {results}": "{title} durch {source}: {results}",
   "AMS {unit}": "AMS {unit}",
   "AMS HT": "AMS HT",

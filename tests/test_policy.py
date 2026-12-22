@@ -10,7 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from ampi import mcp, policy
 from ampi.assistant import summarize_state
-from ampi.hub import Hub
+from ampi.hub import Hub, with_reaction
 from ampi.monitor import Event
 from ampi.printers import PrinterError, create_driver
 from ampi.web import create_app
@@ -263,3 +263,31 @@ def test_automatic_pause_and_the_emergency_stop_work_on_a_locked_printer_with_ol
         assert driver.calls[-2:] == ["cancel", "heaters_off"] and result["printers"][0]["ok"] is True
 
     asyncio.run(scenario())
+
+
+def test_the_reaction_follows_an_alarm_as_a_sentence_of_its_own(tmp_path):
+    """The image check's reason ends without a full stop; the pause must not run into it ("…daneben Ich habe…"), and
+    an alarm without a reaction keeps its text as it was (no trailing blank)."""
+    async def scenario():
+        hub = Hub(tmp_path)
+        configure(hub, ("u1", "U1"))
+        driver = add_fake_printer(hub)
+        text = "U1: possible failure – loose filament next to the part"
+        await hub.handle_event(Event("u1", "U1", "vision_alert", "critical", text, action="pause"))
+        driver.state.status = "paused"                  # already paused: nothing left to do
+        await hub.handle_event(Event("u1", "U1", "vision_alert", "critical", text, action="pause"))
+        return driver.calls, [e["text"] for e in hub.events]
+
+    calls, texts = asyncio.run(scenario())
+    assert calls == ["pause"]
+    assert texts == ["U1: possible failure – loose filament next to the part. Ich habe den Druck pausiert.",
+                     "U1: possible failure – loose filament next to the part"]
+
+
+@pytest.mark.parametrize("text, reaction, expected", [
+    ("U1: too hot.", "Heizungen aus.", "U1: too hot. Heizungen aus."),
+    ("U1: too hot!  ", "Heizungen aus.", "U1: too hot! Heizungen aus."),
+    ("U1: too hot", "", "U1: too hot"),
+])
+def test_with_reaction_adds_a_full_stop_only_where_one_is_missing(text, reaction, expected):
+    assert with_reaction(text, reaction) == expected

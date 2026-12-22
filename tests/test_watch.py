@@ -294,7 +294,7 @@ def test_a_spool_running_out_is_reported_once(tmp_path):
         await settle()
         return [e["text"] for e in hub.events if e["kind"] == "process_alert"]
     assert asyncio.run(scenario()) == [
-        "P1: Auf Slot 1 sind nur noch etwa 12 g Filament – es könnte vor dem Druckende ausgehen."]
+        "P1: Slot 1 hat nur noch etwa 12 g Filament – es könnte vor dem Druckende ausgehen."]
 
 
 def test_layer_times_leave_out_the_first_layer_and_gaps():

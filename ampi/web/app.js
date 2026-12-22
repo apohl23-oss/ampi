@@ -636,6 +636,14 @@ function printThumb(s) {
   return h("img", { class: "job-thumb", "data-thumb": key, src: THUMBS[key] || null, hidden: !THUMBS[key], alt: t("Preview of the print") });
 }
 
+// The printer's error or status line, unless one of its alerts already shows that text (a Bambu error code comes as
+// both: the error and the alert with its code, which would read twice on the card)
+function cardNotice(s) {
+  const shown = new Set((s.alerts || []).map((a) => a.text));
+  if (s.error) return shown.has(s.error) ? null : h("div", { class: "notice bad" }, s.error);
+  return s.message && !shown.has(s.message) ? h("div", { class: "notice" }, s.message) : null;
+}
+
 function buildCard(s) {
   const active = ACTIVE.includes(s.status);
   const showJob = s.filename && (active || s.status === "complete");
@@ -650,7 +658,7 @@ function buildCard(s) {
     h("div", { class: "card-head" },
       h("h2", {}, lamp(s.status), h("span", {}, s.name)),
       h("span", { class: `badge ${s.status}` }, s.status_label)),
-    s.error ? h("div", { class: "notice bad" }, s.error) : s.message ? h("div", { class: "notice" }, s.message) : null,
+    cardNotice(s),
     (s.alerts || []).map((a) => h("div", { class: `notice ${a.level === "critical" ? "bad" : ""}`, title: a.code || "" }, a.text)),
     s.preheat ? h("div", { class: "notice info" }, preheatText(s.preheat)) : null,
     s.locked ? h("div", { class: "notice locked" }, lockedText(s)) : null,
