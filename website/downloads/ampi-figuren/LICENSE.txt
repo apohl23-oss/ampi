@@ -1,0 +1,9 @@
+Ampi figures (AMPI_01_Begruesst.3mf … AMPI_05_Problem.3mf)
+Copyright (c) 2026 apohl23-oss
+
+These 3D models are licensed under the Creative Commons Attribution-NonCommercial 4.0
+International License (CC BY-NC 4.0): https://creativecommons.org/licenses/by-nc/4.0/
+
+You may print, share and adapt them, as long as you credit AMPI (apohl23-oss) and do not
+use them for commercial purposes, such as selling prints. The software AMPI itself is
+MIT-licensed: see LICENSE in the repository.
