@@ -1628,16 +1628,17 @@ class Hub:
     def gcode_target(self, printer_id: str, heads: dict[int, int] | None = None) -> dict:
         """What the check needs to know about the target printer (model, build volume, heads, loaded filament).
         heads: the head each filament prints with at this start, {filament index: head}, where it is chosen."""
-        s = self.driver(printer_id).state
+        driver = self.driver(printer_id)
+        s, kind = driver.state, driver.check_kind()             # a demo printer is checked like the one it plays
         slots = None
-        if s.kind == "bambu":
+        if kind == "bambu":
             slots = len([f for f in s.filaments if f.slot != "ext"]) or 1
-        target = {"name": s.name, "kind": s.kind, "model": s.model, "volume": s.build_volume,
+        target = {"name": s.name, "kind": kind, "model": s.model, "volume": s.build_volume,
                   "nozzles": len(s.heaters_of("nozzle")), "nozzle_diameter": s.nozzle_diameter, "slots": slots,
                   "filaments": [asdict(f) for f in s.filaments]}
         if heads:
             target["head_map"] = {str(k): int(v) for k, v in sorted(heads.items())}
-        tool_slots = self.driver(printer_id).tool_slots()       # a Klipper MMU: tool n prints from this slot
+        tool_slots = driver.tool_slots()                         # a Klipper MMU: tool n prints from this slot
         if tool_slots:
             target["tool_slots"] = {str(tool): slot for tool, slot in sorted(tool_slots.items())}
         return target

@@ -519,6 +519,10 @@ class DemoPrinter(PrinterDriver):
         status = self.status()
         return mmu_tools(status) if status else super().tool_slots()
 
+    def check_kind(self) -> str:
+        """Checked like the printer it plays: the demo U1 and Vorons like Klipper printers, the others like Bambu's."""
+        return "moonraker" if self.model in KLIPPER_MODELS else "bambu"
+
     # --- Sending and the AMS of a demo Bambu printer (in memory, with BambuPrinter's checks) ----------
     def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
         return BambuPrinter.slot_proposal(self, tools) if self.card is not None else super().slot_proposal(tools)

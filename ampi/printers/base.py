@@ -200,6 +200,10 @@ class PrinterDriver(ABC):
         """The slot each slicer tool (T0, T1, …) prints from right now, {tool: slot}; {} without such a mapping."""
         return {}
 
+    def check_kind(self) -> str:
+        """The kind of printer the G-code check treats this one as: its own, unless it stands in for another."""
+        return self.state.kind
+
     def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[object, list[str]]:
         """What start_print needs to print each filament of a sliced 3MF from a slot, and the same in words for the
         event list ("filament 1 → AMS 1 slot 2"). chosen: {filament index (0-based): slot}."""
