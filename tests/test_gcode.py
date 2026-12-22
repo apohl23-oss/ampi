@@ -378,3 +378,56 @@ def test_helpers():
 def test_the_slicers_own_filament_cost_is_read(lines, expected):
     data = orca_file(GOOD_BODY).decode().replace("; HEADER_BLOCK_END", lines + "; HEADER_BLOCK_END").encode()
     assert analyze(data, "box.gcode", U1)["slicer_cost"] == expected
+
+
+BY_OBJECT = """; HEADER_BLOCK_START
+; BambuStudio 02.03.00.70
+; total layer number: 2
+; HEADER_BLOCK_END
+; CONFIG_BLOCK_START
+; printer_model = Bambu Lab A1 mini
+; filament_type = PLA;PLA
+; nozzle_diameter = 0.4
+; printable_area = 0x0,180x0,180x180,0x180
+; enable_prime_tower = 0
+; {sequence}
+; CONFIG_BLOCK_END
+M140 S60
+M104 S220
+G90
+M83
+; CHANGE_LAYER
+; Z_HEIGHT: 0.2
+G1 Z0.2
+; start printing object, unique label id: 47
+G1 X20 Y20 F6000
+G1 X60 Y20 E5 F3000
+M106 S255
+{second_colour}
+; stop printing object, unique label id: 47
+M620 S1A
+T1
+; FLUSH_START
+G1 E30 F300
+; FLUSH_END
+M621 S1A
+; start printing object, unique label id: 58
+G1 X100 Y100 F6000
+G1 X140 Y100 E5 F3000
+; stop printing object, unique label id: 58
+M84
+"""
+
+
+@pytest.mark.parametrize(("sequence", "second_colour", "warned"), [
+    ("print_sequence = by object", "", False),          # one filament per object: colours never touch
+    ("complete_objects = 1", "", False),                # PrusaSlicer's name for it
+    ("print_sequence = by object", "T1\nG1 X60 Y60 E5 F3000\nT0", True),     # an object with two colours
+    ("print_sequence = by layer", "", True),            # layer by layer the colours change within a layer
+])
+def test_no_prime_tower_warning_for_single_colour_objects_printed_one_by_one(sequence, second_colour, warned):
+    """Printed object by object the slicers allow no prime tower; with one filament per object it needs none."""
+    a1 = {"name": "A1 mini", "kind": "bambu", "model": "a1mini", "slots": 4, "nozzle_diameter": 0.4}
+    gcode = BY_OBJECT.format(sequence=sequence, second_colour=second_colour)
+    report = analyze(bambu_3mf(gcode), "platte.3mf", a1)
+    assert ("no_tower" in codes(report)) is warned

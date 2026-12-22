@@ -331,6 +331,11 @@ class _Scan:
         self.filament_changes = 0
         self.feature = ""
         self.flushing = self.on_tower = False
+        # The filaments each labelled object is printed with (purges and the tower left out): a file printed object
+        # by object needs no prime tower when no object has two colours. Noted only when object or tool changes.
+        self.object_tools: dict[str, set[int]] = {}
+        self._ot_object: str | None = None
+        self._ot_tool = -1
         # Movement
         self.abs_xyz, self.rel_e = True, False
         self.x = self.y = self.z = self.e = 0.0
@@ -602,6 +607,10 @@ class _Scan:
             self.cold_mm += de
         if self.layers == 0:
             return                  # do not count the start sequence (purge lines)
+        if self.current_object is not None and (self.current_object is not self._ot_object or self.tool != self._ot_tool) \
+                and not (self.flushing or self.on_tower or self.feature in TOWER_FEATURES):
+            self._ot_object, self._ot_tool = self.current_object, self.tool
+            self.object_tools.setdefault(self.current_object, set()).add(self.tool)
         if target is not None:
             tool["temps"].add(target)
         if self.bed is not None:
@@ -967,7 +976,11 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                                     "messy."))
     if len(used) > 1:
         tower = cfg.get("enable_prime_tower", "")
-        if tower in ("0", "false"):
+        # Printed object by object (Orca/Bambu "by object", PrusaSlicer complete_objects), where the slicers allow no
+        # prime tower: if every object has a single filament, the colours change between objects and never touch
+        by_object = cfg.get("print_sequence", "").lower() == "by object" or cfg.get("complete_objects") in ("1", "true")
+        one_colour_each = by_object and bool(s.object_tools) and all(len(t) == 1 for t in s.object_tools.values())
+        if tower in ("0", "false") and not one_colour_each:
             single = (target.get("kind") == "bambu" and t_model not in TOOL_CHANGERS) or                 (not target and file_model and file_model not in TOOL_CHANGERS)
             if single:
                 add("warnung", "no_tower", tr("Multicolor without a prime tower: with a single nozzle the colors "
