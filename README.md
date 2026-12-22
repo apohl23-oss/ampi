@@ -15,6 +15,7 @@ and can be installed as an app on iPhone, iPad and Android. English and German, 
 <p align="center">
   <a href="https://youtu.be/KBVh2iVfN08"><img src="docs/images/video-install-en.jpg" alt="Watch how to install and set up AMPI on YouTube" width="720"></a><br>
   <sub><b><a href="https://youtu.be/KBVh2iVfN08">▶ Install &amp; set up AMPI 0.7.3 (9 min)</a></b> · <a href="https://youtu.be/EmdoMfAEJuw">German version</a></sub><br>
+  <sub><b><a href="https://youtu.be/UW2Cul22lc8">▶ Filament library: add spools, weigh the rest, know your print costs (3 min)</a></b> · <a href="https://youtu.be/MsozBH2BYew">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/qtNMDzXlkog">▶ New in 0.6: send &amp; print, print queue, building blocks (4 min)</a></b> · <a href="https://youtu.be/Vnq9tIv56ho">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/RVM1ihFxMTY">▶ Watch the 90-second tour on YouTube</a></b> · <a href="https://youtu.be/Yuraj-hM5Hw">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/lJMP6BFibm4">▶ New in 0.3: auto-update, filament AI &amp; skip objects (3 min)</a></b> · <a href="https://youtu.be/IWhwrrILRDo">German version</a></sub>

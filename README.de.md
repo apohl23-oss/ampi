@@ -15,6 +15,7 @@ PC, auf dem Tablet und auf dem Handy und lässt sich auf iPhone, iPad und Androi
 <p align="center">
   <a href="https://youtu.be/EmdoMfAEJuw"><img src="docs/images/video-install-de.jpg" alt="AMPI installieren und einrichten – Video auf YouTube ansehen" width="720"></a><br>
   <sub><b><a href="https://youtu.be/EmdoMfAEJuw">▶ AMPI 0.7.3 installieren &amp; einrichten (10 Min.)</a></b> · <a href="https://youtu.be/KBVh2iVfN08">englische Fassung</a></sub><br>
+  <sub><b><a href="https://youtu.be/MsozBH2BYew">▶ Filament-Bibliothek: Spulen anlegen, Rest wiegen, Druckkosten kennen (3 Min.)</a></b> · <a href="https://youtu.be/UW2Cul22lc8">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/Vnq9tIv56ho">▶ Neu in 0.6: Senden &amp; Drucken, Warteschlange, Bausteine (4 Min.)</a></b> · <a href="https://youtu.be/qtNMDzXlkog">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/Yuraj-hM5Hw">▶ 90-Sekunden-Tour auf YouTube ansehen</a></b> · <a href="https://youtu.be/RVM1ihFxMTY">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/IWhwrrILRDo">▶ Neu in 0.3: Auto-Update, Filament-KI &amp; Objekte überspringen (3 Min.)</a></b> · <a href="https://youtu.be/lJMP6BFibm4">englische Fassung</a></sub>
