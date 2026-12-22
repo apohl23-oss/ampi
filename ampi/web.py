@@ -24,7 +24,7 @@ from . import __version__, costs, i18n
 from . import colorimetry
 from . import label as spool_label
 from . import mcp as mcp_server
-from . import backup, metrics, openspool, plugins, setup_api, spool_io
+from . import backup, metrics, openspool, pairing, plugins, setup_api, spool_io, webpush
 from .assistant import AIError
 from .config import OWN_ROUTE_SECTIONS, normalize_printer, restore_secrets
 from .cost_presets import ECB_URL
@@ -45,7 +45,7 @@ from .voice import VoiceError, list_voices, synthesize, transcribe
 log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "ampi_session"
-PUBLIC_PATHS = {"/", "/api/login", "/api/logout", "/api/auth", "/manifest.webmanifest", "/favicon.svg"}
+PUBLIC_PATHS = {"/", "/api/login", "/api/logout", "/api/auth", "/manifest.webmanifest", "/favicon.svg", "/sw.js"}
 PUBLIC_PREFIXES = ("/static/", "/vision/frame/")   # frames: random one-time addresses for the Obico ML API
 SESSION_DAYS = 30          # a browser stays signed in this long after its last visit; the page renews it on start
 # Sent with every answer. No foreign page may show AMPI in a frame and trick clicks on it, links to other sites do not
@@ -65,13 +65,17 @@ ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_f
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
 GUARD = web.AppKey("token_guard", TokenGuard)  # slows down guessing a token
+PAIRING = web.AppKey("pairing", pairing.Pairing)   # the code a phone signs in with (ADR 0006)
 # GET requests a monitoring token must not make: the config holds keys, the account list shows e-mail addresses
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")   # what a web page may send to any server, and only reads
 READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
                     "/api/spools/export",     # the whole library with prices and notes: no monitoring download
                     "/api/backup", "/api/backups",     # all data of this AMPI, and what is kept of it
-                    "/api/setup/check", "/api/setup/jobs"}     # the setup assistant: for whoever sets AMPI up
+                    "/api/setup/check", "/api/setup/jobs",     # the setup assistant: for whoever sets AMPI up
+                    "/api/pair"}              # pairing a phone hands out sign-ins: full access only
 READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
+# A phone signed in for monitoring may still get notifications: it manages its own push subscription (ADR 0006)
+READ_ONLY_PUSH = "/api/push/devices"
 # Tailscale Funnel sets this on every request that comes through it and removes client copies of it
 # (tailscale ipn/ipnlocal/serve.go, addTailscaleIdentityHeaders), so it marks an internet request.
 FUNNEL_HEADER = "Tailscale-Funnel-Request"
@@ -220,6 +224,8 @@ def _origin_allowed(request: web.Request) -> bool:
 def _read_only_allowed(request: web.Request) -> bool:
     if request.path == "/mcp":          # the MCP server itself only offers read tools to a monitoring token
         return True
+    if request.path == READ_ONLY_PUSH or request.path.startswith(READ_ONLY_PUSH + "/"):
+        return True
     return (request.method in ("GET", "HEAD") and request.path not in READ_ONLY_DENIED
             and not request.path.endswith(READ_ONLY_DENIED_ENDS))
 
@@ -313,6 +319,12 @@ async def favicon(request: web.Request) -> web.FileResponse:
     return web.FileResponse(WEB_DIR / "favicon.svg")
 
 
+async def service_worker(request: web.Request) -> web.Response:
+    """The service worker from the root, so its scope is the whole page; its cache carries AMPI's version."""
+    script = (WEB_DIR / "sw.js").read_text(encoding="utf-8").replace("__AMPI_VERSION__", __version__)
+    return web.Response(text=script, content_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
 async def auth_status(request: web.Request) -> web.Response:
     level = access_level(request)
     server = request.app[HUB].config.get("server") or {}
@@ -351,7 +363,17 @@ async def login(request: web.Request) -> web.Response:
             resp = web.json_response({"ok": True, "level": "full" if level == "access_token" else "read"})
             _set_session(request, resp, token)
             return resp
+    # A pairing code from the QR code stands in for the token it was made for (ADR 0006)
+    granted = request.app[PAIRING].redeem(supplied)
+    token = (server.get("access_token" if granted == "full" else "read_token") or "") if granted else ""
+    if token:
+        guard.succeeded(client)
+        resp = web.json_response({"ok": True, "level": granted, "paired": True})
+        _set_session(request, resp, token)
+        return resp
     guard.failed(client, supplied)
+    if pairing.looks_like_code(supplied):
+        return web.json_response({"error": tr("This code is wrong or has expired. Show a new QR code in AMPI's settings.")}, status=401)
     return web.json_response({"error": tr("Wrong access token")}, status=401)
 
 
@@ -1428,11 +1450,99 @@ async def webhook_test(request: web.Request) -> web.Response:
     return web.json_response({"ok": ok, "error": status.get("error", "")})
 
 
+# --- The phone: pairing and Web Push (ADR 0006) ------------------------------------------------
+def _server_port(request: web.Request) -> int:
+    """The port this AMPI listens on, as the connection of this request shows it."""
+    sock = request.transport.get_extra_info("sockname") if request.transport else None
+    try:
+        return int(sock[1])
+    except (TypeError, IndexError, ValueError):
+        return 0
+
+
+async def pair_info(request: web.Request) -> web.Response:
+    """What the pairing dialog starts with: the address saved last, or the one `tailscale serve` gives this AMPI."""
+    hub = request.app[HUB]
+    server = hub.config.get("server") or {}
+    saved = hub.push.phone_url
+    found = "" if saved else await asyncio.to_thread(pairing.tailscale_url, _server_port(request))
+    return web.json_response({"url": saved or found, "source": "saved" if saved else ("tailscale" if found else ""),
+                              "sign_in": bool(server.get("access_token")), "read": bool(server.get("read_token")),
+                              "qr": pairing.qr_available()})
+
+
+async def pair_create(request: web.Request) -> web.Response:
+    """A QR code for the phone: AMPI's address and, when AMPI asks for a sign-in, a code valid for 10 minutes."""
+    hub = request.app[HUB]
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    try:
+        url = pairing.clean_url(body.get("url") or "")
+    except ValueError:
+        raise ValueError(tr("Enter the address at which the phone reaches AMPI, e.g. https://<computer>.<tailnet>.ts.net"))
+    server = hub.config.get("server") or {}
+    level = "read" if body.get("level") == "read" else "full"
+    if level == "read" and not server.get("read_token"):
+        raise ValueError(tr("Set a monitoring token first (Settings → Advanced)."))
+    hub.push.set_phone_url(url)
+    code = request.app[PAIRING].create(level) if server.get("access_token") else None
+    target = pairing.link(url, code["code"] if code else None)
+    return web.json_response({"url": url, "link": target, "qr": pairing.qr_svg(target), "level": level,
+                              "code": code["code"] if code else "", "expires_in": code["expires_in"] if code else 0,
+                              "https": url.startswith("https://")})
+
+
+async def pair_cancel(request: web.Request) -> web.Response:
+    request.app[PAIRING].cancel()
+    return web.json_response({"ok": True})
+
+
+async def push_info(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    reason = webpush.missing()
+    return web.json_response({"available": not reason, "reason": reason,
+                              "key": "" if reason else hub.push.public_key(), "devices": hub.push.devices()})
+
+
+async def _push_body(request: web.Request) -> dict:
+    if reason := webpush.missing():
+        raise ValueError(reason)
+    body = await request.json()
+    return body if isinstance(body, dict) else {}
+
+
+async def push_add(request: web.Request) -> web.Response:
+    body = await _push_body(request)
+    device = request.app[HUB].push.add(body.get("subscription"), label=str(body.get("label") or ""),
+                                       events=str(body.get("events") or "important"),
+                                       replaces=str(body.get("replaces") or ""))
+    return web.json_response(device)
+
+
+async def push_change(request: web.Request) -> web.Response:
+    body = await _push_body(request)
+    device = request.app[HUB].push.change(request.match_info["id"], label=body.get("label"), events=body.get("events"))
+    return web.json_response(device)
+
+
+async def push_remove(request: web.Request) -> web.Response:
+    request.app[HUB].push.remove(request.match_info["id"])
+    return web.json_response({"ok": True})
+
+
+async def push_test(request: web.Request) -> web.Response:
+    if reason := webpush.missing():
+        raise ValueError(reason)
+    ok, error = await request.app[HUB].push.test(request.match_info["id"])
+    return web.json_response({"ok": ok, "error": error})
+
+
 def create_app(hub: Hub, network: bool = False) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=MAX_BYTES + 1024 * 1024)
     app[HUB] = hub
     app[NETWORK] = network
     app[GUARD] = TokenGuard()
+    app[PAIRING] = pairing.Pairing()
     # With X-Content-Type-Options: nosniff a browser runs app.js only if it comes as JavaScript; aiohttp before 3.10
     # took the type from the Windows registry, where other programs sometimes enter text/plain for .js
     mimetypes.add_type("text/javascript", ".js")
@@ -1441,6 +1551,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/", index)
     r.add_get("/manifest.webmanifest", manifest)
     r.add_get("/favicon.svg", favicon)
+    r.add_get("/sw.js", service_worker)
     r.add_get("/static/index.html", index_file)
     r.add_static("/static/", WEB_DIR, append_version=True)
     r.add_get("/ws", websocket)
@@ -1540,6 +1651,14 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/vision/frame/{token}", vision_frame)
     r.add_post("/api/vision/{pid}/test", vision_test)
     r.add_post("/api/webhooks/{id}/test", webhook_test)
+    r.add_get("/api/pair", pair_info)
+    r.add_post("/api/pair", pair_create)
+    r.add_delete("/api/pair", pair_cancel)
+    r.add_get("/api/push", push_info)
+    r.add_post("/api/push/devices", push_add)
+    r.add_patch("/api/push/devices/{id}", push_change)
+    r.add_delete("/api/push/devices/{id}", push_remove)
+    r.add_post("/api/push/devices/{id}/test", push_test)
     setup_api.add_routes(app, HUB)
 
     async def on_startup(app: web.Application) -> None:

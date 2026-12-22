@@ -983,5 +983,16 @@
   "Written to config-override.g, but config.g does not load it (no M501): the printer will not use it after a restart.": "In config-override.g geschrieben, aber config.g lädt die Datei nicht (kein M501): Nach einem Neustart nutzt der Drucker den Wert nicht.",
   "Written with M500 to config-override.g; the printer loads it at start only if config.g runs M501.": "Mit M500 in config-override.g geschrieben; der Drucker lädt die Datei beim Start nur, wenn config.g M501 ausführt.",
   "{name}: a macro can only start while the printer is ready.": "{name}: Ein Makro startet nur, wenn der Drucker bereit ist.",
-  "{name}: a preheat is running.": "{name}: Ein Vorheizen läuft."
+  "{name}: a preheat is running.": "{name}: Ein Vorheizen läuft.",
+  "AMPI sends to at most {n} devices. Remove one first.": "AMPI sendet an höchstens {n} Geräte. Entferne zuerst eines.",
+  "Device": "Gerät",
+  "Enter the address at which the phone reaches AMPI, e.g. https://<computer>.<tailnet>.ts.net": "Gib die Adresse ein, unter der das Handy AMPI erreicht, z. B. https://<rechner>.<tailnet>.ts.net",
+  "Notifications on this device work.": "Benachrichtigungen auf diesem Gerät funktionieren.",
+  "Set a monitoring token first (Settings → Advanced).": "Lege zuerst ein Überwachungstoken fest (Einstellungen → Erweitert).",
+  "The browser sent incomplete keys.": "Der Browser hat unvollständige Schlüssel geschickt.",
+  "This code is wrong or has expired. Show a new QR code in AMPI's settings.": "Dieser Code ist falsch oder abgelaufen. Lass dir in den AMPI-Einstellungen einen neuen QR-Code zeigen.",
+  "This is not the address of a push service AMPI sends to.": "Das ist keine Adresse eines Push-Dienstes, an den AMPI sendet.",
+  "Unknown choice of events.": "Unbekannte Auswahl an Ereignissen.",
+  "Unknown device.": "Unbekanntes Gerät.",
+  "Web Push needs the Python package cryptography. Install AMPI again or run: pip install cryptography": "Web Push braucht das Python-Paket cryptography. Installiere AMPI neu oder führe aus: pip install cryptography"
 }

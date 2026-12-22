@@ -52,6 +52,7 @@ from .voice import synthesize
 from .vision import Vision
 from .watch import ProcessWatch
 from .webhooks import Webhooks
+from .webpush import WebPush
 
 log = logging.getLogger(__name__)
 JOB_EVENTS = ("print_started", "print_finished", "print_cancelled", "print_error")
@@ -197,6 +198,7 @@ class Hub:
         self._start_heads: dict[str, tuple[str, dict[int, int]]] = {}
         self._ending: set[str] = set()                   # printers whose job end event is on its way
         self.webhooks = Webhooks(self)
+        self.push = WebPush(self)               # notifications on phones and desktops (ADR 0006)
         self.vision = Vision(self)
         self.watch = ProcessWatch(self)
         self.cameras = CameraFeeds(self)               # live camera feeds, one connection per watched camera
@@ -442,6 +444,7 @@ class Hub:
         self.events.append(record)
         self.db.add_event(record)
         self.webhooks.dispatch(record)
+        self.push.dispatch(record)
         if job is not None:
             if job.get("duration_s"):
                 self.maintenance.add_hours(event.printer_id, job["duration_s"] / 3600)
@@ -1026,6 +1029,7 @@ class Hub:
         self.events.append(record.to_dict())
         self.db.add_event(record.to_dict())
         self.webhooks.dispatch(record.to_dict())
+        self.push.dispatch(record.to_dict())
         await self.broadcast({"type": "event", "event": record.to_dict()})
 
     # --- Printer locks ------------------------------------------------

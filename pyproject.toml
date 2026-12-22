@@ -27,6 +27,8 @@ dependencies = [
     "paho-mqtt>=2.0",
     "anthropic>=2.20",
     "pillow>=10",
+    "cryptography>=43",     # Web Push: P-256 and AES-GCM (ADR 0006)
+    "segno>=1.6",           # the QR code for pairing a phone, made here
 ]
 
 [project.urls]

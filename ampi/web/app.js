@@ -231,6 +231,7 @@ $("#login-form").addEventListener("submit", async (e) => {
   try {
     const r = await api("/api/login", { method: "POST", body: { token: $("#login-token").value } });
     S.signIn = true;
+    S.justPaired = !!r.paired;
     applyAccess(r.level);
     $("#login-dialog").close();
     connect();
@@ -296,6 +297,12 @@ function handle(m) {
       loadQueue();
       askSpool();
       maybeOpenSetup();
+      updateBadge();
+      loadPush().then(renderPushCard);
+      if (S.openPrinter && S.states[S.openPrinter]) openControl(S.openPrinter);
+      S.openPrinter = null;
+      if (S.justPaired) pairedGuide();
+      S.justPaired = false;
       break;
     case "spool_questions":
       S.spoolQuestions = m.questions;
@@ -315,11 +322,13 @@ function handle(m) {
       S.states = Object.fromEntries(m.states.map((s) => [s.id, s]));
       renderAll();
       renderLightshow();
+      updateBadge();
       break;
     case "state":
       S.states[m.printer.id] = m.printer;
       updatePrinter(m.printer);
       renderLightshow();
+      updateBadge();
       break;
     case "lightshow":
       lightshowMessage(m);
@@ -5076,6 +5085,7 @@ async function renderSettings(reload = true) {
     h("p", { class: "hint" }, t("AMPI asks GitHub several times a day whether there is something newer. Installed from the source, every new change on the main branch counts; the installers and the Docker image get releases. An update is never installed while a printer prints or preheats.")));
 
   const backups = backupSettings();
+  const phone = phoneSettings();
 
   // Webhooks: new ones only get their id when saved, so a test saves first and looks the webhook up by index
   const hooks = c.webhooks || [];
@@ -5355,7 +5365,7 @@ async function renderSettings(reload = true) {
     h("button", { class: "ghost", type: "button", onclick: () => renderSettings(true) }, t("Discard")),
     h("button", { class: "primary", type: "button", onclick: () => saveSettings() }, t("Save")));
 
-  box.replaceChildren(h("div", { class: "settings" }, ...settingsSections(c, { wizard, printers, announce, tts, rules, vision, ai, stt, materials, costs, webhooks, updates, backups, server, blocks, look })
+  box.replaceChildren(h("div", { class: "settings" }, ...settingsSections(c, { wizard, printers, announce, tts, rules, vision, ai, stt, materials, costs, phone, webhooks, updates, backups, server, blocks, look })
     .map((s) => settingsSectionEl(s)), save));
   renderSettingsNav();
   applySettingsSearch();
@@ -5511,7 +5521,7 @@ function waitForRestart() {
 }
 
 function settingsSections(c, sets) {
-  const { wizard, printers, announce, tts, rules, vision, ai, stt, materials, costs, webhooks, updates, backups, server, blocks, look } = sets;
+  const { wizard, printers, announce, tts, rules, vision, ai, stt, materials, costs, phone, webhooks, updates, backups, server, blocks, look } = sets;
   const token = !!(getPath(c, "server.access_token") || "").trim();
   const state = token ? t("Access token set") : t("No access token");
   const advanced = h("details", { class: "advanced", open: !token || pluginProblem() },
@@ -5523,7 +5533,7 @@ function settingsSections(c, sets) {
     { id: "monitoring", sets: [rules, vision] },
     { id: "ai", sets: [ai, stt] },
     { id: "materials", sets: [materials, costs] },
-    { id: "system", sets: [webhooks, updates, backups, advanced] },
+    { id: "system", sets: [phone, webhooks, updates, backups, advanced] },
     { id: "appearance", sets: [look] },
   ];
 }
@@ -6712,6 +6722,327 @@ function setupSay() {
   return ["wave", t("Done! If you need help, just ask me.")];
 }
 
+/* ---------- The phone: pairing and notifications (ADR 0006) ---------- */
+const PUSH = { reg: null, info: null, sub: null, installPrompt: null };
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const needsAttention = (s) => s.status === "error" || s.status === "paused" || !!s.prompt
+  || (s.alerts || []).some((a) => a.level === "critical");
+const pushEventChoices = () => [["important", t("important events")], ["jobs", t("print jobs only")], ["all", t("all events")]];
+window.addEventListener("beforeinstallprompt", (e) => {     // Chrome and Edge: "Install app" from AMPI's own button
+  e.preventDefault();
+  PUSH.installPrompt = e;
+});
+
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const device = /iPhone/.test(ua) ? "iPhone" : isIOS() ? "iPad" : /Android/.test(ua) ? "Android"
+    : /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : t("Device");
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome"
+    : /Safari\//.test(ua) ? "Safari" : "";
+  return browser && !isStandalone() ? `${device} · ${browser}` : device;
+}
+
+function urlB64ToBytes(text) {
+  const b64 = (text + "=".repeat((4 - (text.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+const sameBytes = (buf, bytes) => !!buf && buf.byteLength === bytes.length && new Uint8Array(buf).every((b, i) => b === bytes[i]);
+
+async function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return null;
+  try {
+    PUSH.reg = await navigator.serviceWorker.register("/sw.js");
+    PUSH.sub = PUSH.reg.pushManager ? await PUSH.reg.pushManager.getSubscription() : null;
+  } catch {
+    PUSH.reg = null;
+  }
+  return PUSH.reg;
+}
+if ("serviceWorker" in navigator) {
+  // A notification tapped while AMPI is open: the service worker asks the page to show that printer
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data && e.data.type === "open-printer" && S.states[e.data.printer]) openControl(e.data.printer);
+  });
+}
+
+// The app badge counts the printers that need someone, as the notifications do
+function updateBadge() {
+  if (!navigator.setAppBadge) return;
+  const n = Object.values(S.states).filter(needsAttention).length;
+  (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+}
+
+// A phone opened from the QR code: #pair=CODE signs it in. After # the code never reaches a server or its log.
+async function pairFromLink() {
+  const m = /^#pair=([A-Za-z0-9-]{4,20})$/.exec(location.hash);
+  if (!m) return false;
+  history.replaceState(null, "", "/");
+  try {
+    const r = await api("/api/login", { method: "POST", body: { token: m[1] } });
+    S.signIn = true;
+    applyAccess(r.level);
+    S.justPaired = true;
+    return true;
+  } catch (e) {
+    toast(t("The code from the QR code did not work: {error}", { error: e.message }), "warn");
+    return false;
+  }
+}
+
+function pushBlocker() {
+  if (!window.isSecureContext) return t("Notifications need AMPI at an HTTPS address, e.g. with “tailscale serve”. The plain network address works for everything else.");
+  if (isIOS() && !isStandalone()) return t("On an iPhone or iPad, add AMPI to the home screen first (Share → Add to Home Screen) and open it from there.");
+  if (!pushSupported()) return t("This browser cannot receive notifications.");
+  if (PUSH.info && !PUSH.info.available) return PUSH.info.reason;
+  if (Notification.permission === "denied") return t("Notifications are blocked for AMPI. Allow them in the browser or system settings, then reload the page.");
+  return "";
+}
+
+async function loadPush() {
+  try {
+    PUSH.info = await api("/api/push");
+  } catch {
+    PUSH.info = null;
+  }
+  return PUSH.info;
+}
+
+function myDevice() {
+  const id = localStorage.getItem("ampi-push-device");
+  return PUSH.sub && PUSH.info ? (PUSH.info.devices || []).find((d) => d.id === id) || null : null;
+}
+
+async function pushOn(events) {
+  // First, while the tap still counts: iOS asks for permission only right after one
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    toast(t("Notifications were not allowed."), "warn");
+    return renderPushCard();
+  }
+  try {
+    const reg = PUSH.reg || (await registerServiceWorker());
+    const info = PUSH.info || (await loadPush());
+    if (!reg || !reg.pushManager || !info || !info.available) throw new Error(pushBlocker() || t("This browser cannot receive notifications."));
+    await navigator.serviceWorker.ready;
+    const key = urlB64ToBytes(info.key);
+    let sub = await reg.pushManager.getSubscription();
+    let replaces = "";
+    const made = sub && sub.options && sub.options.applicationServerKey;
+    if (made && !sameBytes(made, key)) {                       // made for an older key of AMPI
+      replaces = sub.endpoint;
+      await sub.unsubscribe();
+      sub = null;
+    }
+    sub = sub || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+    PUSH.sub = sub;
+    const device = await api("/api/push/devices", { method: "POST", body: { subscription: sub.toJSON(), label: deviceLabel(), events, replaces } });
+    localStorage.setItem("ampi-push-device", device.id);
+    await loadPush();
+    toast(t("Notifications are on for this device."));
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  renderPushCard();
+  renderPushDevices();
+}
+
+async function pushOff() {
+  const mine = myDevice();
+  try {
+    if (PUSH.sub) await PUSH.sub.unsubscribe();
+    PUSH.sub = null;
+    if (mine) await api(`/api/push/devices/${encodeURIComponent(mine.id)}`, { method: "DELETE" });
+    localStorage.removeItem("ampi-push-device");
+    await loadPush();
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  renderPushCard();
+  renderPushDevices();
+}
+
+async function pushChange(id, body) {
+  try {
+    await api(`/api/push/devices/${encodeURIComponent(id)}`, { method: "PATCH", body });
+    await loadPush();
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  renderPushCard();
+  renderPushDevices();
+}
+
+async function pushRemove(id) {
+  try {
+    await api(`/api/push/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (id === localStorage.getItem("ampi-push-device")) {
+      if (PUSH.sub) await PUSH.sub.unsubscribe().catch(() => {});
+      PUSH.sub = null;
+      localStorage.removeItem("ampi-push-device");
+    }
+    await loadPush();
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  renderPushCard();
+  renderPushDevices();
+}
+
+async function pushTest(id) {
+  try {
+    const r = await api(`/api/push/devices/${encodeURIComponent(id)}/test`, { method: "POST" });
+    if (r.ok) toast(t("Test message sent."));
+    else toast(t("The test message failed: {error}", { error: r.error }), "warn");
+    await loadPush();
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  renderPushDevices();
+}
+
+function pushEventSelect(value, onchange) {
+  return h("select", { "aria-label": t("Events"), onchange: (e) => onchange(e.target.value) },
+    pushEventChoices().map(([k, label]) => h("option", { value: k, selected: k === value }, label)));
+}
+
+// Events tab: notifications for the device AMPI is open on – also for a phone signed in for monitoring only
+function renderPushCard() {
+  const box = $("#push-card");
+  if (!box) return;
+  const blocker = pushBlocker();
+  if (blocker) {
+    box.replaceChildren(h("p", { class: "hint push-card" }, h("b", {}, t("Notifications on this device")), " – ", blocker));
+    return;
+  }
+  const mine = myDevice();
+  let events = mine ? mine.events : "important";
+  box.replaceChildren(h("div", { class: "push-card" },
+    h("b", {}, t("Notifications on this device")),
+    h("span", { class: "muted" }, mine ? t("on") : t("AMPI's messages on this device, also while the page is closed.")),
+    pushEventSelect(events, (v) => (mine ? pushChange(mine.id, { events: v }) : (events = v))),
+    mine ? h("button", { class: "plain", type: "button", onclick: () => pushTest(mine.id) }, t("Send test")) : null,
+    mine ? h("button", { class: "ghost", type: "button", onclick: pushOff }, t("Switch off"))
+      : h("button", { class: "primary", type: "button", onclick: () => pushOn(events) }, t("Switch on"))));
+}
+
+// Settings: every device that gets notifications
+async function renderPushDevices(box = $("#push-devices")) {
+  if (!box) return;
+  const info = PUSH.info || (await loadPush());
+  if (!info) return box.replaceChildren();
+  if (!info.available) return box.replaceChildren(h("p", { class: "notice" }, info.reason));
+  const mine = myDevice();
+  const list = info.devices || [];
+  const state = (d) => d.last_error ? t("last error: {error}", { error: d.last_error })
+    : d.last_ok ? t("last message {when}", { when: fmtDate(d.last_ok) }) : t("no message yet");
+  box.replaceChildren(h("h4", {}, t("Devices with notifications")),
+    list.length ? h("ul", { class: "push-devices" }, list.map((d) => h("li", {},
+      h("input", { value: d.label, maxlength: 60, "aria-label": t("Name"), onchange: (e) => pushChange(d.id, { label: e.target.value }) }),
+      pushEventSelect(d.events, (v) => pushChange(d.id, { events: v })),
+      h("span", { class: "muted" }, [mine && mine.id === d.id ? t("this device") : "", state(d)].filter(Boolean).join(" · ")),
+      h("button", { class: "plain", type: "button", onclick: () => pushTest(d.id) }, t("Send test")),
+      h("button", { class: "ghost", type: "button", onclick: () => pushRemove(d.id) }, t("Remove")))))
+      : h("p", { class: "muted" }, t("No device gets notifications yet. Switch them on in the Events tab of the device.")));
+}
+
+function phoneSettings() {
+  const devices = h("div", { id: "push-devices" });
+  renderPushDevices(devices);
+  return h("fieldset", {}, h("legend", {}, t("Phone and notifications")),
+    h("p", { class: "hint" }, t("Open AMPI on a phone with a QR code, add it to the home screen like an app and get AMPI's notifications there – without an app store and without an account.")),
+    h("div", { class: "row" }, h("button", { class: "primary", type: "button", onclick: pairDialog }, t("Connect a phone …"))),
+    devices);
+}
+
+async function pairDialog() {
+  let info;
+  try {
+    info = await api("/api/pair");
+  } catch (e) {
+    return toast(e.message, "warn");
+  }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const own = location.protocol === "https:" && !local ? location.origin : "";
+  const url = h("input", { type: "url", value: info.url || own, placeholder: "https://<computer>.<tailnet>.ts.net", "aria-label": t("Address for the phone") });
+  const level = h("select", { "aria-label": t("Access") },
+    h("option", { value: "full" }, t("full access")), info.read ? h("option", { value: "read" }, t("monitoring only")) : null);
+  const result = h("div", { class: "pair-result" });
+  let timer = null;
+  const show = async () => {
+    try {
+      const r = await api("/api/pair", { method: "POST", body: { url: url.value, level: level.value } });
+      clearInterval(timer);
+      const qr = h("div", { class: "pair-qr", role: "img", "aria-label": t("QR code") });
+      if (r.qr) qr.innerHTML = r.qr;          // an SVG AMPI made itself
+      const left = h("span", { class: "muted" });
+      const ends = Date.now() + r.expires_in * 1000;
+      const tick = () => {
+        const s = Math.max(0, Math.round((ends - Date.now()) / 1000));
+        left.textContent = s ? t("valid for {time}", { time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` })
+          : t("expired – show a new QR code");
+        if (!s) clearInterval(timer);
+      };
+      if (r.code) {
+        tick();
+        timer = setInterval(tick, 1000);
+      }
+      result.replaceChildren(
+        r.https ? null : h("p", { class: "notice" }, t("Without HTTPS the phone can open AMPI, but it cannot get notifications.")),
+        r.qr ? qr : h("p", { class: "notice info" }, t("The QR code needs the Python package segno. Open this address on the phone instead:")),
+        h("p", { class: "pair-link" }, h("a", { href: r.link, target: "_blank", rel: "noopener" }, r.url)),
+        r.code ? h("p", { class: "pair-code" }, h("b", {}, r.code), " ", left) : null,
+        h("ol", { class: "pair-steps" },
+          h("li", {}, t("Point the phone's camera at the QR code and open the address.")),
+          h("li", {}, t("iPhone or iPad: in Safari tap Share → “Add to Home Screen”. Android: browser menu → “Install app” or “Add to Home screen”.")),
+          h("li", {}, r.code ? t("Open AMPI from the home screen. If it asks for a sign-in, type the code shown here.") : t("Open AMPI from the home screen.")),
+          h("li", {}, t("In AMPI on the phone, tap Events and switch on notifications."))),
+        r.code ? h("p", { class: "hint" }, t("Keep this window open until the phone is signed in: closing it ends the code.")) : null);
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const d = openPanelDialog(t("Connect a phone"),
+    h("div", { class: "pair" },
+      h("p", { class: "hint" }, info.sign_in
+        ? t("The QR code holds AMPI's address and a code valid for 10 minutes – never your access token.")
+        : t("The QR code holds AMPI's address. This AMPI asks for no sign-in, so the phone needs no code.")),
+      h("label", { class: "pair-field" }, h("span", {}, t("Address for the phone")), url),
+      info.source === "tailscale" ? h("p", { class: "hint" }, t("AMPI found this address in “tailscale serve”.")) : null,
+      info.sign_in ? h("label", { class: "pair-field" }, h("span", {}, t("Access")), level) : null,
+      h("div", { class: "row" }, h("button", { class: "primary", type: "button", onclick: show }, t("Show QR code"))),
+      result));
+  d.addEventListener("close", () => {
+    clearInterval(timer);
+    api("/api/pair", { method: "DELETE" }).catch(() => {});
+  }, { once: true });
+  if (url.value) show();
+}
+
+// Right after the QR code signed a phone in: what comes next on this device
+function pairedGuide() {
+  const blocker = pushBlocker();
+  const steps = isStandalone() ? []
+    : isIOS() ? [t("Tap Share at the bottom of Safari."), t("Choose “Add to Home Screen”."),
+      t("Open AMPI from the home screen. If it asks for a sign-in, type the code shown with the QR code.")]
+      : [t("Install AMPI like an app: browser menu → “Install app” or “Add to Home screen”.")];
+  openPanelDialog(t("Connected"),
+    h("div", { class: "pair" },
+      h("p", {}, t("This device is now connected to AMPI.")),
+      steps.length ? h("ol", { class: "pair-steps" }, steps.map((s) => h("li", {}, s))) : null,
+      h("div", { class: "row" },
+        !isStandalone() && PUSH.installPrompt ? h("button", { class: "primary", type: "button", onclick: () => {
+          PUSH.installPrompt.prompt();
+          PUSH.installPrompt = null;
+        } }, t("Install app")) : null,
+        blocker ? null : h("button", { class: "primary", type: "button", onclick: () => {
+          $("#panel-dialog").close();
+          pushOn("important");
+        } }, t("Switch on notifications"))),
+      blocker && isStandalone() ? h("p", { class: "hint" }, blocker) : null));
+}
+
 /* ---------- Start ---------- */
 (async function init() {
   applyTheme(currentTheme());
@@ -6719,6 +7050,14 @@ function setupSay() {
   await setLanguage(document.documentElement.lang || localStorage.getItem("ampi-lang")
     || ((navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en"));
   document.addEventListener("click", unlockAudio, { once: true });
+  await registerServiceWorker();
+  // A notification opens /?printer=<id>#control: that printer, once the printers are known
+  const query = new URLSearchParams(location.search);
+  if (query.get("printer")) {
+    S.openPrinter = query.get("printer");
+    history.replaceState(null, "", `/${location.hash}`);
+  }
+  await pairFromLink();
   try {
     const a = await api("/api/auth");
     if (a.language && a.language !== I18N.lang) await setLanguage(a.language);

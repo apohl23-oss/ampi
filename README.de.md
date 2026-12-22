@@ -89,6 +89,9 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 - **Regeln mit automatischer Reaktion** – Temperaturgrenzen (Standard: pausieren und Heizungen aus), Abweichung vom
   Sollwert, Heizung ohne Druck.
 - **Wartung und Statistik** – Wartungsplan nach Druckstunden und/oder Tagen, Druckhistorie (SQLite), Erfolgsquote.
+- **Auf dem Handy** – das Handy per QR-Code koppeln, den AMPI anzeigt, AMPI wie eine App auf den Home-Bildschirm
+  legen und dort Benachrichtigungen bekommen, auch wenn die App geschlossen ist (Web Push, iPhone/iPad ab iOS 16.4,
+  Android, Desktop-Browser) – ohne Konto, ohne App-Store, ohne Vermittlungsdienst.
 - **Anbindungen** – Webhooks (JSON, ntfy, Discord, Slack), ein MCP-Server für KI-Clients wie Claude Code und
   Prometheus-Metriken für Grafana.
 
@@ -238,9 +241,16 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
    aktiv sein). Danach ist AMPI unter `https://<rechner>.<tailnet>.ts.net/` erreichbar, nur im Tailnet.
 3. Unter **Einstellungen → Server** ein Zugangstoken setzen – `tailscale serve` leitet an `127.0.0.1` weiter, hier
    legt AMPI also keines von selbst an.
-4. iPhone und iPad: Adresse in Safari öffnen, anmelden, dann *Teilen → Zum Home-Bildschirm*. In der App vom Home-Bildschirm
-   noch einmal anmelden (iOS trennt deren Speicher von Safari). Nach dem Öffnen einmal „Ansagen an“ antippen – iOS
-   gibt Ton erst nach einer Berührung frei. Das Mikrofon braucht HTTPS.
+4. Handy verbinden: **Einstellungen → Benachrichtigungen & System → Handy verbinden …** zeigt einen QR-Code mit
+   AMPIs Adresse (aus `tailscale serve`) und einem Code, der 10 Minuten gilt – nie dem Token. Scannen, und das Handy
+   ist angemeldet. Danach *Teilen → Zum Home-Bildschirm* (iPhone, iPad) oder *App installieren* (Android); fragt die
+   App vom Home-Bildschirm nach einer Anmeldung (iOS trennt deren Speicher von Safari), den Code eintippen, der neben
+   dem QR-Code steht.
+5. Benachrichtigungen: in der App **Ereignisse → Benachrichtigungen auf diesem Gerät → Einschalten**. AMPI schickt sie
+   selbst, Ende-zu-Ende-verschlüsselt, über den Push-Dienst des Handys (Web Push; Details in
+   [ADR 0006](docs/adr/0006-web-push.md)). Sie brauchen HTTPS, genau wie das Mikrofon und der Service Worker, mit dem
+   die App auch ohne Verbindung startet.
+6. Nach dem Öffnen einmal „Ansagen an“ antippen – iOS gibt Ton erst nach einer Berührung frei.
 
 ### Zugangstoken
 

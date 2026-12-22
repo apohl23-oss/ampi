@@ -250,6 +250,27 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .lib-result ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
 .backup-items { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
 .backup-items li { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+/* The phone: pairing and notifications (ADR 0006) */
+#push-card:empty { display: none; }
+.push-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.push-card > .muted { flex: 1 1 220px; }
+.push-devices { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; font-size: 13px; }
+.push-devices li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.push-devices li > input { flex: 1 1 160px; min-width: 0; }
+.push-devices li > .muted { flex: 1 1 100%; }
+.pair { display: grid; gap: 10px; max-width: 460px; }
+.pair-field { display: grid; gap: 4px; }
+.pair-result { display: grid; gap: 10px; justify-items: center; text-align: center; }
+.pair-result > .notice, .pair-steps, .pair-result > .hint { justify-self: stretch; text-align: left; }
+/* A QR code needs dark modules on a light ground in every design, and a quiet zone around it */
+.pair-qr { background: #fff; padding: 6px; border-radius: var(--radius-sm); line-height: 0; }
+.pair-qr svg { display: block; width: min(64vw, 240px); height: auto; }
+.pair-link { margin: 0; word-break: break-all; }
+.pair-code { margin: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.pair-code b { font: 600 28px/1.1 var(--font-mono); letter-spacing: .12em; }
+.pair-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 /* Inventory: totals per material, then search, filters and sorting */
 .spool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .spool-summary .total { font-family: var(--font-display); font-weight: 700; margin-right: 4px; }

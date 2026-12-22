@@ -122,8 +122,18 @@ Speech output and recognition are configured under **Settings → Speech output*
 1. Install [Tailscale](https://tailscale.com) on the AMPI computer and on your phone, sign in with the same account.
 2. In the Tailscale admin console enable MagicDNS and HTTPS certificates.
 3. On the AMPI computer: `sudo tailscale serve --bg --https=443 http://127.0.0.1:8770`
-4. Open `https://<computer>.<tailnet>.ts.net/` on the phone. AMPI is reachable only inside your tailnet.
-5. iPhone: *Share → Add to Home Screen*, sign in once more inside the home-screen app, tap "Voice on" once.
+4. In AMPI on the computer: **Settings → Notifications & system → Connect a phone …**. AMPI finds the address
+   `tailscale serve` gives it and shows a QR code. Scan it with the phone's camera: the phone opens AMPI and is
+   signed in. The QR code holds a code valid for 10 minutes, never your access token. AMPI is reachable only inside
+   your tailnet.
+5. Add AMPI to the home screen: iPhone and iPad *Share → Add to Home Screen*, Android browser menu → *Install app*.
+   If the home-screen app asks for a sign-in, type the code shown next to the QR code (while the dialog is open).
+6. In the app tap **Events → Notifications on this device → Switch on**. AMPI's messages now arrive while the app is
+   closed (Web Push, iOS 16.4 or newer; no account and no app store). Pick *important events*, *print jobs only* or
+   *all events*; the devices are listed under Settings → Notifications & system. Tap "Voice on" once for announcements.
+
+Notifications need AMPI at an HTTPS address; the plain network address `http://192.168.…` works for everything else.
+Behind your own reverse proxy with a certificate (for example on a Synology) the same steps work with that address.
 
 ## 7. Run it on a home server
 

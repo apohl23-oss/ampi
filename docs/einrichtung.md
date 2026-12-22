@@ -124,8 +124,21 @@ einen API-Schlüssel. Sprachausgabe und -erkennung stellst du unter **Einstellun
 1. [Tailscale](https://tailscale.com) auf dem AMPI-Rechner und dem Handy installieren und mit demselben Konto anmelden.
 2. In der Tailscale-Verwaltung MagicDNS und HTTPS-Zertifikate aktivieren.
 3. Auf dem AMPI-Rechner: `sudo tailscale serve --bg --https=443 http://127.0.0.1:8770`
-4. Am Handy `https://<rechner>.<tailnet>.ts.net/` öffnen. AMPI ist nur in deinem Tailnet erreichbar.
-5. iPhone: *Teilen → Zum Home-Bildschirm*, in der Home-Bildschirm-App noch einmal anmelden, einmal auf „Ansagen an“ tippen.
+4. In AMPI am Rechner: **Einstellungen → Benachrichtigungen & System → Handy verbinden …**. AMPI findet die Adresse,
+   die `tailscale serve` ihm gibt, und zeigt einen QR-Code. Mit der Kamera des Handys scannen: Das Handy öffnet AMPI
+   und ist angemeldet. Der QR-Code enthält einen Code, der 10 Minuten gilt, nie dein Zugangstoken. AMPI ist nur in
+   deinem Tailnet erreichbar.
+5. AMPI auf den Home-Bildschirm legen: iPhone und iPad *Teilen → Zum Home-Bildschirm*, Android Browsermenü →
+   *App installieren*. Fragt die Home-Bildschirm-App nach einer Anmeldung, den Code eintippen, der neben dem QR-Code
+   steht (solange der Dialog offen ist).
+6. In der App **Ereignisse → Benachrichtigungen auf diesem Gerät → Einschalten** tippen. AMPIs Meldungen kommen jetzt
+   auch bei geschlossener App an (Web Push, ab iOS 16.4; ohne Konto und ohne App-Store). Zur Wahl stehen *wichtige
+   Ereignisse*, *nur Druckaufträge* oder *alle Ereignisse*; die Geräte stehen unter Einstellungen → Benachrichtigungen
+   & System. Für Ansagen einmal auf „Ansagen an“ tippen.
+
+Benachrichtigungen brauchen AMPI unter einer HTTPS-Adresse; die normale Netzwerkadresse `http://192.168.…` reicht für
+alles andere. Hinter einem eigenen Reverse-Proxy mit Zertifikat (z. B. auf einer Synology) klappt es genauso mit
+dessen Adresse.
 
 ## 7. Auf einem Heimserver betreiben
 

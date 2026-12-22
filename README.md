@@ -84,6 +84,9 @@ send, print queues and the filament of an AMS tray.
 - **Rules with automatic reactions** – temperature limits (default: pause and heaters off), deviation from target,
   heating without a print.
 - **Maintenance and statistics** – maintenance plan by print hours and/or days, print history (SQLite), success rate.
+- **On the phone** – pair a phone with a QR code AMPI shows, add AMPI to the home screen like an app and get its
+  notifications there while the app is closed (Web Push, iPhone/iPad from iOS 16.4, Android, desktop browsers) –
+  no account, no app store, no relay.
 - **Connections** – webhooks (JSON, ntfy, Discord, Slack), an MCP server for AI clients such as Claude Code, and
   Prometheus metrics for Grafana.
 
@@ -226,9 +229,14 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
    your tailnet.
 3. Set an access token under **Settings → Server** – `tailscale serve` forwards to `127.0.0.1`, so AMPI does not
    create one by itself here.
-4. iPhone and iPad: open the address in Safari, sign in, then *Share → Add to Home Screen*. Sign in once more inside the
-   home-screen app (iOS keeps its storage separate from Safari). Tap "Voice on" once after opening – iOS only plays
-   sound after a tap. The microphone needs HTTPS.
+4. Connect the phone: **Settings → Notifications & system → Connect a phone …** shows a QR code with AMPI's
+   address (found in `tailscale serve`) and a code valid for 10 minutes – never the token. Scan it, and the phone is
+   signed in. Then *Share → Add to Home Screen* (iPhone, iPad) or *Install app* (Android); if the home-screen app asks
+   for a sign-in (iOS keeps its storage separate from Safari), type the code shown next to the QR code.
+5. Notifications: in the app, **Events → Notifications on this device → Switch on**. AMPI sends them itself, end-to-end
+   encrypted, through the phone's own push service (Web Push; details in [ADR 0006](docs/adr/0006-web-push.md)). They
+   need HTTPS, as do the microphone and the service worker that lets the app start without a connection.
+6. Tap "Voice on" once after opening – iOS only plays sound after a tap.
 
 ### Access tokens
 
