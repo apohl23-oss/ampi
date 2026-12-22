@@ -442,6 +442,16 @@ def print_trays(report: dict) -> dict[int, str] | None:
     return used
 
 
+def start_trays(mappings: dict) -> dict[int, str]:
+    """The trays a start AMPI sends chose, {filament index: slot id}, from its use_ams and ams_mapping (see
+    filament_mapping). The external spool has no tray number in ams_mapping, so it is left out there: "ext" only when
+    the print uses that one filament."""
+    trays = dict(print_trays({"ams_mapping": mappings.get("ams_mapping")}) or {})
+    if mappings.get("use_ams") is False and len(trays) <= 1 and trays:
+        trays = {0: "ext"}
+    return trays
+
+
 def _color(value) -> str:
     text = str(value or "")
     return f"#{text[:6].upper()}" if len(text) >= 6 else ""
@@ -1208,12 +1218,7 @@ class BambuPrinter(PrinterDriver):
         seq = str(next(self._seq))
         waiting = asyncio.get_running_loop().create_future()
         self._acks[seq] = ("project_file", waiting)
-        # The trays AMPI chose, in case the printer's ams_mapping echo is missed (the external spool has no tray
-        # number in ams_mapping, so it is left out there: "ext" only when this print uses that one filament)
-        mapping = dict(print_trays({"ams_mapping": mappings.get("ams_mapping")}) or {})
-        if mappings.get("use_ams") is False and len(mapping) <= 1 and mapping:
-            mapping = {0: "ext"}
-        self._pending_trays = mapping
+        self._pending_trays = start_trays(mappings)     # in case the printer's ams_mapping echo is missed
         log.info("%s: starting %s (url %s, plate %s, use_ams %s, ams_mapping %s)", self.state.name, filename, url,
                  int(plate or 1), bool(mappings.get("use_ams")), mappings.get("ams_mapping"))
         try:

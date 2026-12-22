@@ -8,6 +8,7 @@ Commands only change the simulation.
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import math
@@ -19,7 +20,8 @@ from pathlib import Path
 from ..gcode_check import model_info
 from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, PrintObject
-from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report
+from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report, start_trays
+from .bambu_files import PlateObjects, read_plate
 from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target
 from .moonraker import (GATE_SLOT, build_state, check_mmu_slot, mmu_slot_options, mmu_slot_script,
                         mmu_slot_suggestion, mmu_slots, mmu_tools, skip_lock)
@@ -227,6 +229,11 @@ class DemoPrinter(PrinterDriver):
         self.model_s = self.total_s
         self.sent: dict[str, bytes] = {}      # files AMPI sent: they print in SENT_JOB_S, then finish, and download
         self.short = self.finished = False    # the running print is one AMPI sent / it has finished
+        # A sent print on a demo Bambu printer: the trays its start chose and the plate it prints – what a real one's
+        # report and print file tell print_usage. The plate is read from the sent file once, when the hub asks.
+        self.sent_trays: dict[int, str] = {}
+        self.sent_plate: int | None = None
+        self._plate: tuple[str, PlateObjects | None] | None = None
         # The demo AMS (X1C): material, colour, profile, remaining %; the first three spools carry a tag (demo_tags)
         self.trays = [["PLA", "161616FF", "PLA Basic", 80], ["PLA", "F2F2F2FF", "PLA Basic", 45],
                       ["PETG", "1E5BD8FF", "PETG HF", 100], ["PLA", "C9A13BFF", "PLA Silk", 15]]
@@ -630,4 +637,40 @@ class DemoPrinter(PrinterDriver):
         self.progress0, self.started, self.scenario = 0.0, time.time(), "printing"
         self.short = filename in self.sent
         self.total_s = SENT_JOB_S * SPEED if self.short else self.model_s
+        self.sent_trays = start_trays(mappings) if self.short and self.card is not None and mappings else {}
+        self.sent_plate, self._plate = plate, None
         self.skipped.clear()
+
+    # --- What a sent print used (demo Bambu printers, like BambuPrinter.print_usage) -------------------------------
+    async def print_usage(self, filename: str) -> list[dict] | None:
+        """The grams of each filament from the plate of the file AMPI sent, the trays as its start chose them; None
+        for the demo's own prints (no file behind them) and for printers the G-code check reads (Klipper)."""
+        plate = await self._sent_plate_of(filename)
+        if plate is None or not plate.filaments:
+            return None
+        return [{"index": index, "used_g": used, "slot": self.sent_trays.get(index)}
+                for index, used in sorted(plate.filaments.items()) if used > 0]
+
+    async def skipped_share(self, filename: str, skipped: dict[str, int | None],
+                            end_layer: int | None = None) -> dict[int, float] | None:
+        plate = await self._sent_plate_of(filename)
+        return plate.use.left_out(skipped, end_layer) if plate is not None and plate.use is not None else None
+
+    async def printed_share(self, filename: str, end_layer: int) -> dict[int, float] | None:
+        plate = await self._sent_plate_of(filename)
+        return plate.use.printed_share(end_layer) if plate is not None and plate.use is not None else None
+
+    async def _sent_plate_of(self, filename: str) -> PlateObjects | None:
+        """The plate of the sent print that runs or ended last, if filename names it (read once, in a thread)."""
+        if self.card is None or not self.short or self.filename not in self.sent:
+            return None
+        if str(filename or "").rpartition("/")[2] != self.filename.rpartition("/")[2]:
+            return None
+        if self._plate is None or self._plate[0] != self.filename:
+            try:
+                plate = await asyncio.to_thread(read_plate, io.BytesIO(self.sent[self.filename]), self.sent_plate)
+            except Exception as exc:          # not a sliced 3MF, several plates without a hint …
+                log.info("%s: no filament use for %s: %s", self.state.name, self.filename, exc)
+                plate = None
+            self._plate = (self.filename, plate)
+        return self._plate[1]

@@ -99,6 +99,69 @@ def test_a_demo_bambu_printer_takes_a_file_prints_it_and_finishes():
     asyncio.run(scenario())
 
 
+def test_a_sent_demo_print_reports_what_it_used_like_a_real_bambu_printer():
+    """The grams come from the plate of the sent 3MF, the trays from the start's ams_mapping – as print_usage of a
+    real Bambu printer reads them from the print file and the report. The demo's own prints and Klipper printers have
+    none: the hub reads those through the G-code check."""
+    import io
+
+    from ampi.printers.bambu_files import read_plate
+    from tests.test_bambu_usage import three_mf
+
+    async def scenario():
+        x1 = demo("demo-x1c")
+        await x1.cancel()
+        await x1.upload("organizer.gcode.3mf", three_mf(plates=(2,)))
+        await x1.start_print("organizer.gcode.3mf", mappings={"use_ams": True, "ams_mapping": [1, 2]}, plate=2)
+        expected = [{"index": 0, "used_g": 2.97, "slot": "1-2"}, {"index": 1, "used_g": 6.16, "slot": "1-3"}]
+        assert await x1.print_usage("organizer.gcode.3mf") == expected            # while it runs
+        x1.started -= SENT_JOB_S + 1
+        x1.refresh()
+        assert x1.state.status == "complete"
+        assert await x1.print_usage("/organizer.gcode.3mf") == expected           # after it, by the file's name
+        assert await x1.print_usage("other.3mf") is None                          # not this print
+        plate = read_plate(io.BytesIO(three_mf(plates=(2,))), 2)                 # the same plate pass as a real one
+        assert await x1.skipped_share("organizer.gcode.3mf", {"12": 1}) == plate.use.left_out({"12": 1}, None)
+        assert await x1.printed_share("organizer.gcode.3mf", 2) == plate.use.printed_share(2)
+        await x1.start_print("Benchy_multicolor.3mf")                             # a file of its own
+        assert await x1.print_usage("Benchy_multicolor.3mf") is None
+        await x1.upload("plain.3mf", b"not a zip")
+        x1.active = False
+        await x1.start_print("plain.3mf", mappings={"use_ams": False, "ams_mapping": [0]})
+        assert x1.sent_trays == {0: "ext"} and await x1.print_usage("plain.3mf") is None
+        u1 = demo("demo-u1")
+        assert await u1.print_usage(u1.state.filename or "x.gcode") is None
+    asyncio.run(scenario())
+
+
+def test_the_hub_takes_a_sent_demo_print_off_its_spools(tmp_path):
+    from ampi.monitor import Event
+    from tests.test_bambu_usage import three_mf
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        cfg = dict(next(p for p in DEMO_PRINTERS if p["id"] == "demo-x1c"))
+        x1 = create_driver(cfg, hub._on_state)
+        x1.refresh()
+        hub.drivers[x1.state.id], hub.states[x1.state.id] = x1, x1.state
+        await x1.cancel()
+        await x1.upload("organizer.gcode.3mf", three_mf(plates=(2,)))
+        await x1.start_print("organizer.gcode.3mf", mappings={"use_ams": True, "ams_mapping": [1, 2]}, plate=2)
+        x1.refresh()
+        loaded = hub.spools.assigned(x1.state.id)                   # the demo AMS's tagged spools, as AMPI keeps them
+        assert {"1-2", "1-3"} <= set(loaded)
+        before = {s["id"]: s["remaining"] for s in hub.spools.list()}
+        job = hub.jobs.on_event(Event(x1.state.id, x1.state.name, "print_started", "info", "started"), x1.state,
+                                hub.spools.assigned(x1.state.id))
+        await hub._use_filament(job, 1.0, {"1-1", "1-2", "1-3", "1-4"})
+        used = {s["id"]: before[s["id"]] - s["remaining"] for s in hub.spools.list()}    # kept to 0.1 g
+        assert used[loaded["1-2"]] == pytest.approx(2.97, abs=0.05)
+        assert used[loaded["1-3"]] == pytest.approx(6.16, abs=0.05)
+        assert sum(used.values()) == pytest.approx(2.97 + 6.16, abs=0.1)   # no other spool is charged
+        assert hub.events[-1]["kind"] == "spool_used"
+    asyncio.run(scenario())
+
+
 def test_a_demo_bambu_printer_takes_the_filament_of_a_slot():
     async def scenario():
         x1, mini = demo("demo-x1c"), demo("demo-a1mini-2")
