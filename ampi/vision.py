@@ -61,14 +61,39 @@ LOOK_PROMPT = (
     "question if there is one. At most four sentences in {language}, no Markdown."
 )
 TREE_STYLES = ("organic", "tree")          # support_type tree(auto), tree(manual); support_style organic, tree_*
-# What a printer model shows besides the print in every image (model-facing, therefore English). The Snapmaker U1
-# parks its four heads along the side and flushes the nozzle there at every head change: the model took that purge
-# waste for loose filament nests and paused a good print twice in a row.
+# What a printer model shows besides the print in every image (model-facing, therefore English), keyed by the
+# model a driver reports (state.model). The Snapmaker U1 parks its four heads along the side and flushes the nozzle
+# there at every head change: the model took that purge waste for loose filament nests and paused a good print twice
+# in a row (measured on that alarm image). The other notes follow the makers' documentation and reviews and are not
+# measured on an alarm image yet: the H2 series (H2D, H2D Pro, H2C) wipes at a purge wiper above the left inner
+# liner and drops the waste through a purge chute out of the back (Bambu wiki and store), the H2C keeps spare hotends
+# in its Vortek rack on the right; the Creator 5 docks its heads on the right side and leaves small purge bundles from
+# loading and the start of a print, with no bin (reviews of the Creator 5 and 5 Pro); SwapTek tool changers (P3C, H3C)
+# keep idle PrintTools in a rack and prime every new tool on a small wipe tower (Bambu's FAQ).
+_H2 = ("This printer is a Bambu Lab H2 series printer: it wipes the nozzle at a purge wiper on the left side and "
+       "drops the purge waste into a purge chute that leads out of the back of the machine. Purge waste at the wiper "
+       "and in the chute is normal and not a failure; judge the parts on the bed and their supports.")
+_CREATOR5 = ("This printer is a FlashForge Creator 5 tool changer: its four tool heads park in docks on the right side "
+             "of the printer, and it purges filament when it loads a head and at the start of a print, at its nozzle "
+             "wiper or in the back right corner, where small tangled bundles of purge waste stay until somebody "
+             "clears them. Parked heads and that purge waste are normal and not a failure; judge the parts on the bed "
+             "and their supports.")
+_SWAPTEK = ("This printer is a Bambu Lab tool changer (SwapTek): the PrintTools that are not printing wait in their "
+            "tool rack, and at every tool change the new tool primes a little filament onto a small wipe tower beside "
+            "the parts. Parked PrintTools and the wipe tower are normal and not a failure; judge the parts on the bed "
+            "and their supports.")
 MODEL_NOTES = {
     "u1": ("This printer is a Snapmaker U1: its four tool heads park in a row along the side of the frame, and at "
            "every head change it flushes and wipes the nozzle there. Tangled, multicoloured purge waste below and "
            "beside the parked heads, in the corner next to them, is normal and not a failure; judge the parts on the "
            "bed and their supports."),
+    "h2": _H2,                                      # H2D and H2D Pro
+    "h2c": _H2 + (" On the right side it keeps spare hotends in its Vortek rack; hotends parked there are normal "
+                  "too."),
+    "creator5": _CREATOR5,
+    "creator5pro": _CREATOR5.replace("FlashForge Creator 5 tool changer", "FlashForge Creator 5 Pro tool changer"),
+    "p3c": _SWAPTEK,
+    "h3c": _SWAPTEK,
 }
 HISTORY = 60                  # image checks kept per print for its report
 AI_THRESHOLD = 0.7            # confidence needed for a hit

@@ -286,12 +286,13 @@ class WebPush:
 
     # messages
     def message(self, record: dict) -> dict:
-        """What the service worker shows for an event of AMPI's event list."""
+        """What the service worker shows for an event of AMPI's event list. The title never is "AMPI": iOS writes
+        "from AMPI" under every notification of the web app, so the name would stand there twice."""
         pid = str(record.get("printer_id") or "")
         kind = str(record.get("kind") or "")
         urgent = kind in URGENT or record.get("severity") == "critical"
         states = [s.to_dict() for s in self.hub.states.values()]
-        return {"title": record.get("printer_name") or "AMPI", "body": str(record.get("text") or ""),
+        return {"title": record.get("printer_name") or tr("Notification"), "body": str(record.get("text") or ""),
                 "tag": f"ampi:{pid}:{kind}" if urgent else f"ampi:{pid}:job", "printer": pid,
                 "url": f"/?printer={pid}#control" if pid in self.hub.states else "/", "urgent": urgent,
                 "badge": sum(needs_attention(s) for s in states), "time": int(record.get("ts") or time.time())}
@@ -360,8 +361,8 @@ class WebPush:
 
     async def test(self, device_id: str) -> tuple[bool, str]:
         device = self._find(device_id)
-        message = {"title": "AMPI", "body": tr("Notifications on this device work."), "tag": "ampi:test",
-                   "printer": "", "url": "/", "urgent": False,
+        message = {"title": tr("Test notification"), "body": tr("Notifications on this device work."),
+                   "tag": "ampi:test", "printer": "", "url": "/", "urgent": False,
                    "badge": sum(needs_attention(s.to_dict()) for s in self.hub.states.values()),
                    "time": int(time.time())}
         return await self.send(device, message)

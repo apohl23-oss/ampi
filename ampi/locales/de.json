@@ -988,6 +988,8 @@
   "Device": "Gerät",
   "Enter the address at which the phone reaches AMPI, e.g. https://<computer>.<tailnet>.ts.net": "Gib die Adresse ein, unter der das Handy AMPI erreicht, z. B. https://<rechner>.<tailnet>.ts.net",
   "Notifications on this device work.": "Benachrichtigungen auf diesem Gerät funktionieren.",
+  "Test notification": "Testbenachrichtigung",
+  "Notification": "Benachrichtigung",
   "Set a monitoring token first (Settings → Advanced).": "Lege zuerst ein Überwachungstoken fest (Einstellungen → Erweitert).",
   "The browser sent incomplete keys.": "Der Browser hat unvollständige Schlüssel geschickt.",
   "This code is wrong or has expired. Show a new QR code in AMPI's settings.": "Dieser Code ist falsch oder abgelaufen. Lass dir in den AMPI-Einstellungen einen neuen QR-Code zeigen.",

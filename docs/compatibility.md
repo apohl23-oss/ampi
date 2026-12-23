@@ -124,6 +124,18 @@ suggest them.
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
 and replayed by the test suite, so a change in AMPI cannot silently break it.
 
+## Phone and notifications (Web Push)
+
+AMPI sends its events to devices as Web Push notifications, with its own VAPID keys and no account, relay or app
+store ([ADR 0006](adr/0006-web-push.md)). Push needs AMPI at an HTTPS address, see the
+[setup guide](setup.md#6-use-it-from-your-phone-with-tailscale).
+
+| Device | Status |
+|---|---|
+| iPhone, AMPI added to the home screen | ✅ confirmed (23 Dec 2026): pairing with the QR code and notifications |
+| PC, Google Chrome on Windows | ✅ confirmed (23 Dec 2026): notifications |
+| Android, other desktop browsers (Edge, Firefox, Safari) | 🟡 implemented after the Web Push standards (RFC 8030, 8291, 8292), not yet confirmed – reports welcome |
+
 ## Expected to work – reports welcome
 
 | Printer family | Why it should work | Known limits |

@@ -6,6 +6,8 @@ printer and file name; a file AMPI never checked keeps the general prompt."""
 
 import asyncio
 
+import pytest
+
 from ampi.gcode_check import analyze
 from ampi.hub import Hub
 from tests.test_gcode import GOOD_BODY, orca_file
@@ -126,6 +128,37 @@ def test_the_check_and_the_look_of_a_u1_carry_the_note(tmp_path):
     (check_prompt, _), (_, look_question) = asyncio.run(scenario())
     assert "purge waste below and beside the parked heads" in check_prompt
     assert "purge waste below and beside the parked heads" in look_question
+
+
+@pytest.mark.parametrize(("model", "name", "normal"), [
+    ("h2", "Bambu Lab H2 series", "purge chute"),               # H2D and H2D Pro
+    ("h2c", "Bambu Lab H2 series", "Vortek rack"),
+    ("creator5", "FlashForge Creator 5 tool changer", "purge waste"),
+    ("creator5pro", "FlashForge Creator 5 Pro tool changer", "purge waste"),
+    ("p3c", "SwapTek", "wipe tower"),
+    ("h3c", "SwapTek", "wipe tower"),
+])
+def test_other_multi_head_printers_name_what_they_leave_beside_the_print(tmp_path, model, name, normal):
+    """The H2 series, the Creator 5 and the SwapTek tool changers also show purge waste, parked heads or a wipe tower
+    in every image: their note reaches the check and the look like the U1's, after the slicer sentence."""
+    hub, _printer, _seen = scenario_hub(tmp_path)
+    hub.states["p"].model = model
+    hub.states["p"].filename = "anderes.gcode"
+    note = hub.vision.context_note("p")
+    assert name in note and normal in note and "not a failure" in note and "Snapmaker" not in note
+    hub._note_print_context("p", "a.gcode", {"support": True, "support_type": "normal(auto)", "support_style": "",
+                                             "prime_tower": False})
+    hub.states["p"].filename = "a.gcode"
+    assert hub.vision.context_note("p") == "The slicer settings of this print add support structures under " \
+        "overhangs. They are expected in the image and are not a failure. " + note
+
+
+@pytest.mark.parametrize("model", ["x1", "p1", "a1", "a1mini", "p2", "h2s", ""])
+def test_single_nozzle_printers_have_no_model_note(tmp_path, model):
+    hub, _printer, _seen = scenario_hub(tmp_path)
+    hub.states["p"].model = model
+    hub.states["p"].filename = "anderes.gcode"
+    assert hub.vision.context_note("p") == ""
 
 
 def test_the_general_prompt_lists_purge_waste_as_normal():

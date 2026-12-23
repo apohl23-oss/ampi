@@ -347,3 +347,16 @@ def test_the_test_message(tmp_path):
     assert shown["tag"] == "ampi:test" and shown["body"]
     with pytest.raises(PushError):
         asyncio.run(push.test("nope"))
+
+
+def test_no_notification_is_titled_ampi(tmp_path):
+    """iOS writes "from AMPI" under every notification of the web app: a title "AMPI" stood there twice ("AMPI / from
+    AMPI"). The test message and an event without a printer name get titles of their own."""
+    push = make(tmp_path)
+    sub, ua_key, auth = subscription()
+    device = push.add(sub)
+    asyncio.run(push.test(device["id"]))
+    test_title = json.loads(decrypt(push._post.calls[0][1], ua_key, auth))["title"]
+    nameless = push.message({"printer_id": "gone", "kind": "print_finished"})["title"]
+    assert test_title and nameless and "AMPI" not in (test_title, nameless)
+    assert push.message({"printer_id": "u1", "printer_name": "U1", "kind": "print_finished"})["title"] == "U1"
