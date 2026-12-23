@@ -44,8 +44,10 @@ PROMPT = (
     "filament that hangs, curls or piles up, often at the nozzle or dragged across the bed), the part detached from "
     "the bed or knocked over, a blob of plastic around the nozzle, printing into the air, a clear layer shift. Normal "
     "and NOT a failure: support structures (also tree or organic supports, whose thin, curved branches rise in "
-    "an orderly way from the bed or the part and fork under overhangs), purge lines, a purge or prime tower, a "
-    "partly finished part, motion blur, reflections. Answer only with this JSON and nothing else: "
+    "an orderly way from the bed or the part and fork under overhangs), purge lines, a purge or prime tower, purge "
+    "waste (tangles, blobs or strands of flushed filament in a purge bin, waste chute or wiping station beside the "
+    "bed or below parked tool heads), a partly finished part, motion blur, reflections. Answer only with this JSON "
+    "and nothing else: "
     '{{"visible": true|false, "failure": true|false, "confidence": 0.0-1.0, "reason": "at most eight words in '
     '{language}"}}. visible = false if the image is too dark or does not show the print. Write the reason in '
     '{language}, even though these instructions are in English.'
@@ -59,6 +61,15 @@ LOOK_PROMPT = (
     "question if there is one. At most four sentences in {language}, no Markdown."
 )
 TREE_STYLES = ("organic", "tree")          # support_type tree(auto), tree(manual); support_style organic, tree_*
+# What a printer model shows besides the print in every image (model-facing, therefore English). The Snapmaker U1
+# parks its four heads along the side and flushes the nozzle there at every head change: the model took that purge
+# waste for loose filament nests and paused a good print twice in a row.
+MODEL_NOTES = {
+    "u1": ("This printer is a Snapmaker U1: its four tool heads park in a row along the side of the frame, and at "
+           "every head change it flushes and wipes the nozzle there. Tangled, multicoloured purge waste below and "
+           "beside the parked heads, in the corner next to them, is normal and not a failure; judge the parts on the "
+           "bed and their supports."),
+}
 HISTORY = 60                  # image checks kept per print for its report
 AI_THRESHOLD = 0.7            # confidence needed for a hit
 AI_HITS = 2                   # hits in a row for an alarm
@@ -244,8 +255,9 @@ class Vision:
             self.hub.refresh_state(pid)            # the card shows the new result
 
     def context_note(self, pid: str) -> str:
-        """What the slicer put on the bed besides the parts, as a sentence for the model (English, model-facing), from
-        the G-code check of the running file; "" when AMPI did not check that file or it prints neither."""
+        """What the image shows besides the parts, as sentences for the model (English, model-facing): what the slicer
+        put on the bed, from the G-code check of the running file, and what the printer model always shows
+        (MODEL_NOTES); "" when neither applies."""
         context = self.hub.print_context(pid) or {}
         things = []
         if context.get("support"):
@@ -255,10 +267,15 @@ class Vision:
                           "overhangs")
         if context.get("prime_tower"):
             things.append("a prime tower (a separate block or column beside the part)")
-        if not things:
-            return ""
-        return ("The slicer settings of this print add " + " and ".join(things)
-                + ". They are expected in the image and are not a failure.")
+        notes = []
+        if things:
+            notes.append("The slicer settings of this print add " + " and ".join(things)
+                         + ". They are expected in the image and are not a failure.")
+        state = self.hub.states.get(pid)
+        model_note = MODEL_NOTES.get(str(getattr(state, "model", "") or "").lower())
+        if model_note:
+            notes.append(model_note)
+        return " ".join(notes)
 
     def assess(self, result: dict) -> dict:
         """A check as the printer card and the report show it: level ok / warn / off, a short text and when."""
@@ -375,7 +392,7 @@ class AiCheck:
         return self.vision.hub.assistant.ready
 
     async def check(self, data: bytes, mime: str, context: str = "") -> dict:
-        """context: what the slicer adds besides the parts (Vision.context_note), so the model expects it."""
+        """context: what the image shows besides the parts (Vision.context_note), so the model expects it."""
         prompt = PROMPT.format(language=LANGUAGES.get(get_language(), "English")) + (f" {context}" if context else "")
         language = LANGUAGES.get(get_language(), "English")
         small = await asyncio.to_thread(for_ai, data, mime)          # an alarm stores the full image

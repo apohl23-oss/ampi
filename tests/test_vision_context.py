@@ -94,3 +94,42 @@ def test_building_blocks_keep_their_two_argument_check(tmp_path):
         return calls, result
     calls, result = asyncio.run(scenario())
     assert calls == [(b"\xff\xd8jpeg", "image/jpeg")] and "error" not in result
+
+
+def test_the_u1_names_its_purge_waste_with_or_without_a_checked_file(tmp_path):
+    """The Snapmaker U1 flushes the nozzle beside its parked heads at every head change: the model took that waste for
+    loose filament nests and paused a good print, so the U1 always tells the model, also for a file AMPI never
+    checked; the slicer sentence comes first."""
+    hub, _printer, _seen = scenario_hub(tmp_path)
+    hub.states["p"].model = "u1"
+    hub.states["p"].filename = "anderes.gcode"
+    alone = hub.vision.context_note("p")
+    assert "Snapmaker U1" in alone and "purge waste" in alone and "not a failure" in alone
+    assert "slicer settings" not in alone
+    hub._note_print_context("p", "a.gcode", {"support": True, "support_type": "tree(auto)", "support_style": "organic",
+                                             "prime_tower": True})
+    hub.states["p"].filename = "a.gcode"
+    both = hub.vision.context_note("p")
+    assert both.startswith("The slicer settings of this print add tree supports") and both.endswith(alone)
+    hub.states["p"].model = "x1"                          # a model without a note keeps the slicer sentence only
+    assert "Snapmaker" not in hub.vision.context_note("p") and "tree supports" in hub.vision.context_note("p")
+
+
+def test_the_check_and_the_look_of_a_u1_carry_the_note(tmp_path):
+    async def scenario():
+        hub, printer, seen = scenario_hub(tmp_path)
+        printer.state.model = "u1"
+        printer.state.filename = "x.gcode"
+        await hub.vision.check("p", alert=False)
+        await hub.vision.look("p", "Alles gut?")
+        return seen
+    (check_prompt, _), (_, look_question) = asyncio.run(scenario())
+    assert "purge waste below and beside the parked heads" in check_prompt
+    assert "purge waste below and beside the parked heads" in look_question
+
+
+def test_the_general_prompt_lists_purge_waste_as_normal():
+    from ampi.vision import PROMPT
+    text = PROMPT.format(language="German")
+    assert "purge waste" in text and "below parked tool heads" in text
+    assert text.index("purge waste") < text.index("Answer only with this JSON")
