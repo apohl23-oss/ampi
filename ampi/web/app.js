@@ -20,6 +20,12 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
+// The DOM writes null, undefined and false as text (“null”): fill() empties an element and adds what h() would
+function fill(el, ...kids) {
+  el.replaceChildren(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== undefined && kid !== false));
+  return el;
+}
+
 /* ---------- Translations ----------
    Source strings are English. Other languages: /static/i18n/<lang>.json maps English → translation.
    Only plain string literals go into t(), so tests can check that every string has a translation. */
@@ -786,7 +792,7 @@ function openEmergency() {
     }
     back.textContent = t("Close");
   };
-  d.replaceChildren(
+  fill(d,
     h("h2", {}, icon("stop", "ico estop-ico"), h("span", {}, t("Stop all printers?"))),
     list.length ? h("ul", { class: "estop-plan" }, list.map((s) => h("li", {}, h("b", {}, s.name), " – ", plan(s))))
       : h("p", { class: "muted" }, t("No printer set up yet.")),
@@ -1136,7 +1142,7 @@ function updatePrompt(s) {
     parts.push(button(p.kind === "info" ? t("Close") : t("OK"), "ok"));
   }
   if (p.kind === "ok_cancel" || p.cancel) parts.push(button(t("Cancel"), "cancel", "ghost"));
-  card.replaceChildren(
+  fill(card,
     h("div", { class: "card-head" }, h("h3", {}, p.title || t("The printer asks")), h("span", { class: "chip warn" }, t("waiting for an answer"))),
     p.message ? h("p", { class: "prompt-text" }, p.message) : null,
     h("div", { class: "row" }, parts));
@@ -1816,7 +1822,7 @@ function measureDialog(file, apply) {
     } }, h("i", { class: "swatch", style: `background:${m.hex}` }),
     h("span", { class: "hit-name" }, t("≈ {name} (ΔE00 {de})", { name: m.name, de: m.de00.toFixed(1) })));
     const nearest = r.nearest;
-    answer.replaceChildren(h("div", { class: "row colour-swatch-row" },
+    fill(answer, h("div", { class: "row colour-swatch-row" },
       h("i", { class: "colour-swatch", style: `background:${r.color}` }), h("b", { class: "colour-hex" }, r.color.toUpperCase())),
     ...r.notes.map((n) => h("div", { class: "notice" }, n)),
     nearest ? h("div", { class: "catalog-hits" }, nearest.matches.map(hit),
@@ -1899,7 +1905,7 @@ async function drawCatalogue(box, after) {
     drawCatalogue(box, after);
   });
   const loaded = info && info.name;
-  box.replaceChildren(h("small", {}, loaded ? t("Colour catalogue: {name} ({count} colours)", info) : t("No colour catalogue loaded")),
+  fill(box, h("small", {}, loaded ? t("Colour catalogue: {name} ({count} colours)", info) : t("No colour catalogue loaded")),
     h("button", { class: "ghost", type: "button", onclick: () => file.click() }, t("Load catalogue…")),
     loaded ? h("button", { class: "ghost", type: "button", onclick: async () => {
       try { await api("/api/colour/catalogue", { method: "DELETE" }); } catch (e) { toast(e.message, "warn"); }
@@ -3080,7 +3086,7 @@ function storageDialog(s) {
     const choices = [...new Set([0, 7, 14, 30, 60, 90, data.settings.cache_days])].sort((a, b) => a - b);
     const days = h("select", { disabled: !write, onchange: () => saveRules(own, days) },
       choices.map((n) => h("option", { value: n, selected: n === data.settings.cache_days }, n ? t("older than {n} days", { n }) : t("keep"))));
-    box.replaceChildren(
+    fill(box,
       h("p", { class: "muted" }, data.free_gb === null || data.free_gb === undefined
         ? t("These folders hold {size}. The printer does not report how much room is left on its card.", { size: fmtSize(total) })
         : t("These folders hold {size}; {free} GB free.", { size: fmtSize(total), free: data.free_gb })),
@@ -6988,7 +6994,7 @@ async function pairDialog() {
         tick();
         timer = setInterval(tick, 1000);
       }
-      result.replaceChildren(
+      fill(result,
         r.https ? null : h("p", { class: "notice" }, t("Without HTTPS the phone can open AMPI, but it cannot get notifications.")),
         r.qr ? qr : h("p", { class: "notice info" }, t("The QR code needs the Python package segno. Open this address on the phone instead:")),
         h("p", { class: "pair-link" }, h("a", { href: r.link, target: "_blank", rel: "noopener" }, r.url)),
