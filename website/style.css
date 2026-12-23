@@ -86,6 +86,7 @@ h2{font-size:clamp(29px,3.55vw,47px);line-height:1.16;font-weight:760;letter-spa
 .glyph{position:relative;display:block;font-size:25px;line-height:1;font-weight:700;color:var(--green)}
 .glyph.monitor{width:23px;height:17px;border:2px solid var(--green);border-radius:3px}.glyph.monitor:before{content:"";position:absolute;width:2px;height:5px;background:currentColor;bottom:-6px;left:9px}.glyph.monitor:after{content:"";position:absolute;width:12px;height:2px;background:currentColor;bottom:-7px;left:4px}
 .glyph.code{font-size:17px;font-family:monospace}.glyph.spool{width:24px;height:24px;border:2px solid currentColor;border-radius:50%;box-shadow:inset 0 0 0 3px #263f2a,inset 0 0 0 5px currentColor}.glyph.spool:after{content:"";position:absolute;width:5px;height:5px;background:currentColor;border-radius:50%;left:7.5px;top:7.5px}
+.glyph.phone{width:15px;height:24px;border:2px solid currentColor;border-radius:4px}.glyph.phone:after{content:"";position:absolute;width:5px;height:2px;background:currentColor;border-radius:1px;left:3px;bottom:2px}
 .glyph.queue{width:23px;height:20px;border:2px solid currentColor;border-radius:3px}.glyph.queue:after{content:"";display:block;width:13px;height:2px;background:currentColor;position:absolute;left:3px;top:4px;box-shadow:0 5px currentColor,0 10px currentColor}
 .feature-card h3{font-size:19px;line-height:1.25;letter-spacing:-.026em;margin-bottom:10px}
 .feature-card p{color:#adb9ae;font-size:15.5px;line-height:1.64}
