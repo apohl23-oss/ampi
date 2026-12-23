@@ -24,6 +24,7 @@ import aiohttp
 
 from . import __version__
 from .model import PrinterState
+from .printers.base import NotSupported
 
 FORMAT = 1
 REPO_URL = "https://github.com/apohl23-oss/ampi"
@@ -348,7 +349,11 @@ def runtime(driver=None) -> dict:
 
 
 async def report_for(cfg: dict, driver=None) -> dict:
-    """Report for one configured printer; uses the running driver's data where that avoids a second connection."""
+    """Report for one configured printer; uses the running driver's data where that avoids a second connection.
+    With an unavailable driver (its building block switched off, missing or unusable) the printer is never
+    contacted: the report is refused with the driver's reason."""
+    if driver is not None and getattr(driver, "kind", "") == "unavailable":
+        raise NotSupported(driver.reason)
     report = await _report_for(cfg, driver)
     extra = sanitize({"runtime": runtime(driver)}, secrets_of(cfg))
     expected = report.pop("expected", None)

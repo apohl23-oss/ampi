@@ -63,7 +63,7 @@ The manifest is the only thing AMPI reads before the user switches a building bl
 |---|---|---|
 | `id` | yes | Unique across all sources: `^[a-z0-9][a-z0-9._-]{1,63}$`, e.g. `example.virtual-printer`. |
 | `kind` | yes | What the building block is: `printer`, `ai`, `notify`, `tts`, `stt` or `vision`. |
-| `key` | yes | The value AMPI stores in the setting that chooses it (see the table below), e.g. the printer `type` `example-virtual`: `^[a-z][a-z0-9_-]{1,31}$`. Unique per kind; for `tts`, `stt` and `vision` not a setting of that section (see below). |
+| `key` | yes | The value AMPI stores in the setting that chooses it (see the table below), e.g. the printer `type` `example-virtual`: `^[a-z][a-z0-9_-]{1,31}$`. Unique per kind; for `tts`, `stt` and `vision` not a setting of that section (see below); for `printer` not `unavailable`, the kind of the stand-in AMPI shows for a printer without a usable block. |
 | `name` | yes | Shown in Settings, at most 60 characters. |
 | `version` | yes | The plugin's own version, a non-empty string, e.g. `0.1.0`. |
 | `api` | yes | The plugin API range it was written for (see below). |

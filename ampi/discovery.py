@@ -231,8 +231,16 @@ def mark_known(found: list[dict], printers: list[dict]) -> list[dict]:
 
 
 async def discover(printers: list[dict], container: bool = False) -> dict:
-    """Everything found in the network: {"printers": [...], "networks": [...], "container": bool}."""
+    """Everything found in the network: {"printers": [...], "networks": [...], "container": bool}. A printer type
+    whose building block is switched off, missing or broken is not searched for."""
+    from .printers import unavailable_reason      # here: the printer package is not needed for anything else
+
+    async def nothing() -> list[dict]:
+        return []
+
     nets = [] if container else local_networks()
-    bambu, moonraker = await asyncio.gather(find_bambu(), find_moonraker(nets))
+    bambu, moonraker = await asyncio.gather(
+        nothing() if unavailable_reason({"type": "bambu"}) else find_bambu(),
+        nothing() if unavailable_reason({"type": "moonraker"}) else find_moonraker(nets))
     found = mark_known([*moonraker, *bambu], printers)
     return {"printers": found, "networks": [str(n) for n in nets], "container": container}

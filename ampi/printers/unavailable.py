@@ -33,6 +33,7 @@ class UnavailablePrinter(PrinterDriver):
         self.state.can_list_files = False
         self.state.message = self.reason
         self.state.control_note = self.reason
+        self.state.upload_note = self.reason    # sending and queueing name it too, not "cannot send files yet"
 
     def refresh(self) -> None:
         """The server language changed: say why again, in the new language."""

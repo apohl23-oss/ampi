@@ -228,10 +228,22 @@ def diagnose(args: argparse.Namespace) -> int:
         if not path.is_file():                 # a report must not create a configuration
             print(f"No AMPI configuration in {path.parent}. Use --data or --host.")
             return 1
-        printers = Config(path).data.get("printers") or []
+        config = Config(path)
+        printers = config.data.get("printers") or []
         wanted = {p.lower() for p in args.printer or []}
         configs = [p for p in printers if p.get("type") in ("moonraker", "bambu", "flashforge", "reprap")
                    and (not wanted or {str(p.get("id", "")).lower(), str(p.get("name", "")).lower()} & wanted)]
+        # A printer whose building block is switched off in AMPI is not contacted from here either
+        from . import plugins
+        from .printers import unavailable_reason
+
+        plugins.REGISTRY.configure(config.data.get("plugins"))
+        skipped = [(p.get("name", "?"), unavailable_reason(p)) for p in configs if unavailable_reason(p)]
+        configs = [p for p in configs if not unavailable_reason(p)]
+        for name, reason in skipped:
+            print(f"  {name}: skipped – {reason}")
+        if not configs and skipped:
+            return 1
         if not configs:
             print("No matching Klipper, Bambu, FlashForge or RepRapFirmware printer in the configuration. "
                   "Use --host for a Klipper printer that is not set up in AMPI.")

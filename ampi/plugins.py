@@ -52,6 +52,9 @@ RESERVED_KEYS: dict[str, tuple[str, ...]] = {
     "stt": ("provider", "language"),
     "vision": ("enabled", "backend", "interval_s", "obico_url", "obico_token", "frame_url", "sensitivity", "action"),
 }
+# A printer block's key becomes its driver's kind, and this is the kind of the stand-in for a printer without a
+# usable block: AMPI tells the two apart by it and never contacts the stand-in's printer.
+STAND_IN_KIND = "unavailable"
 SECRET_FIELD_KEYS = ("access_code", "api_key", "password", "secret")
 FIELD_TYPES = ("text", "num", "secret", "bool", "select")
 PERMISSION_PATTERN = r"^[a-z][a-z0-9_-]{0,31}$"
@@ -219,6 +222,8 @@ class Manifest:
             raise PluginError(f"field 'key' must match {KEY_PATTERN}")
         if key in RESERVED_KEYS.get(kind, ()):
             raise PluginError(f"field 'key' must not be {key!r}, a setting of AMPI's own {kind!r} section")
+        if kind == "printer" and key == STAND_IN_KIND:
+            raise PluginError(f"field 'key' must not be {key!r}, the kind of AMPI's stand-in for unusable printers")
         name = _required_text(data, "name")
         if len(name) > MAX_NAME:
             raise PluginError(f"field 'name' must be at most {MAX_NAME} characters")

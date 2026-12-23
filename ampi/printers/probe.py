@@ -77,6 +77,8 @@ async def family_hint(cfg: dict) -> str:
 async def check_connection(cfg: dict, timeout: float = TIMEOUT_S) -> dict:
     """Connects once with a normalized printer entry: {"ok", "message", "hint"}."""
     driver = create_driver(cfg, lambda state: None)
+    if driver.kind == "unavailable":     # building block off, missing or broken: no connection, no port guessing
+        return {"ok": False, "message": driver.reason, "hint": ""}
     task = asyncio.create_task(driver.run(), name=f"connection-test-{cfg.get('id', '')}")
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
