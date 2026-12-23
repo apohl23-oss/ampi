@@ -1438,5 +1438,15 @@
   "This device is now connected to AMPI.": "Dieses Gerät ist jetzt mit AMPI verbunden.",
   "Install app": "App installieren",
   "Switch on notifications": "Benachrichtigungen einschalten",
-  "Connecting a phone? Type the code shown next to the QR code.": "Verbindest du ein Handy? Tippe den Code ein, der neben dem QR-Code steht."
+  "Connecting a phone? Type the code shown next to the QR code.": "Verbindest du ein Handy? Tippe den Code ein, der neben dem QR-Code steht.",
+  "{target}: {value} · {date}": "{target}: {value} · {date}",
+  "measured with {filament}": "gemessen mit {filament}",
+  "not kept on the printer": "nicht im Drucker übernommen",
+  "All results": "Alle Ergebnisse",
+  "No results yet.": "Noch keine Ergebnisse.",
+  "Saved values": "Gespeicherte Werte",
+  "Calibration": "Kalibrierung",
+  "today": "heute",
+  "yesterday": "gestern",
+  "{n} days ago": "vor {n} Tagen"
 }

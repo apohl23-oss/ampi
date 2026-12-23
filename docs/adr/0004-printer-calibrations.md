@@ -67,6 +67,16 @@ One action for every printer, `calibrate`, and one for keeping a result, `apply_
   "value", "text", "applyable", "applied"}`. `value` is short text for people ("K 0.032"). `applyable` = `apply_calibration` would
   keep it; `applied` = the printer keeps it already.
 
+A fourth field is set by the hub, not by the driver (added 23 Dec 2026):
+
+- `calibration_saved: list[dict]`: the newest successful result of each routine and target, newest first, as
+  `calibration_result` plus `filament`. A driver holds its result only until AMPI restarts, so the hub's
+  `CalibrationLog` (`ampi/calibrations.py`) writes every result into the table `calibrations` of `ampi.db` once,
+  keyed by printer and `at`, and rewrites it when `applied` or the outcome changes. `filament` is noted when the
+  result first arrives, for flow calibrations only: the filament fed into the calibrated head, else the slot with the
+  head's number (Snapmaker U1), on a single nozzle the loaded or only filament (`{"slot", "label", "material",
+  "color", "vendor", "spool"}`, `None` when not known). A failed run never replaces a saved value.
+
 Status Bambu Lab (22 Dec 2026): stage 1 ships without it. Bambu Studio fills `extrusion_cali` and `flowrate_cali`
 from the slicer's filament preset (`setting_id`, temperatures, `max_volumetric_speed`, `flow_rate`, nozzle type),
 which AMPI does not have, and a result row must be matched to the run by `ams_id`/`slot_id` (`DevCalib.cpp`). The
@@ -100,7 +110,12 @@ Bambu part follows after a rebuild that takes these values from the printer's ow
   `{"action": "apply_calibration"}`.
 - The device view shows a card "Calibrate" with one row per routine: target choice, what it does, the duration, the
   start button (confirmation box that names heating, moving and the plate), the run in progress and the last result
-  with "Keep" where `needs_apply`.
+  with "Keep" where `needs_apply`. Below the last result: the saved values with date and filament, and "All
+  results", loaded on opening from `GET /api/printers/{pid}/calibrations` (every result, failed ones too, newest
+  first; read access is enough).
+- The AI watcher's report after a print gets the saved values (routine, target, value, age in days, the filament
+  they were measured with, whether the printer keeps them) and suggests a new calibration only for a fault it would
+  fix or another filament in the head; the report window lists them.
 
 ## Consequences
 

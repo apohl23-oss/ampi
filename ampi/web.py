@@ -920,6 +920,11 @@ async def printer_macros(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HUB].list_macros(request.match_info["pid"]))
 
 
+async def printer_calibrations(request: web.Request) -> web.Response:
+    """The calibration results AMPI kept for the printer, failed ones too, newest first (ADR 0004)."""
+    return web.json_response(request.app[HUB].calibrations.history(request.match_info["pid"]))
+
+
 async def printer_thumbnail(request: web.Request) -> web.Response:
     """Preview image of a file on the printer (?file=…), or of the running print without a file name."""
     driver = request.app[HUB].driver(request.match_info["pid"])
@@ -1611,6 +1616,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/printers/{pid}/files", printer_files)
     r.add_get("/api/printers/{pid}/thumbnail", printer_thumbnail)
     r.add_get("/api/printers/{pid}/macros", printer_macros)
+    r.add_get("/api/printers/{pid}/calibrations", printer_calibrations)
     r.add_get("/api/printers/{pid}/slots", printer_slots)
     r.add_get("/api/printers/{pid}/storage", storage_list)
     r.add_post("/api/printers/{pid}/storage/delete", storage_delete)

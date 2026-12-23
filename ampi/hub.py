@@ -18,6 +18,7 @@ from typing import AsyncIterator
 
 from . import costs, gcode_check, i18n, openai_oauth, plugin_process, plugins, policy
 from .assistant import Assistant
+from .calibrations import CalibrationLog
 from .camera import CameraFeeds
 from .colorimetry import ColourCatalogue
 from .config import MAX_LOCK_REASON, Config
@@ -177,6 +178,7 @@ class Hub:
         self.db.prune_events()
         self.events: deque[dict] = deque(self.db.recent_events(200), maxlen=200)
         self.jobs = JobLog(self.db)
+        self.calibrations = CalibrationLog(self.db)     # every calibration result, kept across restarts
         self.spools = SpoolStore(self.db)
         self.spool_watch = SpoolWatch(self)             # RFID spools into the library, which spool after a swap
         self.lightshow = LightShow(self)                # the easter egg: lights of idle printers in a show
@@ -319,6 +321,8 @@ class Hub:
             return
         for filament in state.filaments:           # the spool from the filament library, if one is assigned
             filament.spool = self.spools.summary(state.id, filament.slot)
+        # A new calibration result is written with the filament it measured (after the spools above are set)
+        state.calibration_saved = self.calibrations.observe(state)
         if state.status == "printing":
             loaded = {f.slot for f in state.filaments if f.loaded}
             if loaded:

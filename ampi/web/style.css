@@ -355,6 +355,12 @@ textarea { width: 100%; min-height: 80px; font-family: var(--font-mono); font-si
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .chip { padding: 4px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); font-family: var(--font-display); }
 .chip.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 9%, transparent); }
+/* Calibrations: the saved values and all results (ADR 0004) */
+.cal-saved ul { list-style: none; padding: 0; margin: 4px 0 10px; }
+.cal-saved li { margin: 6px 0; }
+.cal-saved li .swatch { width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+.cal-saved li .chip { margin-left: 6px; }
+.cal-saved summary { cursor: pointer; margin: 4px 0; }
 .chip.off { color: var(--muted); }
 
 /* ---------- Device panel (jog ring, extruder, readouts, filament) ---------- */

@@ -317,6 +317,9 @@ def test_the_report_after_a_print(tmp_path):
         printer = add(hub, "p", "P1")
         printer.state.heaters = [Heater("extruder", "Düse", "nozzle", 215.0, 215.0)]
         printer.state.camera = True
+        printer.state.calibration_result = {          # three days old: the AI gets it with the report (ADR 0004)
+            "kind": "flow_dynamics", "label": "Flussdynamik", "target": "extruder", "target_label": "Düse",
+            "at": time.time() - 3 * 86400 - 60, "ok": True, "value": "K 0.031", "applyable": False, "applied": True}
         await printing(printer)
         t0 = time.time()
         for layer in range(1, 6):
@@ -334,6 +337,9 @@ def test_the_report_after_a_print(tmp_path):
     assert asked["image"] == (JPEG, "image/jpeg")                   # the camera image from the end of the print
     assert found["text"].startswith("Der Druck lief sauber.") and found["provider"] == "Test-KI"
     assert found["summary"]["layers"]["median_s"] == 90 and found["image"] and missing == 404
+    assert found["summary"]["calibrations"] == [{"routine": "Flussdynamik", "target": "Düse", "value": "K 0.031",
+                                                 "days_ago": 3, "measured_with": None, "kept_on_printer": True}]
+    assert "saved calibrations" in asked["prompt"] and '"K 0.031"' in asked["text"]
     event = next(e for e in hub.events if e["kind"] == "print_report")
     assert event["job"] == uid and event["text"] == "P1: Bericht zu „teil“ – Der Druck lief sauber."
     assert hub.db.recent_jobs()[0]["has_report"]

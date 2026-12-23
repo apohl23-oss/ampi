@@ -1,4 +1,4 @@
-"""Event and job history in SQLite (one file, ampi.db, in the data folder).
+"""Event and job history and calibration results in SQLite (one file, ampi.db, in the data folder).
 
 Replaces the earlier events.jsonl and jobs.jsonl: they are imported once on the first start and then renamed to
 *.jsonl.imported. SQLite keeps statistics and the event list fast with many printers and years of history, and the
@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY, printer_id TEXT, printer TEXT, file TEXT, started REAL, ended REAL,
     duration_s REAL, result TEXT, filament_mm REAL);
 CREATE INDEX IF NOT EXISTS jobs_printer ON jobs (printer_id, ended);
+CREATE TABLE IF NOT EXISTS calibrations (
+    id INTEGER PRIMARY KEY, printer_id TEXT NOT NULL, at REAL NOT NULL, kind TEXT, target TEXT, ok INTEGER,
+    data TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS calibrations_result ON calibrations (printer_id, at);
 """
 JOB_FIELDS = ("printer_id", "printer", "file", "started", "ended", "duration_s", "result", "filament_mm")
 JOB_INSERT = f"INSERT INTO jobs ({', '.join(JOB_FIELDS)}) VALUES ({', '.join('?' * len(JOB_FIELDS))})"
@@ -160,6 +164,40 @@ class Database:
                 "Fehler": failed or 0, "hours": round(seconds / 3600, 1), "filament_m": round(filament / 1000, 1),
                 "success_rate": round(100 * (done or 0) / known) if known else None}
         return out
+
+    # --- Calibration results (ADR 0004) --------------------------------------
+    def save_calibration(self, printer_id: str, record: dict) -> None:
+        """Writes one result; one with the same printer and time replaces it (e.g. kept on the printer later)."""
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO calibrations (printer_id, at, kind, target, ok, data) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (printer_id, at) DO UPDATE SET kind = excluded.kind, target = excluded.target, "
+                "ok = excluded.ok, data = excluded.data",
+                (printer_id, float(record["at"]), record.get("kind"), record.get("target"), int(bool(record.get("ok"))),
+                 json.dumps(record, ensure_ascii=False)))
+
+    def calibration(self, printer_id: str, at: float) -> dict | None:
+        with self._lock:
+            row = self.conn.execute("SELECT data FROM calibrations WHERE printer_id = ? AND at = ?",
+                                    (printer_id, float(at))).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def calibrations(self, printer_id: str, limit: int = 50) -> list[dict]:
+        """A printer's results, failed ones too, newest first."""
+        with self._lock:
+            rows = self.conn.execute("SELECT data FROM calibrations WHERE printer_id = ? ORDER BY at DESC, id DESC "
+                                     "LIMIT ?", (printer_id, limit)).fetchall()
+        return [json.loads(data) for (data,) in rows]
+
+    def latest_calibrations(self, printer_id: str) -> list[dict]:
+        """The newest successful result of each routine and target, newest first."""
+        with self._lock:
+            rows = self.conn.execute("""
+                SELECT data FROM calibrations c WHERE printer_id = ? AND ok = 1 AND at = (
+                    SELECT MAX(at) FROM calibrations c2 WHERE c2.printer_id = c.printer_id AND c2.ok = 1
+                    AND c2.kind IS c.kind AND c2.target IS c.target)
+                ORDER BY at DESC""", (printer_id,)).fetchall()
+        return [json.loads(data) for (data,) in rows]
 
     # --- Import of the earlier JSONL files ----------------------------------
     def import_jsonl(self, events_path: Path, jobs_path: Path) -> None:

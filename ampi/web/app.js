@@ -2934,16 +2934,54 @@ async function macroDialog(s, act) {
   } }, m.label)));
 }
 
-// Calibrations the printer runs itself (ADR 0004): the routines it offers, the run in progress and the last result
-const hasCalibration = (s) => !!((s.calibrations && s.calibrations.length) || s.calibration || s.calibration_result);
+// Calibrations the printer runs itself (ADR 0004): the routines it offers, the run in progress, the last result and
+// the values AMPI saved (kept across restarts, with the filament a flow calibration measured)
+const hasCalibration = (s) => !!((s.calibrations && s.calibrations.length) || s.calibration || s.calibration_result
+  || (s.calibration_saved && s.calibration_saved.length));
+const calibrationWhat = (c) => [c.label, c.target_label].filter(Boolean).join(" – ");
+const calibrationDay = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: "numeric", month: "numeric", year: "numeric" });
+const calibrationFilament = (f) => (f ? f.spool || [f.vendor, f.material].filter(Boolean).join(" ") : "");
 function calibrationText(s) {
-  const run = s.calibration, last = s.calibration_result;
+  const run = s.calibration, last = s.calibration_result, saved = (s.calibration_saved || [])[0];
   if (run) return t("running: {calibration}", { calibration: run.label });
   if (last) {
     const value = last.ok ? last.value || t("done") : t("failed");
     return last.applyable && !last.applied ? t("{value} – not kept yet", { value }) : value;
   }
+  if (saved) return t("{target}: {value} · {date}", { target: saved.target_label || saved.label,
+    value: saved.value || t("done"), date: calibrationDay(saved.at) });
   return t("{n} routines", { n: (s.calibrations || []).filter((c) => c.available).length });
+}
+// One saved or past result: what, the value (or why it failed), when and with which filament
+function calibrationRow(c) {
+  const f = c.filament;
+  const facts = [calibrationDay(c.at), calibrationFilament(f) ? t("measured with {filament}", { filament: calibrationFilament(f) }) : ""]
+    .filter(Boolean).join(" · ");
+  return h("li", {},
+    f && f.color ? h("i", { class: "swatch", style: `background:${colorFill(f) || "transparent"}` }) : null,
+    h("b", {}, calibrationWhat(c)), ": ", c.ok ? c.value || t("done") : `${t("failed")} – ${c.text || ""}`,
+    c.ok && c.applyable && !c.applied ? h("span", { class: "chip" }, t("not kept on the printer")) : null,
+    h("br"), h("small", { class: "muted" }, facts));
+}
+// The saved values, and every result (failed ones too) loaded when the list is opened
+function calibrationSaved(s) {
+  const saved = s.calibration_saved || [];
+  const list = h("ul", {});
+  const all = h("details", {}, h("summary", {}, t("All results")), list);
+  all.addEventListener("toggle", async () => {
+    if (!all.open || list.dataset.loaded) return;
+    list.dataset.loaded = "1";
+    fill(list, h("li", { class: "muted" }, t("Loading …")));
+    try {
+      const rows = await api(`/api/printers/${encodeURIComponent(s.id)}/calibrations`);
+      fill(list, rows.length ? rows.map(calibrationRow) : h("li", { class: "muted" }, t("No results yet.")));
+    } catch (e) {
+      delete list.dataset.loaded;
+      fill(list, h("li", { class: "muted" }, e.message));
+    }
+  });
+  return h("div", { class: "cal-saved" },
+    saved.length ? [h("small", {}, t("Saved values")), h("ul", {}, saved.map(calibrationRow))] : null, all);
 }
 function calibrationDialog(s, act) {
   const ctl = s.can_control !== false && S.access !== "read";
@@ -2964,6 +3002,7 @@ function calibrationDialog(s, act) {
         onclick: async () => { close(); await act("apply_calibration", {}, t("{name}: keep {value} from {calibration} on the printer?",
           { name: s.name, value: last.value || "", calibration: what }))(); } }, t("Keep result")) : null));
   }
+  parts.push(calibrationSaved(s));
   for (const c of s.calibrations || []) {
     const target = c.targets && c.targets.length > 1 ? h("select", { "aria-label": t("Target") },
       c.targets.map((x) => h("option", { value: x.id }, x.label))) : null;
@@ -3999,6 +4038,12 @@ async function openReport(uid) {
   const temps = Object.entries(sm.temperatures || {}).map(([heater, x]) => h("li", {},
     t("{heater}: target {target} °C, on average {mean} °C off, at most {largest} °C", { heater, target: x.target_c, mean: x.mean_deviation_c, largest: x.largest_deviation_c })));
   const during = sm.events_during_print || [];
+  // The printer's saved calibrations when the print ended: value, age and the filament they were measured with
+  const cals = (sm.calibrations || []).map((c) => h("li", {},
+    `${[c.routine, c.target].filter(Boolean).join(" – ")}: ${c.value || t("done")}`, " ",
+    h("small", { class: "muted" }, [c.days_ago === 0 ? t("today") : c.days_ago === 1 ? t("yesterday")
+      : t("{n} days ago", { n: c.days_ago }), c.measured_with ? t("measured with {filament}", { filament: c.measured_with }) : ""]
+      .filter(Boolean).join(" · "))));
   openPanelDialog(t("Report: {file}", { file: sm.file || shortFile(r.file) }), h("div", { class: "report" },
     h("p", { class: "muted" }, [r.printer, r.ended ? fmtDate(r.ended) : ""].filter(Boolean).join(" · ")),
     r.image ? h("img", { class: "report-image", src: `/api/images/${encodeURIComponent(r.image)}`, alt: t("Camera image at the end of the print") }) : null,
@@ -4006,6 +4051,7 @@ async function openReport(uid) {
     r.provider ? h("small", { class: "via" }, r.provider) : null,
     h("dl", { class: "report-facts" }, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     temps.length ? [h("h4", { class: "dev-sub" }, t("Temperatures")), h("ul", {}, temps)] : null,
+    cals.length ? [h("h4", { class: "dev-sub" }, t("Calibration")), h("ul", {}, cals)] : null,
     during.length ? [h("h4", { class: "dev-sub" }, t("During the print")), h("ul", {}, during.map((x) => h("li", {}, x)))] : null));
 }
 const tile = (label, value) => h("div", { class: "tile" }, h("small", {}, label), h("strong", {}, String(value)));

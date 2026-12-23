@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .calibrations import for_report
 from .i18n import get_language, tr
 from .imaging import for_ai
 from .model import ACTIVE, PrinterState
@@ -46,12 +47,14 @@ LANGUAGES = {"de": "German", "en": "English"}
 REPORT_PROMPT = (
     "You are an experienced 3D printing expert. You get the log of a print that has just ended as JSON: printer, "
     "file, result, duration against the slicer's estimate, layer times, temperatures against their targets, the "
-    "filaments, the events during the print and what the image checks saw. A camera image from the end of the "
+    "filaments, the printer's saved calibrations (routine, head, value, age in days and the filament they were "
+    "measured with), the events during the print and what the image checks saw. A camera image from the end of the "
     "print may be attached. Write in {language}:\n"
     "1. One or two sentences: how did the print go, and what does the image show if there is one?\n"
     "2. At most five concrete suggestions for the next print, each naming the slicer or printer setting and a value "
     "or a direction. Only suggest what the data or the image supports; if nothing stands out, say so instead of "
-    "inventing problems.\n"
+    "inventing problems. Suggest a new calibration only when the print shows a fault it would fix or a head now "
+    "prints another filament than the one it was calibrated with.\n"
     "No introduction, no Markdown except dashes for the suggestions."
 )
 
@@ -225,6 +228,7 @@ class ProcessWatch:
                                    sorted(times, key=lambda x: -x[1])[:3]]},
             "temperatures": temps,
             "filaments": list(rec.filaments.values()),
+            "calibrations": for_report(state.calibration_saved if state else [], time.time()),
             "events_during_print": events,
             "image_checks": {"count": len(checks),
                              "possible_failures": [c["text"] for c in checks if c.get("level") == "warn"][:5],

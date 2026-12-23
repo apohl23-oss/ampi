@@ -189,6 +189,9 @@ class PrinterState:
     calibrations: list[Calibration] = field(default_factory=list)
     calibration: dict | None = None
     calibration_result: dict | None = None
+    # The newest saved result of each routine and target, newest first, as the result above plus "filament" (set by
+    # the hub from its calibration log; kept across restarts, see ampi.calibrations)
+    calibration_saved: list[dict] = field(default_factory=list)
     # A question the printer waits on (ADR 0005): {"id", "title", "message", "kind", "choices", "default", "min",
     # "max", "cancel"}; kind is info | ok | ok_cancel | choice | int | float | text
     prompt: dict | None = None
