@@ -244,6 +244,10 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
                                   color=color.upper() if re.fullmatch(r"#[0-9A-Fa-f]{6}", color) else "",
                                   present=bool(slot["hasFilament"]) if "hasFilament" in slot else None))
     state.filaments = filaments
+    # The head printing now: 1-based, 0 = none (also while a head only warms up before the first layer)
+    current = int(_num(station.get("currentSlot"), 0) or 0)
+    active = tr("Head {n}", n=current) if 1 <= current <= TOOLS else ""
+    state.active_tool = active if any(h.label == active for h in heaters) else ""
 
     code = str(detail.get("errorCode") or "").strip()
     state.alerts = [Alert(key=f"ff-{code}", level="critical", text=tr("Error code {code}", code=code),

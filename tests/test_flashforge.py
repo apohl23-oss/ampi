@@ -116,6 +116,18 @@ def test_print_job_states():
     assert mapped(c5_detail(status="cancel", **job)).status == "cancelled"
 
 
+def test_the_printing_head_is_the_active_tool():
+    def station(current):
+        return {**c5_detail()["matlStationInfo"], "currentSlot": current}
+    # Seen on a Creator 5 Pro: only head 3 heated to print temperature, the station named slot 3
+    s = mapped(c5_detail(status="printing", nozzleTargetTemps=[0, 0, 240, 0], matlStationInfo=station(3)))
+    assert s.active_tool == "Kopf 3" and summarize(s)["active_head"] == "T2"
+    # Before the first layer (head 4 only warming to 140 °C) and when idle the station names none
+    assert mapped(c5_detail(status="printing", matlStationInfo=station(0))).active_tool == ""
+    assert mapped(c5_detail(matlStationInfo=station(7))).active_tool == ""        # no such head
+    assert mapped({k: v for k, v in c5_detail().items() if k != "matlStationInfo"}).active_tool == ""
+
+
 def test_error_code_becomes_alert():
     s = mapped(c5_detail(status="error", errorCode="E0162"))
     assert s.status == "error"
