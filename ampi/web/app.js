@@ -2524,6 +2524,10 @@ const ICONS = {
   sd: "M7 3h7l4 4v14H7zM10 6v3M13 6v3",
   calib: "M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM12 11v2",
   macro: "M5 4h14v16H5zM8 8.5h8M8 12h8M8 15.5h5",
+  flow: "M3 12h11M10 7.5l4.5 4.5-4.5 4.5M18 5v14M21 8v8",
+  drop: "M12 3c3 4.2 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.8 6-11z",
+  mesh: "M4 4h16v16H4zM4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16",
+  chip: "M7 7h10v10H7zM10 10h4v4h-4zM9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4",
 };
 const SVGNS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs = {}, ...kids) {
@@ -2711,6 +2715,8 @@ function buildPanel(s, act) {
   const live = () => S.states[s.id] || s;
   const row = (ico, label, value, onclick, disabled, valueAttrs = {}) => h("button", { class: "dev-row", type: "button", onclick, disabled },
     ico, h("span", {}, h("small", {}, label), h("b", valueAttrs, value)), h("i", { class: "chev", "aria-hidden": "true" }, "›"));
+  const info = (ico, label, value, id) => h("div", { class: "dev-row" }, ico,      // a value to read, no button
+    h("span", {}, h("small", {}, label), h("b", { id }, value)));
   const sensor = (x) => h("div", { class: "dev-row" }, heaterIcon(x),     // a plain sensor is no button
     h("span", {}, h("small", {}, x.label), h("b", { "data-temp": x.id }, tempText(x))));
   const readouts = h("div", { class: "dev-list" },
@@ -2720,6 +2726,11 @@ function buildPanel(s, act) {
     s.z_offset === null || s.z_offset === undefined ? null
       : row(icon("zoff"), t("Z offset"), `${fmtZ(s.z_offset)} mm`, () => zDialog(s), !ctl || !s.online, { id: "dev-z" }),
     s.auto_off ? row(icon("power"), t("Switch off after print"), autoOffText(s), () => autoOffDialog(s, act), !ctl, { id: "dev-auto-off" }) : null,
+    s.flow_mm3s === null || s.flow_mm3s === undefined ? null : info(icon("flow"), t("Flow"), flowText(s), "dev-flow"),
+    s.bed_mesh ? info(icon("mesh"), t("Bed flatness"), meshText(s), "dev-mesh") : null,
+    s.host || s.kind === "moonraker" ? info(icon("chip"), t("Printer computer"), hostText(s), "dev-host") : null,
+    s.ams?.length ? info(icon("drop"), t("AMS humidity"), amsText(s), "dev-ams") : null,
+    s.purifier ? info(icon("fan"), t("Air purifier"), purifierText(s), "dev-purifier") : null,
     s.can_run_macros ? row(icon("macro"), t("Macros"), t("Choose …"), () => macroDialog(live(), act), !ctl || !!motionLock(s)) : null,
     hasCalibration(s) ? row(icon("calib"), t("Calibrate"), calibrationText(s), () => calibrationDialog(live(), act), !ctl, { id: "dev-cal" }) : null,
     s.can_manage_storage ? row(icon("sd"), t("Storage"), storageText(s), () => storageDialog(s), !s.online, { id: "dev-storage" })
@@ -2772,6 +2783,29 @@ function buildPanel(s, act) {
 const fmtZ = (v) => (v === null || v === undefined ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(2)}`);
 const autoOffText = (s) => (s.auto_off && s.auto_off.on ? t("after {n} min", { n: s.auto_off.minutes }) : t("off"));
 const fmtHours = (h) => Math.round(h).toLocaleString(locale());
+const fmtDec = (v, digits) => v.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+// The volume extruded right now (only while a print runs), the loaded bed mesh, the printer's own computer
+const flowText = (s) => (ACTIVE.includes(s.status) && s.flow_mm3s !== null && s.flow_mm3s !== undefined
+  ? t("{flow} mm³/s", { flow: fmtDec(s.flow_mm3s, 1) }) : "–");
+const meshText = (s) => (s.bed_mesh ? t("{range} mm height difference ({points} points)",
+  { range: fmtDec(s.bed_mesh.range_mm, 2), points: s.bed_mesh.points }) : "–");
+// The humidity in each AMS with a sensor, and the drying time left where it dries
+const amsText = (s) => (s.ams || []).map((u) => [
+  t("{label}: {pct} % humidity", { label: u.label, pct: u.humidity_pct }),
+  u.temp_c === null || u.temp_c === undefined ? null : `${fmtDec(u.temp_c, 1)} °C`,
+  u.dry_min ? t("drying, {time} left", { time: fmtDur(u.dry_min * 60) }) : null,
+].filter(Boolean).join(" · ")).join(" | ") || "–";
+const purifierText = (s) => (s.purifier?.hours === null || s.purifier?.hours === undefined ? t("attached")
+  : t("filter fan ran {h} h", { h: fmtDec(s.purifier.hours, 1) }));
+// A fan AMPI cannot set: its speed, and the rpm where it has a tachometer
+const fanInfo = (f) => `${Math.round((f.speed || 0) * 100)} %` + (f.rpm === null || f.rpm === undefined ? ""
+  : ` · ${t("{rpm} rpm", { rpm: Math.round(f.rpm).toLocaleString(locale()) })}`);
+const hostText = (s) => {
+  const x = s.host || {};
+  const parts = [x.cpu_temp === null || x.cpu_temp === undefined ? null : t("CPU {temp} °C", { temp: x.cpu_temp }),
+    x.mem_free_pct === null || x.mem_free_pct === undefined ? null : t("{mem} % memory free", { mem: x.mem_free_pct })];
+  return parts.filter(Boolean).join(" · ") || "–";
+};
 // The printer's own counters if it has them, otherwise the hours entered in the settings plus those AMPI recorded
 const totalsText = (s) => (s.totals
   ? (s.totals.filament_m == null ? t("Printer total: {h} h of printing", { h: fmtHours(s.totals.print_h) })
@@ -2797,6 +2831,8 @@ function updatePanel(s) {
     const el = document.querySelector(`[data-fan="${CSS.escape(f.id)}"]`);
     if (el) el.textContent = `${pct} %`;
     if (range) range.value = pct;
+    const info = document.querySelector(`[data-fan-info="${CSS.escape(f.id)}"]`);
+    if (info) info.textContent = fanInfo(f);
   }
   const set = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
   set("#dev-fans", fanSummary(s));
@@ -2806,6 +2842,11 @@ function updatePanel(s) {
   set("#dev-auto-off", autoOffText(s));
   set("#dev-cal", calibrationText(s));
   if (s.totals || s.print_hours) set("#dev-totals", totalsText(s));
+  set("#dev-flow", flowText(s));
+  set("#dev-mesh", meshText(s));
+  set("#dev-host", hostText(s));
+  set("#dev-ams", amsText(s));
+  set("#dev-purifier", purifierText(s));
   set("#dev-storage", storageText(s));
   set("#dev-light-text", s.light ? t("on") : t("off"));
   $("#dev-light")?.setAttribute("aria-checked", String(!!s.light));
@@ -2875,7 +2916,8 @@ function fanDialog(s, act) {
       onblur: () => delete range.dataset.dragging });       // let go on the old value: no change event
     return h("div", { class: "fan-item" }, icon("fan"), h("span", {}, f.label), out, range,
       h("div", { class: "seg" }, [0, 50, 100].map((v) => h("button", { type: "button", onclick: () => setTo(v) }, v ? `${v} %` : t("Off")))));
-  })));
+  }), s.fans.filter((f) => !f.settable).map((f) =>     // switched by the printer itself (Klipper [heater_fan])
+    h("div", { class: "fan-item" }, icon("fan"), h("span", {}, f.label), h("b", { "data-fan-info": f.id }, fanInfo(f))))));
 }
 
 function speedDialog(s, act) {
@@ -4259,6 +4301,8 @@ const SETTINGS_HELP = {
   "announce.events.temp_warning": "Announce when a temperature leaves its target for longer than allowed. The rule is under Monitoring.",
   "announce.events.temp_limit": "Announce when a temperature passes the absolute limit set under Monitoring.",
   "announce.events.heating_idle": "Announce when a printer heats without a print running, e.g. after a forgotten preheat.",
+  "announce.events.fan_stalled": "Announce when a hotend fan is switched on but does not turn (Klipper printers with a tachometer).",
+  "announce.events.ams_humid": "Announce when the humidity in an AMS rises above the limit set under Monitoring.",
   "announce.events.maintenance_due": "Announce when maintenance is due, as counted in the maintenance area.",
   "announce.events.preheat_ready": "Announce when preheating is done and the printer is ready to print.",
   "announce.events.preheat_end": "Announce when preheating ends, including when it ends without a print.",
@@ -4288,6 +4332,11 @@ const SETTINGS_HELP = {
   "rules.heating_idle.enabled": "Watches printers that heat without a print, e.g. after a forgotten preheat.",
   "rules.heating_idle.after_min": "How many minutes a printer may heat without a print before AMPI reacts.",
   "rules.heating_idle.action": "Just announce, or switch the heaters off as well.",
+  "rules.fan_watch.enabled": "Watches hotend fans with a tachometer (Klipper, e.g. Snapmaker U1): one that is on but stands still lets the filament soften above the nozzle. A fan counts once AMPI has seen it turning.",
+  "rules.fan_watch.after_s": "How long a hotend fan may stand still while it is switched on before AMPI reacts.",
+  "rules.fan_watch.action": "What AMPI does when a hotend fan stopped: just announce, pause the print, switch the heaters off, or both.",
+  "rules.ams_humidity.enabled": "Announces when the humidity in a Bambu AMS with a sensor rises above the limit: the desiccant is used up.",
+  "rules.ams_humidity.max_pct": "Relative humidity in the AMS from which AMPI announces it. Below about 20 % suits most filaments; nylon and TPU need it drier.",
   "materials.profiles[].name": "Material name as it appears in the filament library. A spool finds its profile by the beginning of its filament name.",
   "materials.profiles[].nozzle": "Nozzle temperature AMPI sets when you preheat this material.",
   "materials.profiles[].nozzle_min": "Lower end of the recommended nozzle range for this material.",
@@ -4554,6 +4603,7 @@ const EVENT_LABELS = {
   printer_offline: "Printer unreachable", printer_online: "Printer reachable again",
   milestone: "Progress milestones", temp_warning: "Temperature deviation",
   temp_limit: "Temperature limit exceeded", heating_idle: "Heating without a print", maintenance_due: "Maintenance due",
+  fan_stalled: "Hotend fan stopped", ams_humid: "AMS humidity high",
   preheat_ready: "Preheated – ready to print", preheat_end: "Preheating ended",
   calibration_done: "Calibration finished or failed",
   queue_added: "Queue: file added", queue_started: "Queue: copy started", queue_next: "Queue: clear the plate for the next copy",
@@ -4565,8 +4615,8 @@ const EVENT_LABELS = {
 const EVENT_GROUPS = [
   { label: "Print", events: ["print_started", "print_finished", "print_paused", "print_resumed", "print_cancelled",
     "print_error", "milestone", "queue_added", "queue_started", "queue_next", "queue_done", "queue_failed"] },
-  { label: "Safety", events: ["printer_alert", "vision_alert", "temp_warning", "temp_limit", "emergency_stop"] },
-  { label: "Maintenance & preheating", events: ["maintenance_due", "preheat_ready", "preheat_end", "heating_idle", "calibration_done"] },
+  { label: "Safety", events: ["printer_alert", "vision_alert", "temp_warning", "temp_limit", "fan_stalled", "emergency_stop"] },
+  { label: "Maintenance & preheating", events: ["maintenance_due", "ams_humid", "preheat_ready", "preheat_end", "heating_idle", "calibration_done"] },
   { label: "Connection", events: ["printer_offline", "printer_online"] },
   { label: "AI watcher", events: ["process_alert", "print_report"] },
   { label: "Other", events: [] },
@@ -5141,7 +5191,12 @@ async function renderSettings(reload = true) {
       field(t("Reaction to a limit"), "rules.temp_limit.action", "select", { options: actionOptions() }),
       field(t("Check heating without a print"), "rules.heating_idle.enabled", "bool"),
       field(t("after (minutes)"), "rules.heating_idle.after_min", "num"),
-      field(t("Reaction to idle heating"), "rules.heating_idle.action", "select", { options: [["none", t("announce only")], ["heaters_off", t("heaters off")]] })),
+      field(t("Reaction to idle heating"), "rules.heating_idle.action", "select", { options: [["none", t("announce only")], ["heaters_off", t("heaters off")]] }),
+      field(t("Watch hotend fans"), "rules.fan_watch.enabled", "bool"),
+      field(t("stopped for longer than (seconds)"), "rules.fan_watch.after_s", "num"),
+      field(t("Reaction to a stopped hotend fan"), "rules.fan_watch.action", "select", { options: actionOptions() }),
+      field(t("Check AMS humidity"), "rules.ams_humidity.enabled", "bool"),
+      field(t("Humidity limit (%)"), "rules.ams_humidity.max_pct", "num")),
     h("p", { class: "hint" }, t("Automatic reactions act on the printer directly. They are a safety net, not a replacement for supervision.")));
 
   const server = h("fieldset", {}, h("legend", {}, t("Server")),

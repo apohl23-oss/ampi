@@ -496,6 +496,37 @@ def _packed(value) -> tuple[float | None, float | None]:
     return float(raw & 0xFFFF), float(raw >> 16)
 
 
+def nozzle_range(tray: dict) -> tuple[int | None, int | None]:
+    """The nozzle range of a tray's filament (nozzle_temp_min/max, from the spool's tag or the filament set in the
+    slicer); an empty tray reports 0 and 0."""
+    low, high = _num(tray.get("nozzle_temp_min")), _num(tray.get("nozzle_temp_max"))
+    if low is None or high is None or not 100 <= low <= high <= 500:
+        return None, None
+    return int(low), int(high)
+
+
+def ams_climate(units: list) -> list[dict]:
+    """The humidity in each AMS that measures it. humidity_raw is the relative humidity in percent (the classic AMS,
+    AMS 2 Pro and AMS HT send it); the AMS lite has no sensor and reports 0 % at 0.0 °C. The 1–5 level in "humidity"
+    is left out: sources disagree on which end is dry. dry_time is the drying time left, in minutes."""
+    out = []
+    for unit in units:
+        if not isinstance(unit, dict):
+            continue
+        pct, temp = _num(unit.get("humidity_raw")), _num(unit.get("temp"))
+        pct = int(pct) if pct is not None and 0 < pct <= 100 else None
+        temp = round(temp, 1) if temp is not None and 0 < temp < 120 else None
+        if pct is None:
+            continue
+        unit_id = int(_num(unit.get("id"), 0) or 0)
+        dry = _num(unit.get("dry_time"))
+        label = (tr("AMS HT {unit}", unit=unit_id - 127) if unit_id >= 128
+                 else tr("Built-in AMS") if unit_id >= 32 else tr("AMS {unit}", unit=unit_id + 1))
+        out.append({"id": str(unit_id), "label": label, "humidity_pct": pct, "temp_c": temp,
+                    "dry_min": int(dry) if dry and dry > 0 else 0})
+    return out
+
+
 def _tray_label(unit_id: int, tray_id: int) -> str:
     if unit_id >= 128:                      # AMS HT: one tray per unit, ids from 128
         return tr("AMS HT {unit}", unit=unit_id - 127)
@@ -611,19 +642,23 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
             material = str(tray.get("tray_type") or "")
             remain = _num(tray.get("remain"))
             head = feeds.get((unit_id, tray_id))
+            low, high = nozzle_range(tray) if material else (None, None)
             filaments.append(Filament(
                 slot=f"{unit_id + 1}-{tray_id + 1}", label=_tray_label(unit_id, tray_id), material=material,
                 color=_color(tray.get("tray_color")), vendor=str(tray.get("tray_sub_brands") or ""),
                 present=bool(material), remaining=int(remain) if remain is not None and remain >= 0 else None,
                 loaded=head is not None, head=head or "", rfid=_tray_rfid(tray) if material else None,
-                **_tray_colors(tray)))
+                nozzle_min=low, nozzle_max=high, **_tray_colors(tray)))
     external = store.get("vt_tray") or {}
     if external.get("tray_type"):
         head = feeds.get("ext")
+        low, high = nozzle_range(external)
         filaments.append(Filament(slot="ext", label=tr("External spool"), material=str(external["tray_type"]),
                                   color=_color(external.get("tray_color")), present=True,
-                                  loaded=head is not None, head=head or "", **_tray_colors(external)))
+                                  loaded=head is not None, head=head or "", nozzle_min=low, nozzle_max=high,
+                                  **_tray_colors(external)))
     state.filaments = filaments
+    state.ams = ams_climate((store.get("ams") or {}).get("ams") or [])
 
     hms = [item for item in store.get("hms") or [] if isinstance(item, dict)]
     alerts = [a for a in (hms_alert(item, texts) for item in hms) if a]

@@ -147,11 +147,27 @@ printer was added.
 
 | Printer | Source | Status |
 |---|---|---|
-| Klipper / Moonraker (Snapmaker U1, Voron, …) | Moonraker's job history (`/server/history/totals`): print time and filament of every job since the history began, read when AMPI connects and after each print | 🟡 implemented; the U1 answers with its totals (read on real hardware), shown in AMPI not yet confirmed |
+| Klipper / Moonraker (Snapmaker U1, Voron, …) | Moonraker's job history (`/server/history/totals`): print time and filament of every job since the history began, read when AMPI connects and after each print | ✅ Snapmaker U1 (its totals shown in AMPI); other Klipper printers 🟡 |
 | FlashForge Creator 5 / 5 Pro | the printer's own counters (`cumulativePrintTime`, `cumulativeFilament`) | ✅ |
-| Bambu Lab, newer firmware | the usage time the printer shows under Device and serial number (`print.printer.print_time`, hours) | ✅ X1C 01.12.01.00 (the same 1525 h as on its screen); A1 mini 01.09.00.00 sends it too |
+| Bambu Lab, newer firmware | the usage time the printer shows under Device and serial number (`print.printer.print_time`, hours) | ✅ X1C 01.12.01.00 (the same 1525 h as on its screen), A1 mini 01.09.00.00 |
 | Bambu Lab, older firmware | no counter in the report (A1 mini 01.08.01.00): hours entered + hours AMPI recorded | 🟡 implemented |
 | RepRapFirmware / Duet | no lifetime counter in the object model: hours entered + hours AMPI recorded | 🟡 implemented |
+
+## More readings and watchers
+
+| What | Printers | Source | Status |
+|---|---|---|---|
+| Bed flatness | Klipper / Moonraker | the loaded bed mesh (`bed_mesh.probed_matrix`): the height difference between its highest and lowest point | 🟡 implemented |
+| Live flow (mm³/s) | Klipper / Moonraker | the extruder's speed (`motion_report.live_extruder_velocity`) times the filament's cross section | 🟡 implemented |
+| The printer's computer | Klipper / Moonraker | CPU temperature and free memory, which Moonraker sends every second (`notify_proc_stat_update`) | 🟡 implemented; the U1 reports both (read on real hardware) |
+| Hotend fans and their watch | Klipper with a tachometer (Snapmaker U1) | `heater_fan` with `rpm`: a fan that is switched on but stands still for 20 s is reported (rule *Watch hotend fans*; it only counts once AMPI has seen it turning, so a tachometer that is not connected raises no alarm) | 🟡 implemented; the U1's fans have a tachometer (0 rpm at rest, read on real hardware) |
+| Hotend fan too slow | Bambu Lab | the printer pauses by itself (stage 27); AMPI names the reason in the pause message | 🟡 |
+| Humidity in the AMS | Bambu Lab AMS, AMS 2 Pro, AMS HT | `humidity_raw` in percent (the 1–5 level is left out: sources disagree on which end is dry); the AMS lite has no sensor | 🟡 implemented; the X1C's AMS reports it (read on real hardware) |
+| The spool's nozzle range in the G-code check | Bambu Lab, Snapmaker U1 | the AMS tray (`nozzle_temp_min/max`), the RFID tag of a Snapmaker spool (`filament_detect`) | 🟡 implemented; the trays of X1C and A1 mini report it (read on real hardware), Snapmaker spools not tested |
+| Filament feed errors in words | Snapmaker U1 | `filament_feed` (`channel_error` of a channel in a failed state) | 🟡 implemented |
+| Power loss | Snapmaker U1 | `power_loss_check` (`power_loss_flag`) or Klipper's shutdown message | 🟡 implemented |
+| Air purifier | Snapmaker U1 | `purifier` (running time of its filter fan, only while one is attached) | 🟡 implemented |
+| Maintenance counters (`care`) | Bambu Lab | undocumented, the values are no plain counter | ➖ left out |
 
 ## Expected to work – reports welcome
 

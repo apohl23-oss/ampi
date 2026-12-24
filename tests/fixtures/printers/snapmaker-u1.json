@@ -3628,6 +3628,26 @@
    [
     "fan_generic cavity_fan",
     true
+   ],
+   [
+    "heater_fan e0_nozzle_fan",
+    false
+   ],
+   [
+    "heater_fan e1_nozzle_fan",
+    false
+   ],
+   [
+    "heater_fan e2_nozzle_fan",
+    false
+   ],
+   [
+    "heater_fan e3_nozzle_fan",
+    false
+   ],
+   [
+    "heater_fan power_fan",
+    false
    ]
   ],
   "filaments": [

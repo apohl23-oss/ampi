@@ -58,7 +58,8 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   Karte. Der Wächter verfolgt außerdem den Verlauf jedes Drucks (Stillstand, Spule geht aus) und schreibt am Ende
   einen Bericht mit Vorschlägen für den nächsten Druck.
 - **G-Code-Prüfung** – vor dem Druck liest AMPI `.gcode` und geslicte `.3mf` und meldet falsches Druckerprofil, Druck
-  außerhalb des Bauraums, Temperaturen außerhalb des Materialbereichs, kalte Extrusion, zu hohen Volumenstrom,
+  außerhalb des Bauraums, Temperaturen außerhalb des Materialbereichs oder des Bereichs, den die geladene Spule nennt
+  (Bambu-Lab-AMS-Fächer, Snapmaker-RFID-Etiketten), kalte Extrusion, zu hohen Volumenstrom,
   fehlendes Filament, fehlende Deck-/Bodenschichten, abgeschnittene Dateien und mehr. Auf Wunsch mit KI-Gutachten.
 - **Druckkosten** – dieselbe Prüfung rechnet aus, was ein Druck kostet: Filament je Material, Strom, Maschine,
   Verschleißteile, KI-Überwachung, Fehldruck-Zuschlag, Arbeit, Verpackung und Versand, Aufschlag, Netto- und
@@ -81,6 +82,9 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 - **Geräteansicht** – wie das Display des Druckers: Temperaturen per Ziffernblock, Lüfter, Geschwindigkeitsmodi
   (Leise, Standard, Sport, Verrückt), Licht, Fahrring für X/Y, Z-Schritte, Referenzfahrt, Extrudieren/Zurückziehen
   und das geladene Filament. Während eines Drucks ist Verfahren gesperrt; die KI kann die Ansicht nicht bedienen.
+  Klipper-Drucker zeigen dazu die Ebenheit des geladenen Bettnetzes, den Volumenstrom live in mm³/s, den
+  Druckerrechner (CPU-Temperatur, freier Speicher) und die Hotend-Lüfter mit Drehzahl; Bambu-Lab-Drucker die
+  Luftfeuchte je AMS.
 - **Kalibrierungen, Fragen und Makros** – die Abläufe, die ein Drucker selbst ausführt, nach einer Bestätigung aus der
   Geräteansicht gestartet: Flussdynamik je Kopf beim Snapmaker U1 und je AMS-Platz (oder für die externe Spule allein)
   bei der Bambu-Lab-X1-Serie und dem A1 mini, Heizungsabstimmung, Bettvermessung und Bettausrichtung bei
@@ -89,7 +93,8 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   dort auch
   ([Kompatibilität](docs/compatibility.md#calibrations-printer-questions-and-macros)).
 - **Regeln mit automatischer Reaktion** – Temperaturgrenzen (Standard: pausieren und Heizungen aus), Abweichung vom
-  Sollwert, Heizung ohne Druck.
+  Sollwert, Heizung ohne Druck, ein Hotend-Lüfter, der sich nicht mehr dreht (Klipper-Drucker mit Drehzahlmesser wie
+  der Snapmaker U1), und zu hohe Luftfeuchte im AMS.
 - **Wartung und Statistik** – Wartungsplan nach Druckstunden und/oder Tagen, Druckhistorie (SQLite), Erfolgsquote,
   die gesamten Druckstunden des Druckers (Auftragsverlauf von Moonraker, Zähler von FlashForge und neuerer
   Bambu-Firmware oder bei älterer Bambu-Firmware und Duet die eingetragenen Stunden plus die von AMPI erfassten).

@@ -55,7 +55,8 @@ send, print queues and the filament of an AMS tray.
   watcher also follows the course of every print (no progress, spool running out) and writes a report with
   suggestions for the next print when it ends.
 - **G-code check** – before printing, AMPI reads `.gcode` and sliced `.3mf` files and reports a wrong printer
-  profile, prints outside the build volume, temperatures outside the material range, cold extrusion, too much
+  profile, prints outside the build volume, temperatures outside the material range or the range the loaded spool
+  names (Bambu Lab AMS trays, Snapmaker RFID tags), cold extrusion, too much
   volumetric flow, missing filament, missing top/bottom layers, truncated files and more. Optional AI review.
 - **Print costs** – the same check works out what a print costs: filament per material, electricity, machine,
   wear parts, AI monitoring, misprint allowance, labour, packaging and shipping, markup, net and gross price, in
@@ -76,14 +77,17 @@ send, print queues and the filament of an AMS tray.
   own materials can be added.
 - **Device panel** – like the printer's own screen: temperatures on a keypad, fans, speed modes (Silent, Standard,
   Sport, Ludicrous), light, a jog ring for X/Y, Z steps, homing, extrude/retract and the loaded filament. Moving is
-  locked while a print runs; the AI cannot use the panel.
+  locked while a print runs; the AI cannot use the panel. Klipper printers also show the flatness of the loaded bed
+  mesh, the live flow in mm³/s, the printer's own computer (CPU temperature, free memory) and the hotend fans with
+  their rpm; Bambu Lab printers the humidity in each AMS.
 - **Calibrations, questions and macros** – the routines a printer runs itself, started from the device panel after a
   confirmation: flow dynamics per head on the Snapmaker U1 and per AMS slot (or the external spool on its own) on the
   Bambu Lab X1 series and A1 mini, heater tuning, bed mesh and bed levelling on RepRapFirmware. AMPI keeps every result
   with its date, a flow calibration with its filament. A question of a RepRapFirmware macro ("Is the plate clear?")
   can be answered in AMPI, and the printer's macros started from there ([compatibility](docs/compatibility.md#calibrations-printer-questions-and-macros)).
 - **Rules with automatic reactions** – temperature limits (default: pause and heaters off), deviation from target,
-  heating without a print.
+  heating without a print, a hotend fan that stops turning (Klipper printers with a tachometer such as the
+  Snapmaker U1) and humidity in an AMS above a limit.
 - **Maintenance and statistics** – maintenance plan by print hours and/or days, print history (SQLite), success rate,
   the printer's total print hours (Moonraker's job history, the counters of FlashForge and newer Bambu firmware, or
   hours entered for older Bambu firmware and Duet plus what AMPI records).

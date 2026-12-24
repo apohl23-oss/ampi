@@ -303,7 +303,7 @@ def test_the_u1_part_fan_follows_the_active_head():
         await driver._read_machine(list(REPORT["objects"]))
         driver._status["toolhead"] = {**driver._status.get("toolhead", {}), "extruder": "extruder2"}
         driver._apply()
-        fans = [(f.id, f.label) for f in driver.state.fans]
+        fans = [(f.id, f.label) for f in driver.state.fans if f.settable]    # the heater fans follow, read only
         await driver.set_fan("Bauteillüfter Kopf 3 (aktiv)", 50)
         await driver.set_fan("Bauteillüfter Kopf 2", 100)
         return fans

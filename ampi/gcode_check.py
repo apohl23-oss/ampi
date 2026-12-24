@@ -893,6 +893,7 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                                            "(below {min_temp} °C). Klipper aborts such a print.",
                                            min_temp=MIN_EXTRUDE_TEMP, length=s.cold_mm))
     bed_needs = []
+    temp_flagged = set()            # tools with a temperature warning already: the spool check does not add another
     for tool in tools:
         key = tool["material"]
         low = _pick(range_low, tool["index"]) if range_low else None
@@ -903,6 +904,8 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
             add("warnung", "no_temp", tr("No nozzle temperature is set for {tool} ({type}).",
                                          tool=tool["label"], type=tool["type"] or tr("unknown")))
         elif low is not None and high is not None:
+            if tool["temp_min"] < low - 1 or tool["temp_max"] > high + 1:
+                temp_flagged.add(tool["index"])
             if tool["temp_min"] < low - 1:
                 add("warnung", "temp_low", tr("{tool} ({type}) is printed at {temp:.0f} °C, {low:.0f}–{high:.0f} °C "
                                               "is recommended.", tool=tool["label"], type=tool["type"],
@@ -1038,6 +1041,35 @@ def analyze(data: bytes, filename: str = "", target: dict | None = None) -> dict
                 if tool["material"] and available and tool["material"] not in available:
                     add("hinweis", "missing_filament", tr("{type} ({tool}) is not loaded on the printer right now.",
                                                           type=tool["type"], tool=tool["label"]))
+        # The spool's own nozzle range (Bambu tray, Snapmaker RFID tag): the file's temperature should lie in it. With
+        # one nozzle and several spools of the material (Bambu), it is enough that one of them takes it.
+        for tool in tools:
+            if tool["temp_max"] is None or tool["index"] in temp_flagged:
+                continue
+            if tool_slots:
+                spools = [f for f in loaded if str(f.get("slot")) == str(tool_slots.get(str(tool["index"])))]
+            elif target.get("kind") in HEAD_KINDS and target.get("nozzles", 0) > 1:
+                spools = [f for f in loaded if str(f.get("slot")) == str(head_of(tool))]
+            else:
+                spools = [f for f in loaded if f.get("present") is not False and tool["material"]
+                          and material_key(f.get("material", "")) == tool["material"]]
+            ranged = [f for f in spools if f.get("nozzle_min") and f.get("nozzle_max")]
+            if not ranged or any(f["nozzle_min"] - 1 <= tool["temp_min"] and tool["temp_max"] <= f["nozzle_max"] + 1
+                                 for f in ranged):
+                continue
+            temp = tool["temp_max"] if tool["temp_max"] > ranged[0]["nozzle_max"] + 1 else tool["temp_min"]
+            if len(ranged) == 1:
+                spool = ranged[0]
+                add("warnung", "spool_temp", tr("{tool} is printed at {temp:.0f} °C, but the spool at {slot} "
+                                                "({material}) is meant for {low}–{high} °C.", tool=tool["label"],
+                                                temp=temp, slot=spool.get("label"), material=spool.get("material"),
+                                                low=spool["nozzle_min"], high=spool["nozzle_max"]))
+            else:
+                ranges = ", ".join(sorted({f"{f['nozzle_min']}–{f['nozzle_max']} °C" for f in ranged}))
+                add("warnung", "spool_temp", tr("{tool} is printed at {temp:.0f} °C, but none of the loaded {type} "
+                                                "spools is meant for it ({ranges}).", tool=tool["label"], temp=temp,
+                                                type=tool["type"], ranges=ranges))
+
         # Colour: the part comes out in the colour that is loaded, not in the one the file was sliced with. Only a
         # hint, and only for clearly different colours (slicer colours are often just the profile's default).
         # A filament shows its own colours and those of the library spool in it: a printer that knows only one colour

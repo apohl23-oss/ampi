@@ -99,6 +99,8 @@ DEFAULTS: dict[str, Any] = {
             "temp_warning": True,
             "temp_limit": True,
             "heating_idle": True,
+            "fan_stalled": True,          # a hotend fan with a tachometer is switched on but does not turn
+            "ams_humid": True,            # the humidity in an AMS crossed the limit (rules.ams_humidity)
             "maintenance_due": True,
             "preheat_ready": True,
             "preheat_end": True,
@@ -120,6 +122,8 @@ DEFAULTS: dict[str, Any] = {
         "temp_limit": {"enabled": True, "nozzle_c": 300, "bed_c": 110, "chamber_c": 65,
                        "action": "pause_heaters_off"},
         "heating_idle": {"enabled": True, "after_min": 15, "action": "none"},
+        "fan_watch": {"enabled": True, "after_s": 20, "action": "none"},
+        "ams_humidity": {"enabled": True, "max_pct": 40},
     },
     # Material profiles for preheating (materials.py); hold_min: keep warm after "ready", then heaters off
     "materials": {"hold_min": DEFAULT_HOLD_MIN, "profiles": copy.deepcopy(DEFAULT_MATERIALS)},

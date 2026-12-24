@@ -58,6 +58,8 @@ class Fan:
     label: str
     speed: float | None = None    # 0..1
     settable: bool = True
+    rpm: float | None = None      # measured by a tachometer, None without one
+    hotend: bool = False          # cools a hotend (Klipper [heater_fan]): the monitor reports one that stops turning
 
 
 @dataclass
@@ -77,6 +79,10 @@ class Filament:
     # What the spool's RFID tag says (Bambu spools in an AMS): tag (a hash of the spool's id, never the id itself),
     # vendor, name, product code, weight and diameter. None for a spool without a tag.
     rfid: dict | None = None
+    # The nozzle range the spool itself names (Bambu: the tray's filament settings, Snapmaker: the spool's RFID tag);
+    # the G-code check compares the file's temperatures with it
+    nozzle_min: int | None = None
+    nozzle_max: int | None = None
 
 
 @dataclass
@@ -175,6 +181,16 @@ class PrinterState:
     # Printers without their own counter (Bambu, RepRapFirmware) with hours entered in the settings: {"entered_h":
     # float, "recorded_h": float}, the entered hours plus what AMPI recorded since; set by the hub
     print_hours: dict | None = None
+    # Klipper: the loaded bed mesh in short ({"range_mm": float, "profile": str, "points": int}), the volume of
+    # filament extruded right now in mm³/s (0 while not extruding, None if the printer cannot say) and the printer's own
+    # computer as Moonraker reports it every second ({"cpu_temp": °C, "mem_free_pct": %}, each may be None)
+    bed_mesh: dict | None = None
+    # Bambu: the humidity in each AMS that has a sensor ([{"id", "label", "humidity_pct", "temp_c", "dry_min"}]);
+    # Snapmaker U1: the attached air purifier ({"hours": running time of its filter fan})
+    ams: list[dict] = field(default_factory=list)
+    purifier: dict | None = None
+    flow_mm3s: float | None = None
+    host: dict | None = None
     can_thumbnail: bool = False        # preview images of its files and of the running print
     can_set_slots: bool = False        # material and colour of a slot can be written to the printer
     can_manage_storage: bool = False   # files on the printer's storage can be listed and deleted

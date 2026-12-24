@@ -10,6 +10,10 @@ from .i18n import tr
 from .model import ACTIVE, PrinterState
 from .speech import dauer
 
+# Hotend fan watch: a fan counts as turning from this many rpm on, as stopped below the other value, and as switched
+# on from this share of full speed (Klipper switches a [heater_fan] fully on with its heater)
+FAN_TURNING_RPM, FAN_STOPPED_RPM, FAN_DRIVEN = 300, 100, 0.3
+
 PRINTER_ACTIONS = ("pause", "heaters_off", "pause_heaters_off")
 
 
@@ -48,6 +52,10 @@ class _Memory:
     alerts: set | None = None          # None = nothing known yet (do not report old alerts at startup)
     calibration_at: float | None = None    # time of the last calibration result reported (or seen at startup)
     calibration_seen: bool = False
+    fans_turning: set = field(default_factory=set)     # hotend fans seen turning: their tachometer works
+    fan_stopped_since: dict = field(default_factory=dict)
+    fan_reported: set = field(default_factory=set)
+    humid: set | None = None           # AMS units above the humidity limit; None = not looked at yet
 
 
 def short_name(filename: str) -> str:
@@ -237,6 +245,42 @@ class Monitor:
         elif cur != "printing":
             mem.deviation_since.clear()
             mem.deviation_reported.clear()
+
+        # --- Hotend fan that stopped ------------------------------------------
+        # Only a fan with a tachometer, and only once it was seen turning: a tachometer that is configured but not
+        # connected reports 0 rpm all the time and must not raise an alarm with every print.
+        watch = rules.get("fan_watch") or {}
+        for fan in state.fans if state.online and watch.get("enabled") else []:
+            if not fan.hotend or fan.rpm is None:
+                continue
+            if fan.rpm >= FAN_TURNING_RPM:
+                mem.fans_turning.add(fan.id)
+            if fan.id in mem.fans_turning and (fan.speed or 0) >= FAN_DRIVEN and fan.rpm < FAN_STOPPED_RPM:
+                since = mem.fan_stopped_since.setdefault(fan.id, now)
+                if now - since >= float(watch.get("after_s", 20)) and fan.id not in mem.fan_reported:
+                    mem.fan_reported.add(fan.id)
+                    emit("fan_stalled", "critical",
+                         tr("{name}: {fan} is switched on but does not turn. The filament can soften above the "
+                            "nozzle and block it.", name=name, fan=fan.label), action=watch.get("action", "none"))
+            else:
+                mem.fan_stopped_since.pop(fan.id, None)
+                mem.fan_reported.discard(fan.id)
+
+        # --- AMS humidity ---------------------------------------------------
+        # Told once when an AMS crosses the limit (again after it dropped 5 % below); not at startup, when the
+        # device card already shows it
+        humid = rules.get("ams_humidity") or {}
+        if humid.get("enabled") and state.online and state.ams:
+            limit = float(humid.get("max_pct", 40))
+            above = {u["id"] for u in state.ams if u.get("humidity_pct") is not None and u["humidity_pct"] >= limit}
+            below = {u["id"] for u in state.ams if u.get("humidity_pct") is not None and u["humidity_pct"] < limit - 5}
+            if mem.humid is not None:
+                for unit in state.ams:
+                    if unit["id"] in above and unit["id"] not in mem.humid:
+                        emit("ams_humid", "info",
+                             tr("{name}: {ams} is at {pct} % humidity. Replace or dry the desiccant.",
+                                name=name, ams=unit["label"], pct=unit["humidity_pct"]))
+            mem.humid = (set(mem.humid or ()) | above) - below
 
         # --- Heating without printing ---------------------------------------
         idle = rules.get("heating_idle") or {}

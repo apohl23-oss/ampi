@@ -199,6 +199,13 @@ def demo_tags(printer_id: str) -> dict[int, dict]:
             for i, code in enumerate(("A00-K0", "A00-W1", "G02-B0"))}
 
 
+# The nozzle range a Bambu tray reports for its filament (taken from the filament's settings)
+DEMO_NOZZLE = {"PLA": {"nozzle_temp_min": "190", "nozzle_temp_max": "230"},
+               "PETG": {"nozzle_temp_min": "230", "nozzle_temp_max": "260"},
+               "TPU": {"nozzle_temp_min": "200", "nozzle_temp_max": "240"},
+               "ABS": {"nozzle_temp_min": "240", "nozzle_temp_max": "270"}}
+
+
 class DemoPrinter(PrinterDriver):
     kind = "demo"
 
@@ -412,6 +419,14 @@ class DemoPrinter(PrinterDriver):
                                  "residue": {"enable": True}, "nozzle": {"enable": False}},
             "exception_manager": {"exceptions": []},
             "exclude_object": self._objects() if self.active else {"objects": [], "excluded_objects": []},
+            # A 5 × 5 mesh, 0.14 mm from its lowest to its highest point, and the extruder's speed while printing
+            "bed_mesh": {"profile_name": "default", "probed_matrix": [[-0.06, -0.03, 0.0, 0.02, 0.05],
+                                                                      [-0.04, -0.01, 0.01, 0.03, 0.06],
+                                                                      [-0.05, -0.02, 0.0, 0.03, 0.07],
+                                                                      [-0.07, -0.03, -0.01, 0.02, 0.05],
+                                                                      [-0.07, -0.04, -0.02, 0.01, 0.04]]},
+            "motion_report": {"live_extruder_velocity": (2.9 + math.sin(time.time() / 7) * 0.8)
+                              if self.active and not self.paused else 0.0},
         }
         if u1:                # as on the U1, [fan] reports the active head's part fan
             status["fan"] = dict(status[U1_FANS.get(self.tool, "fan")])
@@ -423,11 +438,21 @@ class DemoPrinter(PrinterDriver):
             status["temperature_sensor chamber"] = {"temperature": self._temp(48 if self.active else 0, 25, 2)}
         for i, (name, target) in enumerate(heads.items()):
             status[name] = {"temperature": self._temp(target, phase=i), "target": target}
+            if u1:            # the U1's hotend fans have a tachometer; Klipper switches them on above 50 °C
+                hot = status[name]["temperature"] > 50
+                status[f"heater_fan e{i}_nozzle_fan"] = {"speed": 1.0 if hot else 0.0,
+                                                         "rpm": 5400.0 + 40 * i if hot else 0.0}
+        if u1:                # head 1 holds a Snapmaker spool whose RFID tag names its nozzle range
+            blank = {"MAIN_TYPE": "NONE", "HOTEND_MIN_TEMP": 0, "HOTEND_MAX_TEMP": 0}
+            status["filament_detect"] = {"info": [{"VENDOR": "Snapmaker", "MAIN_TYPE": "PLA", "SUB_TYPE": "Matte",
+                                                   "HOTEND_MIN_TEMP": 190, "HOTEND_MAX_TEMP": 230, "OFFICIAL": True},
+                                                  blank, blank, blank], "state": [0, 0, 0, 0]}
         if self.model in KLIPPER_WITH_MMU:        # Happy Hare: four gates, T0–T3 print from gates 0–3
             status["mmu"] = self._mmu()
             status["idle_timeout"] = {"state": "Printing" if self.active else "Ready"}
         self.raw = ("moonraker", status)          # for the compatibility report (and tool_slots)
         build_state(self.state, status, {"estimated_time": self.total_s}, U1_FANS if u1 else None)
+        self.state.host = {"cpu_temp": 47 if u1 else 52, "mem_free_pct": 51 if u1 else 64}
         if self.model in KLIPPER_WITH_MMU:        # as MoonrakerPrinter._apply: the gates replace the head sensors
             self.state.filaments = mmu_slots(status)
 
@@ -467,10 +492,12 @@ class DemoPrinter(PrinterDriver):
         }
         if runout:
             store["stg_cur"] = 6                                                 # Bambu's stage "filament ran out"
-        if self.model == "x1":
-            store["ams"] = {"ams": [{"id": "0", "tray": [{"id": str(i), "tray_type": t, "tray_color": c,
-                                                         "tray_sub_brands": s, "remain": r, **self.tags.get(i, {})}
-                                                        for i, (t, c, s, r) in enumerate(self.trays)]}]}
+        if self.model == "x1":            # a classic AMS: 31 % humidity; each tray names its filament's nozzle range
+            store["ams"] = {"ams": [{"id": "0", "humidity": "3", "humidity_raw": "31", "temp": "24.6", "dry_time": 0,
+                                     "tray": [{"id": str(i), "tray_type": t, "tray_color": c,
+                                               "tray_sub_brands": s, "remain": r, **DEMO_NOZZLE.get(t, {}),
+                                               **self.tags.get(i, {})}
+                                              for i, (t, c, s, r) in enumerate(self.trays)]}]}
         else:
             store["vt_tray"] = {"tray_type": self.external[0], "tray_color": self.external[1]}
         objects = DEMO_BAMBU_OBJECTS.get(self.model, []) if self.active else []

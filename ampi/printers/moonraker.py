@@ -31,7 +31,22 @@ log = logging.getLogger(__name__)
 
 FIXED_OBJECTS = ("print_stats", "display_status", "virtual_sdcard", "webhooks", "pause_resume",
                  "heater_bed", "toolhead", "fan", "idle_timeout", "print_task_config",
-                 "exception_manager", "defect_detection", "gcode_move", "exclude_object")
+                 "exception_manager", "defect_detection", "gcode_move", "exclude_object",
+                 "bed_mesh", "motion_report", "purifier", "filament_detect", "power_loss_check")
+# Objects subscribed with only some fields: motion_report changes several times a second while the printer moves,
+# AMPI needs only the extruder's speed of it; the bed mesh only its probed points and profile.
+SUBSCRIBE_FIELDS = {"motion_report": ["live_extruder_velocity"], "bed_mesh": ["profile_name", "probed_matrix"],
+                    "purifier": ["power_detected", "inner_fan_work_time"], "filament_detect": ["info"],
+                    "power_loss_check": ["power_loss_flag"]}
+
+
+def subscribe_fields(name: str) -> list[str] | None:
+    """The fields to subscribe for an object, None for all of them. The Snapmaker U1's power_loss_check objects
+    (one per board) also report tick counters that change all the time: only the flag matters."""
+    if name.startswith("power_loss_check "):
+        name = "power_loss_check"
+    return SUBSCRIBE_FIELDS.get(name)
+HOST_TEMP_STEP, HOST_MEM_STEP = 2, 5        # host stats are published again only after a change of this size
 
 # Object skipping (Klipper's [exclude_object]). On the Snapmaker U1 a skip leaves a stale offset in the firmware that
 # the pause park and the tool changes (manual moves) pick up: Resume fails with "Move out of range", or after a tool
@@ -102,6 +117,88 @@ DEFECT_LABELS = (("noodle", N_("Spaghetti")), ("clean_bed", N_("Bed clear")), ("
                  ("nozzle", N_("Nozzle dirty")))
 
 
+# Why the Snapmaker U1's filament feed failed (channel_error of filament_feed, FEED_ERR_* in u1-klipper's
+# filament_feed.py); "ok" = no error. The move_* errors are only told apart in the firmware's own log.
+FEED_ERRORS = {"general": N_("unknown error"), "parameter": N_("invalid parameter"), "timeout": N_("it took too long"),
+               "no_filament": N_("no filament at the inlet"), "residual_filament": N_("filament is left in the path"),
+               "motor_speed": N_("the feed motor does not run at the right speed"),
+               "wheel_speed": N_("the filament does not turn the measuring wheel"),
+               "move": N_("a movement failed"), "move_home": N_("a movement failed"),
+               "move_switch": N_("a movement failed"), "move_extrude": N_("a movement failed"),
+               "custom_gcode": N_("a custom G-code failed"), "distance": N_("the filament did not get far enough"),
+               "state_mismatch": N_("unexpected state"), "heat": N_("the nozzle did not heat up")}
+FEED_MODULE = 525
+
+
+def feed_failures(status: dict) -> dict[int, str]:
+    """The heads whose filament feed failed, with the reason: {head index: text}. A channel keeps its error until
+    the next action, so only one that is still in a *_fail state counts."""
+    out = {}
+    for name, obj in status.items():
+        if not name.startswith("filament_feed ") or not isinstance(obj, dict):
+            continue
+        for channel, info in obj.items():
+            if not _EXTRUDER.match(str(channel)) or not isinstance(info, dict):
+                continue
+            error = str(info.get("channel_error") or "ok")
+            if error in ("ok", "none") or not str(info.get("channel_state") or "").endswith("_fail"):
+                continue
+            reason = FEED_ERRORS.get(error)
+            out[extruder_index(channel)] = tr_marked(reason) if reason else error.replace("_", " ")
+    return out
+
+
+def feed_alerts(status: dict, alerts: list[Alert]) -> list[Alert]:
+    """Gives the U1's feed exceptions (module 525) their reason and adds a warning for a failed feed the printer
+    raised no exception for. Changes the alerts in place, returns the new ones."""
+    failures = feed_failures(status)
+    added = []
+    for index, reason in sorted(failures.items()):
+        text = tr("Filament feed at head {n}: {reason}", n=index + 1, reason=reason)
+        raised = [a for a in alerts if a.key.startswith(f"{FEED_MODULE}-{index}-")]
+        for alert in raised:
+            alert.text = text
+        if not raised:
+            added.append(Alert(key=f"feed-{index}", level="warn", text=text))
+    return added
+
+
+def power_loss_alert(status: dict) -> Alert | None:
+    """The U1 measures its mains supply (power_loss_check): when it drops, the board raises the flag and Klipper shuts
+    down with "mcu: Power loss triggered" (code 0003-0522-0000-0017)."""
+    flagged = any(isinstance(obj, dict) and obj.get("power_loss_flag") for name, obj in status.items()
+                  if name == "power_loss_check" or name.startswith("power_loss_check "))
+    message = str((status.get("webhooks") or {}).get("state_message") or "").lower()
+    if not flagged and "power loss" not in message:
+        return None
+    return Alert(key="power-loss", level="critical", code="0003-0522-0000-0017",
+                 text=tr("Power loss: the printer lost its mains supply and stopped."))
+
+
+def purifier_summary(obj) -> dict | None:
+    """The U1's air purifier, if one is attached (power_detected): the running time of its filter fan in hours
+    (inner_fan_work_time counts seconds and is kept until it is reset)."""
+    if not isinstance(obj, dict) or not obj.get("power_detected"):
+        return None
+    seconds = obj.get("inner_fan_work_time")
+    ok = isinstance(seconds, (int, float)) and math.isfinite(seconds) and seconds >= 0
+    return {"hours": round(float(seconds) / 3600, 1) if ok else None}
+
+
+def rfid_ranges(obj) -> dict[int, tuple[int, int]]:
+    """The nozzle range on the RFID tag of each Snapmaker spool (filament_detect.info, one entry per head): only
+    tags that were read (a head without one reports "NONE" and zeros)."""
+    out = {}
+    infos = obj.get("info") if isinstance(obj, dict) else None
+    for i, info in enumerate(infos if isinstance(infos, list) else []):
+        if not isinstance(info, dict) or str(info.get("MAIN_TYPE") or "NONE") == "NONE":
+            continue
+        low, high = info.get("HOTEND_MIN_TEMP"), info.get("HOTEND_MAX_TEMP")
+        if isinstance(low, (int, float)) and isinstance(high, (int, float)) and 100 <= low <= high <= 500:
+            out[i] = (int(low), int(high))
+    return out
+
+
 def exception_alert(exc: dict) -> Alert:
     """Turns an entry of exception_manager.exceptions into an alert."""
     try:
@@ -136,7 +233,8 @@ def detection_flags(status: dict) -> dict[str, bool]:
         flags[tr("Tangling")] = bool(task.get("filament_entangle_detect"))
     return flags
 PREFIX_OBJECTS = ("temperature_sensor ", "heater_generic ", "fan_generic ",
-                  "filament_switch_sensor ", "filament_motion_sensor ")
+                  "filament_switch_sensor ", "filament_motion_sensor ", "heater_fan ",
+                  "filament_feed ", "power_loss_check ")
 # Multi-material units: Happy Hare's "mmu" object, and the AFC add-on's "AFC" plus one object per lane (AFC_lane lane1,
 # AFC_stepper lane1). Every gate or lane becomes a filament slot (read from the projects' status objects). Exact names
 # for the first two: "mmu_machine" or "AFC_buffer Turtle_1" are other objects.
@@ -150,6 +248,7 @@ CHAMBER_WORDS = ("chamber", "cavity", "enclosure", "kammer")
 _EXTRUDER = re.compile(r"^extruder(\d*)$")
 _HEAD_FAN = re.compile(r"^e(\d+)_fan$")
 _HEAD_SENSOR = re.compile(r"^e(\d+)_")
+_HOTEND_FAN = re.compile(r"nozzle|hotend|hot_end|heatbreak|extruder", re.IGNORECASE)
 
 
 def select_objects(available: list[str]) -> list[str]:
@@ -283,8 +382,34 @@ def fan_binding(settings: dict) -> dict[str, str]:
 
 
 def build_fans(status: dict, extruders: list[str], active: str, binding: dict[str, str] | None = None) -> list[Fan]:
-    """The fans of a Moonraker status. With a binding (see fan_binding) [fan] is shown as the active head's part fan
-    and that head's own fan_generic is left out: it is the same fan twice, and a set speed would show on both."""
+    """The fans of a Moonraker status: those AMPI can set, then the [heater_fan] sections (see heater_fans)."""
+    return _settable_fans(status, extruders, active, binding) + heater_fans(status, len(extruders))
+
+
+def heater_fans(status: dict, extruders: int) -> list[Fan]:
+    """Klipper switches a [heater_fan] itself with its heater, so it is shown, not set. With a tachometer it reports
+    its rpm (null without one); a fan named for the hotend (e0_nozzle_fan on the U1, hotend_fan) is watched by the
+    monitor, because the firmware itself does not notice when it stops (u1-klipper's fan.py and heater_fan.py)."""
+    fans = []
+    for name, obj in sorted(status.items()):
+        if not name.startswith("heater_fan ") or not isinstance(obj, dict):
+            continue
+        short = name.split(" ", 1)[1]
+        rpm = obj.get("rpm")
+        rpm = float(rpm) if isinstance(rpm, (int, float)) and math.isfinite(rpm) and rpm >= 0 else None
+        hotend = bool(_HOTEND_FAN.search(short))
+        head = _HEAD_SENSOR.match(short)
+        if hotend and head and extruders > 1:
+            label = tr("Hotend fan head {n}", n=int(head.group(1)) + 1)
+        else:
+            label = tr("Hotend fan") if hotend else _pretty(short)
+        fans.append(Fan(name, label, obj.get("speed"), settable=False, rpm=rpm, hotend=hotend))
+    return fans
+
+
+def _settable_fans(status: dict, extruders: list[str], active: str, binding: dict[str, str] | None) -> list[Fan]:
+    """[fan] and the fan_generic sections. With a binding (see fan_binding) [fan] is shown as the active head's part
+    fan and that head's own fan_generic is left out: it is the same fan twice, and a set speed would show on both."""
     binding = binding if len(extruders) > 1 else None
     if not binding:
         fans = [Fan("fan", fan_label("fan", len(extruders)), status["fan"].get("speed"))] if "fan" in status else []
@@ -502,7 +627,7 @@ def mmu_slot_script(status: dict, slot: str, material: str, color: str) -> str:
 
 
 def build_state(state: PrinterState, status: dict, meta: dict | None = None,
-                binding: dict[str, str] | None = None) -> None:
+                binding: dict[str, str] | None = None, filament_diameter: float | None = None) -> None:
     """Maps the Moonraker object status onto the common model (labels in the current language). binding:
     the part fan of each head, where the active head's fan is the printer's [fan] (see fan_binding())."""
     meta = meta or {}
@@ -575,6 +700,7 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None,
         vendors = task.get("filament_vendor") or []
         subs = task.get("filament_sub_type") or []
         exists = task.get("filament_exist") or []
+        ranges = rfid_ranges(status.get("filament_detect"))
         for i, typ in enumerate(types):
             present = exists[i] if i < len(exists) else None
             sensor = next((o for n, o in sensors.items() if (m := _HEAD_SENSOR.match(n)) and int(m.group(1)) == i),
@@ -582,10 +708,11 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None,
             if sensor is not None and sensor.get("enabled", True):
                 present = bool(sensor.get("filament_detected"))
             sub = subs[i] if i < len(subs) else ""
+            low, high = ranges.get(i, (None, None))
             filaments.append(Filament(
                 slot=str(i), label=tr("Head {n}", n=i + 1), material=f"{typ} {sub}".strip(),
                 color=_rgb(colors[i] if i < len(colors) else ""),
-                vendor=vendors[i] if i < len(vendors) else "", present=present))
+                vendor=vendors[i] if i < len(vendors) else "", present=present, nozzle_min=low, nozzle_max=high))
     else:
         for name, obj in sensors.items():
             filaments.append(Filament(slot=name, label=_pretty(name), present=bool(obj.get("filament_detected"))))
@@ -604,10 +731,82 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None,
 
     exceptions = (status.get("exception_manager") or {}).get("exceptions") or []
     state.alerts = [exception_alert(e) for e in exceptions if isinstance(e, dict)]
+    state.alerts += feed_alerts(status, state.alerts)
+    power = power_loss_alert(status)
+    if power:
+        state.alerts.insert(0, power)
+        if state.status == "error":              # instead of Klipper's "mcu: Power loss triggered"
+            state.message = state.error = power.text
+    state.purifier = purifier_summary(status.get("purifier"))
     state.detection = detection_flags(status)
     # Klipper keeps the objects of the last print after it ended; they only matter while one runs
     exclude = status.get("exclude_object")
     state.objects = map_objects(exclude) if isinstance(exclude, dict) and state.status in ACTIVE else []
+    state.bed_mesh = mesh_summary(status.get("bed_mesh"))
+    state.flow_mm3s = volumetric_flow(status, filament_diameter)
+
+
+def mesh_summary(obj) -> dict | None:
+    """The bed mesh Klipper has loaded, in short: the range between its highest and lowest probed point (how flat
+    the bed is), its profile and the number of points. None without a loaded mesh (probed_matrix is [[]] then)."""
+    if not isinstance(obj, dict):
+        return None
+    values = []
+    for row in obj.get("probed_matrix") or []:
+        for v in row if isinstance(row, list) else []:
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(v):
+                values.append(v)
+    if len(values) < 4:
+        return None
+    return {"range_mm": round(max(values) - min(values), 3), "profile": str(obj.get("profile_name") or ""),
+            "points": len(values)}
+
+
+def volumetric_flow(status: dict, diameter: float | None = None) -> float | None:
+    """The volume of filament the active head extrudes right now, in mm³/s: motion_report's live extruder speed
+    (filament length per second) times the filament's cross section. Retractions count as 0. None if the printer
+    does not report it."""
+    report = status.get("motion_report")
+    if not isinstance(report, dict) or "live_extruder_velocity" not in report:
+        return None
+    try:
+        speed = float(report["live_extruder_velocity"])
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(speed):
+        return None
+    d = diameter if diameter and 1.0 <= diameter <= 3.5 else 1.75
+    return round(max(0.0, speed) * math.pi * (d / 2) ** 2, 1)
+
+
+def host_summary(stats) -> dict | None:
+    """The printer's computer from Moonraker's notify_proc_stat_update: CPU temperature (°C) and free memory (%)."""
+    if not isinstance(stats, dict):
+        return None
+    temp = stats.get("cpu_temp")
+    temp = round(float(temp)) if isinstance(temp, (int, float)) and math.isfinite(temp) and 0 < temp < 150 else None
+    memory = stats.get("system_memory") if isinstance(stats.get("system_memory"), dict) else {}
+    total, free = memory.get("total"), memory.get("available")
+    mem = (round(100 * float(free) / float(total)) if isinstance(total, (int, float)) and total > 0
+           and isinstance(free, (int, float)) and 0 <= free <= total else None)
+    return None if temp is None and mem is None else {"cpu_temp": temp, "mem_free_pct": mem}
+
+
+def host_changed(old: dict | None, new: dict | None) -> bool:
+    """True if the host stats differ enough to be sent again (a degree up and down every second is not news)."""
+    if (old is None) != (new is None):
+        return True
+    if old is None:
+        return False
+    for key, step in (("cpu_temp", HOST_TEMP_STEP), ("mem_free_pct", HOST_MEM_STEP)):
+        a, b = old.get(key), new.get(key)
+        if (a is None) != (b is None) or (a is not None and abs(a - b) >= step):
+            return True
+    return False
 
 
 def u1_flow_targets(status: dict) -> list[dict]:
@@ -784,6 +983,8 @@ class MoonrakerPrinter(PrinterDriver):
             settings = data["result"]["status"]["configfile"]["settings"]
             nozzle = (settings.get("extruder") or {}).get("nozzle_diameter")
             machine["nozzle_diameter"] = float(nozzle) if nozzle else None
+            filament = (settings.get("extruder") or {}).get("filament_diameter")
+            machine["filament_diameter"] = float(filament) if filament else None
             limits = []
             for axis in ("stepper_x", "stepper_y", "stepper_z"):
                 sec = settings.get(axis) or {}
@@ -870,7 +1071,7 @@ class MoonrakerPrinter(PrinterDriver):
 
     async def _listen(self, ws: aiohttp.ClientWebSocketResponse, objects: list[str]) -> bool:
         await ws.send_json({"jsonrpc": "2.0", "method": "printer.objects.subscribe",
-                            "params": {"objects": {o: None for o in objects}}, "id": 1})
+                            "params": {"objects": {o: subscribe_fields(o) for o in objects}}, "id": 1})
         async for msg in ws:
             if msg.type != aiohttp.WSMsgType.TEXT:
                 if msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
@@ -903,6 +1104,11 @@ class MoonrakerPrinter(PrinterDriver):
                     lines = self._flow_run["lines"]
                     lines.extend(str(line) for line in data.get("params") or [])
                     del lines[:-FLOW_LINES]
+            elif method == "notify_proc_stat_update":      # Moonraker sends it every second, unasked
+                host = host_summary((data.get("params") or [None])[0])
+                if host_changed(self.state.host, host):
+                    self.state.host = host
+                    self.publish()
             elif method in ("notify_klippy_disconnected", "notify_klippy_shutdown"):
                 self.state.status = "busy"
                 self.state.message = tr("Klipper is restarting")
@@ -940,7 +1146,8 @@ class MoonrakerPrinter(PrinterDriver):
             self._meta = {}
             if filename:
                 asyncio.get_running_loop().create_task(self._load_metadata(filename))
-        build_state(self.state, self._status, self._meta, self._machine.get("fan_binding"))
+        build_state(self.state, self._status, self._meta, self._machine.get("fan_binding"),
+                    self._machine.get("filament_diameter"))
         # A Klipper multi-material unit (Happy Hare, AFC) has gates or lanes instead of head sensors; the U1's own
         # filament table stays as it is.
         slots = mmu_slots(self._status)
