@@ -751,6 +751,9 @@ def test_keep_sends_one_extrusion_cali_set_and_no_reply_is_no_kept_result(monkey
         assert [m["print"]["command"] for m in sent] == ["extrusion_cali_set"]
         assert cmd["filaments"][0]["name"] == "AMPI PLA 1-3" and cmd["filaments"][0]["tray_id"] == 2
         unanswered = p.state.calibration_result
+        # answered now: a real wait, since a 0.01 s timeout and an answer may fall due in one loop run on Windows,
+        # where Python 3.12.0's wait_for lets the timeout win
+        monkeypatch.setattr(bambu, "SLOT_ACK_S", 5.0)
         task = asyncio.create_task(p.apply_calibration())          # kept again, now answered
         await asyncio.sleep(0)
         again = commands(sent, "extrusion_cali_set")[-1]
