@@ -82,9 +82,11 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   (Leise, Standard, Sport, Verrückt), Licht, Fahrring für X/Y, Z-Schritte, Referenzfahrt, Extrudieren/Zurückziehen
   und das geladene Filament. Während eines Drucks ist Verfahren gesperrt; die KI kann die Ansicht nicht bedienen.
 - **Kalibrierungen, Fragen und Makros** – die Abläufe, die ein Drucker selbst ausführt, nach einer Bestätigung aus der
-  Geräteansicht gestartet: Flussdynamik je Kopf beim Snapmaker U1, Heizungsabstimmung, Bettvermessung und
-  Bettausrichtung bei RepRapFirmware. Fragt ein RepRapFirmware-Makro nach („Ist die Platte frei?“), antwortest du in
-  AMPI, und die Makros des Druckers startest du dort auch
+  Geräteansicht gestartet: Flussdynamik je Kopf beim Snapmaker U1 und je AMS-Platz (oder für die externe Spule allein)
+  bei der Bambu-Lab-X1-Serie und dem A1 mini, Heizungsabstimmung, Bettvermessung und Bettausrichtung bei
+  RepRapFirmware. AMPI merkt sich jedes Ergebnis mit Datum, eine Flusskalibrierung auch mit dem Filament. Fragt ein
+  RepRapFirmware-Makro nach („Ist die Platte frei?“), antwortest du in AMPI, und die Makros des Druckers startest du
+  dort auch
   ([Kompatibilität](docs/compatibility.md#calibrations-printer-questions-and-macros)).
 - **Regeln mit automatischer Reaktion** – Temperaturgrenzen (Standard: pausieren und Heizungen aus), Abweichung vom
   Sollwert, Heizung ohne Druck.

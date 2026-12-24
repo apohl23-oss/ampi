@@ -78,9 +78,10 @@ send, print queues and the filament of an AMS tray.
   Sport, Ludicrous), light, a jog ring for X/Y, Z steps, homing, extrude/retract and the loaded filament. Moving is
   locked while a print runs; the AI cannot use the panel.
 - **Calibrations, questions and macros** – the routines a printer runs itself, started from the device panel after a
-  confirmation: flow dynamics per head on the Snapmaker U1, heater tuning, bed mesh and bed levelling on
-  RepRapFirmware. A question of a RepRapFirmware macro ("Is the plate clear?") can be answered in AMPI, and the
-  printer's macros started from there ([compatibility](docs/compatibility.md#calibrations-printer-questions-and-macros)).
+  confirmation: flow dynamics per head on the Snapmaker U1 and per AMS slot (or the external spool on its own) on the
+  Bambu Lab X1 series and A1 mini, heater tuning, bed mesh and bed levelling on RepRapFirmware. AMPI keeps every result
+  with its date, a flow calibration with its filament. A question of a RepRapFirmware macro ("Is the plate clear?")
+  can be answered in AMPI, and the printer's macros started from there ([compatibility](docs/compatibility.md#calibrations-printer-questions-and-macros)).
 - **Rules with automatic reactions** – temperature limits (default: pause and heaters off), deviation from target,
   heating without a print.
 - **Maintenance and statistics** – maintenance plan by print hours and/or days, print history (SQLite), success rate.
