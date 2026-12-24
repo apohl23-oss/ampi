@@ -68,7 +68,7 @@ def refusal(state: PrinterState, action: str, params: dict | None = None, *, loc
     if state.updated and now - state.updated > STALE_S:
         return tr("{name} has sent no data for {minutes} min: AMPI does not heat, move or start it until fresh data "
                   "arrives.", name=name, minutes=max(1, round((now - state.updated) / 60)))
-    if action == "start_print" and (state.status in ACTIVE or state.status == "busy"):
+    if action == "start_print" and (state.status in ACTIVE or state.status == "busy" or state.calibration):
         return tr("{name}: a print is running or the printer is busy; nothing was started.", name=name)
     if action == "resume" and state.status != "paused":
         return tr("{name}: there is no paused print to resume.", name=name)

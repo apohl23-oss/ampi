@@ -36,8 +36,9 @@ from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, 
                             same_print, size_text)
 from .printqueue import PrintQueue, check_copies, clean_reference
 from .setup_jobs import Installer
-from .printers.base import (CALIBRATION_READY, calibration_label, check_auto_off, check_calibration, check_extrude,
-                            check_jog, check_level, check_prompt_answer, check_z_offset)
+from .printers.base import (CALIBRATION_READY, calibration_label, calibration_plate, check_auto_off,
+                            check_calibration, check_extrude, check_jog, check_level, check_prompt_answer,
+                            check_z_offset, plate_label)
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
 # An object id goes into a G-code line (Klipper: EXCLUDE_OBJECT NAME=…): nothing in it may end the name or add a command
@@ -843,10 +844,16 @@ class Hub:
             return f"{text} – {', '.join(slots)}" if slots else text
         if action == "calibrate":
             calibration, target = check_calibration(state, params.get("kind"), params.get("target"),
-                                                    params.get("plate_clear"))
+                                                    params.get("plate_clear"), plate=params.get("plate"))
             what = calibration_label(calibration.kind, calibration.label)
-            if target is not None:
+            if isinstance(target, list):
+                what += f" – {', '.join(str(t.get('label') or t.get('id')) for t in target)}"
+            elif target is not None:
                 what += f" – {target.get('label') or target.get('id')}"
+            if calibration.plates:
+                plate_id = calibration_plate(calibration, params.get("plate"))
+                label = next((p.get("label") for p in calibration.plates if str(p.get("id")) == plate_id), plate_label(plate_id))
+                what += tr(" on {plate}", plate=label)
             effects = [tr("heats") if calibration.heats else "", tr("moves") if calibration.moves else "",
                        tr("uses the build plate") if calibration.clear_plate else ""]
             text = tr("{name}: calibrate {what}", name=name, what=what)
@@ -878,6 +885,12 @@ class Hub:
                 raise PrinterError(tr("{name}: a calibration result can only be kept while the printer is ready.",
                                       name=name))
             what = calibration_label(str(result.get("kind") or ""), str(result.get("label") or ""))
+            kept = [r for r in result.get("rows") or [] if isinstance(r, dict) and r.get("ok")]
+            if len(kept) > 1:           # only the rows that measured something are kept
+                return tr("{name}: keep {n} results ({calibration})", name=name, n=len(kept), calibration=what)
+            if kept:
+                return tr("{name}: keep {value} ({calibration})", name=name, value=kept[0].get("value") or "?",
+                          calibration=f"{what} – {kept[0].get('target_label') or kept[0].get('target')}")
             if result.get("target_label"):
                 what += f" – {result['target_label']}"
             return tr("{name}: keep {value} ({calibration})", name=name, value=result.get("value") or "?",
@@ -997,8 +1010,24 @@ class Hub:
                 self.spools_changed()
         elif action == "calibrate":
             calibration, target = check_calibration(driver.state, params.get("kind"), params.get("target"),
-                                                    params.get("plate_clear"))
-            await driver.calibrate(calibration.kind, str(target["id"]) if target is not None else "")
+                                                    params.get("plate_clear"), plate=params.get("plate"))
+            if isinstance(target, list):
+                target_id = ",".join(str(t["id"]) for t in target)
+            elif target is not None:
+                target_id = str(target["id"])
+            else:
+                target_id = ""
+            # The plate is used from the moment the command goes out, not once the printer answered (a Bambu
+            # printer takes up to 15 s): the queue must not start a print on it meanwhile. It stays used when the
+            # printer refuses: confirming it again is safe, guessing it clear is not (a lock or an emergency stop
+            # may have used it in between)
+            if calibration.clear_plate:
+                self.plates[printer_id] = False
+            if calibration.plates:
+                await driver.calibrate(calibration.kind, target_id,
+                                       plate=calibration_plate(calibration, params.get("plate")))
+            else:
+                await driver.calibrate(calibration.kind, target_id)
         elif action == "apply_calibration":
             await driver.apply_calibration()
         elif action == "answer_prompt":

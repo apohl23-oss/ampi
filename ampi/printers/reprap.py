@@ -657,7 +657,7 @@ class RepRapPrinter(PrinterDriver):
             raise PrinterError(tr("The printer is not connected.")) from exc
         self.refresh()
 
-    async def calibrate(self, kind: str, target: str) -> None:
+    async def calibrate(self, kind: str, target: str, plate: str = "") -> None:
         """Starts M303 (one heater), G29 S0 (bed mesh) or G32 (bed.g) and returns once the printer took it; the
         object model shows its progress and its result (ADR 0004)."""
         name = self.state.name

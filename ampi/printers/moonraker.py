@@ -1019,12 +1019,12 @@ class MoonrakerPrinter(PrinterDriver):
         return [Calibration("flow_dynamics", calibration_label("flow_dynamics"), targets, heats=True, moves=True,
                             clear_plate=False, minutes=4, needs_apply=False, note=tr_marked(U1_FLOW_NOTE))]
 
-    async def calibrate(self, kind: str, target: str) -> None:
+    async def calibrate(self, kind: str, target: str, plate: str = "") -> None:
         """Starts FLOW_CALIBRATE on one head of the Snapmaker U1 (ADR 0004). It calibrates the active head, so the
         script selects the physical head first ("T<n> A0"). Moonraker answers only when the run has ended, so this
         returns once AMPI has started it; the outcome arrives as calibration_result."""
         if not self._flow_offered():
-            return await super().calibrate(kind, target)
+            return await super().calibrate(kind, target, plate)
         name = self.state.name
         if kind != "flow_dynamics":
             raise PrinterError(tr("{name} offers no such calibration. Offered: {offered}", name=name,

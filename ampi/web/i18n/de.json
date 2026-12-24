@@ -1448,5 +1448,8 @@
   "Calibration": "Kalibrierung",
   "today": "heute",
   "yesterday": "gestern",
-  "{n} days ago": "vor {n} Tagen"
+  "{n} days ago": "vor {n} Tagen",
+  "Build plate": "Druckplatte",
+  "Keep results": "Ergebnisse behalten",
+  "on {plate}": "auf {plate}"
 }

@@ -53,7 +53,7 @@ def test_the_table_keeps_every_result_and_finds_the_newest_per_target(tmp_path):
     assert [c["at"] for c in db.calibrations("u1")] == [300.0, 250.0, 200.0, 100.0]
     assert [c["at"] for c in db.calibrations("u1", limit=2)] == [300.0, 250.0]
     db.save_calibration("u1", {**result(200.0, "extruder", value="K 0.028"), "applied": False})   # the same result
-    assert len(db.calibrations("u1")) == 4 and db.calibration("u1", 200.0)["applied"] is False
+    assert len(db.calibrations("u1")) == 4 and db.calibration("u1", 200.0, "extruder")["applied"] is False
     assert db.calibration("u1", 999.0) is None and db.latest_calibrations("nobody") == []
 
 

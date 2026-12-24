@@ -53,6 +53,8 @@ class JobLog:
         if event.kind not in RESULTS:
             return None
         job = self._running.pop(state.id, None)
+        if job is None and event.kind == "print_error" and not state.filename:
+            return None             # no print and no file: an error outside a print (or a calibration) is no job
         if job is None:                               # started before AMPI saw it: only the end is known
             job = {"uid": uuid.uuid4().hex[:12], "printer_id": state.id, "printer": state.name,
                    "file": state.filename, "started": None, "spools": dict(spools or {})}

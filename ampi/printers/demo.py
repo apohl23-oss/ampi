@@ -22,7 +22,8 @@ from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Calibration, PrintObject
 from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report, start_trays
 from .bambu_files import PlateObjects, read_plate
-from .base import NotSupported, PrinterDriver, PrinterError, calibration_label, check_speed, check_target
+from .base import (NotSupported, PrinterDriver, PrinterError, build_plates, calibration_label, calibration_rows_value,
+                   check_speed, check_target, plate_label)
 from .moonraker import (GATE_SLOT, build_state, check_mmu_slot, mmu_slot_options, mmu_slot_script,
                         mmu_slot_suggestion, mmu_slots, mmu_tools, skip_lock)
 
@@ -294,38 +295,67 @@ class DemoPrinter(PrinterDriver):
 
     # --- Calibrations (ADR 0004): what the real U1 and Bambu printers offer, simulated -------------------------
     def _calibrations(self) -> list[Calibration]:
-        if self.model == "u1":      # as the real drivers: Bambu Lab printers offer none yet (ADR 0004)
+        if self.model == "u1":      # as the real drivers (ADR 0004): one target per head on the U1
             heads = [{"id": h.id, "label": h.label} for h in self.state.heaters if h.kind == "nozzle"]
             return [Calibration("flow_dynamics", calibration_label("flow_dynamics"), heads, minutes=3,
                                 note=tr("The head measures at the purge position, not on the plate. The printer "
                                         "keeps the result and uses it at every print start."))]
+        if self.model in ("x1", "a1mini"):      # Bambu: several slots in one run, the plate chosen
+            targets = [{"id": f.slot, "label": f.label} for f in self.state.filaments if f.material]
+            if not targets:         # no filament to measure: nothing to offer, as on the real printer
+                return []
+            return [Calibration("flow_dynamics", calibration_label("flow_dynamics"), targets, multi=True,
+                                plates=build_plates(), plate_default="textured_pei", heats=True, moves=True,
+                                clear_plate=True, minutes=None, needs_apply=True,
+                                note=tr("Prints a short test pattern on the plate for every chosen slot. Choose the "
+                                        "plate that lies on the printer: the bed temperature depends on it."))]
         return []
 
     def _calibration_state(self) -> None:
         if self.calibrating and time.time() - self.calibrating["since"] >= CALIBRATION_S:
             run, self.calibrating = self.calibrating, None
             needs = next((c.needs_apply for c in self._calibrations() if c.kind == run["kind"]), False)
-            self.calibrated = {**{k: run[k] for k in ("kind", "target", "target_label", "label")}, "at": time.time(),
-                               "ok": True, "value": DEMO_RESULTS.get(run["kind"], ""), "text": "",
-                               "applyable": needs, "applied": not needs}
+            base = {**{k: run[k] for k in ("kind", "target", "target_label", "label")}, "at": time.time(),
+                    "text": "", "applyable": needs, "applied": not needs}
+            chosen = run.get("chosen") or []
+            if chosen:
+                rows = [{"target": str(t.get("id")), "target_label": str(t.get("label") or t.get("id")), "ok": True,
+                         "value": f"K {0.020 + 0.003 * i:.3f}", "text": ""} for i, t in enumerate(chosen)]
+                base.update({
+                    "ok": any(r["ok"] for r in rows), "value": calibration_rows_value(rows), "rows": rows, "plate": run.get("plate", ""), "plate_label": run.get("plate_label", "")})
+            else:
+                base.update({"ok": True, "value": DEMO_RESULTS.get(run["kind"], "")})
+                if run.get("plate"):
+                    base.update({"plate": run["plate"], "plate_label": run.get("plate_label", "")})
+            self.calibrated = base
         self.state.calibrations = [] if self.active or self.halted else self._calibrations()
         self.state.calibration = None
         if self.calibrating:
             self.state.status = "busy"
-            self.state.calibration = {**self.calibrating, "text": tr("Calibrating …")}
+            shown = {k: v for k, v in self.calibrating.items() if k not in ("chosen", "plate", "plate_label")}
+            self.state.calibration = {**shown, "text": tr("Calibrating …")}
             for heater in self.state.heaters:
                 if heater.kind == "nozzle" and (heater.id == self.calibrating["target"] or self.model != "u1"):
                     heater.target, heater.actual = 220.0, self._temp(220.0)
                     break
         self.state.calibration_result = self.calibrated
 
-    async def calibrate(self, kind: str, target: str) -> None:
+    async def calibrate(self, kind: str, target: str, plate: str = "") -> None:
         calibration = next((c for c in self._calibrations() if c.kind == kind), None)
         if calibration is None:
             raise NotSupported(tr("AMPI cannot start a calibration on this printer."))
-        label = next((t["label"] for t in calibration.targets if t["id"] == target), target)
-        self.calibrating = {"kind": kind, "target": target, "target_label": label, "label": calibration.label,
-                            "since": time.time()}
+        if calibration.multi:
+            wanted = {t.strip() for t in str(target or "").split(",") if t.strip()}
+            chosen = [t for t in calibration.targets if str(t["id"]) in wanted]
+            label = ", ".join(str(t.get("label") or t["id"]) for t in chosen) or str(target or "")
+            joined = ",".join(str(t["id"]) for t in chosen) or str(target or "")
+        else:
+            chosen = []
+            label = next((t["label"] for t in calibration.targets if t["id"] == target), target)
+            joined = str(target or "")
+        self.calibrating = {"kind": kind, "target": joined, "target_label": label, "label": calibration.label,
+                            "since": time.time(), "chosen": chosen, "plate": str(plate or ""),
+                            "plate_label": plate_label(plate) if plate else ""}
         self._changed()
 
     async def apply_calibration(self) -> None:

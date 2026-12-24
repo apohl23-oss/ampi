@@ -67,6 +67,14 @@ def test_catalog_complete():
     assert not unused, f"unused entries in de.json: {unused}"
 
 
+@pytest.mark.parametrize("catalog", ["locales/de.json", "web/i18n/de.json"])
+def test_catalog_has_no_duplicate_keys(catalog):
+    """json.loads keeps the last of two equal keys: a second translation would silently replace the first."""
+    pairs = json.loads((PACKAGE / catalog).read_text(encoding="utf-8"), object_pairs_hook=lambda items: items)
+    keys = [key for key, _ in pairs]
+    assert sorted({key for key in keys if keys.count(key) > 1}) == []
+
+
 def test_catalog_placeholders_match():
     wrong = {k: v for k, v in _catalog().items() if _fields(k) != _fields(v)}
     assert not wrong

@@ -21,6 +21,7 @@ import sys
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from functools import partial, reduce
 from pathlib import Path
@@ -35,8 +36,9 @@ from ..object_use import ObjectUse
 from ..printer_files import stream_blocking
 from ..proc import no_window, reap
 from ..speech import farbname
-from . import bambu_files, bambu_hms
-from .base import NotSupported, PrinterDriver, PrinterError, check_speed, check_target, split_jpegs, url_frames
+from . import bambu_cali, bambu_files, bambu_hms
+from .base import (CALIBRATION_READY, NotSupported, PrinterDriver, PrinterError, calibration_label, check_speed,
+                   check_target, split_jpegs, url_frames)
 
 log = logging.getLogger(__name__)
 
@@ -691,6 +693,19 @@ class BambuPrinter(PrinterDriver):
         self._plate_for: tuple | None = None                # the print whose plate _usage_plate holds
         self._plate_hints: tuple | None = None              # what load_plate needs to read that plate again
         self._acks: dict[str, tuple[str, asyncio.Future]] = {}   # sequence id → (command, the printer's reply)
+        self._ack_checks: dict[str, Callable[[dict], bool]] = {}  # sequence id → what its reply must repeat
+        # Automatic flow dynamics calibration (ADR 0004): the run AMPI started (phase sent → running → fetching),
+        # since when a run started elsewhere (screen, Bambu Studio) is seen, the last result, and the run and the
+        # printer's own rows it came from (what extrusion_cali_set sends back)
+        self._cali_run: dict | None = None
+        self._cali_seen: float | None = None
+        self._last_job_cali: bool | None = None         # whether the job the printer ran last was a calibration
+        self._keep_job: tuple[str, str] = ("", "")       # gcode_file and subtask_name when the keep began
+        self._cali_result: dict | None = None
+        self._cali_done: dict | None = None
+        self._cali_rows: list[dict] = []
+        self._cali_keeping = False                      # extrusion_cali_set sent, the printer's answer pending
+        self._cali_trays: dict | None = None            # the last calibration's tray mapping (ADR 0004)
         # Elapsed time: when AMPI saw the running print start, and whether it saw the printer outside a print first
         self._started_at: float | None = None
         self._seen_idle = False
@@ -731,6 +746,7 @@ class BambuPrinter(PrinterDriver):
         try:
             while True:  # watchdog: detect stale data
                 await asyncio.sleep(15)
+                self._cali_tick()
                 if not self._connected:
                     continue
                 silent = time.time() - self._last_message
@@ -761,6 +777,7 @@ class BambuPrinter(PrinterDriver):
             self._call(self.set_offline, self._refused)
             return
         self._connected, self._refused, self._heard = True, "", False
+        self._last_job_cali = None      # what ran while AMPI was away is unknown: an end without a file goes by name
         client.subscribe(f"device/{self.serial}/report")
         self._request_pushall()
         # Firmware versions for the compatibility report (read-only, as the slicer asks for them)
@@ -799,9 +816,17 @@ class BambuPrinter(PrinterDriver):
         reply = payload.get("print")
         if isinstance(reply, dict) and reply.get("sequence_id") is not None:
             # push_status counts its own sequence ids, so the reply must also name the command that was sent
-            command, waiting = self._acks.get(str(reply["sequence_id"]), ("", None))
-            if waiting is not None and not waiting.done() and reply.get("command") == command:
+            seq = str(reply["sequence_id"])
+            command, waiting = self._acks.get(seq, ("", None))
+            check = self._ack_checks.get(seq)
+            if waiting is not None and not waiting.done() and reply.get("command") == command \
+                    and (check is None or check(reply)):
                 waiting.set_result(reply)
+        if isinstance(reply, dict) and reply.get("command") in bambu_cali.CALI_REPLIES:
+            # An answer to a calibration command is no report: its filaments and nozzle_diameter never go into it
+            if reply.get("command") == "extrusion_cali_get_result":
+                self._cali_answer(reply)        # matched by the command alone: its sequence_id need not match
+            payload = {key: value for key, value in payload.items() if key != "print"}
         system = payload.get("system")
         if isinstance(system, dict) and system.get("command") == "ledctrl":
             note_light(self._store, system)
@@ -812,10 +837,20 @@ class BambuPrinter(PrinterDriver):
         prefix, lang = bambu_hms.model_prefix(self.serial, self.model), bambu_hms.language(get_language())
         texts = partial(bambu_hms.TEXTS.text, prefix, lang)
         map_report(self.state, self._store, self.model, texts=texts)
+        self._map_calibration()                 # before anything that follows prints: a calibration is none
         self._track_start()
         # After map_report: the trays belong to the print state of this very report, and the hub, which asks for
         # them as soon as it hears that a print ended (publish below), finds them frozen already
-        self._note_trays(payload.get("print"))
+        # A calibration's trays and mapping are no print's: only the end of a print before it is noted, and the
+        # firmware repeating that mapping after it is no candidate for the next print either
+        report = payload.get("print") if isinstance(payload.get("print"), dict) else {}
+        if self._calibrating():
+            trays = print_trays(report)
+            if trays is not None:
+                self._cali_trays = trays
+            self._note_trays({})
+        else:
+            self._note_trays(report, ignore=self._cali_trays)
         if self.state.alerts and self._loop is not None and bambu_hms.TEXTS.wanted(prefix, lang):
             self._loop.create_task(self._load_texts(prefix, lang))
         # Sending and entering a tray's filament need LAN control, and one nozzle: two nozzles and tool changers also
@@ -843,7 +878,7 @@ class BambuPrinter(PrinterDriver):
         """For the report: how AMPI reaches this printer's camera and why it last failed."""
         return {"mode": self._camera_mode or "none", "liveview": liveview(self._store), "error": self.camera_error}
 
-    def _note_trays(self, report) -> None:
+    def _note_trays(self, report, ignore: dict | None = None) -> None:
         """Keeps which trays feed which filament of the running print, and freezes them for the print that ends here.
 
         The firmware never clears mapping/ams_mapping/ams_mapping2 after a print, and the ams_mapping echo arrives
@@ -861,7 +896,7 @@ class BambuPrinter(PrinterDriver):
             return
         if key is not None:
             self._trays = trays                 # the print runs (or is about to): this is its mapping
-        elif self._last is None or trays != self._last[1]:
+        elif (self._last is None or trays != self._last[1]) and trays != ignore:
             self._pending_trays = trays         # the same trays as the print that just ended: the firmware repeating
                                                 # its old mapping, no echo of a new print
 
@@ -1123,11 +1158,15 @@ class BambuPrinter(PrinterDriver):
         self._command("extrusion_cali_sel", ams_id=ams_id, slot_id=slot_id, tray_id=cali_tray, filament_id=profile,
                       cali_idx=-1, nozzle_diameter=f"{self.state.nozzle_diameter or 0.4:.1f}")
 
-    async def _ask(self, command: str, seconds: float, **fields) -> dict | None:
-        """Sends a command and waits for the printer's answer to it; None when none came in time."""
+    async def _ask(self, command: str, seconds: float, check: Callable[[dict], bool] | None = None,
+                   **fields) -> dict | None:
+        """Sends a command and waits for the printer's answer to it; None when none came in time. check: what a reply
+        under its sequence id must hold to be the answer (another client's reply may carry the same id)."""
         seq = str(next(self._seq))
         waiting = asyncio.get_running_loop().create_future()
         self._acks[seq] = (command, waiting)
+        if check is not None:
+            self._ack_checks[seq] = check
         try:
             self._command(command, seq=seq, **fields)
             return await asyncio.wait_for(waiting, seconds)
@@ -1135,6 +1174,7 @@ class BambuPrinter(PrinterDriver):
             return None
         finally:
             self._acks.pop(seq, None)
+            self._ack_checks.pop(seq, None)
 
     # --- Sending and printing a file ----------------------------------------
     def slot_proposal(self, tools: list[dict]) -> dict[str, str]:
@@ -1369,6 +1409,301 @@ class BambuPrinter(PrinterDriver):
 
     def _gcode(self, lines: str) -> None:
         self._command("gcode_line", param=lines.rstrip("\n") + " \n")
+
+    # --- Calibrations (ADR 0004): Bambu's automatic flow dynamics calibration --------------------------------
+    def _map_calibration(self) -> None:
+        """After map_report. The calibration runs as a system print (gcode_file …auto_filament_cali…): AMPI shows it
+        as a calibration, never as a print, follows the run it started to its result, and lists the offer while
+        the printer is ready.
+
+        A run AMPI started is "sent" until a report shows it running (an old calibration's FINISH still in the
+        report is not its end), then "running" until any other state, then "fetching" until the printer answers
+        extrusion_cali_get_result (asked again every CALI_POLL_S, given up after CALI_POLL_MAX_S). A report names
+        only what changed, so the reports of the run AMPI sent may still carry the file from before it
+        (_own_report); a report with another file is a print started elsewhere, never the run."""
+        state, store, run, now = self.state, self._store, self._cali_run, time.time()
+        gcode_state = str(store.get("gcode_state") or "").upper()
+        active = gcode_state in bambu_cali.CALI_ACTIVE
+        system = bambu_cali.is_calibration_run(store) or (active and self._own_report())
+        if active:
+            self._last_job_cali = system
+        # The A1 mini's FINISH without the file: the calibration's end, unless AMPI saw another job run since (a
+        # print whose reports never named its file would else end as the calibration under the old subtask_name)
+        ended = system or (not active and self._last_job_cali is not False and bambu_cali.ended_as_calibration(store))
+        if ended:                       # a print to nobody: no file, no progress, no job
+            state.filename = ""
+            state.progress = state.elapsed_s = state.remaining_s = None
+            state.layer = state.total_layers = None
+        if system and active:
+            state.status = "busy"
+            if run is not None and run["phase"] in ("sent", "running"):
+                run["phase"], self._cali_seen = "running", None
+                shown = run
+            else:                       # started at the printer's screen or in Bambu Studio: shown, never fetched
+                self._cali_seen = self._cali_seen or now
+                shown = {"kind": "flow_dynamics", "target": "", "target_label": "",
+                         "label": calibration_label("flow_dynamics"), "since": self._cali_seen}
+            state.calibration = {**{key: shown[key] for key in ("kind", "target", "target_label", "label", "since")},
+                                 "text": state.message or tr_marked(bambu_cali.CALIBRATING)}
+            state.calibrations, state.calibration_result = [], self._cali_result
+            return
+        self._cali_seen = None
+        if ended and state.status in ("complete", "cancelled"):
+            state.status = "standby"    # its end is no "print finished" or "print cancelled"; an error stays one
+        if run is not None:
+            if run["phase"] == "sent" and now - run["since"] > bambu_cali.CALI_START_S:
+                self._cali_end(bambu_cali.failed_result(run, run["plate"], tr_marked(bambu_cali.NOT_STARTED), now))
+            elif run["phase"] == "running":
+                # Not running any more: FINISH or FAILED, or IDLE or another file after AMPI missed its end
+                if ended and gcode_state == "FAILED":
+                    self._cali_end(bambu_cali.failed_result(run, run["plate"], tr_marked(bambu_cali.STOPPED), now))
+                else:
+                    run.update(phase="fetching", ended=now, deadline=now + bambu_cali.CALI_POLL_MAX_S, asked=None)
+            if run["phase"] == "fetching" and self._cali_run is run:
+                if now >= run["deadline"]:
+                    self._cali_end(bambu_cali.failed_result(run, run["plate"],
+                                                            tr_marked(bambu_cali.NO_RESULT_SENT), run["ended"]))
+                elif (run["asked"] is None or now - run["asked"] >= bambu_cali.CALI_POLL_S) \
+                        and self._ask_cali_result(run):
+                    run["asked"] = now
+        run = self._cali_run
+        if run is None:
+            state.calibration = None    # no offer while a keep waits for the printer: it would be refused
+            if self._cali_keeping and state.status in CALIBRATION_READY:
+                state.status = "busy"   # saving and assigning: no print starts meanwhile (policy refuses busy)
+            state.calibrations = [] if self._cali_keeping else bambu_cali.flow_offer(store, state, self.model)
+        else:                           # starting or being read: no second start, no other routine
+            if run["phase"] == "sent" and state.status in CALIBRATION_READY:
+                state.status = "busy"   # about to run: no print and no other routine on the printer meanwhile
+            if run["phase"] == "sent" or state.status in CALIBRATION_READY:
+                text = bambu_cali.STARTING if run["phase"] == "sent" else bambu_cali.READING
+                state.calibration = {**{key: run[key] for key in ("kind", "target", "target_label", "label",
+                                                                  "since")}, "text": tr_marked(text)}
+            else:                       # the printer runs something else while the result is read: shown as that
+                state.calibration = None
+            state.calibrations = []
+        state.calibration_result = self._cali_result
+
+    def _cali_tick(self) -> None:
+        """From the watchdog: a run AMPI starts or reads ends at its deadline without reports too, and is asked
+        for again. While the printer is online that is the report mapped again; offline only the deadlines."""
+        run, now = self._cali_run, time.time()
+        if run is None or run["phase"] == "running":
+            return                      # a running calibration ends with the printer's reports, offline or not
+        if self.state.online and self._connected:
+            self.refresh()
+            return
+        if run["phase"] == "sent" and now - run["since"] > bambu_cali.CALI_START_S:
+            self._cali_end(bambu_cali.failed_result(run, run["plate"], tr_marked(bambu_cali.NOT_STARTED), now))
+        elif run["phase"] == "fetching" and now >= run["deadline"]:
+            self._cali_end(bambu_cali.failed_result(run, run["plate"], tr_marked(bambu_cali.NO_RESULT_SENT),
+                                                    run["ended"]))
+        else:
+            return
+        self.state.calibration, self.state.calibration_result = None, self._cali_result
+        self.publish()
+
+    def _remap(self) -> None:
+        """After a calibration step: the report mapped again (map_report recomputes what _map_calibration
+        overrode, e.g. busy while sent), then published. Offline only the calibration fields: map_report would show
+        a printer online that went away while AMPI waited for its answer."""
+        if self.state.online:
+            self.refresh()
+        else:
+            self._map_calibration()
+            self.publish()
+
+    def _own_report(self) -> bool:
+        """Whether the report may belong to the run AMPI sent although it does not show the system file: the run
+        is sent or running and the report still carries the file from before the send."""
+        run = self._cali_run
+        return run is not None and run["phase"] in ("sent", "running") \
+            and str(self._store.get("gcode_file") or "") == run["file_before"]
+
+    def _calibrating(self) -> bool:
+        """Whether the report belongs to a calibration (its trays and mapping are no print's)."""
+        return bambu_cali.is_calibration_run(self._store) or self._own_report()
+
+    def _ask_cali_result(self, run: dict) -> bool:
+        try:
+            self._command("extrusion_cali_get_result", nozzle_diameter=run["dia"])
+            return True
+        except PrinterError as exc:     # not connected right now: asked again with the next report
+            log.warning("%s: extrusion_cali_get_result not sent: %s", self.state.name, exc)
+            return False
+
+    def _cali_answer(self, reply: dict) -> None:
+        """The printer's answer to extrusion_cali_get_result: the run's result, one row per chosen slot, dated
+        when the run ended."""
+        run = self._cali_run
+        if run is None or run["phase"] != "fetching":
+            return                      # nobody waits for it (Bambu Studio may ask too)
+        if reply.get("nozzle_diameter") not in (None, "") \
+                and not bambu_cali.same_value(reply["nozzle_diameter"], run["dia"]):
+            return                      # another client's question for another nozzle diameter: not this run's
+        log.info("%s: extrusion_cali_get_result answered: %s", self.state.name, json.dumps(reply, ensure_ascii=False))
+        if bambu_cali.refused(reply):
+            reason = bambu_cali.refusal(reply)
+            self._cali_end(bambu_cali.failed_result(run, run["plate"], reason, run["ended"]))
+            return
+        result, rows = bambu_cali.build_result(run, bambu_cali.clean_rows(reply), run["plate"], run["ended"])
+        self._cali_end(result, rows)
+
+    def _cali_end(self, result: dict, rows: list[dict] | None = None) -> None:
+        log.info("%s: flow dynamics calibration ended: %s", self.state.name, result.get("value") or result.get("text"))
+        self._cali_done, self._cali_run = self._cali_run, None
+        self._cali_result, self._cali_rows = result, list(rows or [])
+
+    async def calibrate(self, kind: str, target: str, plate: str = "") -> None:
+        """Starts Bambu's automatic flow dynamics calibration on the chosen slots (extrusion_cali, ADR 0004) and
+        returns once the printer took it, or did not answer in time: the run and its result follow in the reports.
+        target holds the chosen slot ids joined with ","."""
+        state = self.state
+        if self._cali_keeping:
+            raise PrinterError(tr_marked(bambu_cali.KEEPING, name=state.name))
+        if self._cali_run is not None or state.calibration:
+            raise PrinterError(tr_marked(bambu_cali.CALI_RUNNING, name=state.name))
+        offered = bambu_cali.flow_offer(self._store, state, self.model)
+        plate_id, chosen, target_label, flow = bambu_cali.check_start(state, self._store, self.model, kind, target,
+                                                                      plate, offered)
+        dia = f"{float(state.nozzle_diameter):.1f}"
+        message = {"nozzle_diameter": dia, "mode": 0,
+                   "filaments": bambu_cali.build_filaments(chosen, plate_id, flow, dia)}
+        run = {"kind": kind, "target": ",".join(t["id"] for t in chosen), "target_label": target_label,
+               "label": calibration_label(kind), "since": time.time(), "plate": plate_id, "chosen": chosen,
+               "dia": dia, "nozzle_id": bambu_cali.nozzle_id(flow, dia), "phase": "sent",
+               "file_before": str(self._store.get("gcode_file") or "")}
+        # Kept and shown before it is sent: the printer's answer takes up to START_ACK_S, the reports showing the run
+        # may come first. The previous result goes, and comes back when the printer refuses.
+        before = self._cali_result, self._cali_rows, self._cali_done
+        self._cali_run, self._cali_result, self._cali_rows = run, None, []
+        self._remap()
+        log.info("%s: extrusion_cali %s", state.name, json.dumps(message, ensure_ascii=False))
+        try:
+            reply = await self._ask("extrusion_cali", START_ACK_S, **message)
+            if reply is not None and bambu_cali.refused(reply):
+                reason = bambu_cali.refusal(reply)
+                raise PrinterError(tr_marked(bambu_cali.ASK_REFUSED, reason=reason))
+        except Exception:
+            if self._cali_run is run:   # not started: the printer is ready again, with its previous result
+                self._cali_run = None
+                self._cali_result, self._cali_rows, self._cali_done = before
+                self._remap()
+            raise
+        self._remap()
+
+    async def apply_calibration(self) -> None:
+        """Keeps the measured values of the last run on the printer and assigns each to its slot, so the next print
+        from the slot uses it (the user's choice, 2026-12-24): one extrusion_cali_set with the printer's own rows and
+        the nozzle diameter of the run on the message itself, as Bambu Studio's save step does (types in
+        bambu_cali.build_set_filaments), then the printer's list (extrusion_cali_get) and one extrusion_cali_sel per
+        slot. In the hardware test of 2026-12-24 an X1C assigned each new entry by itself and answered the second
+        assignment without changing anything; an A1 mini kept the entry without assigning it.
+        Kept but not assigned: the result counts as kept (keeping it again would only add another entry); each slot
+        that is not assigned says so in its row, kept with the result, and the user is told which slots to choose
+        it for. While it waits the printer shows busy, so no print starts meanwhile."""
+        result, state = self._cali_result, self.state
+        if self._cali_keeping:
+            raise PrinterError(tr_marked(bambu_cali.KEEPING, name=state.name))
+        if not result or not result.get("applyable") or result.get("applied") or not self._cali_rows:
+            raise PrinterError(tr_marked(bambu_cali.NO_RESULT_KEEP))
+        if self._cali_run is not None or state.calibration or not state.online \
+                or state.status not in CALIBRATION_READY:
+            raise PrinterError(tr_marked(bambu_cali.KEEP_NOT_READY, name=state.name))
+        done = self._cali_done or {}
+        chosen = done.get("chosen") or []
+        diameter = done.get("dia") or f"{state.nozzle_diameter or 0.4:.1f}"
+        filaments = bambu_cali.build_set_filaments(self._cali_rows, chosen, diameter, done.get("nozzle_id") or "")
+        log.info("%s: extrusion_cali_set %s", state.name, json.dumps(filaments, ensure_ascii=False))
+        self._cali_keeping = True       # one keep at a time, and no new run while it waits for the printer
+        self._keep_job = self._job_names()
+        self._remap()                   # the offer goes while it waits
+        unassigned: list[dict] = []
+        try:
+            reply = await self._ask("extrusion_cali_set", SLOT_ACK_S, bambu_cali.keep_echo(filaments, diameter),
+                                    nozzle_diameter=diameter, filaments=filaments)
+            kept = reply is not None and not bambu_cali.refused(reply)
+            if kept:
+                if self._cali_result is result:  # still the result that was kept
+                    self._cali_result = {**result, "applied": True}
+                    state.calibration_result = self._cali_result
+                    self.publish()
+                unassigned = await self._assign_kept(filaments, diameter, chosen)
+                if unassigned and self._cali_result is not None and self._cali_result.get("at") == result.get("at"):
+                    slots = {bambu_cali.kept_slot(f) for f in unassigned}
+                    rows = [{**r, "text": tr_marked(bambu_cali.NOT_ASSIGNED_ROW)}
+                            if r.get("ok") and r.get("target") in slots else r for r in self._cali_result["rows"]]
+                    self._cali_result = {**self._cali_result, "rows": rows}
+        finally:
+            self._cali_keeping = False
+            self._remap()
+        if reply is None:               # no answer: it may or may not be kept, so it is not shown as kept
+            raise PrinterError(tr_marked(bambu_cali.KEEP_NO_ANSWER, name=state.name))
+        if not kept:
+            reason = bambu_cali.refusal(reply)
+            raise PrinterError(tr_marked(bambu_cali.ASK_REFUSED_KEEP, reason=reason))
+        if unassigned:
+            slots = ", ".join(bambu_cali.kept_label(f, chosen) for f in unassigned)
+            raise PrinterError(tr_marked(bambu_cali.NOT_ASSIGNED, name=state.name, slots=slots))
+
+    def _job_names(self) -> tuple[str, str]:
+        return str(self._store.get("gcode_file") or ""), str(self._store.get("subtask_name") or "")
+
+    def _keep_interrupted(self) -> bool:
+        """Whether a keep must stop before its next message: the printer went away, runs a job by now, or names
+        another job than when the keep began (a print starting elsewhere names its file before PREPARE)."""
+        gcode_state = str(self._store.get("gcode_state") or "").upper()
+        return not self.state.online or gcode_state in bambu_cali.CALI_ACTIVE or self._job_names() != self._keep_job
+
+    async def _ask_again(self, command: str, check: Callable[[dict], bool], **fields) -> dict | None:
+        """_ask, once more when no answer came: a list read and an assignment change nothing when repeated (a keep
+        is never repeated: an X1C would add another entry)."""
+        reply = await self._ask(command, SLOT_ACK_S, check, **fields)
+        if reply is None and not self._keep_interrupted():
+            reply = await self._ask(command, SLOT_ACK_S, check, **fields)
+        return reply
+
+    async def _assign_kept(self, kept: list[dict], diameter: str, chosen: list[dict]) -> list[dict]:
+        """Assigns each kept filament's new list entry to its slot; returns the kept filaments it could not assign:
+        no list, no entry for it, an assignment refused or not answered, the printer gone or running a job
+        meanwhile, or another filament in the slot by now (the value was measured for the one before)."""
+        if self._keep_interrupted():
+            return list(kept)
+        try:
+            asked = {"filament_id": "", "nozzle_diameter": diameter}
+            reply = await self._ask_again("extrusion_cali_get", bambu_cali.echoes(asked, tuple(asked)), **asked)
+        except PrinterError as exc:     # not connected any more
+            log.warning("%s: extrusion_cali_get not sent: %s", self.state.name, exc)
+            return list(kept)
+        entries = reply.get("filaments") if isinstance(reply, dict) else None
+        if not isinstance(entries, list) or bambu_cali.refused(reply):
+            return list(kept)
+        external = bambu_cali.external_tray(self._store)
+        measured = {t["id"]: bambu_cali.slot_filament(t) for t in chosen}
+        missing, taken = [], set()
+        for n, filament in enumerate(kept):
+            slot = bambu_cali.kept_slot(filament)
+            now_in = {t["id"]: t for t in bambu_cali.flow_targets(self._store, self.model)}.get(slot)
+            if now_in is None or bambu_cali.slot_filament(now_in) != measured.get(slot):
+                missing.append(filament)    # the slot holds no filament or another one than it was measured with
+                continue
+            entry = bambu_cali.kept_entry(filament, [e for e in entries if id(e) not in taken])
+            if entry is None or self._keep_interrupted():
+                missing.append(filament)
+                continue
+            taken.add(id(entry))
+            fields = bambu_cali.build_select(filament, bambu_cali.entry_index(entry), diameter, external)
+            log.info("%s: extrusion_cali_sel %s", self.state.name, json.dumps(fields, ensure_ascii=False))
+            try:
+                answer = await self._ask_again("extrusion_cali_sel", bambu_cali.echoes(fields, bambu_cali.SEL_ECHO),
+                                               **fields)
+            except PrinterError as exc:
+                log.warning("%s: extrusion_cali_sel not sent: %s", self.state.name, exc)
+                missing.extend(kept[n:])
+                break
+            if answer is None or bambu_cali.refused(answer):
+                missing.append(filament)
+        return missing
 
     # --- Commands -----------------------------------------------------
     async def pause(self) -> None:

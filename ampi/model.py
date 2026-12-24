@@ -113,6 +113,10 @@ class Calibration:
     needs_apply: bool = False     # the result is only kept after a second confirmed step (apply_calibration)
     available: bool = True        # False: listed with its note only (e.g. a model without the automatic routine)
     note: str = ""                # what to know before starting
+    # Added later, so a driver that passes the fields above by position keeps working
+    multi: bool = False           # several targets may be chosen for one run (one result row per target)
+    plates: list[dict] = field(default_factory=list)  # [{"id", "label"}]: build plates to choose from; [] = none
+    plate_default: str = ""       # the plate id preselected when nothing else is known
 
 
 @dataclass

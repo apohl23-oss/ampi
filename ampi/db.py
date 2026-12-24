@@ -26,7 +26,7 @@ CREATE INDEX IF NOT EXISTS jobs_printer ON jobs (printer_id, ended);
 CREATE TABLE IF NOT EXISTS calibrations (
     id INTEGER PRIMARY KEY, printer_id TEXT NOT NULL, at REAL NOT NULL, kind TEXT, target TEXT, ok INTEGER,
     data TEXT NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS calibrations_result ON calibrations (printer_id, at);
+CREATE UNIQUE INDEX IF NOT EXISTS calibrations_result ON calibrations (printer_id, at, target);
 """
 JOB_FIELDS = ("printer_id", "printer", "file", "started", "ended", "duration_s", "result", "filament_mm")
 JOB_INSERT = f"INSERT INTO jobs ({', '.join(JOB_FIELDS)}) VALUES ({', '.join('?' * len(JOB_FIELDS))})"
@@ -52,6 +52,30 @@ class Database:
             if name not in have:
                 self.conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
         self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS jobs_uid ON jobs (uid)")
+        self._calibrations_per_target()
+
+    def _calibrations_per_target(self) -> None:
+        """Calibration results were unique per printer and time; since one run may measure several targets (ADR 0004)
+        they are unique per printer, time and target. An older database gets that index once, and a row without a
+        target column the target its record names ("" for none: NULL would never conflict)."""
+        columns = [row[2] for row in self.conn.execute("PRAGMA index_info(calibrations_result)")]
+        if columns == ["printer_id", "at", "target"]:
+            return
+        self.conn.execute("BEGIN")
+        try:
+            for row_id, data in self.conn.execute("SELECT id, data FROM calibrations WHERE target IS NULL").fetchall():
+                try:
+                    record = json.loads(data)
+                except ValueError:
+                    record = None
+                target = str(record.get("target") or "") if isinstance(record, dict) else ""
+                self.conn.execute("UPDATE calibrations SET target = ? WHERE id = ?", (target, row_id))
+            self.conn.execute("DROP INDEX IF EXISTS calibrations_result")
+            self.conn.execute("CREATE UNIQUE INDEX calibrations_result ON calibrations (printer_id, at, target)")
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
 
     def close(self) -> None:
         with self._lock:
@@ -167,19 +191,21 @@ class Database:
 
     # --- Calibration results (ADR 0004) --------------------------------------
     def save_calibration(self, printer_id: str, record: dict) -> None:
-        """Writes one result; one with the same printer and time replaces it (e.g. kept on the printer later)."""
+        """Writes one result; one with the same printer, time and target replaces it (e.g. kept later)."""
         with self._lock:
             self.conn.execute(
                 "INSERT INTO calibrations (printer_id, at, kind, target, ok, data) VALUES (?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (printer_id, at) DO UPDATE SET kind = excluded.kind, target = excluded.target, "
+                "ON CONFLICT (printer_id, at, target) DO UPDATE SET kind = excluded.kind, target = excluded.target, "
                 "ok = excluded.ok, data = excluded.data",
-                (printer_id, float(record["at"]), record.get("kind"), record.get("target"), int(bool(record.get("ok"))),
+                (printer_id, float(record["at"]), record.get("kind"), str(record.get("target") or ""),
+                 int(bool(record.get("ok"))),
                  json.dumps(record, ensure_ascii=False)))
 
-    def calibration(self, printer_id: str, at: float) -> dict | None:
+    def calibration(self, printer_id: str, at: float, target: str = "") -> dict | None:
         with self._lock:
-            row = self.conn.execute("SELECT data FROM calibrations WHERE printer_id = ? AND at = ?",
-                                    (printer_id, float(at))).fetchone()
+            row = self.conn.execute(
+                "SELECT data FROM calibrations WHERE printer_id = ? AND at = ? AND target = ?",
+                (printer_id, float(at), str(target or ""))).fetchone()
         return json.loads(row[0]) if row else None
 
     def calibrations(self, printer_id: str, limit: int = 50) -> list[dict]:

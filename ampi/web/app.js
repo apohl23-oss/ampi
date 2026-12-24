@@ -2955,12 +2955,14 @@ function calibrationText(s) {
 // One saved or past result: what, the value (or why it failed), when and with which filament
 function calibrationRow(c) {
   const f = c.filament;
-  const facts = [calibrationDay(c.at), calibrationFilament(f) ? t("measured with {filament}", { filament: calibrationFilament(f) }) : ""]
+  const facts = [calibrationDay(c.at), c.plate_label ? t("on {plate}", { plate: c.plate_label }) : "",
+    calibrationFilament(f) ? t("measured with {filament}", { filament: calibrationFilament(f) }) : ""]
     .filter(Boolean).join(" · ");
   return h("li", {},
     f && f.color ? h("i", { class: "swatch", style: `background:${colorFill(f) || "transparent"}` }) : null,
     h("b", {}, calibrationWhat(c)), ": ", c.ok ? c.value || t("done") : `${t("failed")} – ${c.text || ""}`,
     c.ok && c.applyable && !c.applied ? h("span", { class: "chip" }, t("not kept on the printer")) : null,
+    c.ok && c.text ? h("span", { class: "chip warn" }, c.text) : null,
     h("br"), h("small", { class: "muted" }, facts));
 }
 // The saved values, and every result (failed ones too) loaded when the list is opened
@@ -2992,39 +2994,70 @@ function calibrationDialog(s, act) {
   if (run) parts.push(h("p", { class: "cal-run" }, h("b", {}, t("running: {calibration}", {
     calibration: [run.label, run.target_label].filter(Boolean).join(" – ") })), run.text ? ` – ${run.text}` : ""));
   if (last) {
-    const what = [last.label, last.target_label].filter(Boolean).join(" – ");
+    // A result with rows (several targets) names each target in its own row: the heading names only the routine
+    // and the plate, so no target and no value shows twice
+    const rowList = Array.isArray(last.rows) && last.rows.length ? last.rows : null;
+    const what = [last.label, rowList ? "" : last.target_label].filter(Boolean).join(" – ");
+    const failed = (text) => text ? `${t("failed")} – ${text}` : t("failed");
     const keep = last.applyable && !last.applied && last.ok;
+    const rows = rowList ? h("ul", {}, rowList.map((r) =>
+      h("li", {}, `${r.target_label || r.target}: `, r.ok ? (r.value || t("done")) : failed(r.text),
+        r.ok && r.text ? h("span", { class: "chip warn" }, r.text) : null))) : null;
+    const kept = rowList ? rowList.filter((r) => r.ok).map((r) => `${r.target_label || r.target}: ${r.value || t("done")}`).join(" · ")
+      : (last.value || "");
     parts.push(h("div", { class: "cal-result" },
-      h("p", {}, h("small", {}, t("Last result")), h("br"), h("b", {}, what), ": ",
-        last.ok ? (last.value || t("done")) : `${t("failed")} – ${last.text || ""}`,
-        last.applied ? h("span", { class: "chip" }, t("kept")) : null),
+      h("p", {}, h("small", {}, t("Last result")), h("br"), h("b", {}, what),
+        rowList ? [last.plate_label ? ` ${t("on {plate}", { plate: last.plate_label })}` : "", last.ok ? "" : `: ${failed(last.text)}`]
+          : [": ", last.ok ? (last.value || t("done")) : failed(last.text)],
+        last.applied ? h("span", { class: "chip" }, t("kept")) : null), rows,
       keep ? h("button", { class: "plain", type: "button", disabled: !ctl || !!run,
         onclick: async () => { close(); await act("apply_calibration", {}, t("{name}: keep {value} from {calibration} on the printer?",
-          { name: s.name, value: last.value || "", calibration: what }))(); } }, t("Keep result")) : null));
+          { name: s.name, value: kept, calibration: what }))(); } }, rowList ? t("Keep results") : t("Keep result")) : null));
   }
   parts.push(calibrationSaved(s));
   for (const c of s.calibrations || []) {
-    const target = c.targets && c.targets.length > 1 ? h("select", { "aria-label": t("Target") },
+    const multiBoxes = c.multi && c.targets && c.targets.length ? c.targets.map((x) => {
+      const box = h("input", { type: "checkbox", value: x.id });
+      return { id: x.id, label: x.label, box, control: h("label", { class: "check" }, box, h("span", {}, x.label)) };
+    }) : null;
+    const target = !c.multi && c.targets && c.targets.length > 1 ? h("select", { "aria-label": t("Target") },
       c.targets.map((x) => h("option", { value: x.id }, x.label))) : null;
     const plate = c.clear_plate ? h("input", { type: "checkbox" }) : null;
+    const savedPlate = (s.calibration_saved || []).find((x) => x.kind === c.kind && x.plate);
+    const plateChoice = c.plates && c.plates.length ? h("select", { "aria-label": t("Build plate") },
+      c.plates.map((x) => h("option", { value: x.id, selected: x.id === (savedPlate ? savedPlate.plate : c.plate_default) }, x.label))) : null;
     const facts = [c.heats ? t("heats") : "", c.moves ? t("moves") : "", c.clear_plate ? t("uses the build plate") : "",
       c.minutes ? t("about {n} min", { n: c.minutes }) : ""].filter(Boolean).join(" · ");
-    const start = h("button", { class: "plain", type: "button", disabled: !ctl || !c.available || !!blocked || !!run || !!plate }, t("Start"));
-    if (plate) plate.addEventListener("change", () => { start.disabled = !ctl || !c.available || !!blocked || !!run || !plate.checked; });
+    const start = h("button", { class: "plain", type: "button", disabled: true }, t("Start"));
+    const updateStart = () => {
+      start.disabled = !ctl || !c.available || !!blocked || !!run || (plate ? !plate.checked : false)
+        || (multiBoxes ? !multiBoxes.some((x) => x.box.checked) : false);
+    };
+    if (plate) plate.addEventListener("change", updateStart);
+    if (multiBoxes) multiBoxes.forEach((x) => x.box.addEventListener("change", updateStart));
+    updateStart();
     start.addEventListener("click", async () => {
+      const chosenList = multiBoxes ? c.targets.filter((x) => multiBoxes.some((b) => b.id === x.id && b.box.checked)) : null;
       const chosen = target ? c.targets.find((x) => x.id === target.value) : (c.targets || [])[0];
-      const what = [c.label, chosen ? chosen.label : ""].filter(Boolean).join(" – ");
+      const ids = chosenList ? chosenList.map((x) => x.id) : null;
+      let what = [c.label, chosenList ? chosenList.map((x) => x.label).join(", ") : (chosen ? chosen.label : "")].filter(Boolean).join(" – ");
+      if (plateChoice) {
+        const plateLabel = c.plates.find((x) => x.id === plateChoice.value);
+        if (plateLabel) what += ` ${t("on {plate}", { plate: plateLabel.label })}`;
+      }
       close();
       const does = c.heats && c.moves ? t("The printer heats and moves.") : c.heats ? t("The printer heats; nothing moves.")
         : c.moves ? t("The printer moves.") : "";
       const question = [t("{name}: start {calibration}?", { name: s.name, calibration: what }), does,
         c.minutes ? t("It takes about {n} min.", { n: c.minutes }) : ""].filter(Boolean).join(" ");
-      await act("calibrate", { kind: c.kind, target: chosen ? chosen.id : "", plate_clear: plate ? plate.checked : false }, question)();
+      await act("calibrate", { kind: c.kind, target: ids ? ids.join(",") : (chosen ? chosen.id : ""), plate_clear: plate ? plate.checked : false,
+        plate: plateChoice ? plateChoice.value : "" }, question)();
     });
     parts.push(h("div", { class: "cal-item" + (c.available ? "" : " off") },
       h("h4", {}, c.label), facts ? h("small", { class: "muted" }, facts) : null,
       c.note ? h("p", { class: "muted" }, c.note) : null,
-      c.available ? h("div", { class: "row" }, target,
+      c.available ? h("div", { class: "row" }, multiBoxes ? multiBoxes.map((x) => x.control) : target,
+        plateChoice ? h("label", { class: "check" }, h("span", {}, t("Build plate")), plateChoice) : null,
         plate ? h("label", { class: "check" }, plate, h("span", {}, t("The build plate is clear and empty"))) : null, start) : null));
   }
   if (blocked && !run) parts.push(h("p", { class: "muted" }, blocked));

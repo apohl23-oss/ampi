@@ -233,9 +233,10 @@ class PrinterDriver(ABC):
         """Leaves objects of the running print out (ids of state.objects, checked by the hub)."""
         raise NotSupported(tr("This printer cannot skip objects."))
 
-    async def calibrate(self, kind: str, target: str) -> None:
+    async def calibrate(self, kind: str, target: str, plate: str = "") -> None:
         """Starts a calibration of state.calibrations (ADR 0004; checked by the hub) and returns once the printer took
-        it, without waiting for its end. Progress and outcome go to state.calibration and state.calibration_result."""
+        it, without waiting for its end. Progress and outcome go to state.calibration and state.calibration_result.
+        For a multi routine target holds the chosen ids joined with ","; plate is only passed for a routine with plates."""
         raise NotSupported(tr("AMPI cannot start a calibration on this printer."))
 
     async def apply_calibration(self) -> None:
@@ -559,13 +560,58 @@ def check_speed(state: PrinterState, fan_id: str, speed: float):
 CALIBRATION_READY = ("standby", "complete", "cancelled")   # a calibration starts only from these (ADR 0004)
 
 
+BUILD_PLATES = [
+    ("textured_pei", N_("Textured PEI Plate")),
+    ("cool", N_("Cool Plate")),
+    ("engineering", N_("Engineering Plate")),
+    ("high_temp", N_("High Temp Plate")),
+    ("supertack", N_("Cool Plate (SuperTack)")),
+]
+
+
+def build_plates() -> list[dict]:
+    """The build plates to choose from for a calibration, [{"id", "label"}] in the active language."""
+    return [{"id": plate_id, "label": tr_marked(label)} for plate_id, label in BUILD_PLATES]
+
+
+def plate_label(plate_id: str) -> str:
+    """The name of a build plate in the active language (the id itself when unknown)."""
+    for pid, label in BUILD_PLATES:
+        if pid == plate_id:
+            return tr_marked(label)
+    return str(plate_id or "")
+
+
+def calibration_plate(calibration: Calibration, plate=None) -> str:
+    """The build plate a calibration needs: the chosen one, else its default. "" for a routine without plates.
+
+    Refuses a plate that is not offered, and a missing one when the routine has no default."""
+    if not calibration.plates:
+        return ""
+    chosen = str(plate or "")
+    if not chosen:
+        chosen = str(calibration.plate_default or "")
+    labels = ", ".join(str(p.get("label") or p.get("id")) for p in calibration.plates)
+    if not chosen:
+        raise PrinterError(tr("Choose a build plate: {plates}", plates=labels))
+    if chosen not in {str(p.get("id")) for p in calibration.plates}:
+        raise PrinterError(tr("Unknown build plate: {plate}. Choose one of: {plates}", plate=chosen, plates=labels))
+    return chosen
+
+
+def calibration_rows_value(rows: list[dict]) -> str:
+    """The value of a run on several targets: each row's "<target>: <value>", failed ones "<target>: failed"."""
+    return " · ".join(f"{r.get('target_label') or r.get('target')}: "
+                      + (str(r.get("value") or tr("done")) if r.get("ok") else tr("failed")) for r in rows)
+
+
 def calibration_label(kind: str, fallback: str = "") -> str:
     """The name of a kind of calibration in the active language."""
     label = CALIBRATION_LABELS.get(kind)
     return tr_marked(label) if label else (fallback or kind)
 
 
-def check_calibration(state: PrinterState, kind, target, plate_clear) -> tuple[Calibration, dict | None]:
+def check_calibration(state: PrinterState, kind, target, plate_clear, plate=None) -> tuple[Calibration, dict | list | None]:
     """The routine and target a calibration request names, checked against what the printer offers now.
 
     The printer must be ready (not printing, paused, busy or offline), run no calibration and no preheat; a routine
@@ -585,12 +631,36 @@ def check_calibration(state: PrinterState, kind, target, plate_clear) -> tuple[C
     if not calibration.available:
         raise PrinterError(f"{name}: {calibration.note or tr('This calibration is not available on this printer.')}")
     chosen = None
+    if calibration.multi and not calibration.targets:      # several targets, but none to choose now: never a run
+        raise PrinterError(tr("{name}: this calibration has no target right now.", name=name))
     if calibration.targets:
-        chosen = next((t for t in calibration.targets if str(t.get("id")) == str(target if target is not None else "")),
-                      None)
-        if chosen is None:
-            raise PrinterError(tr("{name}: choose one of: {targets}", name=name,
-                                  targets=", ".join(str(t.get("label") or t.get("id")) for t in calibration.targets)))
+        labels = ", ".join(str(t.get("label") or t.get("id")) for t in calibration.targets)
+        ids = {str(t.get("id")) for t in calibration.targets}
+        if calibration.multi:
+            if target is None:
+                wanted: list[str] = []
+            elif isinstance(target, (list, tuple)):
+                wanted = [str(t) for t in target if str(t) != ""]
+            elif isinstance(target, str):
+                wanted = [t.strip() for t in target.split(",") if t.strip() != ""]
+            else:
+                wanted = [str(target)]
+            if not wanted:
+                raise PrinterError(tr("{name}: choose at least one of: {targets}", name=name, targets=labels))
+            if len(wanted) != len(set(wanted)):
+                raise PrinterError(tr("{name}: choose each target only once: {targets}", name=name, targets=labels))
+            if any(w not in ids for w in wanted):
+                raise PrinterError(tr("{name}: choose one or more of: {targets}", name=name, targets=labels))
+            chosen = [t for t in calibration.targets if str(t.get("id")) in set(wanted)]
+        else:
+            if isinstance(target, (list, tuple)) or (isinstance(target, str) and "," in target):
+                raise PrinterError(tr("{name}: choose one of: {targets}", name=name, targets=labels))
+            chosen = next((t for t in calibration.targets if str(t.get("id")) == str(target if target is not None else "")),
+                          None)
+            if chosen is None:
+                raise PrinterError(tr("{name}: choose one of: {targets}", name=name, targets=labels))
+    if calibration.plates:
+        calibration_plate(calibration, plate)
     if calibration.clear_plate and plate_clear is not True:
         raise PrinterError(tr("{name}: confirm first that the build plate is clear and empty.", name=name))
     return calibration, chosen

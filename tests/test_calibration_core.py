@@ -133,7 +133,8 @@ def add_demo(hub: Hub, model: str, scenario: str = "idle"):
 def test_a_demo_calibration_runs_and_reports_through_the_hub(tmp_path, monkeypatch):
     async def scenario():
         hub = Hub(tmp_path)
-        assert add_demo(hub, "x1").state.calibrations == []        # Bambu Lab: none yet, as the real driver
+        x1 = add_demo(hub, "x1")
+        assert [c.kind for c in x1.state.calibrations] == ["flow_dynamics"] and x1.state.calibrations[0].multi
         driver = add_demo(hub, "u1")
         kinds = {c.kind: c for c in driver.state.calibrations}
         assert set(kinds) == {"flow_dynamics"} and not kinds["flow_dynamics"].needs_apply
