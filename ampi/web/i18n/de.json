@@ -1451,5 +1451,10 @@
   "{n} days ago": "vor {n} Tagen",
   "Build plate": "Druckplatte",
   "Keep results": "Ergebnisse behalten",
-  "on {plate}": "auf {plate}"
+  "on {plate}": "auf {plate}",
+  "Print hours so far (optional)": "Druckstunden bisher (optional)",
+  "e.g. 2500": "z. B. 2500",
+  "Only for printers that do not report their own total (older Bambu firmware, RepRapFirmware): the hours before AMPI, which AMPI adds every print it records to. The maintenance counters stay as they are.": "Nur für Drucker, die ihre Gesamtzeit nicht selbst melden (ältere Bambu-Firmware, RepRapFirmware): die Stunden vor AMPI, zu denen AMPI jeden erfassten Druck dazuzählt. Die Wartungszähler bleiben, wie sie sind.",
+  "Printer total: {h} h of printing": "Laut Drucker insgesamt: {h} h Druckzeit",
+  "Print hours: {h} h ({before} h entered, {ampi} h recorded by AMPI)": "Druckstunden: {h} h ({before} h eingetragen, {ampi} h von AMPI erfasst)"
 }

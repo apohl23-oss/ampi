@@ -47,7 +47,8 @@ log = logging.getLogger(__name__)
 
 DEMO_PRINTERS = [
     {"id": "demo-u1", "name": "Snapmaker U1", "type": "demo", "model": "u1", "scenario": "printing"},
-    {"id": "demo-x1c", "name": "Bambu X1C", "type": "demo", "model": "x1", "scenario": "printing"},
+    {"id": "demo-x1c", "name": "Bambu X1C", "type": "demo", "model": "x1", "scenario": "printing",
+     "print_hours_before": 2500},
     {"id": "demo-a1mini", "name": "A1 mini", "type": "demo", "model": "a1mini", "scenario": "alert"},
     {"id": "demo-a1mini-2", "name": "A1 mini 2", "type": "demo", "model": "a1mini", "scenario": "idle"},
     {"id": "demo-voron", "name": "Voron 2.4", "type": "demo", "model": "voron", "scenario": "printing"},
@@ -223,6 +224,10 @@ class DemoPrinter(PrinterDriver):
             volume = (350, 350, 340)
         self.volume = list(volume or [256, 256, 256])
         self.state.model, self.state.build_volume, self.state.nozzle_diameter = self.model, list(volume or []), 0.4
+        # Moonraker's history totals, as the Moonraker driver shows them (the demo Bambu printers report theirs below)
+        self.state.totals = {"u1": {"filament_m": 842.5, "print_h": 126.4},
+                             "voron": {"filament_m": 3120.0, "print_h": 610.2},
+                             "hh": {"filament_m": 1984.3, "print_h": 402.7}}.get(self.model)
         self.pos = [5.1, 5.1, 199.9] if self.model == "u1" else [128.0, 128.0, 12.0]
         self.homed = "xyz"
         self.tool = "extruder1" if self.model == "u1" else "extruder"
@@ -470,6 +475,8 @@ class DemoPrinter(PrinterDriver):
             store["vt_tray"] = {"tray_type": self.external[0], "tray_color": self.external[1]}
         objects = DEMO_BAMBU_OBJECTS.get(self.model, []) if self.active else []
         store["s_obj"] = sorted(int(i) for i in self.skipped)        # what the printer reports as left out
+        if self.model == "a1mini":      # newer firmware reports its usage hours; the demo X1C stands for older firmware,
+            store["printer"] = {"print_time": 412}        # its hours are entered (DEMO_PRINTERS)
         self.raw = ("bambu", store)
         map_report(self.state, store, self.model, texts=self._texts)
         self.state.objects = [PrintObject(id=ident, name=name, center=[cx, cy], polygon=poly, skipped=ident in self.skipped)

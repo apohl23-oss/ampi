@@ -12,6 +12,7 @@ import hashlib
 import itertools
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -654,6 +655,12 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     state.bed = [0.0, 0.0, float(volume[0]), float(volume[1])] if volume else None   # origin front left
     state.nozzle_diameter = _num(store.get("nozzle_diameter"))
     state.can_list_files = False
+    # The printer's usage time in hours, as its screen shows it under Device and serial number. Newer firmware sends it
+    # in print.printer.print_time (X1C 01.12.01.00: 1525 on screen and in the report; A1 mini 01.09.00.00), older
+    # firmware does not (A1 mini 01.08.01.00): then the hours entered in the settings are shown instead.
+    printer = store.get("printer") if isinstance(store.get("printer"), dict) else {}
+    hours = _num(printer.get("print_time"))
+    state.totals = {"print_h": round(hours, 1)} if hours is not None and math.isfinite(hours) and hours >= 0 else None
 
 
 class BambuPrinter(PrinterDriver):

@@ -90,7 +90,9 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   ([Kompatibilität](docs/compatibility.md#calibrations-printer-questions-and-macros)).
 - **Regeln mit automatischer Reaktion** – Temperaturgrenzen (Standard: pausieren und Heizungen aus), Abweichung vom
   Sollwert, Heizung ohne Druck.
-- **Wartung und Statistik** – Wartungsplan nach Druckstunden und/oder Tagen, Druckhistorie (SQLite), Erfolgsquote.
+- **Wartung und Statistik** – Wartungsplan nach Druckstunden und/oder Tagen, Druckhistorie (SQLite), Erfolgsquote,
+  die gesamten Druckstunden des Druckers (Auftragsverlauf von Moonraker, Zähler von FlashForge und neuerer
+  Bambu-Firmware oder bei älterer Bambu-Firmware und Duet die eingetragenen Stunden plus die von AMPI erfassten).
 - **Auf dem Handy** – das Handy per QR-Code koppeln, den AMPI anzeigt, AMPI wie eine App auf den Home-Bildschirm
   legen und dort Benachrichtigungen bekommen, auch wenn die App geschlossen ist (Web Push, iPhone/iPad ab iOS 16.4,
   Android, Desktop-Browser) – ohne Konto, ohne App-Store, ohne Vermittlungsdienst.

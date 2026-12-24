@@ -172,6 +172,9 @@ class PrinterState:
     door_open: bool | None = None      # door or lid open; None = no door sensor
     auto_off: dict | None = None       # the printer switches itself off after a print: {"on": bool, "minutes": int}
     totals: dict | None = None         # the printer's own counters: {"filament_m": float, "print_h": float}
+    # Printers without their own counter (Bambu, RepRapFirmware) with hours entered in the settings: {"entered_h":
+    # float, "recorded_h": float}, the entered hours plus what AMPI recorded since; set by the hub
+    print_hours: dict | None = None
     can_thumbnail: bool = False        # preview images of its files and of the running print
     can_set_slots: bool = False        # material and colour of a slot can be written to the printer
     can_manage_storage: bool = False   # files on the printer's storage can be listed and deleted

@@ -265,7 +265,27 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
         # A printer from a building block: its extra settings stay, but only plain values under a sensible key,
         # so an old or hand-edited file cannot keep whatever the plugin form once sent.
         keep_plugin_fields(p, out)
+    if out["type"] in HOURS_BEFORE_TYPES:
+        hours = print_hours_before(p.get("print_hours_before"))
+        if hours:
+            out["print_hours_before"] = hours
     return out
+
+
+# Printers that report no lifetime print time over the LAN (Bambu Lab, RepRapFirmware): the user enters the hours the
+# printer had before AMPI once, and AMPI adds every print it records (Maintenance.print_hours) to them. The demo
+# printers keep it too, so that the demo X1C shows it.
+HOURS_BEFORE_TYPES = ("bambu", "reprap", "demo")
+MAX_HOURS_BEFORE = 1_000_000
+
+
+def print_hours_before(value: Any) -> float:
+    """The entered hours as a number of hours, 0 for anything empty, negative, too large or not a number."""
+    try:
+        hours = round(float(str(value).replace(",", ".")), 1) if value not in (None, "") else 0.0
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return hours if 0 < hours <= MAX_HOURS_BEFORE else 0.0
 
 
 def normalize_plugins(raw: Any) -> dict:

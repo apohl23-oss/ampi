@@ -357,7 +357,17 @@ class Hub:
             state.plate_clear = self.plates.get(printer_id, False)
             state.queued = self.queue.open_count(printer_id)
             state.watch = self.vision.card(printer_id)
+            state.print_hours = None if state.totals else self.print_hours(printer_id)   # its own counter first
             asyncio.get_running_loop().create_task(self.broadcast({"type": "state", "printer": state.to_dict()}))
+
+    def print_hours(self, printer_id: str) -> dict | None:
+        """The entered hours before AMPI plus the hours AMPI recorded, for a printer with hours entered in the
+        settings (only types without their own counter keep the field, see config.print_hours_before)."""
+        cfg = next((p for p in self.config.get("printers") or [] if p.get("id") == printer_id), None)
+        entered = float((cfg or {}).get("print_hours_before") or 0.0)
+        if entered <= 0:
+            return None
+        return {"entered_h": round(entered, 1), "recorded_h": round(self.maintenance.print_hours(printer_id), 1)}
 
     async def probe_ai(self) -> None:
         """Checks that the AI answers; if that changed, the browsers show or hide what needs it."""

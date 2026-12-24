@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import re
 import time
 from collections import Counter
@@ -64,6 +65,7 @@ U1_FLOW_ACTION = 320                        # action_code 320–323 = head 1–4
 U1_FLOW_STATES = {U1_FLOW_ACTION + i: i for i in range(4)}
 FLOW_LINES = 200                            # G-code responses kept while a flow calibration runs
 COMMANDS_RETRY_S = 60                       # gcode.commands not readable at connect: asked again after this
+TOTALS_DELAY_S = 5                          # after a print ends: Moonraker has written the job to its history
 # How FLOW_CALIBRATE ends (flow_calibrator.py): only these messages say what happened. The pressure advance alone does
 # not: the firmware writes a candidate value at every measurement point and leaves it there when a run is cancelled.
 _NUMBER = r"(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)"
@@ -710,6 +712,9 @@ class MoonrakerPrinter(PrinterDriver):
         self._flow_ended: int | None = None           # head of AMPI's run that ended while the printer still says 4
         self._commands_task: asyncio.Task | None = None
         self._commands_retry_at = 0.0
+        self._totals: dict | None = None              # Moonraker's job history totals (/server/history/totals)
+        self._totals_task: asyncio.Task | None = None
+        self._job_state = ""                          # print_stats.state of the last report, to see a print end
 
     @property
     def _headers(self) -> dict:
@@ -727,6 +732,8 @@ class MoonrakerPrinter(PrinterDriver):
             self._sleep_task.cancel()
         if self._commands_task:
             self._commands_task.cancel()
+        if self._totals_task:
+            self._totals_task.cancel()
         task, self._flow_task = self._flow_task, None
         if task:              # only AMPI's wait ends: the printer finishes the calibration on its own
             task.cancel()
@@ -763,6 +770,7 @@ class MoonrakerPrinter(PrinterDriver):
             await self._wait_klippy_ready()
             objects = (await self._request("GET", "/printer/objects/list"))["result"]["objects"]
             await self._read_machine(objects)
+            await self._load_totals()
             await self._detect_camera()
             if not await self._subscribe(select_objects(objects)):
                 return
@@ -806,6 +814,38 @@ class MoonrakerPrinter(PrinterDriver):
             machine["commands"] = None            # asked again later (_flow_offered)
             self._commands_retry_at = time.time() + COMMANDS_RETRY_S
         self._machine = machine
+
+    async def _load_totals(self, delay: float = 0.0) -> None:
+        """Print time and filament of all jobs in Moonraker's history (component [history], on by default), shown
+        as the printer's own counters like FlashForge's. They count from the first job in the history, which
+        Moonraker keeps until it is cleared. Without the component, or with odd values, nothing is shown."""
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            data = (await self._request("GET", "/server/history/totals")).get("result") or {}
+            job = data.get("job_totals") or {}
+            seconds, millimetres = float(job["total_print_time"]), float(job["total_filament_used"])
+        except Exception as exc:
+            log.debug("History totals not readable: %s", exc)
+            return
+        if not (math.isfinite(seconds) and math.isfinite(millimetres)) or seconds < 0 or millimetres < 0:
+            return
+        self._totals = {"filament_m": round(millimetres / 1000, 1), "print_h": round(seconds / 3600, 1)}
+        self.state.totals = self._totals
+        self.publish()
+
+    def _watch_job_end(self) -> None:
+        """Reads the totals again once a print has ended (Moonraker adds the job a moment after the state change)."""
+        job_state = str((self._status.get("print_stats") or {}).get("state") or "")
+        ended = self._job_state in ("printing", "paused") and job_state not in ("printing", "paused")
+        self._job_state = job_state
+        if not ended or (self._totals_task is not None and not self._totals_task.done()):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:            # a state applied outside the event loop (tests): the next connect reads them
+            return
+        self._totals_task = loop.create_task(self._load_totals(TOTALS_DELAY_S))
 
     async def _wait_klippy_ready(self) -> None:
         while True:
@@ -923,6 +963,8 @@ class MoonrakerPrinter(PrinterDriver):
         self.state.skip_note = lock or ("" if configured else tr_marked(NO_EXCLUDE))
         self.state.can_upload = True                  # Moonraker's file upload; a head assignment only on the U1
         self.state.can_emergency_stop = True          # /printer/emergency_stop (M112), /printer/firmware_restart
+        self.state.totals = self._totals
+        self._watch_job_end()
         self._apply_calibration()
         self.publish()
 

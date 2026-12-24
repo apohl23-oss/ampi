@@ -132,6 +132,10 @@ class Maintenance:
             rec["print_hours"] = round(rec["print_hours"] + hours, 3)
             self._save()
 
+    def print_hours(self, printer_id: str) -> float:
+        """The print hours AMPI recorded for the printer; reads only (status() creates the record)."""
+        return float((self.data.get(printer_id) or {}).get("print_hours") or 0.0)
+
     def status(self, printer_id: str, now: float | None = None) -> dict:
         now = now or time.time()
         rec = self._printer(printer_id)

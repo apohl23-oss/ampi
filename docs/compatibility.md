@@ -138,6 +138,21 @@ store ([ADR 0006](adr/0006-web-push.md)). Push needs AMPI at an HTTPS address, s
 | PC, Google Chrome on Windows | ✅ confirmed (23 Dec 2026): notifications |
 | Android, other desktop browsers (Edge, Firefox, Safari) | 🟡 implemented after the Web Push standards (RFC 8030, 8291, 8292), not yet confirmed – reports welcome |
 
+## Print hours and filament in total
+
+The device panel shows how long a printer has printed in all. Where the printer keeps such a counter, AMPI shows
+the printer's own numbers; where it does not, the hours can be entered once in the printer's settings (*Print hours
+so far*), and AMPI adds every print it records. A printer's own counter always wins over entered hours. The maintenance plan keeps counting on its own from the day the
+printer was added.
+
+| Printer | Source | Status |
+|---|---|---|
+| Klipper / Moonraker (Snapmaker U1, Voron, …) | Moonraker's job history (`/server/history/totals`): print time and filament of every job since the history began, read when AMPI connects and after each print | 🟡 implemented; the U1 answers with its totals (read on real hardware), shown in AMPI not yet confirmed |
+| FlashForge Creator 5 / 5 Pro | the printer's own counters (`cumulativePrintTime`, `cumulativeFilament`) | ✅ |
+| Bambu Lab, newer firmware | the usage time the printer shows under Device and serial number (`print.printer.print_time`, hours) | ✅ X1C 01.12.01.00 (the same 1525 h as on its screen); A1 mini 01.09.00.00 sends it too |
+| Bambu Lab, older firmware | no counter in the report (A1 mini 01.08.01.00): hours entered + hours AMPI recorded | 🟡 implemented |
+| RepRapFirmware / Duet | no lifetime counter in the object model: hours entered + hours AMPI recorded | 🟡 implemented |
+
 ## Expected to work – reports welcome
 
 | Printer family | Why it should work | Known limits |

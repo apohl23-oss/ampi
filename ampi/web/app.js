@@ -2765,14 +2765,21 @@ function buildPanel(s, act) {
         s.kind === "bambu" || s.filaments.some((f) => /^(gate\d+|lane:)/.test(f.slot))
           ? t("Tap a slot to enter its filament on the printer.")
           : t("Tap a head to enter its filament on the printer.")) : null) : null,
-    s.totals ? h("p", { class: "muted dev-totals", id: "dev-totals" }, totalsText(s)) : null,
+    s.totals || s.print_hours ? h("p", { class: "muted dev-totals", id: "dev-totals" }, totalsText(s)) : null,
     lock && s.can_control !== false && s.motion ? h("p", { class: "muted dev-lock" }, lock) : null);
 }
 
 const fmtZ = (v) => (v === null || v === undefined ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(2)}`);
 const autoOffText = (s) => (s.auto_off && s.auto_off.on ? t("after {n} min", { n: s.auto_off.minutes }) : t("off"));
-const totalsText = (s) => t("Printer total: {m} m of filament, {h} h of printing", {
-  m: Math.round(s.totals.filament_m).toLocaleString(locale()), h: Math.round(s.totals.print_h).toLocaleString(locale()) });
+const fmtHours = (h) => Math.round(h).toLocaleString(locale());
+// The printer's own counters if it has them, otherwise the hours entered in the settings plus those AMPI recorded
+const totalsText = (s) => (s.totals
+  ? (s.totals.filament_m == null ? t("Printer total: {h} h of printing", { h: fmtHours(s.totals.print_h) })
+    : t("Printer total: {m} m of filament, {h} h of printing", {
+      m: Math.round(s.totals.filament_m).toLocaleString(locale()), h: fmtHours(s.totals.print_h) }))
+  : t("Print hours: {h} h ({before} h entered, {ampi} h recorded by AMPI)", {
+    h: fmtHours(s.print_hours.entered_h + s.print_hours.recorded_h), before: fmtHours(s.print_hours.entered_h),
+    ampi: fmtHours(s.print_hours.recorded_h) }));
 
 function updatePanel(s) {
   // Values change all the time; the layout only when the lock changes (and no dialog is open)
@@ -2798,7 +2805,7 @@ function updatePanel(s) {
   set("#z-now", `${fmtZ(s.z_offset)} mm`);
   set("#dev-auto-off", autoOffText(s));
   set("#dev-cal", calibrationText(s));
-  if (s.totals) set("#dev-totals", totalsText(s));
+  if (s.totals || s.print_hours) set("#dev-totals", totalsText(s));
   set("#dev-storage", storageText(s));
   set("#dev-light-text", s.light ? t("on") : t("off"));
   $("#dev-light")?.setAttribute("aria-checked", String(!!s.light));
@@ -4892,6 +4899,9 @@ async function renderSettings(reload = true) {
         { options: [["auto", t("automatic (system language)")], ["en", "English"], ["de", "Deutsch"]] })),
     h("p", { class: "hint" }, t("The design is stored per device. The language applies to AMPI as a whole, including spoken announcements.")));
 
+  // Bambu and RepRapFirmware report no lifetime print time: the hours before AMPI, which AMPI adds its own to
+  const hoursBeforeField = (i) => field(t("Print hours so far (optional)"), `printers.${i}.print_hours_before`, "optnum",
+    { step: "0.1", placeholder: t("e.g. 2500"), hint: t("Only for printers that do not report their own total (older Bambu firmware, RepRapFirmware): the hours before AMPI, which AMPI adds every print it records to. The maintenance counters stay as they are.") });
   const printers = h("fieldset", {}, h("legend", {}, t("Printers")),
     c.printers.length ? null : h("p", { class: "muted" }, t("No printer set up yet.")),
     c.printers.map((p, i) => h("div", { class: "printer-box" },
@@ -4904,9 +4914,11 @@ async function renderSettings(reload = true) {
           field(t("Access code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer in the network or LAN Only settings.") }),
           field(t("Model series"), `printers.${i}.model`, "select", { options: [["p1", "P1P / P1S"], ["a1", "A1"], ["a1mini", "A1 mini"], ["x1", "X1 / X1C / X1E"], ["p2", "P2S"], ["p3c", "P3C"], ["h2", "H2D / H2D Pro"], ["h2s", "H2S"], ["h2c", "H2C"], ["h3c", "H3C"]] }),
           field(t("Allow control (developer mode only)"), `printers.${i}.control`, "bool", { wide: true }),
+          hoursBeforeField(i),
         ] : p.type === "reprap" ? [
           field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 unless the web interface runs on another port.") }),
           field(t("Password (optional)"), `printers.${i}.password`, "secret", { hint: t("Only if a password is set on the printer (M551).") }),
+          hoursBeforeField(i),
         ] : p.type === "flashforge" ? [
           field(t("Serial number"), `printers.${i}.serial`, "text", { hint: t("Printer settings, under About or Network.") }),
           field(t("Check code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer under Settings → Network → LAN Only, once LAN-only mode is on.") }),

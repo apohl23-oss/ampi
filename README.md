@@ -84,7 +84,9 @@ send, print queues and the filament of an AMS tray.
   can be answered in AMPI, and the printer's macros started from there ([compatibility](docs/compatibility.md#calibrations-printer-questions-and-macros)).
 - **Rules with automatic reactions** – temperature limits (default: pause and heaters off), deviation from target,
   heating without a print.
-- **Maintenance and statistics** – maintenance plan by print hours and/or days, print history (SQLite), success rate.
+- **Maintenance and statistics** – maintenance plan by print hours and/or days, print history (SQLite), success rate,
+  the printer's total print hours (Moonraker's job history, the counters of FlashForge and newer Bambu firmware, or
+  hours entered for older Bambu firmware and Duet plus what AMPI records).
 - **On the phone** – pair a phone with a QR code AMPI shows, add AMPI to the home screen like an app and get its
   notifications there while the app is closed (Web Push, iPhone/iPad from iOS 16.4, Android, desktop browsers) –
   no account, no app store, no relay.
