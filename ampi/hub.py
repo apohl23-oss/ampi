@@ -1232,8 +1232,12 @@ class Hub:
             if self._stop_epoch != epoch:             # the stop came while the file was on its way: undo the start
                 try:
                     await driver.cancel()
-                except Exception:
-                    log.exception("Cancelling the print %s started during an emergency stop", name)
+                except Exception as exc:              # never report a cancel that did not happen
+                    log.warning("%s: cancelling %s, started during an emergency stop, failed: %s", state.name, name,
+                                exc)
+                    raise PrinterError(tr("{name}: emergency stop while the file was being sent – the print it "
+                                          "started could not be cancelled ({error}). Stop it on the printer.",
+                                          name=state.name, error=exc)) from exc
                 raise PrinterError(tr("{name}: emergency stop while the file was being sent – the print it started "
                                       "was cancelled.", name=state.name))
         else:

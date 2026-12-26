@@ -827,6 +827,58 @@ def test_an_emergency_stop_while_sending_cancels_the_print_it_started(tmp_path, 
     assert len(fake.uploads) == 1 and {"cmd": "jobCtl_cmd", "args": {"jobID": "", "action": "cancel"}} in fake.control()
 
 
+def test_an_emergency_stop_around_sending_never_reports_more_than_happened(tmp_path, unlocked, monkeypatch):
+    """A stop while the file is checked sends nothing; a cancel that fails is reported as failed, not as done."""
+    fake = FakeCreator5()
+
+    async def scenario(hub, printer):
+        check = printer.stored_file
+
+        def stop_while_checking(*args):
+            hub._stop_epoch += 1
+            return check(*args)
+        monkeypatch.setattr(printer, "stored_file", stop_while_checking)
+        with pytest.raises(PrinterError) as before:
+            await hub.send_file("c5", "plate.3mf", c5_3mf())
+        sent_before = len(fake.uploads)
+        monkeypatch.setattr(printer, "stored_file", check)
+
+        async def unreachable():
+            raise PrinterError("keine Antwort")
+        monkeypatch.setattr(printer, "cancel", unreachable)
+        fake.on_upload = lambda: setattr(hub, "_stop_epoch", hub._stop_epoch + 1)
+        with pytest.raises(PrinterError) as during:
+            await hub.send_file("c5", "plate.3mf", c5_3mf())
+        return str(before.value), sent_before, str(during.value)
+    before, sent_before, during = with_hub(fake, tmp_path, scenario)
+    assert before == "C5: Not-Aus während der Prüfung – die Datei wurde nicht gestartet." and sent_before == 0
+    assert during == ("C5: Not-Aus während des Sendens – der dabei gestartete Druck ließ sich nicht abbrechen "
+                      "(keine Antwort). Bitte am Drucker stoppen.")
+
+
+def test_the_queue_and_proposals_wait_while_sending_is_a_test(tmp_path):
+    """During the supervised test an AI or MCP proposal is refused, and the queue starts nothing even with the plate
+    confirmed clear: only a person sends, from the send card."""
+    fake = FakeCreator5()
+    fake.detail["firmwareVersion"] = "2.0.2"
+
+    async def scenario(hub, printer):
+        state = printer.state
+        assert state.can_upload and state.upload_trial
+        with pytest.raises(NotSupported) as proposal:
+            await hub.queue_proposal("c5", "cube.gcode")
+        state.upload_trial = False                    # a copy queued before the test began
+        entry = await hub.enqueue("c5", "plate.3mf", c5_3mf(), copies=1)
+        state.upload_trial = True
+        hub.plates["c5"] = True
+        await hub._dispatch("c5")
+        await asyncio.sleep(0.05)
+        return str(proposal.value), hub.queue.get(entry["id"])["status"]
+    proposal, status = with_hub(fake, tmp_path, scenario, send_test=True)
+    assert "vorerst ein Test" in proposal
+    assert status == "waiting" and fake.uploads == []
+
+
 def test_send_file_without_a_choice_uses_the_printers_own_order(tmp_path, unlocked):
     fake = FakeCreator5()
 
