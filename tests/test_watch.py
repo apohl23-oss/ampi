@@ -5,6 +5,7 @@ finished" come about as with a real printer. The AI is replaced by stand-ins tha
 """
 
 import asyncio
+import json
 import time
 
 import pytest
@@ -343,6 +344,40 @@ def test_the_report_after_a_print(tmp_path):
     event = next(e for e in hub.events if e["kind"] == "print_report")
     assert event["job"] == uid and event["text"] == "P1: Bericht zu „teil“ – Der Druck lief sauber."
     assert hub.db.recent_jobs()[0]["has_report"]
+
+
+def test_the_report_tells_printing_time_from_pauses(tmp_path):
+    """A Klipper printer reports its print time without pauses: the AI must not read a pause into it."""
+    async def scenario():
+        hub = Hub(tmp_path)
+        ai_on(hub)
+        hub.config.data["watch"]["report_min_min"] = 0
+        asked = {}
+
+        async def analyze(prompt, text, image=None, max_tokens=1500):
+            asked.update(prompt=prompt, summary=json.loads(text))
+            return "Fertig.", "Test-KI"
+        hub.assistant.analyze = analyze
+        printer = add(hub, "p", "U1")
+        await printing(printer)
+        now = time.time()
+        hub.jobs.current("p")["started"] = now - 321 * 60          # 05:59 … 11:20
+        printer.state.elapsed_s, printer.state.remaining_s = 60.0, 267 * 60 - 60.0
+        hub.watch.tick(now - 320 * 60)                              # the slicer says 4 h 27 min
+        printer.go("paused")
+        hub.watch.tick(now - 51 * 60)                               # the image check paused it …
+        printer.go("printing")
+        hub.watch.tick(now - 3 * 60)                                # … for 48 minutes
+        printer.state.elapsed_s = 270 * 60.0                        # Klipper's print_duration leaves the pause out
+        printer.go("complete")
+        await settle()
+        return asked
+    asked = asyncio.run(scenario())
+    times = {k: asked["summary"][k] for k in ("duration_min", "wall_clock_min", "paused_min", "printing_min",
+                                               "slicer_estimate_min")}
+    assert times == {"duration_min": 270, "wall_clock_min": 321, "paused_min": 48, "printing_min": 273,
+                     "slicer_estimate_min": 267}
+    assert "printing_min" in asked["prompt"] and "a pause never explains" in asked["prompt"]
 
 
 def test_nothing_runs_without_an_assistant_that_answers(tmp_path):

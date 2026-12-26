@@ -46,10 +46,13 @@ LANGUAGES = {"de": "German", "en": "English"}
 # Model-facing, therefore English; the answer comes in the AMPI language.
 REPORT_PROMPT = (
     "You are an experienced 3D printing expert. You get the log of a print that has just ended as JSON: printer, "
-    "file, result, duration against the slicer's estimate, layer times, temperatures against their targets, the "
-    "filaments, the printer's saved calibrations (routine, head, value, age in days and the filament they were "
-    "measured with), the events during the print and what the image checks saw. A camera image from the end of the "
-    "print may be attached. Write in {language}:\n"
+    "file, result, the times, layer times, temperatures against their targets, the filaments, the printer's saved "
+    "calibrations (routine, head, value, age in days and the filament they were measured with), the events during "
+    "the print and what the image checks saw. A camera image from the end of the print may be attached. The times: "
+    "wall_clock_min runs from start to end with every pause, paused_min is the time spent paused, printing_min is "
+    "the time without the pauses. Compare printing_min with slicer_estimate_min: a pause never explains a print that "
+    "ran longer than its estimate. duration_min is the printer's own figure; some printers count pauses in it, "
+    "others do not. Write in {language}:\n"
     "1. One or two sentences: how did the print go, and what does the image show if there is one?\n"
     "2. At most five concrete suggestions for the next print, each naming the slicer or printer setting and a value "
     "or a direction. Only suggest what the data or the image supports; if nothing stands out, say so instead of "
@@ -211,6 +214,11 @@ class ProcessWatch:
                   if e.get("job") == rec.uid and e.get("kind") not in ("print_started", "milestone", "spool_used",
                                                                          "action", "print_report")][-15:]
         duration = job.get("duration_s") or (time.time() - rec.started)
+        # The printer's own figure counts pauses on some firmwares (Bambu) and not on others (Klipper), so AMPI
+        # measures the course itself: start to end, the time paused, and what is left for printing.
+        ended = job.get("ended") or event.ts
+        wall = max(0.0, ended - min(rec.started, job.get("started") or rec.started))
+        paused = rec.paused_s + (max(0.0, ended - rec.paused_since) if rec.paused_since is not None else 0.0)
         return {
             "printer": state.name if state else job.get("printer", ""),
             "model": (state.model if state else "") or "",
@@ -218,9 +226,11 @@ class ProcessWatch:
             "file": short_name(rec.file),
             "result": RESULTS.get(event.kind, event.kind),
             "progress_at_end_percent": None if rec.progress is None else round(rec.progress * 100),
-            "duration_min": round(duration / 60),
+            "duration_min": round(duration / 60),               # the printer's figure (the report view shows it)
+            "wall_clock_min": round(wall / 60),                 # start to end, pauses included
+            "paused_min": round(paused / 60),
+            "printing_min": round(max(0.0, wall - paused) / 60),   # without the pauses: what the estimate is about
             "slicer_estimate_min": round(rec.estimate_s / 60) if rec.estimate_s else None,
-            "paused_min": round(rec.paused_s / 60),
             "layers": {"seen": len(rec.layers), "total": state.total_layers if state else None,
                        "median_s": round(statistics.median(seconds)) if seconds else None,
                        "longest_s": round(max(seconds)) if seconds else None,
