@@ -296,6 +296,12 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .camera-dialog .camera { aspect-ratio: auto; max-height: calc(100dvh - 190px); min-height: 200px; }
 .camera-dialog .close { font-size: 22px; line-height: 1; padding: 4px 12px; }
 .camera-actions { justify-content: space-between; }
+/* A camera image opened large from a chat answer or a print report */
+.image-dialog { width: min(96vw, 1280px); max-width: none; padding: 12px 16px 16px; }
+.image-dialog .close { font-size: 22px; line-height: 1; padding: 4px 12px; }
+.image-full { display: block; width: 100%; max-height: calc(100dvh - 130px); margin-top: 10px; object-fit: contain; background: #000; border-radius: var(--radius-sm); }
+.chat-image, .report-image-link { cursor: zoom-in; }
+.report-image-link { display: block; }
 /* Old image (camera asleep): says from when it is, so nobody takes it for the live view */
 .camera-note { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: var(--radius-sm);
   font-size: 13px; color: #fff; background: rgba(0, 0, 0, .72); border-left: 3px solid var(--warn); }

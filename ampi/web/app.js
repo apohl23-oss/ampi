@@ -620,6 +620,29 @@ document.addEventListener("visibilitychange", () => {
 });
 $("#camera-dialog").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
+// A camera image from a chat answer or a print report opens large on the page with a close button (×), not in a new
+// tab: an installed app (home screen) has no browser bar there and no way back. A tap beside the image or Escape
+// closes it as well.
+function openImage(src, alt) {
+  const d = $("#image-dialog");
+  d.replaceChildren(
+    h("div", { class: "card-head" }, h("h2", {}, alt),
+      h("button", { class: "ghost close", type: "button", "aria-label": t("Close"), onclick: () => d.close() }, "×")),
+    h("img", { class: "image-full", src, alt }));
+  d.showModal();
+}
+$("#image-dialog").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+// The close event comes later: an image opened again meanwhile must keep its content
+$("#image-dialog").addEventListener("close", (e) => { if (!e.currentTarget.open) e.currentTarget.replaceChildren(); });
+// The link around a small image: a tap opens openImage; ctrl/cmd/shift-click and the middle button keep the new tab
+function imageLink(src, alt, cls, img) {
+  return h("a", { class: cls, href: src, target: "_blank", rel: "noopener", onclick: (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    openImage(src, alt);
+  } }, img);
+}
+
 // Tapping a printer card opens it in Control; buttons, switches and the camera image keep their own job
 function openControl(pid) {
   S.controlId = pid;
@@ -3633,7 +3656,7 @@ function renderChat() {
   // Camera images the assistant looked at (look_at_camera) come with its answer; a tap opens the full image
   const pics = (m) => (m.images || []).map((name) => {
     const src = `/api/images/${encodeURIComponent(name)}`;
-    return h("a", { class: "chat-image", href: src, target: "_blank", rel: "noopener" }, h("img", { src, alt: t("Camera image"), loading: "lazy" }));
+    return imageLink(src, t("Camera image"), "chat-image", h("img", { src, alt: t("Camera image"), loading: "lazy" }));
   });
   log.replaceChildren(...S.chat.map((m) => {
     const bubble = h("div", { class: `bubble ${m.role}` + (m.ok === false ? " failed" : "") }, m.text, pics(m),
@@ -4130,7 +4153,8 @@ async function openReport(uid) {
       .filter(Boolean).join(" · "))));
   openPanelDialog(t("Report: {file}", { file: sm.file || shortFile(r.file) }), h("div", { class: "report" },
     h("p", { class: "muted" }, [r.printer, r.ended ? fmtDate(r.ended) : ""].filter(Boolean).join(" · ")),
-    r.image ? h("img", { class: "report-image", src: `/api/images/${encodeURIComponent(r.image)}`, alt: t("Camera image at the end of the print") }) : null,
+    r.image ? imageLink(`/api/images/${encodeURIComponent(r.image)}`, t("Camera image at the end of the print"), "report-image-link",
+      h("img", { class: "report-image", src: `/api/images/${encodeURIComponent(r.image)}`, alt: t("Camera image at the end of the print") })) : null,
     h("div", { class: "report-text" }, r.text || ""),
     r.provider ? h("small", { class: "via" }, r.provider) : null,
     h("dl", { class: "report-facts" }, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
