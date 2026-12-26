@@ -288,6 +288,17 @@ def extract_gcode(data: bytes, filename: str) -> tuple[str, dict]:
 PLATE_GCODE = re.compile(r"Metadata/plate_(\d+)\.gcode")
 
 
+def plate_numbers(data: bytes) -> list[int]:
+    """The sliced plates of a 3MF (Metadata/plate_<n>.gcode), sorted; [] for anything else."""
+    if data[:2] != b"PK":
+        return []
+    try:
+        names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    except (zipfile.BadZipFile, OSError):
+        return []
+    return sorted(int(m.group(1)) for m in map(PLATE_GCODE.fullmatch, names) if m)
+
+
 def plate_gcode(data: bytes, plate: int | None = None) -> bytes | None:
     """The G-code of one plate of a sliced 3MF, byte for byte: the given plate, else the first – the one extract_gcode
     checks. None for anything else (plain G-code, a damaged archive, a 3MF without G-code)."""

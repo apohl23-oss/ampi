@@ -24,6 +24,15 @@ from ampi.printers.flashforge import FlashForgePrinter, first_jpeg, map_detail, 
 SERIAL, CODE = "SNTEST0001", "0a1b2c3d"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
 BMP = b"BM" + b"\x00" * 60
+# The headers of /uploadGcode as OrcaSlicer's Creator 5 support sends them (src/slic3r/Utils/Flashforge.cpp)
+UPLOAD_HEADERS = ("serialNumber", "checkCode", "fileSize", "printNow", "levelingBeforePrint", "flowCalibration",
+                  "firstLayerInspection", "timeLapseVideo", "useMatlStation", "gcodeToolCnt", "materialMappings")
+NO_MAPPING = base64.b64encode(b"[]").decode()          # "W10=": what goes out without a start or a material station
+
+
+def mapping_of(upload: dict) -> list[dict]:
+    """The filament → slot mapping an upload carried (base64 of its JSON)."""
+    return json.loads(base64.b64decode(upload["headers"]["materialMappings"]))
 
 
 def c5_detail(**overrides):
@@ -150,6 +159,8 @@ def test_config_and_driver():
         {"type": "flashforge", "host": "192.168.1.50", "serial": "SN1", "access_code": CODE, "model": "creator5pro"}
     assert normalize_printer({"type": "flashforge", "model": "adventurer5m"}, set())["model"] == "creator5"
     assert isinstance(create_driver(cfg, lambda s: None), FlashForgePrinter)
+    assert cfg["send_test"] is False                                  # testing the sending is switched on by hand
+    assert normalize_printer({"type": "flashforge", "send_test": 1}, set())["send_test"] is True
 
 
 def test_gcode_check_knows_the_creator5():
@@ -175,6 +186,7 @@ class FakeCreator5:
         self.requests: list[tuple[str, dict]] = []
         self.uploads: list[dict] = []
         self.ignored: set[str] = set()            # commands this firmware confirms but does nothing with
+        self.on_upload = None                     # called while an upload arrives (e.g. an emergency stop meanwhile)
         self.thumbs = {"cube.gcode": base64.b64encode(PNG).decode()}
         self.app = web.Application(client_max_size=64 * 1024 * 1024)
         for path in ("/detail", "/control", "/gcodeList", "/printGcode", "/gcodeThumb"):
@@ -210,10 +222,11 @@ class FakeCreator5:
 
     async def upload(self, request: web.Request) -> web.Response:
         """multipart field gcodeFile, credentials and options as headers (booleans as "true"/"false")."""
-        headers = {k: request.headers.get(k) for k in ("serialNumber", "checkCode", "fileSize", "printNow",
-                                                        "levelingBeforePrint", "materialMappings")}
+        headers = {k: request.headers.get(k) for k in UPLOAD_HEADERS}
         part = await (await request.multipart()).next()
         data = await part.read()
+        if self.on_upload is not None:
+            self.on_upload()
         self.uploads.append({"field": part.name, "filename": part.filename, "size": len(data), "headers": headers,
                              "data": data})
         if headers["serialNumber"] != SERIAL or headers["checkCode"] != CODE:
@@ -670,20 +683,20 @@ def c5_3mf(gcode: str = C5_GCODE) -> bytes:
     return buf.getvalue()
 
 
-def with_hub(fake: FakeCreator5, tmp_path, scenario):
+def with_hub(fake: FakeCreator5, tmp_path, scenario, **cfg):
     from ampi.hub import Hub
 
     async def inner(printer):
         hub = Hub(tmp_path)
         hub.drivers["c5"], hub.states["c5"] = printer, printer.state
         return await scenario(hub, printer)
-    return with_printer(fake, inner)
+    return with_printer(fake, inner, **cfg)
 
 
 @pytest.fixture
 def unlocked(monkeypatch):
-    """Sending is switched off for FlashForge printers for now (flashforge.UPLOAD_LOCKED); the tests that take this
-    keep the way it works checked for when it is switched on again."""
+    """Sending is switched off for FlashForge printers for now except as a supervised test (flashforge.UPLOAD_LOCKED);
+    the tests that take this keep the way it works checked for when it is switched on for everybody."""
     monkeypatch.setattr(flashforge, "UPLOAD_LOCKED", False)
 
 
@@ -708,23 +721,75 @@ def test_sending_is_switched_off_and_says_why(tmp_path):
     assert [body["fileName"] for path, body in fake.requests if path == "/printGcode"] == ["cube.gcode"]
 
 
+def test_sending_can_be_tested_from_firmware_2_0_2(tmp_path):
+    """With the setting send_test and firmware 2.0.2 or later, a person can send from the send card, as OrcaSlicer does
+    (seen working on a Creator 5 Pro with 2.0.2): the 3MF as it is, started with the upload, the mapping as base64 JSON.
+    The queue, an AI and an MCP client cannot."""
+    for version, words in (("1.9.8", "Firmware 1.9.8 ist älter als 2.0.2"), ("", "meldet keine Firmware-Version"),
+                           ("2.0.0.205", "Firmware 2.0.0.205 ist älter")):
+        fake = FakeCreator5()
+        fake.detail["firmwareVersion"] = version
+
+        async def locked(p):
+            return p.state.can_upload, p.state.upload_trial, p.state.upload_note
+        can, trial, note = with_printer(fake, locked, send_test=True)
+        assert not can and not trial and words in note, note
+    fake = FakeCreator5()
+    fake.detail["firmwareVersion"] = "2.0.2"
+    data = c5_3mf()
+
+    async def scenario(hub, printer):
+        state = printer.state
+        assert state.can_upload and state.upload_trial and "Display des Druckers beobachten" in state.upload_note
+        refusals = []
+        for call in (lambda: hub.enqueue("c5", "plate.3mf", data, copies=2),
+                     lambda: hub.send_file("c5", "plate.3mf", data, source="ai")):
+            with pytest.raises(NotSupported) as refused:
+                await call()
+            refusals.append(str(refused.value))
+        message = await hub.send_file("c5", "plate.3mf", data, mapping={"0": 4, "1": 2}, leveling=True)
+        return refusals, message
+    refusals, message = with_hub(fake, tmp_path, scenario, send_test=True)
+    assert refusals == ["C5: Das Senden von Dateien ist vorerst ein Test – nur du kannst senden, über die Sendekarte, "
+                        "eine Datei nach der anderen."] * 2
+    assert "Filament 1 → Kopf 4, Filament 2 → Kopf 2" in message
+    (sent,) = fake.uploads
+    assert sent["filename"] == "plate.3mf" and sent["data"] == data          # the sliced 3MF as it is
+    table = json.dumps(mapping_of(sent), separators=(",", ":"), sort_keys=True)
+    assert sent["headers"] == {
+        "serialNumber": SERIAL, "checkCode": CODE, "fileSize": str(len(data)), "printNow": "true",
+        "levelingBeforePrint": "true", "flowCalibration": "false", "firstLayerInspection": "false",
+        "timeLapseVideo": "false", "useMatlStation": "true", "gcodeToolCnt": "2",
+        "materialMappings": base64.b64encode(table.encode()).decode()}
+    assert mapping_of(sent) == [
+        {"materialName": "PLA", "slotId": 4, "slotMaterialColor": "#000000", "toolId": 0, "toolMaterialColor": "#4CAAF8"},
+        {"materialName": "PETG", "slotId": 2, "slotMaterialColor": "#FFFFFF", "toolId": 1,
+         "toolMaterialColor": "#FFFFFF"}]
+    assert not any(path == "/printGcode" for path, _ in fake.requests)      # the upload itself started it
+
+
 def test_upload_never_sends_a_mapping_and_the_start_carries_it(unlocked):
     fake = FakeCreator5()
     mapping = [{"toolId": 0, "slotId": 4, "materialName": "PLA", "toolMaterialColor": "#4CAAF8",
                 "slotMaterialColor": "#000000"}]
 
     async def scenario(p):
-        assert p.state.can_upload
+        assert p.state.can_upload and not p.state.upload_trial and p.state.upload_note == ""
         await p.upload("plate.3mf", b"PK-data")
-        await p.start_print("plate.3mf", mappings=mapping, leveling=True)
+        await p.upload_and_start("plate.3mf", b"PK-data", mappings=mapping, leveling=True)
+        await p.start_print("cube.gcode", mappings=mapping)                 # a file already on the printer
     with_printer(fake, scenario)
-    sent = fake.uploads[0]
-    assert sent["field"] == "gcodeFile" and sent["filename"] == "plate.3mf" and sent["size"] == 7
-    assert sent["headers"] == {"serialNumber": SERIAL, "checkCode": CODE, "fileSize": "7", "printNow": "false",
-                               "levelingBeforePrint": "false", "materialMappings": None}
-    started = [body for path, body in fake.requests if path == "/printGcode"][0]
-    assert started["fileName"] == "plate.3mf" and started["levelingBeforePrint"] is True
-    assert started["materialMappings"] == mapping
+    stored, started = fake.uploads
+    assert stored["field"] == "gcodeFile" and stored["filename"] == "plate.3mf" and stored["size"] == 7
+    assert stored["headers"] == {"serialNumber": SERIAL, "checkCode": CODE, "fileSize": "7", "printNow": "false",
+                                 "levelingBeforePrint": "false", "flowCalibration": "false",
+                                 "firstLayerInspection": "false", "timeLapseVideo": "false",
+                                 "useMatlStation": "false", "gcodeToolCnt": "0", "materialMappings": NO_MAPPING}
+    assert started["headers"]["printNow"] == "true" and started["headers"]["levelingBeforePrint"] == "true"
+    assert started["headers"]["useMatlStation"] == "true" and started["headers"]["gcodeToolCnt"] == "1"
+    assert mapping_of(started) == mapping
+    (printed,) = [body for path, body in fake.requests if path == "/printGcode"]
+    assert printed["fileName"] == "cube.gcode" and printed["materialMappings"] == mapping
 
 
 def test_send_file_checks_uploads_and_starts_with_the_chosen_heads(tmp_path, unlocked):
@@ -737,15 +802,29 @@ def test_send_file_checks_uploads_and_starts_with_the_chosen_heads(tmp_path, unl
         return message, hub.events[-1]
     message, event = with_hub(fake, tmp_path, scenario)
     assert "Filament 1 → Kopf 4, Filament 2 → Kopf 2" in message
-    assert event["kind"] == "action" and "„plate.gcode“ senden und den Druck starten" in event["text"]
-    assert fake.uploads[0]["filename"] == "plate.gcode" and fake.uploads[0]["headers"]["materialMappings"] is None
-    assert fake.uploads[0]["data"] == C5_GCODE.encode()          # the plate's G-code, not the 3MF archive
-    started = [body for path, body in fake.requests if path == "/printGcode"][0]
-    assert started["fileName"] == "plate.gcode" and started["levelingBeforePrint"] is True
-    assert started["materialMappings"] == [
+    assert event["kind"] == "action" and "„plate.3mf“ senden und den Druck starten" in event["text"]
+    (sent,) = fake.uploads
+    assert sent["filename"] == "plate.3mf" and sent["data"] == data          # the sliced 3MF as it is
+    assert sent["headers"]["printNow"] == "true" and sent["headers"]["levelingBeforePrint"] == "true"
+    assert not any(path == "/printGcode" for path, _ in fake.requests)
+    assert mapping_of(sent) == [
         {"toolId": 0, "slotId": 4, "materialName": "PLA", "toolMaterialColor": "#4CAAF8", "slotMaterialColor": "#000000"},
         {"toolId": 1, "slotId": 2, "materialName": "PETG", "toolMaterialColor": "#FFFFFF",
          "slotMaterialColor": "#FFFFFF"}]
+
+
+def test_an_emergency_stop_while_sending_cancels_the_print_it_started(tmp_path, unlocked):
+    """The upload starts the print itself: an emergency stop that came while the file was on its way undoes the start."""
+    fake = FakeCreator5()
+
+    async def scenario(hub, printer):
+        fake.on_upload = lambda: setattr(hub, "_stop_epoch", hub._stop_epoch + 1)
+        with pytest.raises(PrinterError) as stopped:
+            await hub.send_file("c5", "plate.3mf", c5_3mf())
+        return str(stopped.value)
+    message = with_hub(fake, tmp_path, scenario)
+    assert message == "C5: Not-Aus während des Sendens – der dabei gestartete Druck wurde abgebrochen."
+    assert len(fake.uploads) == 1 and {"cmd": "jobCtl_cmd", "args": {"jobID": "", "action": "cancel"}} in fake.control()
 
 
 def test_send_file_without_a_choice_uses_the_printers_own_order(tmp_path, unlocked):
@@ -756,10 +835,13 @@ def test_send_file_without_a_choice_uses_the_printers_own_order(tmp_path, unlock
         await hub.send_file("c5", "cube.gcode", C5_GCODE.encode())          # plain G-code: no mapping at all
         await hub.send_file("c5", "later.3mf", c5_3mf(), start=False, mapping={"0": 3})   # only stored
     with_hub(fake, tmp_path, scenario)
-    starts = [body for path, body in fake.requests if path == "/printGcode"]
-    assert [m["slotId"] for m in starts[0]["materialMappings"]] == [1, 2]
-    assert starts[1]["fileName"] == "cube.gcode" and "materialMappings" not in starts[1]
-    assert len(starts) == 2 and [u["filename"] for u in fake.uploads] == ["plate.gcode", "cube.gcode", "later.gcode"]
+    plate, cube, later = fake.uploads
+    assert [m["slotId"] for m in mapping_of(plate)] == [1, 2] and plate["headers"]["printNow"] == "true"
+    assert cube["headers"]["printNow"] == "true" and cube["headers"]["materialMappings"] == NO_MAPPING
+    assert cube["headers"]["useMatlStation"] == "false" and cube["headers"]["gcodeToolCnt"] == "0"
+    assert later["headers"]["printNow"] == "false" and later["headers"]["materialMappings"] == NO_MAPPING
+    assert [u["filename"] for u in fake.uploads] == ["plate.3mf", "cube.gcode", "later.3mf"]
+    assert not any(path == "/printGcode" for path, _ in fake.requests)
 
 
 def test_send_file_refuses_what_does_not_fit(tmp_path, unlocked):
@@ -801,7 +883,7 @@ def test_send_file_refuses_what_does_not_fit(tmp_path, unlocked):
                       "Kopf 1, Filament 2 mit Kopf 2 und so weiter.",
                       "An einen Drucker lassen sich nur .gcode- und .3mf-Dateien senden."]
     assert "Prüfung übersprungen" in forced
-    assert [u["filename"] for u in fake.uploads] == ["cold.gcode"]
+    assert [u["filename"] for u in fake.uploads] == ["cold.3mf"]
 
 
 def test_sending_over_the_web_needs_full_access(tmp_path, unlocked):
@@ -915,39 +997,43 @@ def test_sending_follows_the_slicers_heads(tmp_path, unlocked):
         await hub.send_file("c5", "plate.3mf", c5_3mf(FS_GCODE))                        # no choice made
         await hub.send_file("c5", "plate.3mf", c5_3mf(FS_GCODE), mapping={"4": 4})      # filament 5 → head 4
     with_hub(fake, tmp_path, scenario)
-    first, second = [body["materialMappings"] for path, body in fake.requests if path == "/printGcode"]
+    first, second = [mapping_of(u) for u in fake.uploads]
     assert [(m["toolId"], m["slotId"], m["toolMaterialColor"]) for m in first] == [(1, 2, "#9F3008"), (4, 1, "#447322")]
     assert [(m["toolId"], m["slotId"]) for m in second] == [(1, 2), (4, 4)]
 
 
-def test_a_3mf_goes_out_as_the_gcode_of_the_checked_plate(tmp_path, unlocked):
-    """A Creator 5 cannot start an OrcaSlicer .gcode.3mf: the firmware tries to unpack it. AMPI sends the G-code of the
-    plate the check read, under the name the printer will list, and starts that name with the chosen heads."""
+def test_a_3mf_goes_out_as_it_is_with_one_plate_only(tmp_path, unlocked):
+    """OrcaSlicer sends a Creator 5 its .gcode.3mf unchanged, and a Creator 5 Pro with firmware 2.0.2 printed it. The
+    request cannot name a plate, so a 3MF with several sliced plates is refused before anything goes out."""
     import io
     import zipfile
 
+    from ampi.gcode_check import plate_numbers
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("Metadata/plate_2.gcode", C5_GCODE.replace("; HEADER_BLOCK_START", "; plate 2\n; HEADER_BLOCK_START"))
+        z.writestr("Metadata/plate_2.gcode", C5_GCODE)
         z.writestr("Metadata/plate_10.gcode", "; plate 10")
         z.writestr("Metadata/plate_2.png", PNG)
     two_plates = buf.getvalue()
+    one_plate = c5_3mf()
     fake = FakeCreator5()
     plain = C5_GCODE.encode()
+    assert plate_numbers(two_plates) == [2, 10] and plate_numbers(one_plate) == [1]
+    assert plate_numbers(plain) == [] and plate_numbers(b"PK-no-zip") == []
 
     async def scenario(hub, printer):
         assert printer.stored_file("cube.gcode", plain) == ("cube.gcode", plain)
-        assert printer.stored_file("x.gcode.3mf", two_plates, 10) == ("x.gcode", b"; plate 10")
-        assert printer.stored_file("x.3MF", two_plates)[0] == "x.gcode"
+        assert printer.stored_file("Benchy.gcode.3mf", one_plate) == ("Benchy.gcode.3mf", one_plate)
         assert printer.stored_file("broken.3mf", b"PK-no-zip") == ("broken.3mf", b"PK-no-zip")
-        await hub.send_file("c5", "Benchy.gcode.3mf", two_plates, mapping={"0": 4})
+        with pytest.raises(PrinterError, match="mehrere geslicte Platten"):
+            await hub.send_file("c5", "Plates.gcode.3mf", two_plates, mapping={"0": 4})
+        await hub.send_file("c5", "Benchy.gcode.3mf", one_plate, mapping={"0": 4})
         await hub.send_file("c5", "cube.gcode", plain, start=False)
         return hub.events[-2]["text"]
     text = with_hub(fake, tmp_path, scenario)
-    first, second = fake.uploads
-    assert first["filename"] == "Benchy.gcode" and first["data"].startswith(b"; plate 2\n")      # the lowest plate
-    assert first["headers"]["fileSize"] == str(len(first["data"])) and "„Benchy.gcode“" in text
+    first, second = fake.uploads                                              # nothing went out for two plates
+    assert first["filename"] == "Benchy.gcode.3mf" and first["data"] == one_plate and "„Benchy.gcode.3mf“" in text
+    assert first["headers"]["fileSize"] == str(len(one_plate))
+    assert [(m["toolId"], m["slotId"]) for m in mapping_of(first)] == [(0, 4), (1, 2)]
     assert second["filename"] == "cube.gcode" and second["data"] == plain                     # plain G-code as it is
-    started = [body for path, body in fake.requests if path == "/printGcode"]
-    assert [body["fileName"] for body in started] == ["Benchy.gcode"]
-    assert [(m["toolId"], m["slotId"]) for m in started[0]["materialMappings"]] == [(0, 4), (1, 2)]

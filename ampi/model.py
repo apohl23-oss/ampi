@@ -158,7 +158,8 @@ class PrinterState:
     camera_note: str = ""             # why there is no camera image although the printer has a camera
     can_list_files: bool = True
     can_upload: bool = False          # AMPI can send a checked file to the printer (and start it there)
-    upload_note: str = ""             # why it cannot, when sending is switched off on purpose
+    upload_note: str = ""             # why it cannot, when sending is switched off on purpose; during a trial: what to watch
+    upload_trial: bool = False        # sending is a supervised test: only a person at the send card, no queue, AI or MCP
     can_control: bool = True          # False = monitoring only (e.g. Bambu in cloud mode)
     control_note: str = ""            # reason, if it cannot be controlled
     alerts: list[Alert] = field(default_factory=list)

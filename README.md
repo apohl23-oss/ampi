@@ -104,8 +104,8 @@ send, print queues and the filament of an AMS tray.
 Tested on real hardware: **Snapmaker U1, Bambu Lab X1C with AMS and two A1 mini**. Other Klipper printers with
 Moonraker and other Bambu Lab models use the same interfaces and should work – the
 [compatibility list](docs/compatibility.md) shows what is confirmed. The FlashForge Creator 5 / 5 Pro is implemented
-after the community documentation of its LAN interface; a first Creator 5 Pro (firmware 2.0.0) confirms the status
-display, but refused the file list, and printing is still untested. RepRapFirmware (Duet) is implemented after its
+after the community documentation of its LAN interface; a Creator 5 Pro (firmware 2.0.0 and 2.0.2) confirms the
+status display and the file list, and sending files from AMPI is a supervised test for now. RepRapFirmware (Duet) is implemented after its
 documentation and the Duet Web Control source and not yet tested on a real printer.
 
 **Your printer is not listed?** Download an anonymised report (Control → *Compatibility report*, or `ampi diagnose`)
@@ -389,10 +389,13 @@ first layer prints), switch the light, switch the printer off after a print and 
 printer – the printer only lists its most recently used files over the network (10 on a Creator 5 Pro), older ones are
 started on the printer itself.
 
-> **Sending files is switched off for now.** After AMPI sent a file, a Creator 5 Pro with firmware 2.0.0 offered it
-> as a firmware update on its display. Until that is understood, AMPI sends no files to FlashForge printers – do not
-> install such an "update" if your printer offers one. Send files with Flash Studio or on a USB stick; files on the
-> printer can still be started from AMPI. The G-code check still checks files for these printers.
+> **Sending files is switched off by default.** After AMPI sent a file, a Creator 5 Pro with firmware 2.0.0 offered
+> it as a firmware update on its display – do not install such an "update" if your printer offers one. With firmware
+> 2.0.2 a Creator 5 Pro took files from OrcaSlicer again, and AMPI now sends them the same way. That is still a test:
+> with firmware 2.0.2 or later, switch on **Test sending files** in the printer's settings, watch the display while a
+> file goes out and please tell us what happened. During the test only you send, from the send card – the queue, the
+> AI and MCP clients do not. Without the switch, send files with Flash Studio, OrcaSlicer or on a USB stick; files on
+> the printer can still be started from AMPI. The G-code check still checks files for these printers.
 
 **Filament of a head:** under *Control → Device → Filament*, tap a head to enter its material and colour on the printer.
 The printer only stores its own 21 materials and 24 colours, so AMPI proposes the nearest ones for the spool you
@@ -407,8 +410,9 @@ a firmware mod that switches Moonraker on (e.g. Z-Mod), add the printer as Klipp
 
 The interface was implemented after the community documentation of firmware 1.9.2–1.9.8
 ([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)). A Creator 5 Pro with firmware
-2.0.0 confirms status, temperatures and the file list; sending and printing, speed, Z offset, switching off, the
-filament of a head and the preview images are not confirmed on a real printer yet. If you own one, please send a
+2.0.0 confirms status, temperatures, the file list and the speed modes, and with firmware 2.0.2 the status while a
+print heats up; sending and printing from AMPI, Z offset, switching off, the filament of a head and the preview images
+are not confirmed on a real printer yet. If you own one, please send a
 [printer report](docs/compatibility.md#report-your-printer).
 
 ### RepRapFirmware (Duet)
@@ -797,8 +801,8 @@ looks at it with a vision-capable model and shows the image with its answer.
 
 ### Print queue
 
-Every printer AMPI can send files to (Bambu Lab printers with one nozzle; the FlashForge Creator 5 again once sending
-to it is switched back on) has its own queue –
+Every printer AMPI can send files to (Bambu Lab printers with one nozzle; the FlashForge Creator 5 once sending to
+it is no longer a test) has its own queue –
 for a series of the same part, or for jobs handed in from outside.
 
 - **Add:** under **G-code check**, choose the printer, then *Add to queue* with the number of copies and an optional

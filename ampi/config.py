@@ -250,6 +250,8 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
         out["access_code"] = p.get("access_code", "")
         model = (p.get("model") or "").strip().lower()
         out["model"] = model if model in ("creator5", "creator5pro") else "creator5"
+        # Sending files as a supervised test (firmware 2.0.2 or later, see flashforge.UPLOAD_LOCKED); off by default
+        out["send_test"] = bool(p.get("send_test", False))
     elif out["type"] == "demo":       # simulated printer (ampi serve --demo)
         out["model"] = (p.get("model") or "u1").strip().lower()
         out["scenario"] = p.get("scenario") if p.get("scenario") in ("printing", "alert", "idle") else "idle"

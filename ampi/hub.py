@@ -160,6 +160,13 @@ def no_upload(state: PrinterState) -> NotSupported:
     return NotSupported(f"{text} {state.upload_note}" if state.upload_note else text)
 
 
+def no_trial(state: PrinterState) -> NotSupported:
+    """The refusal while sending to a printer is a supervised test (state.upload_trial): only a person sends, from the
+    send card, one file at a time – no queue, no AI, no MCP client."""
+    return NotSupported(tr("{name}: sending files is a test for now – only you can send, from the send card, one file at "
+                           "a time.", name=state.name))
+
+
 class Hub:
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
@@ -1180,12 +1187,14 @@ class Hub:
         """Sends a file to the printer and, with start, prints it with the chosen filament → slot mapping.
 
         The file in hand is checked like before every print start (an error stops the start; only a user may print
-        anyway). The mapping goes with the start, never with the upload (see FlashForgePrinter.upload)."""
+        anyway). The mapping goes with the start, never with a plain upload (see FlashForgePrinter._send)."""
         driver = self.driver(printer_id)
         state = driver.state
         epoch = self._stop_epoch
         if not state.can_upload:
             raise no_upload(state)
+        if state.upload_trial and source != "user":
+            raise no_trial(state)
         name = upload_name(filename)
         if not data:
             raise ValueError(tr("No file received."))
@@ -1214,15 +1223,30 @@ class Hub:
         stored, payload = await asyncio.to_thread(driver.stored_file, name, data, report.get("plate"))
         plate = report.get("plate") if payload is data else None
         name = upload_name(stored)
-        await driver.upload(name, payload)
+        together = start and driver.starts_with_upload      # one request sends and starts (FlashForge)
+        if together:
+            if self._stop_epoch != epoch:
+                raise PrinterError(tr("{name}: emergency stop while the file was being checked – it was not started.",
+                                      name=state.name))
+            await driver.upload_and_start(name, payload, mappings=mappings, leveling=leveling, plate=plate)
+            if self._stop_epoch != epoch:             # the stop came while the file was on its way: undo the start
+                try:
+                    await driver.cancel()
+                except Exception:
+                    log.exception("Cancelling the print %s started during an emergency stop", name)
+                raise PrinterError(tr("{name}: emergency stop while the file was being sent – the print it started "
+                                      "was cancelled.", name=state.name))
+        else:
+            await driver.upload(name, payload)
         path = await plugins.settle(driver.upload_path(name))
         if path and state.can_manage_storage:
             self.uploads.add(printer_id, path)
-        if start and self._stop_epoch != epoch:
+        if start and not together and self._stop_epoch != epoch:
             raise PrinterError(tr("{name}: emergency stop while the file was being sent – it was not started.",
                                   name=state.name))
         if start:
-            await driver.start_print(name, mappings=mappings, leveling=leveling, plate=plate)
+            if not together:
+                await driver.start_print(name, mappings=mappings, leveling=leveling, plate=plate)
             self._note_heads(printer_id, name, heads)
             description = tr("{name}: send “{file}” and start the print", name=state.name, file=name)
             if words:
@@ -1379,6 +1403,8 @@ class Hub:
         state = driver.state
         if not state.can_upload:
             raise no_upload(state)
+        if state.upload_trial:
+            raise no_trial(state)
         name = upload_name(filename)
         if not data:
             raise ValueError(tr("No file received."))
@@ -1417,6 +1443,8 @@ class Hub:
         driver = self.driver(printer_id)
         if not driver.state.can_upload:
             raise no_upload(driver.state)
+        if driver.state.upload_trial:
+            raise no_trial(driver.state)
         filename = str(filename or "")
         upload_name(filename)                          # a file that cannot be sent is refused now, not on confirming
         params = {"file": filename, "copies": check_copies(copies), "reference": clean_reference(reference),
@@ -1525,7 +1553,8 @@ class Hub:
         if driver is None or printer_id in self._dispatching:
             return
         state = driver.state
-        if not (self.plates.get(printer_id) and state.online and state.can_upload and state.status in QUEUE_READY):
+        if not (self.plates.get(printer_id) and state.online and state.can_upload and not state.upload_trial
+                and state.status in QUEUE_READY):
             return
         if policy.refusal(state, "start_print", lock=self.lock_of(printer_id), now=time.time()):
             return                                     # locked or old data: the copy waits instead of failing

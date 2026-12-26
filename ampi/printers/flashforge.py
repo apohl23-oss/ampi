@@ -6,11 +6,12 @@ there is no session. Klipper runs inside, but the stock firmware keeps Moonraker
 The protocol facts follow the community documentation of firmware 1.9.2 to 1.9.8
 (github.com/Parallel-7/flashforge-api-docs). Confirmed on hardware so far: /detail of a Creator 5 Pro with firmware
 2.0.0 at rest (tests/fixtures/printers/flashforge-creator5pro.json) and its file list, which names only the 10 most
-recently used files (the Creator 5 has no other way to list them), and that temperatures can be set. Found on that
-printer: it confirms printerCtl_cmd's coolingFan but leaves the part fan off, so AMPI shows the fans only. Still
-unconfirmed on a real printer: sending a file (/uploadGcode) and printing it with a head per filament (/printGcode with
-materialMappings), speed and Z offset (printerCtl_cmd), switching off after a print (delayClose_cmd), material and
-colour of a head (msConfig_cmd) and the preview images (/gcodeThumb, /getThum). The firmware confirms any command, so
+recently used files (the Creator 5 has no other way to list them), that temperatures can be set, and with firmware
+2.0.2 the same /detail while a print heats up. Found on that printer: it confirms printerCtl_cmd's coolingFan but
+leaves the part fan off, so AMPI shows the fans only. Sending a file follows OrcaSlicer's request (see UPLOAD_LOCKED)
+and is a supervised test for now. Still unconfirmed on a real printer: AMPI's own upload with a head per filament,
+Z offset (printerCtl_cmd), switching off after a print (delayClose_cmd), material and colour of a head
+(msConfig_cmd) and the preview images (/gcodeThumb, /getThum). The firmware confirms any command, so
 every change is read back from /detail and reported when it did not happen. Reports from owners (``ampi diagnose`` or
 the page's report button) turn into test fixtures.
 """
@@ -27,7 +28,7 @@ from functools import reduce
 
 import aiohttp
 
-from ..gcode_check import color_distance, model_info, plate_gcode
+from ..gcode_check import color_distance, model_info, plate_numbers
 from ..i18n import N_, tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Alert, Fan, Filament, Heater, PrinterState, speed_level_for
 from .base import NotSupported, PrinterDriver, PrinterError, check_target, fetch_snapshot, url_frames
@@ -46,19 +47,31 @@ STATUS = {"ready": "standby", "completed": "complete", "cancel": "cancelled", "e
           "printing": "printing", "pause": "paused", "pausing": "printing", "canceling": "printing"}
 NO_SENSOR = -100.0   # the Creator 5 without "Pro" reports -108 °C for its missing chamber sensor
 UPLOAD_TIMEOUT_S = 600   # a large file over the printer's Wi-Fi
-# Sending files is switched off until it is understood why a Creator 5 Pro with firmware 2.0.0 offered a file sent
-# through /uploadGcode as a firmware update on its display, reporting the status "downloading" (a tester's report,
-# 16 Dec 2026). Monitoring, control and starting files that are already on the printer stay. A likely cause: the file
-# was a sliced 3MF, a ZIP archive the firmware tries to unpack (see stored_file); a 3MF now goes out as its plate's
-# G-code. Checked again on 22 Dec 2026 against the community documentation of the LAN API (Parallel-7
-# flashforge-api-docs, "Creator 5 Series"): the request matches it (multipart field "gcodeFile", headers serialNumber,
-# checkCode, fileSize, printNow and levelingBeforePrint, booleans as "true"/"false" strings). That page says a .3mf is
-# unzipped on the device, and it lists firmware 2.0.0 as a third-party build whose behaviour is "not yet verified on
-# hardware" - so the cause stays open. Unlocked only once a tester has sent files to a Creator 5 again.
+# Sending files has been switched off since a Creator 5 Pro with firmware 2.0.0 offered a file sent through /uploadGcode
+# as a firmware update on its display, reporting the status "downloading" (a tester's report, 16 Dec 2026). That request
+# followed the community documentation of firmware 1.9.x (Parallel-7 flashforge-api-docs): headers serialNumber,
+# checkCode, fileSize, printNow, levelingBeforePrint, then a separate /printGcode. On 26 Dec 2026 a tester sent a sliced
+# 3MF from OrcaSlicer to a Creator 5 Pro on firmware 2.0.2, and it started printing. OrcaSlicer's own Creator 5 support
+# (src/slic3r/Utils/Flashforge.cpp; its Creator 5 profiles set use_3mf) uses the same /uploadGcode, but sends the 3MF as
+# it is, starts it with the upload (printNow) and always adds the headers firstLayerInspection, useMatlStation,
+# gcodeToolCnt and materialMappings (the mapping as base64 JSON). AMPI now sends that request, field for field - for now
+# only as a supervised test (upload_trial): on a printer with the setting "send_test" and firmware 2.0.2 or later, from
+# the send card by a person; never the queue, an AI or an MCP client. UPLOAD_LOCKED False lifts the lock for every
+# FlashForge printer (the tests do; and once testers confirm the way).
 UPLOAD_LOCKED = True
-UPLOAD_LOCK_NOTE = N_("AMPI does not send files to FlashForge printers for now: after a file was sent, a Creator 5 Pro "
-                      "with firmware 2.0.0 offered it as a firmware update. Send files with Flash Studio or on a USB "
-                      "stick; files that are on the printer can still be started under Control.")
+TRIAL_FIRMWARE = (2, 0, 2)
+UPLOAD_LOCK_NOTE = N_("AMPI sends no files to FlashForge printers for now: after a file was sent, a Creator 5 Pro with "
+                      "firmware 2.0.0 offered it as a firmware update. With firmware 2.0.2 or later, sending can be "
+                      "tested: switch on “Test sending files” in the printer's settings. Until then, send files with "
+                      "Flash Studio, OrcaSlicer or on a USB stick; files that are on the printer can still be started "
+                      "under Control.")
+TRIAL_FIRMWARE_NOTE = N_("AMPI sends no files to this printer: its firmware {version} is older than 2.0.2, the first "
+                         "version sending can be tested with. Send files with Flash Studio, OrcaSlicer or on a USB "
+                         "stick.")
+TRIAL_UNKNOWN_NOTE = N_("AMPI sends no files to this printer: it does not report its firmware version, and sending can "
+                        "only be tested from firmware 2.0.2 on.")
+TRIAL_NOTE = N_("Test of sending files: watch the printer's display while the file goes out. If it offers the file as "
+                "a firmware update, cancel there, do not install it, and please report it.")
 MAX_THUMB = 4_000_000
 THUMB_CACHE = 30
 
@@ -176,8 +189,34 @@ def _diameter(text) -> float | None:
     return value if value and 0.1 <= value <= 2.0 else None
 
 
-def map_detail(state: PrinterState, detail: dict, model: str) -> None:
-    """Maps the "detail" object of POST /detail onto the common model (labels in the current language)."""
+def firmware_version(text) -> tuple[int, ...] | None:
+    """(2, 0, 2) from "2.0.2" (also "V2.0.2" or "2.0.0.205"); None when the printer names none."""
+    match = re.search(r"\d+(?:\.\d+)+", str(text or ""))
+    return tuple(int(part) for part in match.group().split(".")) if match else None
+
+
+def upload_rule(state: PrinterState, cfg: dict, detail: dict) -> None:
+    """Whether AMPI may send files to this printer (see UPLOAD_LOCKED), and the note that says why not – or, during the
+    supervised test, what to watch for."""
+    state.upload_trial = False
+    if not UPLOAD_LOCKED:
+        state.can_upload, state.upload_note = True, ""
+        return
+    state.can_upload = False
+    version = firmware_version(detail.get("firmwareVersion"))
+    if not cfg.get("send_test"):
+        state.upload_note = tr_marked(UPLOAD_LOCK_NOTE)
+    elif version is None:
+        state.upload_note = tr_marked(TRIAL_UNKNOWN_NOTE)
+    elif version < TRIAL_FIRMWARE:
+        state.upload_note = tr_marked(TRIAL_FIRMWARE_NOTE, version=str(detail.get("firmwareVersion")).strip())
+    else:
+        state.can_upload, state.upload_trial, state.upload_note = True, True, tr_marked(TRIAL_NOTE)
+
+
+def map_detail(state: PrinterState, detail: dict, model: str, cfg: dict | None = None) -> None:
+    """Maps the "detail" object of POST /detail onto the common model (labels in the current language). cfg: the
+    printer's settings (whether sending is being tested); without them sending stays off."""
     model = model_from_pid(detail.get("pid")) or model
     raw = str(detail.get("status") or "").lower()
     duration = _num(detail.get("printDuration"), 0.0) or 0.0
@@ -280,8 +319,7 @@ def map_detail(state: PrinterState, detail: dict, model: str) -> None:
     state.build_volume = list(volume) if volume else None
     state.nozzle_diameter = _diameter(detail.get("nozzleModel"))
     state.can_list_files = True
-    state.can_upload = not UPLOAD_LOCKED
-    state.upload_note = tr_marked(UPLOAD_LOCK_NOTE) if UPLOAD_LOCKED else ""
+    upload_rule(state, cfg or {}, detail)
     state.can_thumbnail = True
     state.can_set_slots = True
 
@@ -377,7 +415,7 @@ class FlashForgePrinter(PrinterDriver):
     def refresh(self) -> None:
         if not self._detail:
             return
-        map_detail(self.state, self._detail, self.model)
+        map_detail(self.state, self._detail, self.model, self.cfg)
         self.publish()
 
     # --- Commands -----------------------------------------------------
@@ -540,20 +578,38 @@ class FlashForgePrinter(PrinterDriver):
         names = (await self.call("/gcodeList")).get("gcodeList") or []
         return [{"name": name, "size": None, "modified": None} for name in names if isinstance(name, str)][:300]
 
-    async def upload(self, filename: str, data: bytes) -> None:
-        """Stores a file in the printer's file list (/uploadGcode, multipart field gcodeFile) without starting it.
+    # The upload request itself starts the print (printNow with the mapping), as OrcaSlicer does
+    starts_with_upload = True
 
-        Never sends a tool mapping here: the printer keeps one from an upload until the next print ends, so it could
-        reach an unrelated print. The mapping goes with /printGcode instead (start_print)."""
-        if UPLOAD_LOCKED:                        # whoever calls: nothing goes out while sending is switched off
-            raise NotSupported(tr_marked(UPLOAD_LOCK_NOTE))
+    async def upload(self, filename: str, data: bytes) -> None:
+        """Stores a file in the printer's file list without starting it."""
+        await self._send(filename, data, start=False)
+
+    async def upload_and_start(self, filename: str, data: bytes, mappings: list[dict] | None = None,
+                               leveling: bool = False, plate: int | None = None) -> None:
+        """Sends a file and starts it with the filament → slot mapping in the same request."""
+        await self._send(filename, data, start=True, mappings=mappings, leveling=leveling)
+
+    async def _send(self, filename: str, data: bytes, *, start: bool, mappings: list[dict] | None = None,
+                    leveling: bool = False) -> None:
+        """POST /uploadGcode as OrcaSlicer's Creator 5 support sends it, which a Creator 5 Pro with firmware 2.0.2
+        printed (see UPLOAD_LOCKED): multipart field gcodeFile, every option as a header (booleans as "true"/"false"),
+        the mapping as base64 of its JSON. A mapping goes only with a start: the printer keeps one from an upload until
+        the next print ends, so it could reach an unrelated print."""
+        if not self.state.can_upload:            # whoever calls: nothing goes out while sending is switched off
+            raise NotSupported(self.state.upload_note or tr("AMPI cannot send files to this printer yet."))
         if self.state.status in ACTIVE or self.state.status == "busy":
             raise PrinterError(tr("The printer is busy; nothing was sent."))
+        mapped = list(mappings or []) if start else []
+        table = json.dumps(mapped, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
         form = aiohttp.FormData()
         form.add_field("gcodeFile", data, filename=filename, content_type="application/octet-stream")
         headers = {"serialNumber": self.cfg.get("serial", ""), "checkCode": self.cfg.get("access_code", ""),
-                   "fileSize": str(len(data)), "printNow": "false", "levelingBeforePrint": "false",
-                   "flowCalibration": "false", "timeLapseVideo": "false"}   # booleans as the strings the printer reads
+                   "fileSize": str(len(data)), "printNow": "true" if start else "false",
+                   "levelingBeforePrint": "true" if start and leveling else "false", "flowCalibration": "false",
+                   "firstLayerInspection": "false", "timeLapseVideo": "false",
+                   "useMatlStation": "true" if mapped else "false", "gcodeToolCnt": str(len(mapped)),
+                   "materialMappings": base64.b64encode(table.encode()).decode()}
         session = await self._ensure_session()
         async with session.post(self.base + "/uploadGcode", data=form, headers=headers,
                                 timeout=aiohttp.ClientTimeout(total=UPLOAD_TIMEOUT_S)) as resp:
@@ -563,13 +619,13 @@ class FlashForgePrinter(PrinterDriver):
         self._thumbs.pop(filename, None)          # a file of the same name was replaced
 
     def stored_file(self, filename: str, data: bytes, plate: int | None = None) -> tuple[str, bytes]:
-        """A sliced 3MF goes out as the G-code of the plate the check read, named <name>.gcode. A Creator 5 takes an
-        OrcaSlicer .gcode.3mf, lists it and then cannot start it ("print file error"): the firmware tries to unpack it
-        (README of the OrcaSlicer plugin orca-flashforge-c5, which sends Metadata/plate_1.gcode instead)."""
-        gcode = plate_gcode(data, plate)
-        if gcode is None:
-            return filename, data
-        return re.sub(r"(\.gcode)?\.3mf$", "", filename, flags=re.IGNORECASE) + ".gcode", gcode
+        """The file goes out as it is, a sliced 3MF too: OrcaSlicer sends a Creator 5 its .gcode.3mf unchanged, and a
+        Creator 5 Pro with firmware 2.0.2 printed it. The request cannot name a plate, so a 3MF with several sliced
+        plates is refused rather than leaving the choice to the printer."""
+        if len(plate_numbers(data)) > 1:
+            raise PrinterError(tr("This 3MF holds several sliced plates, and the printer cannot be told which one to "
+                                  "print. Export the plate on its own (in OrcaSlicer: “Export plate sliced file”)."))
+        return filename, data
 
     def filament_mapping(self, tools: list[dict], chosen: dict | None) -> tuple[list[dict], list[str]]:
         mappings = material_mappings(self.state, tools, chosen)
@@ -579,11 +635,10 @@ class FlashForgePrinter(PrinterDriver):
 
     async def start_print(self, filename: str, mappings: list[dict] | None = None, leveling: bool = False,
                           plate: int | None = None) -> None:
-        """Starts a file from the printer's list. mappings: one element per filament of the file (toolId = filament
-        number − 1, slotId 1–4); without them the printer prints filament 1 from slot 1, filament 2 from slot 2 …
-        The community documentation of firmware 1.9.x names them for .3mf files; AMPI sends a 3MF as its plate's
-        G-code (stored_file) and the mapping with its start, as the plugin orca-flashforge-c5 does – not yet seen on a
-        printer whether firmware 2.0.0 applies it there."""
+        """Starts a file from the printer's list (a file AMPI sends starts with its upload, upload_and_start).
+        mappings: one element per filament of the file (toolId = filament number − 1, slotId 1–4); without them the
+        printer prints filament 1 from slot 1, filament 2 from slot 2 … The community documentation of firmware 1.9.x
+        names them for .3mf files; not yet seen on a printer whether firmware 2.0.x applies them here."""
         if self.state.status in ACTIVE or self.state.status == "busy":
             raise PrinterError(tr("The printer is already printing."))
         extra = {"materialMappings": mappings} if mappings else {}

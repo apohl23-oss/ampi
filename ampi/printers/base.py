@@ -159,6 +159,15 @@ class PrinterDriver(ABC):
         takes the keywords mappings – from filament_mapping –, leveling and plate)."""
         raise NotSupported(tr("AMPI cannot send files to this printer yet."))
 
+    # Whether the upload request itself starts the print (FlashForge): the hub then sends with upload_and_start instead
+    # of upload followed by start_print
+    starts_with_upload = False
+
+    async def upload_and_start(self, filename: str, data: bytes, mappings=None, leveling: bool = False,
+                               plate: int | None = None) -> None:
+        """Sends a file and starts it in one request (drivers with starts_with_upload)."""
+        raise NotSupported(tr("AMPI cannot send files to this printer yet."))
+
     def stored_file(self, filename: str, data: bytes, plate: int | None = None) -> tuple[str, bytes]:
         """The name and content a checked file is sent to this printer as: the file itself here. A printer that
         cannot print the format it is given gets another (FlashForge: a 3MF's plate G-code); the hub then uploads and

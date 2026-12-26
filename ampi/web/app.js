@@ -3613,8 +3613,10 @@ function sendCard(r, file) {
     stored ? null : h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
     asSliced ? null : h("label", { class: "check" }, levelBox, h("span", {}, t("Measure the bed before printing"))),
     ready ? null : h("div", { class: "notice" }, t("{printer} is not ready: it is printing, busy or offline.", { printer: s.name })),
+    // Sending as a supervised test (FlashForge): what to watch for; the queue waits until the test is over
+    s.upload_trial && s.upload_note ? h("div", { class: "notice" }, s.upload_note) : null,
     h("div", { class: "row" }, btn),
-    stored ? null : h("div", { class: "queue-add" }, h("h4", { class: "dev-sub" }, t("Print queue")),
+    stored || s.upload_trial ? null : h("div", { class: "queue-add" }, h("h4", { class: "dev-sub" }, t("Print queue")),
       h("div", { class: "row" }, h("label", { class: "q-count" }, h("span", {}, t("Copies")), copies), reference, queueBtn),
       h("small", { class: "muted" }, t("Queued copies print one after the other: after each print, clear the plate and press “Plate clear”."))));
 }
@@ -4973,6 +4975,7 @@ async function renderSettings(reload = true) {
           field(t("Serial number"), `printers.${i}.serial`, "text", { hint: t("Printer settings, under About or Network.") }),
           field(t("Check code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer under Settings → Network → LAN Only, once LAN-only mode is on.") }),
           field(t("Model"), `printers.${i}.model`, "select", { options: [["creator5", "Creator 5"], ["creator5pro", "Creator 5 Pro"]] }),
+          field(t("Test sending files"), `printers.${i}.send_test`, "bool", { wide: true, hint: t("Firmware 2.0.2 or later. Files go out as OrcaSlicer sends them, only from the send card; watch the printer's display while a file goes out.") }),
         ] : p.type === "moonraker" ? [
           field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 via the web interface, 7125 directly to Moonraker.") }),
           field(t("API key (optional)"), `printers.${i}.api_key`, "secret"),

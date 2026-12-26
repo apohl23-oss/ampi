@@ -111,8 +111,8 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 Am echten Gerät getestet: **Snapmaker U1, Bambu Lab X1C mit AMS und zwei A1 mini**. Andere Klipper-Drucker mit
 Moonraker und weitere Bambu-Lab-Modelle nutzen dieselben Schnittstellen und sollten funktionieren – die
 [Kompatibilitätsliste](docs/compatibility.md) zeigt, was bestätigt ist. Der FlashForge Creator 5 / 5 Pro ist nach
-der Community-Dokumentation seiner LAN-Schnittstelle umgesetzt; ein erster Creator 5 Pro (Firmware 2.0.0) bestätigt
-die Statusanzeige, hat aber die Dateiliste verweigert, und das Drucken ist noch ungetestet. RepRapFirmware (Duet) ist
+der Community-Dokumentation seiner LAN-Schnittstelle umgesetzt; ein Creator 5 Pro (Firmware 2.0.0 und 2.0.2)
+bestätigt die Statusanzeige und die Dateiliste, und das Senden von Dateien aus AMPI ist vorerst ein begleiteter Test. RepRapFirmware (Duet) ist
 nach deren Dokumentation und dem Quellcode von Duet Web Control umgesetzt und noch nicht an einem echten Drucker
 getestet.
 
@@ -408,11 +408,14 @@ Schritten, auch während die erste Schicht druckt), das Licht schalten, den Druc
 und Dateien starten, die auf dem Drucker liegen – der Drucker nennt über das Netz nur seine zuletzt verwendeten Dateien
 (10 beim Creator 5 Pro), ältere startest du am Drucker selbst.
 
-> **Das Senden von Dateien ist vorerst abgeschaltet.** Nachdem AMPI eine Datei gesendet hatte, bot ein Creator 5 Pro
-> mit Firmware 2.0.0 sie auf seinem Display als Firmware-Update an. Bis das geklärt ist, sendet AMPI keine Dateien an
-> FlashForge-Drucker – installiere ein solches „Update“ nicht, falls dein Drucker eines anbietet. Dateien bitte mit
-> Flash Studio oder per USB-Stick übertragen; Dateien auf dem Drucker lassen sich weiter aus AMPI starten. Die
-> G-Code-Prüfung prüft Dateien für diese Drucker weiterhin.
+> **Das Senden von Dateien ist standardmäßig abgeschaltet.** Nachdem AMPI eine Datei gesendet hatte, bot ein
+> Creator 5 Pro mit Firmware 2.0.0 sie auf seinem Display als Firmware-Update an – installiere ein solches „Update“
+> nicht, falls dein Drucker eines anbietet. Mit Firmware 2.0.2 nahm ein Creator 5 Pro wieder Dateien aus OrcaSlicer an,
+> und AMPI sendet sie jetzt auf dieselbe Weise. Das ist noch ein Test: Ab Firmware 2.0.2 in den Druckereinstellungen
+> **Senden von Dateien testen** einschalten, beim Senden das Display beobachten und bitte erzählen, was passiert ist.
+> Während des Tests sendest nur du, über die Sendekarte – die Warteschlange, die KI und MCP-Programme nicht. Ohne den
+> Schalter Dateien mit Flash Studio, OrcaSlicer oder per USB-Stick übertragen; Dateien auf dem Drucker lassen sich
+> weiter aus AMPI starten. Die G-Code-Prüfung prüft Dateien für diese Drucker weiterhin.
 
 **Filament eines Kopfs:** Unter *Steuerung → Gerät → Filament* einen Kopf antippen, um Material und Farbe am Drucker
 einzutragen. Der Drucker speichert nur seine eigenen 21 Materialien und 24 Farben; AMPI schlägt deshalb die nächsten
@@ -430,8 +433,9 @@ stattdessen als Klipper/Moonraker eintragen.
 
 Die Schnittstelle ist nach der Community-Dokumentation der Firmware 1.9.2–1.9.8 umgesetzt
 ([Parallel-7/flashforge-api-docs](https://gitlab.com/parallel-7/flashforge-api-docs)). Ein Creator 5 Pro mit
-Firmware 2.0.0 bestätigt Status, Temperaturen und Dateiliste; Senden und Drucken, Geschwindigkeit, Z-Offset,
-Ausschalten, das Filament eines Kopfs und die Vorschaubilder sind an einem echten Drucker noch nicht bestätigt. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
+Firmware 2.0.0 bestätigt Status, Temperaturen, Dateiliste und die Geschwindigkeitsstufen, mit Firmware 2.0.2 auch
+den Status beim Aufheizen eines Drucks; Senden und Drucken aus AMPI, Z-Offset, Ausschalten, das Filament eines Kopfs
+und die Vorschaubilder sind an einem echten Drucker noch nicht bestätigt. Wenn du einen hast, schick bitte eine [Druckermeldung](docs/compatibility.md#report-your-printer).
 
 ### RepRapFirmware (Duet)
 
@@ -839,8 +843,8 @@ schaut es mit einem Modell mit Bildeingabe an und zeigt das Bild mit seiner Antw
 
 ### Warteschlange
 
-Jeder Drucker, an den AMPI Dateien schicken kann (Bambu-Lab-Drucker mit einer Düse; der FlashForge Creator 5 wieder,
-sobald das Senden an ihn wieder eingeschaltet ist), hat seine
+Jeder Drucker, an den AMPI Dateien schicken kann (Bambu-Lab-Drucker mit einer Düse; der FlashForge Creator 5,
+sobald das Senden an ihn kein Test mehr ist), hat seine
 eigene Warteschlange – für eine Serie desselben Teils oder für Aufträge, die von außen kommen.
 
 - **Einreihen:** unter **G-Code prüfen** den Drucker wählen, dann *In Warteschlange* mit Anzahl und optionaler
