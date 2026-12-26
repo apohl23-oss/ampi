@@ -22,7 +22,7 @@ same HTTP interfaces Duet Web Control uses. Printers that use these interfaces s
 | Bambu Lab P1S, external spool (a tester's two reports) | 01.10.00.00 | ✅ while printing (bed levelling) and after a print of 1050 layers | 🟡 | 🟡 | 🟡 | 🟡 HMS (the report has no detection settings) | 🟡 |
 | Bambu Lab P3C (7 tool heads, built-in AMS; a tester's report) | 01.01.00.00 | ✅ after a print: built-in AMS with 7 slots (id 33), chamber, HMS · only the active tool's nozzle temperature | ❔ RTSPS expected, no image yet at the tester | 🟡 | 🟡 | 🟡 HMS (0300_3300 part fan seen) | 🟡 |
 | VzBot 330, RepRapFirmware 3.4.6 standalone (Mellow FLY Super8; a tester's report) | 3.4.6 | ✅ at rest: nozzle, bed, 10 fans (the thermostatic hotend fan is shown, not settable) | ➖ only via a configured URL | 🟡 | 🟡 | ➖ | 🟡 |
-| FlashForge Creator 5 Pro (4 heads) | 2.0.0 · 2.0.2 | ✅ at rest: 4 heads, bed, chamber, material station, light · ✅ heating up a print (2.0.2) · ❔ while printing · files ⁴ | ✅ | 🟡 | 🟡 light ✅ · speed ✅ · Z offset, filament of a head, plate clear ⁵ · ➖ fans | 🟡 error codes | 🟡 |
+| FlashForge Creator 5 Pro (4 heads) | 2.0.0 · 2.0.2 | ✅ at rest: 4 heads, bed, chamber, material station, light · ✅ heating up a print (2.0.2) · ✅ a print sent from AMPI: started by itself on the chosen heads and followed (2.0.2, test switch) · files ⁴ | ✅ | 🟡 | 🟡 light ✅ · speed ✅ · Z offset, filament of a head, plate clear ⁵ · ➖ fans | 🟡 error codes | 🟡 |
 
 ¹ Pause, resume, cancel, temperatures and fans. Bambu Lab printers need LAN only mode with developer mode. Confirmed
 on all four printers above in one hardware test (17 Dec 2026), with the device panel² while idle and printing. A
@@ -68,8 +68,10 @@ stopped answering on port 8898 and offered the file as a firmware update on its 
 Creator 5 Pro took a file from OrcaSlicer and started it, and AMPI followed the print while it heated up
 (26 Dec 2026). AMPI now sends a file the way OrcaSlicer does: one `/uploadGcode` request carries the file, the start,
 the chosen head per filament and every print option, and a sliced 3MF goes out as it is (one with several sliced
-plates is refused, as the request cannot name a plate). That is not confirmed on a printer yet, so it runs only as a
-supervised test: with firmware 2.0.2 or later, switch on *Test sending files* in the printer's settings. During the
+plates is refused, as the request cannot name a plate). A tester's Creator 5 Pro with firmware 2.0.2 took a file sent
+this way, started the print by itself on the heads chosen in the send card, and AMPI followed it (26 Dec 2026). Until
+more prints are confirmed (one with several colours first), it still runs only as a supervised test: with firmware
+2.0.2 or later, switch on *Test sending files* in the printer's settings. During the
 test only a person sends, from the send card; the queue, the AI and MCP clients send nothing. Starting files that are
 on the printer is not affected.
 ⁵ Speed modes are confirmed: a Creator 5 Pro (firmware 2.0.0) took 100 % and 50 % and reported them back. Implemented

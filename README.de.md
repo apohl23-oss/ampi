@@ -112,7 +112,8 @@ Am echten Gerät getestet: **Snapmaker U1, Bambu Lab X1C mit AMS und zwei A1 min
 Moonraker und weitere Bambu-Lab-Modelle nutzen dieselben Schnittstellen und sollten funktionieren – die
 [Kompatibilitätsliste](docs/compatibility.md) zeigt, was bestätigt ist. Der FlashForge Creator 5 / 5 Pro ist nach
 der Community-Dokumentation seiner LAN-Schnittstelle umgesetzt; ein Creator 5 Pro (Firmware 2.0.0 und 2.0.2)
-bestätigt die Statusanzeige und die Dateiliste, und das Senden von Dateien aus AMPI ist vorerst ein begleiteter Test. RepRapFirmware (Duet) ist
+bestätigt die Statusanzeige und die Dateiliste; mit Firmware 2.0.2 nahm er eine aus AMPI gesendete Datei an und
+druckte sie mit den gewählten Köpfen, das Senden bleibt vorerst ein begleiteter Test. RepRapFirmware (Duet) ist
 nach deren Dokumentation und dem Quellcode von Duet Web Control umgesetzt und noch nicht an einem echten Drucker
 getestet.
 
@@ -411,7 +412,9 @@ und Dateien starten, die auf dem Drucker liegen – der Drucker nennt über das 
 > **Das Senden von Dateien ist standardmäßig abgeschaltet.** Nachdem AMPI eine Datei gesendet hatte, bot ein
 > Creator 5 Pro mit Firmware 2.0.0 sie auf seinem Display als Firmware-Update an – installiere ein solches „Update“
 > nicht, falls dein Drucker eines anbietet. Mit Firmware 2.0.2 nahm ein Creator 5 Pro wieder Dateien aus OrcaSlicer an,
-> und AMPI sendet sie jetzt auf dieselbe Weise. Das ist noch ein Test: Ab Firmware 2.0.2 in den Druckereinstellungen
+> und AMPI sendet sie jetzt auf dieselbe Weise; der Creator 5 Pro eines Testers nahm eine Datei aus AMPI an und
+> druckte sie mit den gewählten Köpfen (26.12.2026). Bis weitere Drucke bestätigt sind, ist das noch ein Test: Ab
+> Firmware 2.0.2 in den Druckereinstellungen
 > **Senden von Dateien testen** einschalten, beim Senden das Display beobachten und bitte erzählen, was passiert ist.
 > Während des Tests sendest nur du, über die Sendekarte – die Warteschlange, die KI und MCP-Programme nicht. Ohne den
 > Schalter Dateien mit Flash Studio, OrcaSlicer oder per USB-Stick übertragen; Dateien auf dem Drucker lassen sich

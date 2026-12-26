@@ -105,7 +105,8 @@ Tested on real hardware: **Snapmaker U1, Bambu Lab X1C with AMS and two A1 mini*
 Moonraker and other Bambu Lab models use the same interfaces and should work – the
 [compatibility list](docs/compatibility.md) shows what is confirmed. The FlashForge Creator 5 / 5 Pro is implemented
 after the community documentation of its LAN interface; a Creator 5 Pro (firmware 2.0.0 and 2.0.2) confirms the
-status display and the file list, and sending files from AMPI is a supervised test for now. RepRapFirmware (Duet) is implemented after its
+status display and the file list; with firmware 2.0.2 it took a file sent from AMPI and printed it on the chosen
+heads, and sending stays a supervised test for now. RepRapFirmware (Duet) is implemented after its
 documentation and the Duet Web Control source and not yet tested on a real printer.
 
 **Your printer is not listed?** Download an anonymised report (Control → *Compatibility report*, or `ampi diagnose`)
@@ -391,7 +392,9 @@ started on the printer itself.
 
 > **Sending files is switched off by default.** After AMPI sent a file, a Creator 5 Pro with firmware 2.0.0 offered
 > it as a firmware update on its display – do not install such an "update" if your printer offers one. With firmware
-> 2.0.2 a Creator 5 Pro took files from OrcaSlicer again, and AMPI now sends them the same way. That is still a test:
+> 2.0.2 a Creator 5 Pro took files from OrcaSlicer again, and AMPI now sends them the same way; a tester's Creator 5
+> Pro took a file from AMPI and printed it on the chosen heads (26 Dec 2026). Until more prints are confirmed, that
+> is still a test:
 > with firmware 2.0.2 or later, switch on **Test sending files** in the printer's settings, watch the display while a
 > file goes out and please tell us what happened. During the test only you send, from the send card – the queue, the
 > AI and MCP clients do not. Without the switch, send files with Flash Studio, OrcaSlicer or on a USB stick; files on
