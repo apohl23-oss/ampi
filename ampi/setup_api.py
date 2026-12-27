@@ -30,6 +30,9 @@ DEMO_FOUND = [
      "demo_model": "u1"},
     {"type": "bambu", "host": "192.0.2.51", "serial": "00M00A000000000", "name": "Bambu Lab X1C", "model": "x1",
      "product": "Bambu Lab X1 Carbon", "lan": True, "demo_model": "x1"},
+    # found but without a driver yet: the page lists them apart, without a button
+    {"type": "octoprint", "host": "192.0.2.52", "port": 80, "name": "OctoPi", "product": "OctoPrint"},
+    {"type": "elegoo", "host": "192.0.2.53", "name": "Centauri Carbon", "product": "ELEGOO Centauri Carbon"},
 ]
 
 
@@ -79,7 +82,7 @@ def add_routes(app: web.Application, hub_key) -> None:
         printers = hub.config.get("printers") or []
         if demo(hub):
             await asyncio.sleep(1.5)                  # the search takes a moment in real life too
-            found = discovery.mark_known([dict(f) for f in DEMO_FOUND], printers)
+            found = discovery.mark_known(discovery.merge([dict(f) for f in DEMO_FOUND]), printers)
             return web.json_response({"printers": found, "networks": [str(ipaddress.IPv4Network("192.168.1.50/24", strict=False))],
                                       "container": False})
         return web.json_response(await discovery.discover(printers, container=sysinfo.in_container()))

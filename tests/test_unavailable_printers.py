@@ -228,11 +228,21 @@ def test_the_network_search_skips_printer_types_that_are_off(registry, monkeypat
         searched.append("moonraker")
         return []
 
+    async def find_mdns(interfaces, want, skip=frozenset()):
+        searched.append(("mdns", want["bambu"], want["moonraker"]))
+        return []
+
+    async def find_broadcast(nets, interfaces, want):
+        searched.append(("broadcast", want["flashforge"]))
+        return []
+
     monkeypatch.setattr(discovery, "find_bambu", find_bambu)
     monkeypatch.setattr(discovery, "find_moonraker", find_moonraker)
+    monkeypatch.setattr(discovery, "find_mdns", find_mdns)
+    monkeypatch.setattr(discovery, "find_broadcast", find_broadcast)
     registry.configure({"printer.bambu": {"enabled": False}})
     assert asyncio.run(discovery.discover([], container=True))["printers"] == []
-    assert searched == ["moonraker"]
+    assert sorted(searched, key=str) == sorted(["moonraker", ("mdns", False, True), ("broadcast", True)], key=str)
 
 
 def test_a_printer_building_block_cannot_be_called_unavailable(tmp_path, registry):

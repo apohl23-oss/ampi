@@ -6604,9 +6604,9 @@ async function setupConnect(entry, card) {
   renderSetup();
 }
 
-function setupCodeFields(card, key, needModel, connect) {
+function setupCodeFields(card, key, needModel, connect, needSerial = false) {
   const id = `setup-code-${key.replace(/[^A-Za-z0-9]/g, "")}`;
-  const ready = () => card.code.length === 8 && !!card.model;
+  const ready = () => card.code.length === 8 && !!card.model && (!needSerial || /^[A-Za-z0-9]{6,32}$/.test(card.serial || ""));
   const btn = h("button", { type: "button", class: "primary", disabled: !ready() || card.state === "busy", onclick: connect },
     t("Connect"));
   const input = h("input", { id, class: "setup-code", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
@@ -6623,30 +6623,65 @@ function setupCodeFields(card, key, needModel, connect) {
       btn.disabled = !ready();
     } }, h("option", { value: "" }, t("– choose –")),
     BAMBU_SERIES.map(([v, label]) => h("option", { value: v, selected: card.model === v }, label)))) : null;
-  return h("div", { class: "setup-code-box" }, model,
+  // the printer did not tell its serial number in the search: the user reads it from the printer
+  const serial = needSerial ? h("div", { class: "setup-field" }, h("label", { for: `${id}-serial` }, t("Serial number")),
+    h("input", { id: `${id}-serial`, autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "32",
+      value: card.serial || "", oninput: (e) => {
+        card.serial = e.target.value.replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
+        e.target.value = card.serial;
+        btn.disabled = !ready();
+      } })) : null;
+  return h("div", { class: "setup-code-box" }, model, serial,
     h("div", { class: "setup-field" }, h("label", { for: id }, t("Access code (8 characters)")), input), btn,
     h("p", { class: "setup-small" }, t("The printer shows the code on its screen in the network settings. It stays on this computer.")));
 }
 
+function setupOtherCard(f) {
+  // found in the network, but AMPI has no driver for it yet: shown so the user knows it was seen
+  const sub = [f.product && f.product !== f.name ? f.product : "", f.host, t("not supported yet")].filter(Boolean);
+  return h("div", { class: "setup-card unsupported" }, setupIcon("printer", 34), h("div", { class: "setup-card-text" },
+    h("div", { class: "setup-card-name" }, f.name || f.product), h("div", { class: "muted" }, sub.join(" · "))));
+}
+
+function setupPasswordField(card, key, connect, optional = false) {
+  const id = `setup-password-${key.replace(/[^A-Za-z0-9]/g, "")}`;
+  return h("div", { class: "setup-code-box" }, h("div", { class: "setup-field" },
+    h("label", { for: id }, optional ? t("Password (optional)") : t("Password")),
+    h("input", { id, type: "password", autocomplete: "off", maxlength: "64", value: card.password || "",
+      oninput: (e) => { card.password = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter") connect(); } })),
+  h("button", { type: "button", class: "primary", disabled: card.state === "busy", onclick: connect }, t("Connect")),
+  h("p", { class: "setup-small" }, t("The password set on the Duet with M551. It stays on this computer.")));
+}
+
 function setupPrinterCard(f) {
+  if (f.supported === false) return setupOtherCard(f);
   const key = setupCardKey(f);
-  const card = SETUP.cards[key] || (SETUP.cards[key] = { state: f.known ? "known" : "new", code: "", model: f.model || "" });
+  const card = SETUP.cards[key] || (SETUP.cards[key] = { state: f.known ? "known" : "new", code: "", password: "",
+    kind: f.type, model: f.type === "flashforge" ? "flashforge" : f.model || "" });
   const bambu = f.type === "bambu";
+  const coded = bambu || f.type === "flashforge";         // these need the access code from the printer's screen
+  const needSerial = coded && !f.serial;                  // the search did not bring the serial number along
+  const duet = f.type === "reprap";
+  const locked = duet && f.password === true;             // a Duet with a password (rr_connect answered err 1)
+  // a Duet that refused to connect (wrong guess, or no free session in the search) offers the password from now on
+  if (duet && card.state === "failed") card.ask = true;
+  const asks = coded || locked || (duet && !!card.ask);
   const sub = card.state === "added" ? f.host : [f.host, card.state === "known" ? t("already set up")
-    : bambu ? t("needs the access code") : t("no password needed")].join(" · ");
+    : coded ? t("needs the access code") : locked ? t("needs the password")
+    : duet && f.password !== false ? "" : t("no password needed")].filter(Boolean).join(" · ");
   let side = null;
   if (card.state === "added" || card.state === "known") {
     side = h("span", { class: "setup-connected" }, setupIcon("check", 20), card.state === "added" ? t("Connected")
       : f.known_name || t("Set up"));
   } else if (card.state === "busy") {
     side = h("span", { class: "setup-wait" }, t("Connecting …"));
-  } else if (card.state === "new" || (card.state === "failed" && !bambu)) {
+  } else if (card.state === "new" || (card.state === "failed" && !asks)) {
     side = h("button", { type: "button", class: "primary setup-act", onclick: () => {
-      if (!bambu) return setupConnect(f, card);
+      if (!asks) return setupConnect(f, card);
       card.state = "code";
       renderSetup();
-      const input = setupDialog.querySelector(`#setup-code-${key.replace(/[^A-Za-z0-9]/g, "")}`);
-      if (input) input.focus();
+      const field = setupDialog.querySelector(`#setup-${locked ? "password" : "code"}-${key.replace(/[^A-Za-z0-9]/g, "")}`);
+      if (field) field.focus();
     } }, card.state === "failed" ? t("Try again") : t("Add"));
   }
   const parts = [setupIcon("printer", 34), h("div", { class: "setup-card-text" },
@@ -6654,8 +6689,11 @@ function setupPrinterCard(f) {
   if (card.state === "failed" && card.message) {
     parts.push(h("p", { class: "setup-error setup-wide" }, card.message, card.hint ? ` ${card.hint}` : ""));
   }
-  if (bambu && ["code", "failed", "busy"].includes(card.state)) {
-    parts.push(h("div", { class: "setup-wide" }, setupCodeFields(card, key, !f.model, () => setupConnect(f, card))));
+  const connect = () => setupConnect(duet ? { ...f, password: card.password || "" }
+    : needSerial ? { ...f, serial: card.serial || "" } : f, card);
+  if (asks && ["code", "failed", "busy"].includes(card.state)) {
+    parts.push(h("div", { class: "setup-wide" }, duet ? setupPasswordField(card, key, connect, !locked)
+      : setupCodeFields(card, key, bambu && !f.model, connect, needSerial)));
   }
   if (bambu && card.state === "added") {
     parts.push(h("p", { class: "setup-small setup-wide" },
@@ -6699,11 +6737,14 @@ function setupManualForm() {
 }
 
 function setupPrinters() {
-  const found = SETUP.found || [];
+  const all = SETUP.found || [];
+  const found = all.filter((f) => f.supported !== false);
+  const others = all.filter((f) => f.supported === false);
   const fresh = found.filter((f) => !f.known).length;
   let lead;
   if (SETUP.searching) lead = t("I am searching your home network for printers …");
-  else if (!found.length && SETUP.container) lead = t("AMPI runs in Docker and cannot search your home network from there. Enter your printer by hand.");
+  else if (!all.length && SETUP.container) lead = t("AMPI runs in Docker and cannot search your home network from there. Enter your printer by hand.");
+  else if (!found.length && others.length) lead = t("I searched your home network but found no printer AMPI can control yet.");
   else if (!found.length) lead = t("I searched your home network but found no printer.");
   else if (found.length === 1) lead = t("I searched your home network and found 1 printer.");
   else lead = t("I searched your home network and found {n} printers.", { n: found.length });
@@ -6712,6 +6753,9 @@ function setupPrinters() {
     SETUP.searching ? h("div", { class: "setup-job indeterminate" }, h("div", { class: "setup-bar" }, h("div"))) : null,
     SETUP.searchError ? h("p", { class: "setup-error" }, SETUP.searchError) : null,
     found.length ? h("div", { class: "setup-cards" }, found.map(setupPrinterCard)) : null,
+    others.length && !SETUP.searching ? [h("p", { class: "setup-small setup-others" },
+      t("Also in the network, not supported by AMPI yet:")), h("div", { class: "setup-cards" }, others.map(setupOtherCard))]
+      : null,
     h("div", { class: "setup-links" },
       h("button", { type: "button", class: "link setup-link", disabled: SETUP.searching, onclick: setupSearch }, t("Search once more")),
       h("button", { type: "button", class: "link setup-link", "aria-expanded": String(!!SETUP.manual), onclick: () => {
@@ -6954,16 +6998,20 @@ function setupSay() {
   }
   if (s === 2) {
     const cards = [...Object.values(SETUP.cards), ...(SETUP.manual ? [SETUP.manual] : [])];
-    const found = SETUP.found || [];
+    const found = (SETUP.found || []).filter((f) => f.supported !== false);
+    const asking = cards.find((x) => x.state === "code");
     if (SETUP.searching) return ["think", t("I am searching your home network for printers …")];
     if (cards.some((x) => x.state === "busy")) return ["think", t("I am connecting to the printer …")];
     if (cards.some((x) => x.state === "failed")) return ["bad", t("I could not connect. Look at the note at the printer.")];
-    if (cards.some((x) => x.state === "code")) return ["warn", t("For Bambu printers I need the access code. It is shown on the printer’s screen.")];
+    if (asking && asking.kind === "reprap") return ["warn", t("This Duet has a password. Enter the one set with M551.")];
+    if (asking && asking.kind === "flashforge") return ["warn", t("For FlashForge printers I need the access code. It is shown on the printer’s screen.")];
+    if (asking) return ["warn", t("For Bambu printers I need the access code. It is shown on the printer’s screen.")];
     if (cards.some((x) => x.state === "added")) return ["ok", t("Connected! You can add another printer or go on.")];
     const fresh = found.filter((f) => !f.known).length;
     if (found.length && !fresh) return ["ok", t("Your printers are already set up. You can go on.")];
     if (fresh === 1) return ["wave", t("I found 1 printer. Tap “Add” next to your printer.")];
     if (fresh) return ["wave", t("I found {n} printers. Tap “Add” next to your printer.", { n: fresh })];
+    if ((SETUP.found || []).length) return ["warn", t("I found no printer AMPI can control yet. You can enter yours by hand.")];
     return ["warn", t("I found no printer. Is it switched on and in the same network? You can also enter it by hand.")];
   }
   if (s === 3) {

@@ -1083,6 +1083,9 @@ button.setup-link { min-height: 44px; font-size: 15px; text-align: left; }
 .setup-card-text { flex: 1 1 220px; min-width: 0; }
 .setup-card-text .muted { font-size: 15px; }
 .setup-card-name { font-weight: 700; font-size: 18px; }
+.setup-card.unsupported { padding: 10px 20px; opacity: .72; }
+.setup-card.unsupported .setup-card-name { font-size: 16px; }
+.setup-others { margin: 18px 0 8px; }
 .setup-wide { flex: 1 1 100%; min-width: 0; }
 .setup-connected { display: inline-flex; align-items: center; gap: 6px; color: var(--ok, var(--accent)); font-weight: 600; }
 .setup-wait { color: var(--warn); font-size: 15px; }

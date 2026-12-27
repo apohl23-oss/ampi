@@ -345,7 +345,8 @@ def test_the_setup_routes_in_the_demo(tmp_path, monkeypatch):
             assert report["demo"] and report["accounts"] == [{"id": "p1", "email": "someone@example.com"}]
             assert report["setup"] == {"done": False, "skipped": False}
             found = (await (await client.post("/api/setup/discover", headers=FULL)).json())["printers"]
-            assert {f["name"] for f in found} == {"Snapmaker U1", "Bambu Lab X1C"}
+            assert {f["name"] for f in found if f["supported"]} == {"Snapmaker U1", "Bambu Lab X1C"}
+            assert {f["type"] for f in found if not f["supported"]} == {"octoprint", "elegoo"}
             x1c = next(f for f in found if f["type"] == "bambu")
             resp = await client.post("/api/setup/printer", json={**x1c, "access_code": "123"}, headers=FULL)
             assert resp.status == 400                                     # the code has 8 characters
