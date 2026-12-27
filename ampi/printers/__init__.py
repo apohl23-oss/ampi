@@ -76,11 +76,16 @@ def unavailable_reason(cfg: dict) -> str:
 def create_driver(cfg: dict, on_update) -> PrinterDriver:
     """The driver for the type in a printer configuration, asked of the building blocks. This never raises:
     a type with no usable building block gets an UnavailablePrinter that says why, so one unusable entry does
-    not hide its printer, let alone the others."""
+    not hide its printer, let alone the others. A camera address that names a camera on this computer makes that
+    the printer's camera (local_camera.attach)."""
     driver_type, reason = _driver_type(cfg)
     if driver_type is not None:
         try:
-            return driver_type(cfg, on_update)
+            driver = driver_type(cfg, on_update)
+            from .. import local_camera    # here: the camera module imports the printer package
+
+            local_camera.attach(driver)       # a camera on this computer ("usb:…") as the printer's camera
+            return driver
         except Exception as exc:        # a building block that chokes on its own settings may not stop AMPI
             plugin = plugins.REGISTRY.find("printer", str(cfg.get("type") or "moonraker"))
             reason = tr("The building block “{name}” could not be loaded: {error}",

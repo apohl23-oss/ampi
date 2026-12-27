@@ -180,7 +180,7 @@ def parse_dshow(text: str) -> list[dict]:
         ids = re.search(r"vid_([0-9a-f]{4})&pid_([0-9a-f]{4})", alt, re.IGNORECASE)
         cameras.append({"device": alt if names.count(d["name"]) > 1 and alt else d["name"], "name": clean(d["name"]),
                         "vid": ids.group(1).lower() if ids else "", "pid": ids.group(2).lower() if ids else "",
-                        "backend": "dshow"})
+                        "backend": "dshow", "alt": alt})
     return cameras
 
 
@@ -207,7 +207,14 @@ def parse_avfoundation(text: str) -> list[dict]:
         uid = _AVF_USB_UID.search(entry.group(2))
         ids = uid.group(1)[-8:].lower() if uid else ""
         cameras.append({"device": name, "name": clean(name), "vid": ids[:4], "pid": ids[4:],
-                        "backend": "avfoundation"})
+                        "backend": "avfoundation", "index": entry.group(1)})
+    # ffmpeg takes a camera by its name; by its number only where the name cannot say which one it is (several with
+    # one name, or one ffmpeg would read as a number or cut at its ":"), since a number taken a moment later can name
+    # another device when a camera is unplugged in between
+    names = [c["device"] for c in cameras]
+    for c in cameras:
+        name = c["device"]
+        c["by_index"] = names.count(name) > 1 or name[:1].isdigit() or ":" in name or '"' in name
     return cameras
 
 
@@ -243,16 +250,23 @@ def _v4l_name(name: str) -> str:
     return left if not right.strip() or right.strip() == left else name.strip()
 
 
+def _links(folder: str, resolve) -> dict[str, str]:
+    """{device node: its link in folder} (the first link of a node, sorted by name)."""
+    found: dict[str, str] = {}
+    with contextlib.suppress(OSError):
+        for link in sorted(Path(folder).iterdir()):
+            with contextlib.suppress(OSError):
+                found.setdefault(resolve(link), str(link))
+    return found
+
+
 def linux_cameras(sysfs: str = "/sys/class/video4linux", dev: str = "/dev", links: str = "/dev/v4l/by-id",
-                  resolve=os.path.realpath) -> list[dict]:
+                  resolve=os.path.realpath, port_links: str = "/dev/v4l/by-path") -> list[dict]:
     """USB cameras through V4L2, read from sysfs without opening them. A webcam has several /dev/video nodes (the
     picture and metadata): only the first (index 0) shows pictures. Nodes that are no USB device (the codec and
-    ISP of a Raspberry Pi, capture cards) are left out; camera modules come from parse_rpicam()."""
-    stable: dict[str, str] = {}
-    with contextlib.suppress(OSError):
-        for link in sorted(Path(links).iterdir()):
-            with contextlib.suppress(OSError):
-                stable.setdefault(resolve(link), str(link))
+    ISP of a Raspberry Pi, capture cards) are left out; camera modules come from parse_rpicam(). "bypath" is the
+    node's name by its USB port (no serial number in it): it tells two cameras with the same name apart."""
+    stable, ports = _links(links, resolve), _links(port_links, resolve)
     cameras = []
     try:
         nodes = sorted(Path(sysfs).glob("video*"), key=lambda p: int(re.sub(r"\D", "", p.name) or 0))
@@ -269,6 +283,7 @@ def linux_cameras(sysfs: str = "/sys/class/video4linux", dev: str = "/dev", link
         if not os.path.exists(path):     # in Docker sysfs shows the host's cameras, /dev only those passed in
             continue
         cameras.append({"device": stable.get(resolve(path), path), "path": path,
+                        "bypath": ports.get(resolve(path), ""),
                         "name": clean((_read(usb / "product") if usb else "") or _v4l_name(_read(node / "name"))
                                       or node.name),
                         "vid": _read(usb / "idVendor") if usb else "", "pid": _read(usb / "idProduct") if usb else "",

@@ -95,6 +95,22 @@ and the machine password if one is set with `M551`. AMPI finds out by itself whe
 directly or runs with a Raspberry Pi (SBC mode). For a camera, enter the camera URL from the Duet Web Control
 settings. Details and limits: [README](../README.md#reprapfirmware-duet).
 
+### A USB camera on the computer AMPI runs on
+
+A printer without a camera (or with a poor one) can use a webcam plugged into the computer AMPI runs on, or the
+camera module of a Raspberry Pi. **Settings → Printers → Use a USB camera** lists them; *Preview* shows a picture,
+*Use* fills in the camera address (`usb:<name>`, `rpicam:0`), then save. The live view, the print check and the event
+pictures then use that camera. AMPI starts it only while an image is needed and lets it go about 30 seconds later.
+
+- **ffmpeg** captures the webcams (Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: the
+  `ffmpeg` package); the camera module needs `rpicam-apps`. Most webcams send MJPEG themselves, which AMPI passes on
+  as it is, so even a Raspberry Pi hardly notices.
+- **Linux:** the user who runs AMPI needs the group `video` (the system check shows the command). Docker: pass the
+  camera in with `devices:` in `docker-compose.yml`.
+- **macOS:** allow the camera for the program that runs AMPI (System Settings → Privacy & Security → Camera).
+  macOS gives cameras only to the user signed in at the screen; without the permission the camera sends no image.
+- Only one program can use a webcam at a time: close a video call or OBS that holds it.
+
 ## 4. The device panel
 
 **Control → Device** works like the printer's own screen: tap a temperature to type a target on the keypad, open

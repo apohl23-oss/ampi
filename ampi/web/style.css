@@ -825,6 +825,9 @@ th > label { display: inline-flex; align-items: center; cursor: help; }
 .obj-row.skipped .obj-name { text-decoration: line-through; color: var(--muted); }
 
 /* ---------- Connection test (settings → printers) ---------- */
+.local-cams { margin-top: 8px; }
+.local-cam span { min-width: 12em; }
+.cam-preview { display: block; max-width: 100%; max-height: 260px; margin-top: 8px; border-radius: var(--radius-sm); }
 .test-result { margin: 8px 0 0; padding: 8px 10px; border-radius: var(--radius-sm); font-size: 13px; }
 .test-result.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .test-result.fail { background: color-mix(in srgb, var(--warn) 16%, transparent); }

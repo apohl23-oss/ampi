@@ -984,7 +984,6 @@
   "Network port of the printer's web interface or API. 80 for the web interface, 7125 for Moonraker directly.": "Netzwerk-Port der Weboberfläche oder API des Druckers. 80 für die Weboberfläche, 7125 direkt für Moonraker.",
   "Only needed if a password is set on the Duet (M551). Leave it empty otherwise.": "Nur nötig, wenn am Duet ein Passwort gesetzt ist (M551). Sonst leer lassen.",
   "Only needed if Moonraker requires a key. Leave it empty for the usual local setup.": "Nur nötig, wenn Moonraker einen Schlüssel verlangt. Für die übliche lokale Einrichtung leer lassen.",
-  "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type.": "Stream-Adresse der Kamera. Leer heißt: AMPI sucht die üblichen Adressen des Druckertyps.",
   "Switches this printer off in AMPI without deleting it: no cards, no monitoring, no announcements.": "Schaltet diesen Drucker in AMPI ab, ohne ihn zu löschen: keine Karten, keine Überwachung, keine Ansagen.",
   "Lets AMPI load Bambu Lab's HMS texts once per model, so messages read as text instead of a code. Applies to all Bambu printers.": "Lässt AMPI die HMS-Texte von Bambu Lab einmal pro Modell laden, damit Meldungen als Text statt als Code erscheinen. Gilt für alle Bambu-Drucker.",
   "Turns the assistant, the AI image check and the AI watcher on or off. Needs at least one active provider below.": "Schaltet Assistent, KI-Bildprüfung und KI-Wächter ein oder aus. Braucht mindestens einen aktiven Anbieter darunter.",
@@ -1529,5 +1528,15 @@
   "“Check” opens the port and asks the board which firmware it runs. Many boards restart when the port opens: do not check a printer that is printing.": "„Prüfen“ öffnet den Port und fragt das Board nach seiner Firmware. Viele Boards starten beim Öffnen des Ports neu: Prüfe keinen Drucker, der gerade druckt.",
   "Cameras: {names}": "Kameras: {names}",
   "Plugged by USB into the computer AMPI runs on:": "Per USB an den Computer mit AMPI angeschlossen:",
-  "Opening {port} restarts many boards, and a print running from their SD card stops. Check it now?": "Beim Öffnen von {port} starten viele Boards neu, und ein Druck von ihrer SD-Karte bricht ab. Jetzt prüfen?"
+  "Opening {port} restarts many boards, and a print running from their SD card stops. Check it now?": "Beim Öffnen von {port} starten viele Boards neu, und ein Druck von ihrer SD-Karte bricht ab. Jetzt prüfen?",
+  "Use a USB camera": "USB-Kamera verwenden",
+  "Looking for cameras …": "Suche Kameras …",
+  "Preview": "Vorschau",
+  "Use": "Verwenden",
+  "Taking a picture … (up to 15 s)": "Nehme ein Bild auf … (bis zu 15 s)",
+  "{address} is now the camera address. Save the settings to keep it.": "{address} ist jetzt die Kamera-Adresse. Speichere die Einstellungen, um sie zu behalten.",
+  "Cameras plugged into the computer AMPI runs on:": "Kameras am Computer, auf dem AMPI läuft:",
+  "No camera found on the computer AMPI runs on.": "Am Computer, auf dem AMPI läuft, wurde keine Kamera gefunden.",
+  "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type. usb:<name> takes a USB camera on AMPI's computer, rpicam:0 a Raspberry Pi camera module.": "Stream-Adresse der Kamera. Leer heißt: AMPI sucht die üblichen Adressen des Druckertyps. usb:<Name> nimmt eine USB-Kamera am AMPI-Computer, rpicam:0 ein Raspberry-Pi-Kameramodul.",
+  "Same name as another camera: #1 and #2 can swap when they are plugged in again.": "Gleicher Name wie eine andere Kamera: #1 und #2 können nach dem Umstecken tauschen."
 }

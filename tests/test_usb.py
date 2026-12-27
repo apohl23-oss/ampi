@@ -178,9 +178,9 @@ def test_camera_modules_of_a_raspberry_pi_get_their_product_name():
 
 
 def test_v4l2_cameras_come_from_sysfs_without_opening_them(tmp_path):
-    sysfs, dev, links = tmp_path / "video4linux", tmp_path / "dev", tmp_path / "by-id"
+    sysfs, dev, links, ports = tmp_path / "video4linux", tmp_path / "dev", tmp_path / "by-id", tmp_path / "by-path"
     usb_dev = tmp_path / "devices" / "usb1" / "1-1"
-    for folder in (sysfs / "video0", sysfs / "video1", sysfs / "video10", usb_dev / "1-1.0", links, dev,
+    for folder in (sysfs / "video0", sysfs / "video1", sysfs / "video10", usb_dev / "1-1.0", links, ports, dev,
                    tmp_path / "devices" / "platform" / "codec"):
         folder.mkdir(parents=True)
     for node in ("video0", "video1", "video10"):
@@ -192,13 +192,16 @@ def test_v4l2_cameras_come_from_sysfs_without_opening_them(tmp_path):
         (sysfs / node / "name").write_text(name + "\n")
         (sysfs / node / "index").write_text(index + "\n")
     (links / "usb-Generic_USB_Camera-video-index0").write_text("")
-    targets = {str(sysfs / "video0" / "device"): str(usb_dev / "1-1.0"),
+    port = ports / "pci-0000_00_14.0-usb-0_1_1.0-video-index0"     # the real name has ":" (not on Windows)
+    port.write_text("")
+    targets = {str(port): str(dev / "video0"),str(sysfs / "video0" / "device"): str(usb_dev / "1-1.0"),
                str(sysfs / "video1" / "device"): str(usb_dev / "1-1.0"),
                str(sysfs / "video10" / "device"): str(tmp_path / "devices" / "platform" / "codec"),
                str(links / "usb-Generic_USB_Camera-video-index0"): str(dev / "video0")}
-    cams = usb.linux_cameras(str(sysfs), str(dev), str(links), resolve=lambda p: targets.get(str(p), str(p)))
+    cams = usb.linux_cameras(str(sysfs), str(dev), str(links), resolve=lambda p: targets.get(str(p), str(p)),
+                             port_links=str(ports))
     assert cams == [{"device": str(links / "usb-Generic_USB_Camera-video-index0"), "path": str(dev / "video0"),
-                     "name": "USB Camera", "vid": "0a10", "pid": "f183", "backend": "v4l2"}]
+                     "bypath": str(port), "name": "USB Camera", "vid": "0a10", "pid": "f183", "backend": "v4l2"}]
     (dev / "video0").unlink()                    # Docker without devices: sysfs has the camera, /dev does not
     assert usb.linux_cameras(str(sysfs), str(dev), str(links), resolve=lambda p: targets.get(str(p), str(p))) == []
 

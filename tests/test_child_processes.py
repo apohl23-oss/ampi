@@ -153,6 +153,24 @@ def test_reap_kills_and_waits_for_a_running_child():
     asyncio.run(scenario())
 
 
+def test_reap_reads_away_what_a_child_left_in_its_pipes():
+    """A child that wrote more than the reader's limit while nobody read: its pipe is paused, and from Python 3.12
+    on wait() only returns once every pipe has ended. reap() reads them empty, so it does not hang."""
+    import sys
+
+    async def scenario():
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", "import sys, time\nwhile True:\n    sys.stdout.buffer.write(b'x' * 300000)\n"
+            "    sys.stdout.buffer.flush()\n    sys.stderr.write('y' * 1000)\n    time.sleep(0.01)",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        await child.stdout.read(10)
+        await asyncio.sleep(0.5)                # the buffer fills up and the pipe is paused
+        await asyncio.wait_for(proc.reap(child), 10)
+        assert child.returncode is not None
+
+    asyncio.run(scenario())
+
+
 # --- ssh (voice) -----------------------------------------------------------------------------
 def test_run_ssh_timeout_reaps_the_child(monkeypatch):
     on_windows(monkeypatch)

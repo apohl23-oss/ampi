@@ -13,9 +13,11 @@ import re
 
 from aiohttp import web
 
-from . import discovery, sysinfo, usb
+from . import discovery, local_camera, sysinfo, usb
 from .config import normalize_printer
 from .i18n import tr
+from .printers import create_driver
+from .printers.base import PrinterError
 from .printers.probe import check_connection
 
 log = logging.getLogger(__name__)
@@ -77,7 +79,8 @@ def usb_scan() -> dict:
         log.warning("USB scan failed: %s", e)
         return {"serial": [], "cameras": [], "cameras_listed": False}
     found["serial"] = [{k: v for k, v in p.items() if k not in ("serial", "device")} for p in found["serial"]]
-    found["cameras"] = [{k: v for k, v in c.items() if k not in ("device", "path")} for c in found["cameras"]]
+    # of a camera only what the page shows: its device names (devices, ports, Windows' PnP name) can hold serials
+    found["cameras"] = [{k: c.get(k, "") for k in ("name", "vid", "pid", "backend")} for c in found["cameras"]]
     return found
 
 
@@ -142,6 +145,40 @@ def add_routes(app: web.Application, hub_key) -> None:
             return web.json_response(answer)
         return web.json_response(await asyncio.to_thread(usb.check_port, key))
 
+    async def local_cameras(request: web.Request) -> web.Response:
+        """The cameras on the computer AMPI runs on, for the camera address in a printer's settings."""
+        if demo(_hub(request, hub_key)):
+            cams = DEMO_USB["cameras"]
+            return web.json_response({"cameras": [{"name": c["name"], "address": local_camera.address_for(c, cams),
+                                                   "backend": c["backend"], "vid": c["vid"], "pid": c["pid"]}
+                                                  for c in cams], "listed": True, "note": ""})
+        try:
+            return web.json_response(await asyncio.to_thread(local_camera.listing))
+        except Exception as e:                # a broken device query costs only the list
+            log.warning("Camera list failed: %s", e)
+            return web.json_response({"cameras": [], "listed": False, "note": ""})
+
+    async def local_camera_preview(request: web.Request) -> web.Response:
+        """One image of a camera on this computer, so the user sees which one an address names. Only such a camera:
+        an address in the network is never fetched from here."""
+        hub = _hub(request, hub_key)
+        address = str((await _body(request)).get("address") or "")[:local_camera.MAX_ADDRESS]
+        if not local_camera.is_local(address):
+            return web.json_response({"error": tr("Only a camera on the computer AMPI runs on can be shown here.")},
+                                     status=400)
+        if demo(hub):                         # the drawn picture of a demo printer
+            driver = next((d for d in hub.drivers.values() if d.state.camera), None) or create_driver(
+                {"id": "demo-camera", "name": "Demo", "type": "demo", "model": "u1"}, lambda state: None)
+            shot = await driver.snapshot()
+            if not shot:
+                return web.json_response({"error": tr("No camera image available")}, status=404)
+            return web.Response(body=shot[0], content_type=shot[1], headers={"Cache-Control": "no-store"})
+        try:
+            body = await local_camera.camera(address).capture_one()
+        except PrinterError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        return web.Response(body=body, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
     async def jobs(request: web.Request) -> web.Response:
         return web.json_response({"jobs": _hub(request, hub_key).setup_jobs.status()})
 
@@ -185,6 +222,8 @@ def add_routes(app: web.Application, hub_key) -> None:
     r.add_get("/api/setup/check", check)
     r.add_post("/api/setup/discover", discover)
     r.add_post("/api/setup/usb-check", usb_check)
+    r.add_get("/api/cameras/local", local_cameras)
+    r.add_post("/api/cameras/local/preview", local_camera_preview)
     r.add_post("/api/setup/install", install)
     r.add_get("/api/setup/jobs", jobs)
     r.add_post("/api/setup/printer", add_printer)

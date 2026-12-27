@@ -1950,4 +1950,4 @@ class BambuPrinter(PrinterDriver):
         finally:
             if reader is not None:
                 reader.cancel()
-            await reap(proc)
+            await reap(proc)                    # kills before its first await: a cancel cannot skip that

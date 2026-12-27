@@ -65,9 +65,11 @@ def usb_for_ai(found: dict | None) -> dict:
     serial = [{"port": clean(usb.public_port(p.get("port") or ""), 40), "chip": clean(p.get("chip"), 40), "name": clean(p.get("name")),
                "hint": hints.get(p.get("kind"), tr("USB serial device"))} for p in found.get("serial") or []]
     return {"serial": serial, "cameras": [clean(c.get("name")) for c in found.get("cameras") or []],
-            "note": tr("What runs on a USB board only the check tells: the user presses “Check” for it in the setup "
-                       "assistant (opening the port restarts many boards, so only when it does not print). AMPI cannot "
-                       "control printers over USB yet.")}
+            "note": tr("These devices are plugged into the computer AMPI runs on: none of them is one of the printers "
+                       "in the network list, and which printer a board belongs to only the user knows. What runs on a "
+                       "USB board only the check tells: the user presses “Check” for it in the setup assistant (opening "
+                       "the port restarts many boards, so only when it does not print). AMPI cannot control printers "
+                       "over USB yet.")}
 
 
 SETUP_KEYS = ("type", "host", "port", "name", "product", "model", "serial", "password", "supported", "known",

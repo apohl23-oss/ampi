@@ -96,6 +96,23 @@ falls nicht geändert) und das Maschinenpasswort, falls eines mit `M551` gesetzt
 hängt oder mit einem Raspberry Pi läuft (SBC-Modus), erkennt AMPI selbst. Für eine Kamera die Kamera-URL aus den
 Einstellungen von Duet Web Control eintragen. Details und Grenzen: [README](../README.de.md#reprapfirmware-duet).
 
+### Eine USB-Kamera am Computer, auf dem AMPI läuft
+
+Ein Drucker ohne Kamera (oder mit einer schwachen) kann eine Webcam nutzen, die am Computer mit AMPI steckt, oder das
+Kameramodul eines Raspberry Pi. **Einstellungen → Drucker → USB-Kamera verwenden** listet sie auf; *Vorschau* zeigt ein
+Bild, *Verwenden* trägt die Kamera-Adresse ein (`usb:<Name>`, `rpicam:0`), danach speichern. Livebild,
+Fehldruckerkennung und Ereignisbilder nutzen dann diese Kamera. AMPI schaltet sie nur ein, solange ein Bild gebraucht
+wird, und gibt sie etwa 30 Sekunden danach wieder frei.
+
+- **ffmpeg** nimmt die Webcams auf (Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: das
+  Paket `ffmpeg`); das Kameramodul braucht `rpicam-apps`. Die meisten Webcams liefern selbst MJPEG, das AMPI
+  unverändert weiterreicht – selbst ein Raspberry Pi merkt davon kaum etwas.
+- **Linux:** Das Benutzerkonto, unter dem AMPI läuft, braucht die Gruppe `video` (die Systemprüfung zeigt den Befehl).
+  Docker: die Kamera mit `devices:` in `docker-compose.yml` hineinreichen.
+- **macOS:** die Kamera für das Programm erlauben, das AMPI ausführt (Systemeinstellungen → Datenschutz & Sicherheit →
+  Kamera). macOS gibt Kameras nur dem Benutzer, der am Bildschirm angemeldet ist; ohne Freigabe kommt kein Bild.
+- Eine Webcam kann immer nur ein Programm nutzen: einen Videoanruf oder OBS schließen, der sie belegt.
+
 ## 4. Die Geräteansicht
 
 **Steuerung → Gerät** funktioniert wie das Display des Druckers: Eine Temperatur antippen und das Ziel am

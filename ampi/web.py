@@ -72,6 +72,7 @@ READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
                     "/api/spools/export",     # the whole library with prices and notes: no monitoring download
                     "/api/backup", "/api/backups",     # all data of this AMPI, and what is kept of it
                     "/api/setup/check", "/api/setup/jobs",     # the setup assistant: for whoever sets AMPI up
+                    "/api/cameras/local",     # the cameras on AMPI's computer: for whoever sets up a printer
                     "/api/pair"}              # pairing a phone hands out sign-ins: full access only
 READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
 # A phone signed in for monitoring may still get notifications: it manages its own push subscription (ADR 0006)

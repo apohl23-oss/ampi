@@ -4394,7 +4394,7 @@ const SETTINGS_HELP = {
   "printers[].port": "Network port of the printer's web interface or API. 80 for the web interface, 7125 for Moonraker directly.",
   "printers[].password": "Only needed if a password is set on the Duet (M551). Leave it empty otherwise.",
   "printers[].api_key": "Only needed if Moonraker requires a key. Leave it empty for the usual local setup.",
-  "printers[].camera_url": "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type.",
+  "printers[].camera_url": "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type. usb:<name> takes a USB camera on AMPI's computer, rpicam:0 a Raspberry Pi camera module.",
   "printers[].enabled": "Switches this printer off in AMPI without deleting it: no cards, no monitoring, no announcements.",
   "bambu.hms_texts": "Lets AMPI load Bambu Lab's HMS texts once per model, so messages read as text instead of a code. Applies to all Bambu printers.",
   "ai.enabled": "Turns the assistant, the AI image check and the AI watcher on or off. Needs at least one active provider below.",
@@ -5005,6 +5005,55 @@ async function renderSettings(reload = true) {
     }
   };
 
+  // A camera plugged into the computer AMPI runs on as the printer's camera: the list fills in its address
+  // ("usb:<name>", "rpicam:0"); a preview shows which camera an entry is before it is chosen
+  const pickLocalCamera = (i) => async (ev) => {
+    const box = ev.target.closest(".printer-box").querySelector(".local-cams");
+    const input = (fields.find((f) => f.path === `printers.${i}.camera_url`) || {}).el;
+    box.hidden = false;
+    box.replaceChildren(h("p", { class: "hint" }, t("Looking for cameras …")));
+    let r;
+    try {
+      r = await api("/api/cameras/local");
+    } catch (e) {
+      box.replaceChildren(h("p", { class: "notice" }, e.message));
+      return;
+    }
+    const preview = h("img", { class: "cam-preview", alt: t("Preview"), hidden: true });
+    const status = h("p", { class: "hint", "aria-live": "polite" });
+    const show = async (cam, btn) => {
+      btn.disabled = true;
+      status.textContent = t("Taking a picture … (up to 15 s)");
+      try {
+        const blob = await api("/api/cameras/local/preview", { method: "POST", body: { address: cam.address } });
+        const old = preview.src;
+        preview.src = URL.createObjectURL(blob);
+        if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        preview.hidden = false;
+        status.textContent = cam.name;
+      } catch (e) {
+        preview.hidden = true;
+        status.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    const use = (cam) => {
+      if (input) input.value = cam.address;
+      status.textContent = t("{address} is now the camera address. Save the settings to keep it.", { address: cam.address });
+    };
+    box.replaceChildren(h("div", {},
+      h("p", { class: "hint" }, t("Cameras plugged into the computer AMPI runs on:")),
+      r.note ? h("p", { class: "notice" }, r.note) : null,
+      r.cameras.length || !r.listed ? null : h("p", { class: "muted" }, t("No camera found on the computer AMPI runs on.")),
+      r.cameras.map((cam) => h("div", { class: "row local-cam" },
+        h("span", {}, cam.name, cam.shared_name ? h("small", { class: "muted" }, " " + cam.address.slice(cam.address.lastIndexOf("#"))
+          + " · " + t("Same name as another camera: #1 and #2 can swap when they are plugged in again.")) : null),
+        h("button", { class: "plain", type: "button", onclick: (e) => show(cam, e.currentTarget) }, t("Preview")),
+        h("button", { class: "plain", type: "button", onclick: () => use(cam) }, t("Use")))),
+      preview, status));
+  };
+
   const pluginList = (S.plugins && S.plugins.plugins) || [];
   const sourceLabel = (source) => (source === "builtin" ? t("built in")
     : source === "folder" ? t("plugin folder") : t("Python package"));
@@ -5139,12 +5188,14 @@ async function renderSettings(reload = true) {
         field(t("Use this printer"), `printers.${i}.enabled`, "bool")),
       h("div", { class: "row", style: "margin-top:8px" },
         h("button", { class: "plain", type: "button", onclick: testPrinter(i) }, t("Test connection")),
+        h("button", { class: "plain", type: "button", onclick: pickLocalCamera(i) }, t("Use a USB camera")),
         h("button", { class: "ghost", type: "button", onclick: () => {
           S.config = collectConfig();
           S.config.printers.splice(i, 1);
           renderSettings(false);
         } }, t("Remove printer"))),
-      h("p", { class: "test-result", hidden: true, "aria-live": "polite" }))),
+      h("p", { class: "test-result", hidden: true, "aria-live": "polite" }),
+      h("div", { class: "local-cams", hidden: true }))),
     h("div", { class: "row" },
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: t("New printer"), type: "moonraker", host: "", port: 80, enabled: true }) }, t("Add Klipper printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Bambu Lab", type: "bambu", host: "", serial: "", access_code: "", model: "p1", enabled: true }) }, t("Add Bambu printer")),

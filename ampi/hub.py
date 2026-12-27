@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import backup, costs, fixes, gcode_check, i18n, openai_oauth, plugin_process, plugins, policy
+from . import backup, costs, fixes, gcode_check, i18n, local_camera, openai_oauth, plugin_process, plugins, policy
 from .assistant import Assistant
 from .calibrations import CalibrationLog
 from .camera import CameraFeeds
@@ -255,6 +255,7 @@ class Hub:
         for driver in list(self.drivers.values()):
             await driver.stop()
         self.drivers.clear()
+        await local_camera.stop_all()           # the capture programs of cameras on this computer
         await plugin_process.HOSTS.stop_all()       # building blocks in their own process end with AMPI
 
     async def reload_printers(self) -> None:
