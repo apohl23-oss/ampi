@@ -126,7 +126,7 @@ const ACTIVE = ["printing", "paused"];
 const REPORT_URL = "https://github.com/apohl23-oss/ampi/issues/new?template=printer-report.yml";
 
 const S = {
-  states: {}, events: [], chat: [], pending: [], client: {}, config: null, plugins: null, tab: "overview",
+  states: {}, events: [], chat: [], pending: [], undo: [], client: {}, config: null, plugins: null, tab: "overview",
   spoolQuestions: [],
   queue: { entries: [], plates: {} },
   sound: (localStorage.getItem("ampi-sound") ?? localStorage.getItem("dw-sound")) === "1",
@@ -290,6 +290,7 @@ function handle(m) {
       S.events = m.events;
       S.chat = m.chat;
       S.pending = m.pending;
+      S.undo = undoEntries(m.undo);
       S.spoolQuestions = m.spool_questions || [];
       S.client = m.client;
       if (m.client.language && m.client.language !== I18N.lang) setLanguage(m.client.language);
@@ -366,6 +367,10 @@ function handle(m) {
       S.pending = m.pending;
       renderPending();
       renderFab();
+      break;
+    case "undo":                      // settings the assistant changed: undoable for a while
+      S.undo = undoEntries(m.undo);
+      renderPending();
       break;
     case "client":
       S.client = m.client;
@@ -3710,6 +3715,31 @@ function renderSuggest() {
 }
 $("#chat-ideas").addEventListener("click", () => { chatIdeas = !chatIdeas; renderSuggest(); });
 
+// Cards under an answer of the assistant. Setup cards (propose_printer_setup) are the setup assistant's: the access
+// code goes from the card straight to /api/setup/printer and never into the chat. They stay usable under older answers.
+const CHAT_SETUP = {};
+function chatSetupCards(m) {
+  return h("div", { class: "chat-cards" }, m.setup.map((f) => setupPrinterCard(f, { cards: CHAT_SETUP,
+    rerender: renderChat, root: $("#chat-log") })));
+}
+// A GitHub draft (draft_issue): AMPI sends nothing; the user copies it, downloads the report and opens GitHub
+function chatIssueCard(issue) {
+  // without a clipboard, copyText selects this part: title and text, nothing else of the card
+  const draft = h("div", { class: "setup-wide" }, h("div", { class: "setup-card-name" }, issue.title),
+    h("pre", { class: "issue-body" }, issue.body));
+  const text = `${issue.title}\n\n${issue.body}`;
+  const copy = h("button", { type: "button", class: "primary", onclick: () => copyText(text, draft, copy, t("Copy text")) },
+    t("Copy text"));
+  return h("div", { class: "chat-cards" }, h("div", { class: "setup-card issue-card" },
+    h("div", { class: "muted setup-wide" }, t("Draft for GitHub")), draft,
+    h("div", { class: "row setup-wide" }, copy,
+      issue.printer ? h("a", { class: "button ghost", href: `/api/printers/${encodeURIComponent(issue.printer)}/report`,
+        download: "" }, t("Download anonymous report")) : null,
+      h("a", { class: "button ghost", href: issue.url, target: "_blank", rel: "noopener noreferrer" }, t("Open GitHub"))),
+    h("p", { class: "setup-small setup-wide" },
+      t("AMPI sends nothing. Copy the text, open GitHub, paste it there and attach the report if you like."))));
+}
+
 function renderChat() {
   const log = $("#chat-log");
   renderAmpiChat();
@@ -3730,8 +3760,10 @@ function renderChat() {
       m.role === "assistant" && m.provider ? h("small", { class: "via" }, m.provider) : null);
     if (m.role !== "assistant") return bubble;
     const row = h("div", { class: "chat-row" }, ampiFigure(m.ok === false ? "bad" : "ok", 34, { face: true, label: false }), bubble);
+    const cards = [m.setup && m.setup.length ? chatSetupCards(m) : null, m.issue ? chatIssueCard(m.issue) : null];
     // Only the latest answer keeps its buttons: once anything follows, the question is answered or overtaken
-    return m === last && m.choices ? h("div", { class: "chat-ask" }, row, choiceButtons(m.choices)) : row;
+    const choices = m === last && m.choices ? choiceButtons(m.choices) : null;
+    return choices || cards.some(Boolean) ? h("div", { class: "chat-ask" }, row, cards, choices) : row;
   }));
   if (S.tab === "assistant" || S.drawer) log.lastElementChild.scrollIntoView({ block: "end" });
 }
@@ -3767,8 +3799,30 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && S.drawer && !document.querySelector("dialog[open]")) closeDrawer();
 });
 
+// The server tells the seconds left, not a time: a clock that is off on this device changes nothing
+const undoEntries = (list) => (list || []).map((u) => ({ ...u, until: Date.now() + u.left * 1000 }));
+let undoTimer = 0;
+function undoCards() {
+  const now = Date.now();
+  const open = S.undo.filter((u) => u.until > now);
+  clearTimeout(undoTimer);           // the button goes when its time is up
+  if (open.length) undoTimer = setTimeout(renderPending, Math.min(...open.map((u) => u.until)) - now + 500);
+  return open.map((u) => h("div", { class: "pending-card undo-card" },
+    h("span", {}, h("b", {}, t("Changed:")), " ", u.text),
+    h("button", { class: "ghost", onclick: async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;          // one tap, one undo
+      try {
+        toast((await api(`/api/undo/${u.id}`, { method: "POST" })).message);
+      } catch (err) {
+        toast(err.message, "warn");
+        button.disabled = false;       // e.g. AMPI was not reachable: try again
+      }
+    } }, t("Undo"))));
+}
+
 function renderPending() {
-  $("#pending").replaceChildren(...S.pending.map((p) => h("div", { class: "pending-card" },
+  $("#pending").replaceChildren(...undoCards(), ...S.pending.map((p) => h("div", { class: "pending-card" },
     h("span", {}, h("b", {}, t("Confirm:")), " ", p.description),
     h("div", { class: "row" },
       h("button", { class: "ghost", onclick: () => api(`/api/pending/${p.id}/reject`, { method: "POST" }).catch((e) => toast(e.message, "warn")) }, t("No")),
@@ -5687,7 +5741,7 @@ async function loadBackups(box) {
       h("p", { class: "hint" }, t("Before every update and every restore AMPI saves a complete backup in its data folder and keeps the last {n}.", { n: r.keep })),
       items.length
         ? h("ul", { class: "backup-items" }, items.map((b) => h("li", {},
-          h("span", {}, `${backupWhen(b)} · ${b.reason === "update" ? t("before an update") : t("before a restore")} · AMPI ${b.app_version || "?"} · ${backupSize(b.file_size)}`),
+          h("span", {}, `${backupWhen(b)} · ${b.reason === "update" ? t("before an update") : b.reason === "setting" ? t("before a setting change") : t("before a restore")} · AMPI ${b.app_version || "?"} · ${backupSize(b.file_size)}`),
           h("button", { class: "plain", type: "button", onclick: () => restoreDialog({ auto: b.name }) }, t("Restore")))))
         : h("p", { class: "muted" }, t("No automatic backup yet.")));
   } catch (e) {
@@ -6463,23 +6517,26 @@ function setupNav(step, { next, label, disabled = false } = {}) {
       label || t("Next")));
 }
 
+// Copies text; without a clipboard (plain http from another computer) it selects the node that shows it instead
+async function copyText(text, node, button, label = t("Copy")) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.execCommand("copy");
+  }
+  button.textContent = t("Copied");
+  setTimeout(() => (button.textContent = label), 2000);
+}
+
 // A command to copy, for what AMPI cannot install itself (Linux needs the admin password)
 function setupCommand(command) {
   const code = h("code", {}, command);
-  const copy = h("button", { type: "button", class: "plain", onclick: async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-    } catch {          // no clipboard over plain http from another computer: select the text instead
-      const range = document.createRange();
-      range.selectNodeContents(code);
-      const sel = getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
-      document.execCommand("copy");
-    }
-    copy.textContent = t("Copied");
-    setTimeout(() => (copy.textContent = t("Copy")), 2000);
-  } }, t("Copy"));
+  const copy = h("button", { type: "button", class: "plain", onclick: () => copyText(command, code, copy) }, t("Copy"));
   return h("div", { class: "setup-command" }, code, copy);
 }
 
@@ -6577,10 +6634,10 @@ function setupCardKey(f) {
   return f.serial || `${f.type}-${f.host}-${f.port || ""}`;
 }
 
-async function setupConnect(entry, card) {
+async function setupConnect(entry, card, rerender = renderSetup) {
   card.state = "busy";
   card.message = card.hint = "";
-  renderSetup();
+  rerender();
   try {
     const r = await api("/api/setup/printer", { method: "POST", body: { ...entry, access_code: card.code || "",
       model: card.model || entry.model || "" } });
@@ -6601,7 +6658,7 @@ async function setupConnect(entry, card) {
     card.state = "failed";
     card.message = e.message;
   }
-  renderSetup();
+  rerender();
 }
 
 function setupCodeFields(card, key, needModel, connect, needSerial = false) {
@@ -6653,10 +6710,14 @@ function setupPasswordField(card, key, connect, optional = false) {
   h("p", { class: "setup-small" }, t("The password set on the Duet with M551. It stays on this computer.")));
 }
 
-function setupPrinterCard(f) {
+// A found printer with what setting it up needs. The setup assistant keeps its cards in SETUP.cards; the chat
+// (propose_printer_setup) passes its own store, redraw and root.
+function setupPrinterCard(f, { cards = SETUP.cards, rerender = renderSetup, root = setupDialog } = {}) {
   if (f.supported === false) return setupOtherCard(f);
   const key = setupCardKey(f);
-  const card = SETUP.cards[key] || (SETUP.cards[key] = { state: f.known ? "known" : "new", code: "", password: "",
+  // the fields' ids: the setup dialog keeps its cards when closed, so a card in the chat gets ids of its own
+  const fieldKey = root === setupDialog ? key : `chat${key}`;
+  const card = cards[key] || (cards[key] = { state: f.known ? "known" : "new", code: "", password: "",
     kind: f.type, model: f.type === "flashforge" ? "flashforge" : f.model || "" });
   const bambu = f.type === "bambu";
   const coded = bambu || f.type === "flashforge";         // these need the access code from the printer's screen
@@ -6677,10 +6738,10 @@ function setupPrinterCard(f) {
     side = h("span", { class: "setup-wait" }, t("Connecting …"));
   } else if (card.state === "new" || (card.state === "failed" && !asks)) {
     side = h("button", { type: "button", class: "primary setup-act", onclick: () => {
-      if (!asks) return setupConnect(f, card);
+      if (!asks) return setupConnect(f, card, rerender);
       card.state = "code";
-      renderSetup();
-      const field = setupDialog.querySelector(`#setup-${locked ? "password" : "code"}-${key.replace(/[^A-Za-z0-9]/g, "")}`);
+      rerender();
+      const field = root.querySelector(`#setup-${locked ? "password" : "code"}-${fieldKey.replace(/[^A-Za-z0-9]/g, "")}`);
       if (field) field.focus();
     } }, card.state === "failed" ? t("Try again") : t("Add"));
   }
@@ -6690,10 +6751,10 @@ function setupPrinterCard(f) {
     parts.push(h("p", { class: "setup-error setup-wide" }, card.message, card.hint ? ` ${card.hint}` : ""));
   }
   const connect = () => setupConnect(duet ? { ...f, password: card.password || "" }
-    : needSerial ? { ...f, serial: card.serial || "" } : f, card);
+    : needSerial ? { ...f, serial: card.serial || "" } : f, card, rerender);
   if (asks && ["code", "failed", "busy"].includes(card.state)) {
-    parts.push(h("div", { class: "setup-wide" }, duet ? setupPasswordField(card, key, connect, !locked)
-      : setupCodeFields(card, key, bambu && !f.model, connect, needSerial)));
+    parts.push(h("div", { class: "setup-wide" }, duet ? setupPasswordField(card, fieldKey, connect, !locked)
+      : setupCodeFields(card, fieldKey, bambu && !f.model, connect, needSerial)));
   }
   if (bambu && card.state === "added") {
     parts.push(h("p", { class: "setup-small setup-wide" },

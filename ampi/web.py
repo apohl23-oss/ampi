@@ -1101,6 +1101,11 @@ async def pending_reject(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def undo_setting(request: web.Request) -> web.Response:
+    """Puts a printer setting back that the assistant changed (propose_setting_fix) within the last ten minutes."""
+    return web.json_response({"message": await request.app[HUB].undo_setting(request.match_info["id"])})
+
+
 async def stt(request: web.Request) -> web.Response:
     body = await request.read()
     text = await transcribe(request.app[HUB].config.get("stt"), body)
@@ -1632,6 +1637,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/chat/reset", chat_reset)
     r.add_post("/api/pending/{id}/confirm", pending_confirm)
     r.add_post("/api/pending/{id}/reject", pending_reject)
+    r.add_post("/api/undo/{id}", undo_setting)
     r.add_post("/api/stt", stt)
     r.add_post("/api/tts", tts_test)
     r.add_get("/api/tts/voices", tts_voices)

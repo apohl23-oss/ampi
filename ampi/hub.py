@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import costs, gcode_check, i18n, openai_oauth, plugin_process, plugins, policy
+from . import backup, costs, fixes, gcode_check, i18n, openai_oauth, plugin_process, plugins, policy
 from .assistant import Assistant
 from .calibrations import CalibrationLog
 from .camera import CameraFeeds
@@ -67,6 +67,7 @@ CAUGHT_UP = {"complete": ("print_finished", "info", N_("{name}: Print finished w
 IMAGE_EVENTS = ("printer_alert", "print_error", "vision_alert")   # a camera image is stored for these events
 MAX_IMAGES = 300
 PENDING_TTL = 90.0    # seconds an action proposed by the AI stays confirmable
+UNDO_S = 600.0        # seconds a setting the assistant changed can be undone with one tap
 QUEUE_READY = ("standby", "complete", "cancelled")   # a queued copy starts only from these
 QUEUE_START_GRACE_S = 180.0   # a copy sent this long ago without a print showing up stops the queue
 MAX_DELETE = 500              # files in one delete request
@@ -218,6 +219,7 @@ class Hub:
         self.assistant = Assistant(self)
         self.setup_jobs = Installer(self.broadcast)    # what the setup assistant installs, one job at a time
         self.pending: dict[str, PendingAction] = {}
+        self.setting_undo: dict[str, dict] = {}   # settings the assistant changed, undoable for UNDO_S
         self.chat_log: deque[dict] = deque(maxlen=40)
         self.clients: dict = {}       # WebSocket → access level of its page ("full" or "read")
         self.audio: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
@@ -752,6 +754,16 @@ class Hub:
     async def describe(self, printer_id: str, action: str, params: dict) -> str:
         state = self.driver(printer_id).state
         name = state.name
+        if action == "printer_setting":      # AMPI's own setting for the printer, not a command to it: also offline
+            policy.check(state, action, params, lock=self.lock_of(printer_id), now=time.time())
+            key = str(params.get("key") or "")
+            before, after = fixes.check(self.config.printer(printer_id) or {}, key, params.get("value"))
+            if state.status in ACTIVE:
+                # any change restarts the driver and the monitor forgets the print (its end, the filament used)
+                raise PrinterError(tr("{name} is printing: change the {setting} after the print.", name=name,
+                                      setting=fixes.label(key)))
+            return tr("{name}: change the {setting} from “{before}” to “{after}”", name=name,
+                      setting=fixes.label(key), before=fixes.shown(key, before), after=fixes.shown(key, after))
         if not state.can_control:
             raise PrinterError(f"{name}: {state.control_note or tr('This printer cannot be controlled.')}")
         # The same rules for every way in (button, AI, MCP, voice, queue), checked again right before a confirmed
@@ -976,6 +988,8 @@ class Hub:
     async def perform(self, printer_id: str, action: str, params: dict, source: str = "user") -> str:
         driver = self.driver(printer_id)
         description = await self.describe(printer_id, action, params)
+        if action == "printer_setting":
+            return await self._apply_setting(printer_id, params, description, source)
         forced = action == "start_print" and bool(params.get("force")) and source == "user"
         if action == "pause":
             await driver.pause()
@@ -1681,7 +1695,80 @@ class Hub:
         is right whatever runs."""
         if pending.action == "set_temperature":
             return policy.risk(pending.action, pending.params) != policy.SAFE
-        return pending.action != "heaters_off"
+        return pending.action not in ("heaters_off", "printer_setting")
+
+    # --- Settings the assistant changed (fixes.py) ----------------------------------
+    def _set_printer_value(self, printer_id: str, key: str, value) -> None:
+        printers = [dict(p, **{key: value}) if p["id"] == printer_id else p for p in self.config.data["printers"]]
+        self.config.update({"printers": printers})
+
+    @staticmethod
+    def _setting_now(cfg: dict, key: str):
+        return cfg.get(key, 0 if key == "print_hours_before" else "")
+
+    async def _apply_setting(self, printer_id: str, params: dict, description: str, source: str) -> str:
+        """A confirmed setting change: a backup first, then the change, then the drivers in line with it. The old
+        value stays at hand for UNDO_S."""
+        cfg = self.config.printer(printer_id)
+        if cfg is None:
+            raise PrinterError(tr("This printer is no longer set up."))
+        key = str(params.get("key") or "")
+        before, after = fixes.check(cfg, key, params.get("value"))
+        try:
+            saved = await asyncio.to_thread(backup.auto_backup, self.data_dir, "setting")
+        except Exception as exc:              # no backup, no change
+            raise PrinterError(tr("The backup before the change failed, so nothing was changed: {error}",
+                                  error=exc)) from exc
+        cfg = self.config.printer(printer_id)
+        if cfg is None or self._setting_now(cfg, key) != before:
+            # saved in Settings while the backup ran: that wins, and the undo would hold a stale value
+            raise PrinterError(tr("The setting was changed in the meantime; nothing was changed."))
+        self._set_printer_value(printer_id, key, after)
+        name, setting = self.driver(printer_id).state.name, fixes.label(key)
+        undo = {"id": uuid.uuid4().hex[:10], "printer_id": printer_id, "key": key, "before": before, "after": after,
+                "text": tr("{name}: {setting} now “{after}” (before: “{before}”)", name=name, setting=setting,
+                           after=fixes.shown(key, after), before=fixes.shown(key, before)),
+                "back": tr("{name}: {setting} back to “{before}”", name=name, setting=setting,
+                           before=fixes.shown(key, before)),
+                "backup": saved.name, "expires": time.time() + UNDO_S}
+        self.setting_undo[undo["id"]] = undo
+        await self.reload_printers()
+        await self.broadcast({"type": "client", "client": self.client_config()})
+        await self._send_undo()
+        await self._action_event(printer_id, (self.config.printer(printer_id) or cfg)["name"], description, source,
+                                 False)
+        return tr("Done: {action}.", action=description)
+
+    async def undo_setting(self, undo_id: str) -> str:
+        """Puts a setting the assistant changed back, if nobody changed it again since."""
+        undo = self.setting_undo.pop(undo_id, None)
+        if undo is None or time.time() > undo["expires"]:
+            await self._send_undo()
+            return tr("This change can no longer be undone here; the backup made before it is under Settings → "
+                      "Backup.")
+        cfg = self.config.printer(undo["printer_id"])
+        if cfg is None or self._setting_now(cfg, undo["key"]) != undo["after"]:
+            await self._send_undo()
+            return tr("The setting was changed again in the meantime; nothing was undone.")
+        self._set_printer_value(undo["printer_id"], undo["key"], undo["before"])
+        await self.reload_printers()
+        await self.broadcast({"type": "client", "client": self.client_config()})
+        await self._send_undo()
+        await self._action_event(undo["printer_id"], (self.config.printer(undo["printer_id"]) or cfg)["name"],
+                                 undo["back"], "user", False)
+        return tr("Done: {action}.", action=undo["back"])
+
+    def undo_list(self) -> list[dict]:
+        """For the page: what changed (camera addresses masked) and the seconds left, measured here, so a clock
+        that is off on the device does not shorten or stretch the time."""
+        now = time.time()
+        for uid in [u for u, entry in self.setting_undo.items() if entry["expires"] <= now]:
+            self.setting_undo.pop(uid, None)
+        return [{"id": e["id"], "printer_id": e["printer_id"], "text": e["text"], "left": round(e["expires"] - now, 1)}
+                for e in self.setting_undo.values()]
+
+    async def _send_undo(self) -> None:
+        await self.broadcast({"type": "undo", "undo": self.undo_list()})
 
     def reject(self, pending_id: str) -> None:
         if self.pending.pop(pending_id, None) is not None:
@@ -2020,14 +2107,16 @@ class Hub:
                 result = await self.assistant.ask(text)
                 reply, provider, ok = result["text"], result["provider"], True
                 images, choices = result.get("images") or [], result.get("choices")
+                cards = {k: result[k] for k in ("setup", "issue") if result.get(k)}
             except Exception as exc:
                 reply, provider, ok = tr("The AI is not reachable right now: {error}", error=exc), "", False
-                images, choices = [], None
+                images, choices, cards = [], None, {}
         answer = {"role": "assistant", "text": reply, "ts": time.time(), "ok": ok, "provider": provider}
         if images:                                # camera images the assistant looked at, shown with its answer
             answer["images"] = images
         if choices:                               # its question (ask_user): the chat shows the answers as buttons
             answer["choices"] = choices
+        answer.update(cards)                      # setup cards and a GitHub draft, shown under the answer
         self.chat_log.append(answer)
         await self.broadcast({"type": "chat", "message": answer})
         if ok and speak and reply and self.config.get("announce", "speak_chat_replies"):
@@ -2214,6 +2303,7 @@ class Hub:
         return {"type": "hello", "states": [s.to_dict() for s in self.states.values()],
                 "events": list(self.events)[-80:], "chat": list(self.chat_log) if full else [],
                 "pending": [p.to_dict() for p in self.pending.values()] if full else [],
+                "undo": self.undo_list() if full else [],
                 "client": self.client_config(),
                 "spool_questions": self.spool_watch.list() if full else [],
                 "lightshow": self.lightshow.status(),

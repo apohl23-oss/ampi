@@ -41,6 +41,18 @@ def demo(hub) -> bool:
     return bool(printers) and all(p.get("type") == "demo" for p in printers)
 
 
+async def search(hub) -> dict:
+    """The printer search of the setup assistant and of the AI assistant (find_printers): {"printers", "networks",
+    "container"}. With only demo printers set up (ampi serve --demo) it finds the demo results instead."""
+    printers = hub.config.get("printers") or []
+    if demo(hub):
+        await asyncio.sleep(1.5)                  # the search takes a moment in real life too
+        found = discovery.mark_known(discovery.merge([dict(f) for f in DEMO_FOUND]), printers)
+        return {"printers": found, "networks": [str(ipaddress.IPv4Network("192.168.1.50/24", strict=False))],
+                "container": False}
+    return await discovery.discover(printers, container=sysinfo.in_container())
+
+
 def _signed_in_accounts() -> list[dict]:
     from . import openai_oauth
 
@@ -78,14 +90,7 @@ def add_routes(app: web.Application, hub_key) -> None:
         return web.json_response(report)
 
     async def discover(request: web.Request) -> web.Response:
-        hub = _hub(request, hub_key)
-        printers = hub.config.get("printers") or []
-        if demo(hub):
-            await asyncio.sleep(1.5)                  # the search takes a moment in real life too
-            found = discovery.mark_known(discovery.merge([dict(f) for f in DEMO_FOUND]), printers)
-            return web.json_response({"printers": found, "networks": [str(ipaddress.IPv4Network("192.168.1.50/24", strict=False))],
-                                      "container": False})
-        return web.json_response(await discovery.discover(printers, container=sysinfo.in_container()))
+        return web.json_response(await search(_hub(request, hub_key)))
 
     async def install(request: web.Request) -> web.Response:
         data = await _body(request)
@@ -102,6 +107,9 @@ def add_routes(app: web.Application, hub_key) -> None:
         entry = printer_entry(data, demo(hub))
         existing = {p["id"] for p in hub.config.get("printers") or []}
         entry = normalize_printer(entry, existing)
+        if any(same_printer(entry, p) for p in hub.config.get("printers") or []):
+            # e.g. a setup card in the chat shown again after a reload: the printer is there already
+            return web.json_response({"ok": False, "added": False, "message": tr("This printer is set up already.")})
         result = await check_connection(entry)
         if not result.get("ok"):
             return web.json_response({**result, "added": False})
@@ -178,6 +186,16 @@ def printer_entry(data: dict, demo_mode: bool = False) -> dict:
     if not entry["name"]:
         entry["name"] = str(data.get("product") or "").strip()[:60] or tr("Printer")
     return entry
+
+
+def same_printer(a: dict, b: dict) -> bool:
+    """The same device: the same serial number, or the same type, address and port (one Klipper host may run
+    several printers on different ports). Two different serial numbers are two printers, even on one address (the
+    router gave the old address of one to the other)."""
+    if a.get("serial") and b.get("serial"):
+        return a["serial"] == b["serial"]
+    return bool(a.get("host")) and (a.get("type"), a.get("host"), a.get("port")) == (b.get("type"), b.get("host"),
+                                                                                    b.get("port"))
 
 
 def _placeholder(p: dict) -> bool:

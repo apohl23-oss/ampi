@@ -978,6 +978,15 @@ details.advanced[open] > summary { margin-bottom: 6px; }
 .choice small { color: var(--muted); }
 .choice.recommended { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
 .choice.check { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+/* Cards under an answer: setup cards of the assistant (propose_printer_setup) and a GitHub draft (draft_issue) */
+.chat-cards { display: flex; flex-direction: column; gap: 8px; padding-left: 42px; }
+.chat-cards .setup-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; }
+.chat-cards .setup-card-name { font-size: 16px; }
+.issue-body { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px;
+  border-radius: 6px; background: var(--well, var(--panel-2)); border: 1px solid var(--line); font-family: var(--font-mono);
+  font-size: 13px; }
+/* A setting the assistant changed: undoable for a while, under the confirmations */
+.pending-card.undo-card { border-color: var(--line); background: var(--panel); }
 .choice.reject { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
 .choice.own { border-style: dashed; color: var(--muted); }
 .choice:disabled, .suggest:disabled { opacity: .5; cursor: default; }

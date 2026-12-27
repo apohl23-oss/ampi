@@ -12,7 +12,7 @@ import time
 from collections import Counter
 from email.utils import parsedate_to_datetime
 from typing import NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import aiohttp
 
@@ -920,6 +920,15 @@ class MoonrakerPrinter(PrinterDriver):
         key = self.cfg.get("api_key")
         return {"X-Api-Key": key} if key else {}
 
+    def _camera_headers(self, url: str) -> dict:
+        """The API key only for a camera on the printer's own host: a camera elsewhere never needs it, and an
+        address typed in (or proposed by the assistant) must not carry it to another device."""
+        try:
+            same = (urlsplit(url).hostname or "").lower() == (urlsplit(self.base).hostname or "").lower()
+        except ValueError:
+            same = False
+        return self._headers if same else {}
+
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15),
@@ -1408,7 +1417,8 @@ class MoonrakerPrinter(PrinterDriver):
         capped = min(fps, self._target_fps) if self._target_fps else fps
         if self._stream_url:
             session = await self._ensure_session()
-            async for frame in url_frames(session, self._stream_url, capped, headers=self._headers):
+            async for frame in url_frames(session, self._stream_url, capped,
+                                          headers=self._camera_headers(self._stream_url)):
                 yield frame
             return
         # Snapshot polling (the U1 monitor.jpg included): its wake and keep-awake logic still applies.
@@ -1417,7 +1427,7 @@ class MoonrakerPrinter(PrinterDriver):
 
     async def _fetch_image(self) -> Shot | None:
         session = await self._ensure_session()
-        async with session.get(self._camera_url, headers=self._headers,
+        async with session.get(self._camera_url, headers=self._camera_headers(self._camera_url),
                                timeout=aiohttp.ClientTimeout(total=10)) as resp:
             if resp.status != 200:
                 return None

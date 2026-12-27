@@ -1510,5 +1510,13 @@
   "Which filaments are loaded?": "Welche Filamente sind geladen?",
   "Preheat {printer} for PLA": "Heize den {printer} für PLA vor",
   "What is in the print queue?": "Was steht in der Warteschlange?",
-  "💡 Suggestions": "💡 Vorschläge"
+  "💡 Suggestions": "💡 Vorschläge",
+  "Copy text": "Text kopieren",
+  "Draft for GitHub": "Entwurf für GitHub",
+  "Download anonymous report": "Anonymen Bericht herunterladen",
+  "Open GitHub": "GitHub öffnen",
+  "AMPI sends nothing. Copy the text, open GitHub, paste it there and attach the report if you like.": "AMPI schickt nichts ab. Kopiere den Text, öffne GitHub, füge ihn dort ein und hänge auf Wunsch den Bericht an.",
+  "Changed:": "Geändert:",
+  "Undo": "Rückgängig",
+  "before a setting change": "vor einer Einstellungsänderung"
 }

@@ -60,13 +60,14 @@ STORED = (".jpg", ".jpeg", ".png", ".webp", ".mp3", ".m4a", ".aac", ".ogg", ".3m
 BACKUP_DIR = "backups"
 PENDING = "restore-pending.zip"
 LOCK = ".ampi.lock"
-KEEP_AUTO = 5                  # automatic backups kept in backups/
+KEEP_AUTO = 5                  # automatic backups kept in backups/ before an update or a restore
+KEEP_SETTING = 3               # … and before a setting the assistant changed, counted on their own
 PENDING_MAX_AGE = 600          # a restore left for the next start is only done when that start follows soon
 MAX_FILES = 50_000
 MAX_TOTAL = 8 * 1024 ** 3      # unpacked, all files together
 MAX_UPLOAD = 4 * 1024 ** 3     # a backup sent through the web UI
-REASONS = ("update", "restore")
-AUTO_NAME = re.compile(r"auto-(?:update|restore)-\d{8}-\d{6}(?:-\d+)?\.zip")
+REASONS = ("update", "restore", "setting")
+AUTO_NAME = re.compile(r"auto-(?:update|restore|setting)-\d{8}-\d{6}(?:-\d+)?\.zip")
 CHUNK = 256 * 1024
 
 
@@ -433,7 +434,8 @@ def _free(path: Path) -> Path:
 
 
 def auto_backup(folder: Path, reason: str) -> Path:
-    """A complete backup in backups/ before an update or a restore; only the newest KEEP_AUTO are kept."""
+    """A complete backup in backups/ before an update, a restore or a setting the assistant changed (see fixes.py);
+    only the newest KEEP_AUTO of the first two and the newest KEEP_SETTING of the last are kept."""
     if reason not in REASONS:
         raise ValueError(reason)
     folder = Path(folder)
@@ -444,13 +446,17 @@ def auto_backup(folder: Path, reason: str) -> Path:
 
 
 def prune(folder: Path) -> None:
-    """Removes automatic backups beyond KEEP_AUTO and leftovers of interrupted downloads and uploads."""
+    """Removes automatic backups beyond KEEP_AUTO (before an update or a restore) and KEEP_SETTING (before a setting
+    change), and leftovers of interrupted downloads and uploads. Setting changes are counted apart, so a few of them
+    never push out the backup made before an update."""
     base = Path(folder) / BACKUP_DIR
     if not base.is_dir():
         return
     autos = sorted((p for p in base.iterdir() if AUTO_NAME.fullmatch(p.name)),
                    key=lambda p: (p.stat().st_mtime, p.name))
-    for path in autos[:-KEEP_AUTO]:
+    settings = [p for p in autos if p.name.startswith("auto-setting-")]
+    others = [p for p in autos if not p.name.startswith("auto-setting-")]
+    for path in others[:-KEEP_AUTO] + settings[:-KEEP_SETTING]:
         path.unlink(missing_ok=True)
     for path in base.iterdir():
         if path.name.startswith(".") and path.suffix in (".zip", ".tmp") and time.time() - path.stat().st_mtime > 3600:
