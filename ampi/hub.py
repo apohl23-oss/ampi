@@ -771,6 +771,8 @@ class Hub:
                 raise PrinterError(tr("{name} has no fan '{fan}'.", name=name, fan=params.get("fan")))
             return tr("{name}: set {fan} to {percent} %", name=name, fan=fan.label,
                       percent=round(float(params.get("speed", 0)) * 100))
+        if action in MOTION_ACTIONS and not state.motion:    # refused before a proposal, not after the confirmation
+            raise PrinterError(f"{name}: " + tr("This printer cannot be moved from AMPI."))
         if action in MOTION_ACTIONS and (not state.online or state.status in (*ACTIVE, "busy", "offline")):
             raise PrinterError(tr("{name}: moving is locked while the printer prints or is busy.", name=name))
         if action == "jog":
@@ -1058,11 +1060,12 @@ class Hub:
             name = str(params["file"])
             await self.enqueue(printer_id, name, await driver.download(name), copies=params.get("copies", 1),
                                mapping=params.get("mapping"), leveling=bool(params.get("leveling", True)),
-                               reference=str(params.get("reference") or ""), source=source)
+                               flow_cali=bool(params.get("flow_cali")), reference=str(params.get("reference") or ""),
+                               source=source)
         elif action == "plate_clear":                  # its own action event
             return await self.confirm_plate_clear(printer_id, source=source)
-        if action in QUIET_ACTIONS:      # jogging and the light would flood the event list
-            return tr("Done: {action}.", action=description)
+        if action in QUIET_ACTIONS and source == "user":   # jogging and the light would flood the event list; what
+            return tr("Done: {action}.", action=description)  # an AI or MCP client switched is listed
         await self._action_event(printer_id, driver.state.name, description, source, forced)
         return tr("Done: {action}.", action=description)
 
@@ -1183,11 +1186,12 @@ class Hub:
 
     async def send_file(self, printer_id: str, filename: str, data: bytes, *, start: bool = True,
                         mapping: dict | None = None, leveling: bool = False, force: bool = False,
-                        source: str = "user") -> str:
+                        source: str = "user", flow_cali: bool = False) -> str:
         """Sends a file to the printer and, with start, prints it with the chosen filament → slot mapping.
 
         The file in hand is checked like before every print start (an error stops the start; only a user may print
-        anyway). The mapping goes with the start, never with a plain upload (see FlashForgePrinter._send)."""
+        anyway). The mapping goes with the start, never with a plain upload (see FlashForgePrinter._send). flow_cali:
+        calibrate the flow at the start, on a printer that can (state.can_flow_cali; elsewhere it is left out)."""
         driver = self.driver(printer_id)
         state = driver.state
         epoch = self._stop_epoch
@@ -1203,6 +1207,7 @@ class Hub:
         if start:
             policy.check(state, "start_print", lock=self.lock_of(printer_id), now=time.time())
         forced = bool(force) and source == "user"
+        flow_cali = bool(flow_cali) and state.can_flow_cali
         report = await self.analyze_printer_file(printer_id, name, data)
         mappings, words, heads = None, [], None
         if name.lower().endswith(".3mf") or driver.remaps_gcode:
@@ -1228,7 +1233,8 @@ class Hub:
             if self._stop_epoch != epoch:
                 raise PrinterError(tr("{name}: emergency stop while the file was being checked – it was not started.",
                                       name=state.name))
-            await driver.upload_and_start(name, payload, mappings=mappings, leveling=leveling, plate=plate)
+            await driver.upload_and_start(name, payload, mappings=mappings, leveling=leveling, plate=plate,
+                                          flow_cali=flow_cali)
             if self._stop_epoch != epoch:             # the stop came while the file was on its way: undo the start
                 try:
                     await driver.cancel()
@@ -1250,7 +1256,8 @@ class Hub:
                                   name=state.name))
         if start:
             if not together:
-                await driver.start_print(name, mappings=mappings, leveling=leveling, plate=plate)
+                await driver.start_print(name, mappings=mappings, leveling=leveling, plate=plate,
+                                         flow_cali=flow_cali)
             self._note_heads(printer_id, name, heads)
             description = tr("{name}: send “{file}” and start the print", name=state.name, file=name)
             if words:
@@ -1399,7 +1406,7 @@ class Hub:
 
     async def enqueue(self, printer_id: str, filename: str, data: bytes, *, copies: int = 1,
                       mapping: dict | None = None, leveling: bool = False, reference: str = "",
-                      source: str = "user") -> dict:
+                      source: str = "user", flow_cali: bool = False) -> dict:
         """Adds a file to a printer's queue, to print `copies` times. Checked now against the printer as it is: an
         error refuses it, as nobody stands by to decide "print anyway" when its turn comes; the check runs again
         before every copy, and a slot assignment that does not fit is refused here already."""
@@ -1424,7 +1431,7 @@ class Hub:
                                   "with head 1, filament 2 with head 2 and so on."))
         self._refuse_queue_errors(state.name, report)
         entry = self.queue.add(printer_id, name, data, copies=copies, mapping=mapping, leveling=leveling,
-                               reference=reference)
+                               reference=reference, flow_cali=bool(flow_cali) and state.can_flow_cali)
         text = tr("{name}: “{file}” queued, {copies} ×{ref}", name=state.name, file=name, copies=copies,
                   ref=self._ref(entry))
         await self.handle_event(Event(printer_id, state.name, "queue_added", "info", text,
@@ -1574,7 +1581,8 @@ class Hub:
             entry = self.queue.start_run(entry["id"])
             try:
                 await self.send_file(printer_id, entry["file"], self.queue.data(entry), start=True,
-                                     mapping=entry["mapping"], leveling=entry["leveling"], source=tr("print queue"))
+                                     mapping=entry["mapping"], leveling=entry["leveling"], source=tr("print queue"),
+                                     flow_cali=entry["flow_cali"])
             except Exception as exc:
                 self.plates[printer_id] = True         # nothing was printed: the plate is still clear
                 entry = self.queue.fail(entry["id"], str(exc))
@@ -1873,7 +1881,8 @@ class Hub:
             raise PrinterError(tr("{name}: emergency stop while the file was being checked – it was not started.",
                                   name=driver.state.name))
         await driver.start_print(name, mappings=mappings, leveling=bool(params.get("leveling")),
-                                 plate=report.get("plate"))
+                                 plate=report.get("plate"),
+                                 flow_cali=bool(params.get("flow_cali")) and driver.state.can_flow_cali)
         self._note_heads(printer_id, name, heads)
         return words
 
@@ -2010,13 +2019,15 @@ class Hub:
             try:
                 result = await self.assistant.ask(text)
                 reply, provider, ok = result["text"], result["provider"], True
-                images = result.get("images") or []
+                images, choices = result.get("images") or [], result.get("choices")
             except Exception as exc:
                 reply, provider, ok = tr("The AI is not reachable right now: {error}", error=exc), "", False
-                images = []
+                images, choices = [], None
         answer = {"role": "assistant", "text": reply, "ts": time.time(), "ok": ok, "provider": provider}
         if images:                                # camera images the assistant looked at, shown with its answer
             answer["images"] = images
+        if choices:                               # its question (ask_user): the chat shows the answers as buttons
+            answer["choices"] = choices
         self.chat_log.append(answer)
         await self.broadcast({"type": "chat", "message": answer})
         if ok and speak and reply and self.config.get("announce", "speak_chat_replies"):

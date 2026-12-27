@@ -200,7 +200,7 @@ def upload_rule(state: PrinterState, cfg: dict, detail: dict) -> None:
     supervised test, what to watch for."""
     state.upload_trial = False
     if not UPLOAD_LOCKED:
-        state.can_upload, state.upload_note = True, ""
+        state.can_upload, state.can_flow_cali, state.upload_note = True, True, ""
         return
     state.can_upload = False
     version = firmware_version(detail.get("firmwareVersion"))
@@ -212,6 +212,8 @@ def upload_rule(state: PrinterState, cfg: dict, detail: dict) -> None:
         state.upload_note = tr_marked(TRIAL_FIRMWARE_NOTE, version=str(detail.get("firmwareVersion")).strip())
     else:
         state.can_upload, state.upload_trial, state.upload_note = True, True, tr_marked(TRIAL_NOTE)
+    # The upload's flowCalibration header, which OrcaSlicer offers as a check box too
+    state.can_flow_cali = state.can_upload
 
 
 def map_detail(state: PrinterState, detail: dict, model: str, cfg: dict | None = None) -> None:
@@ -586,12 +588,12 @@ class FlashForgePrinter(PrinterDriver):
         await self._send(filename, data, start=False)
 
     async def upload_and_start(self, filename: str, data: bytes, mappings: list[dict] | None = None,
-                               leveling: bool = False, plate: int | None = None) -> None:
+                               leveling: bool = False, plate: int | None = None, flow_cali: bool = False) -> None:
         """Sends a file and starts it with the filament → slot mapping in the same request."""
-        await self._send(filename, data, start=True, mappings=mappings, leveling=leveling)
+        await self._send(filename, data, start=True, mappings=mappings, leveling=leveling, flow_cali=flow_cali)
 
     async def _send(self, filename: str, data: bytes, *, start: bool, mappings: list[dict] | None = None,
-                    leveling: bool = False) -> None:
+                    leveling: bool = False, flow_cali: bool = False) -> None:
         """POST /uploadGcode as OrcaSlicer's Creator 5 support sends it, which a Creator 5 Pro with firmware 2.0.2
         printed (see UPLOAD_LOCKED): multipart field gcodeFile, every option as a header (booleans as "true"/"false"),
         the mapping as base64 of its JSON. A mapping goes only with a start: the printer keeps one from an upload until
@@ -606,7 +608,8 @@ class FlashForgePrinter(PrinterDriver):
         form.add_field("gcodeFile", data, filename=filename, content_type="application/octet-stream")
         headers = {"serialNumber": self.cfg.get("serial", ""), "checkCode": self.cfg.get("access_code", ""),
                    "fileSize": str(len(data)), "printNow": "true" if start else "false",
-                   "levelingBeforePrint": "true" if start and leveling else "false", "flowCalibration": "false",
+                   "levelingBeforePrint": "true" if start and leveling else "false",
+                   "flowCalibration": "true" if start and flow_cali else "false",
                    "firstLayerInspection": "false", "timeLapseVideo": "false",
                    "useMatlStation": "true" if mapped else "false", "gcodeToolCnt": str(len(mapped)),
                    "materialMappings": base64.b64encode(table.encode()).decode()}
@@ -634,7 +637,7 @@ class FlashForgePrinter(PrinterDriver):
                           for m in mappings]
 
     async def start_print(self, filename: str, mappings: list[dict] | None = None, leveling: bool = False,
-                          plate: int | None = None) -> None:
+                          plate: int | None = None, flow_cali: bool = False) -> None:
         """Starts a file from the printer's list (a file AMPI sends starts with its upload, upload_and_start).
         mappings: one element per filament of the file (toolId = filament number − 1, slotId 1–4); without them the
         printer prints filament 1 from slot 1, filament 2 from slot 2 … The community documentation of firmware 1.9.x
@@ -643,7 +646,7 @@ class FlashForgePrinter(PrinterDriver):
             raise PrinterError(tr("The printer is already printing."))
         extra = {"materialMappings": mappings} if mappings else {}
         data = await self.post("/printGcode", fileName=filename, levelingBeforePrint=bool(leveling),
-                               flowCalibration=False, timeLapseVideo=False, **extra)
+                               flowCalibration=bool(flow_cali), timeLapseVideo=False, **extra)
         if data.get("code") in (3, "3"):
             raise PrinterError(tr("File “{file}” does not exist on the printer.", file=filename))
         if data.get("code") not in (0, "0"):

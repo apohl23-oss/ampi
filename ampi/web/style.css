@@ -968,6 +968,25 @@ details.advanced[open] > summary { margin-bottom: 6px; }
 .chat-row { align-self: flex-start; display: flex; align-items: flex-end; gap: 8px; max-width: 86%; }
 .chat-row .bubble { max-width: none; min-width: 0; }
 .chat-drawer .chat-row { max-width: 94%; }
+/* A question of the assistant (ask_user): its answers as buttons under the latest answer */
+.chat-ask { align-self: flex-start; display: flex; flex-direction: column; gap: 6px; max-width: 86%; }
+.chat-drawer .chat-ask { max-width: 94%; }
+.choices { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 42px; }
+.choice { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 999px;
+  padding: 6px 12px; font: inherit; cursor: pointer; text-align: left; }
+.choice:hover, .choice:focus-visible { border-color: var(--accent); }
+.choice small { color: var(--muted); }
+.choice.recommended { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+.choice.check { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.choice.reject { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.choice.own { border-style: dashed; color: var(--muted); }
+.choice:disabled, .suggest:disabled { opacity: .5; cursor: default; }
+/* Prompt suggestions above the input */
+.chat-suggest { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.chat-suggest[hidden] { display: none; }
+.suggest { border: 1px dashed var(--line); background: transparent; color: var(--muted); border-radius: 999px;
+  padding: 5px 12px; font: inherit; font-size: 0.92em; cursor: pointer; }
+.suggest:hover, .suggest:focus-visible { color: var(--text); border-color: var(--accent); }
 .chat-busy { display: inline-flex; align-items: center; gap: 8px; }
 .chat-busy[hidden] { display: none; }
 .chat-fab .fab-face { display: grid; place-items: center; }

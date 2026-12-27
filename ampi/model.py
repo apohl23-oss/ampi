@@ -160,6 +160,9 @@ class PrinterState:
     can_upload: bool = False          # AMPI can send a checked file to the printer (and start it there)
     upload_note: str = ""             # why it cannot, when sending is switched off on purpose; during a trial: what to watch
     upload_trial: bool = False        # sending is a supervised test: only a person at the send card, no queue, AI or MCP
+    # The printer calibrates the flow (pressure advance) at a print's start when the start asks for it: the send card
+    # offers it (Snapmaker U1, Bambu X1/A1 mini, FlashForge Creator 5)
+    can_flow_cali: bool = False
     can_control: bool = True          # False = monitoring only (e.g. Bambu in cloud mode)
     control_note: str = ""            # reason, if it cannot be controlled
     alerts: list[Alert] = field(default_factory=list)

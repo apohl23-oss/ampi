@@ -126,6 +126,13 @@ or slot where AMPI knows it: the device view shows the saved values, and the AI 
 | Other Bambu Lab printers (P1 series, A1, H2 series, P3C) | ➖ not offered yet |
 | Other Klipper printers, FlashForge | ➖ not offered |
 
+**Flow calibration at the print start:** like the slicers, the send card (and `flow_cali=1` over the REST API) can ask
+the printer to calibrate the flow dynamics when it starts the print. 🟡 Built after the firmware sources and the
+slicers, not yet seen on a printer: Snapmaker U1 (`FLOW_CALIBRATE=1` with `start_local_print`; the firmware calibrates
+each head the first time it prints), Bambu Lab X1 series and A1 mini (`flow_cali` and `extrude_cali_flag` of the print
+start, read by the start G-code; not with a 0.2 mm nozzle), FlashForge Creator 5 (the upload's `flowCalibration`, as
+OrcaSlicer sends it).
+
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
 and replayed by the test suite, so a change in AMPI cannot silently break it.
 

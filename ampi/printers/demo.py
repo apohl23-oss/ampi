@@ -249,6 +249,7 @@ class DemoPrinter(PrinterDriver):
         # report and print file tell print_usage. The plate is read from the sent file once, when the hub asks.
         self.sent_trays: dict[int, str] = {}
         self.sent_plate: int | None = None
+        self.sent_flow_cali = False             # whether the last start asked for the flow calibration (tests)
         self._plate: tuple[str, PlateObjects | None] | None = None
         # The demo AMS (X1C): material, colour, profile, remaining %; the first three spools carry a tag (demo_tags)
         self.trays = [["PLA", "161616FF", "PLA Basic", 80], ["PLA", "F2F2F2FF", "PLA Basic", 45],
@@ -295,6 +296,7 @@ class DemoPrinter(PrinterDriver):
         self.state.can_manage_storage = self.card is not None
         # A demo Bambu printer takes files and a tray's filament like a real one in LAN mode (one nozzle each)
         self.state.can_upload = self.card is not None
+        self.state.can_flow_cali = self.state.can_upload and self.model in ("x1", "a1mini")
         self.state.can_set_slots = ((self.card is not None or self.model in KLIPPER_WITH_MMU)
                                     and bool(self.state.filaments))
         self.state.can_emergency_stop = self.model in KLIPPER_MODELS
@@ -746,7 +748,7 @@ class DemoPrinter(PrinterDriver):
         return demo_gcode(filename)
 
     async def start_print(self, filename: str, mappings: dict | None = None, leveling: bool = False,
-                          plate: int | None = None) -> None:
+                          plate: int | None = None, flow_cali: bool = False) -> None:
         if self.state.status in ACTIVE:
             raise PrinterError(tr("The printer is already printing."))
         self.filename, self.active, self.paused, self.finished = filename, True, False, False
@@ -755,6 +757,7 @@ class DemoPrinter(PrinterDriver):
         self.total_s = SENT_JOB_S * SPEED if self.short else self.model_s
         self.sent_trays = start_trays(mappings) if self.short and self.card is not None and mappings else {}
         self.sent_plate, self._plate = plate, None
+        self.sent_flow_cali = bool(flow_cali)
         self.skipped.clear()
 
     # --- What a sent print used (demo Bambu printers, like BambuPrinter.print_usage) -------------------------------

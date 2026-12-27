@@ -140,6 +140,26 @@ def series_of(model: str) -> str | None:
     return None
 
 
+def flow_at_start(model: str, store: dict, nozzle_diameter: float | None) -> bool:
+    """Whether a print start can ask this printer for its flow dynamics calibration (project_file's flow_cali and
+    extrude_cali_flag, read by `M1002 judge_flag extrude_cali_flag` in the start G-code): the X1 series when its `fun`
+    reports the feature (bit 7, as Bambu Studio's send dialog asks), the A1 mini always; never with a 0.2 mm nozzle,
+    whose start G-code has no such calibration."""
+    if nozzle_diameter is not None and abs(float(nozzle_diameter) - 0.2) < 0.01:
+        return False
+    series = series_of(model)
+    if series == "a1mini":
+        return True
+    if series != "x1":
+        return False
+    fun = store.get("fun")
+    try:
+        bits = fun if isinstance(fun, int) and not isinstance(fun, bool) else int(str(fun), 16)
+    except ValueError:
+        return False
+    return bool((bits >> FUN_FLOW_DYNAMICS) & 1)
+
+
 def tray_key(unit: int, tray: int) -> int:
     """The tray id of extrusion_cali's filaments: AMS unit (0-based) × 4 + tray (0-based), external 255."""
     return EXTERNAL if unit == EXTERNAL else unit * 4 + tray

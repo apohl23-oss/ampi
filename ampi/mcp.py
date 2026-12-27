@@ -114,11 +114,17 @@ TOOLS = [
            "color": {"type": "string", "description": "#RRGGBB or a colour name; optional with spool"},
            "spool": {"type": "integer", "minimum": 1, "description": "Spool number from list_spools"}},
           ["slot"], False),
+    _tool("set_light", "Switch light", "Proposes to switch the printer's light (chamber or work light) on or off. "
+          "Needs confirmation in AMPI.", {**_PRINTER, "on": {"type": "boolean", "description": "true = on, false = "
+                                                                                                "off"}},
+          ["on"], False),
+    _tool("home_printer", "Home axes", "Proposes to home all axes of the printer (it moves to its home position). "
+          "Only while it is idle. Needs confirmation in AMPI.", _PRINTER, [], False),
 ]
 CONTROL = {"pause_print": "pause", "resume_print": "resume", "cancel_print": "cancel", "heaters_off": "heaters_off",
            "set_temperature": "set_temperature", "start_print": "start_print", "preheat": "preheat",
            "skip_print_objects": "skip_objects", "queue_file": "queue_file", "confirm_plate_clear": "plate_clear",
-           "set_slot": "set_slot"}
+           "set_slot": "set_slot", "set_light": "set_light", "home_printer": "home"}
 
 
 def _result(mid, result: dict) -> dict:
@@ -247,6 +253,8 @@ async def call_tool(hub: "Hub", name: str, args: dict, level: str) -> dict:
     elif action == "set_slot":
         params = await hub.slot_request(state.id, args.get("slot"), args.get("material"), args.get("color"),
                                         args.get("spool"))
+    elif action == "set_light":
+        params = {"on": args.get("on") is True}
     pending = await hub.propose(state.id, action, params, source="mcp")
     return _text({"status": "waiting for confirmation in AMPI", "action": pending.description,
                   "valid_seconds": round(pending.expires - pending.created)})

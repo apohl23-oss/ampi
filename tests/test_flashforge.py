@@ -1089,3 +1089,23 @@ def test_a_3mf_goes_out_as_it_is_with_one_plate_only(tmp_path, unlocked):
     assert first["headers"]["fileSize"] == str(len(one_plate))
     assert [(m["toolId"], m["slotId"]) for m in mapping_of(first)] == [(0, 4), (1, 2)]
     assert second["filename"] == "cube.gcode" and second["data"] == plain                     # plain G-code as it is
+
+
+def test_the_send_card_can_ask_for_the_flow_calibration(tmp_path):
+    """The upload's flowCalibration header, as OrcaSlicer sends it when its check box "flow calibration" is ticked, and
+    the same field for a file on the printer; while sending is switched off nothing is offered."""
+    async def offered(p):
+        return p.state.can_flow_cali
+    assert with_printer(FakeCreator5(), offered) is False
+    fake = FakeCreator5()
+    fake.detail["firmwareVersion"] = "2.0.2"
+
+    async def scenario(hub, printer):
+        assert printer.state.can_flow_cali
+        await hub.send_file("c5", "plate.3mf", c5_3mf(), mapping={"0": 4, "1": 2}, flow_cali=True)
+        await printer.start_print("cube.gcode", flow_cali=True)
+    with_hub(fake, tmp_path, scenario, send_test=True)
+    (sent,) = fake.uploads
+    assert sent["headers"]["flowCalibration"] == "true" and sent["headers"]["levelingBeforePrint"] == "false"
+    (printed,) = [body for path, body in fake.requests if path == "/printGcode"]
+    assert printed["flowCalibration"] is True and printed["levelingBeforePrint"] is False

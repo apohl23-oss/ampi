@@ -899,6 +899,8 @@ class BambuPrinter(PrinterDriver):
         # map trays to a nozzle and address their external spools differently
         one_nozzle = len(self.state.heaters_of("nozzle")) == 1 and not self.model.startswith(NO_SEND_MODELS)
         self.state.can_upload = self.state.can_control and one_nozzle
+        self.state.can_flow_cali = self.state.can_upload and bambu_cali.flow_at_start(
+            self.model, self._store, self.state.nozzle_diameter)
         self.state.can_set_slots = self.state.can_control and one_nozzle and bool(self.state.filaments)
         self.state.can_manage_storage = self.state.can_control       # FTPS with the LAN access code
         self.state.can_list_files = self.state.can_manage_storage
@@ -1286,10 +1288,10 @@ class BambuPrinter(PrinterDriver):
         log.info("%s: %s sent in %.1f s", self.state.name, filename, time.monotonic() - started)
 
     async def start_print(self, filename: str, mappings: dict | None = None, leveling: bool = False,
-                          plate: int | None = None) -> None:
+                          plate: int | None = None, flow_cali: bool = False) -> None:
         """Prints a 3MF on the card (print.project_file): one upload stored, or one of list_files ("cache/…" in the
         cache). Only with the trays chosen in the G-code check: without the plate and the trays AMPI would start a
-        file blind."""
+        file blind. flow_cali: the flow dynamics calibration of the start G-code (bambu_cali.flow_at_start)."""
         if mappings is None:
             raise NotSupported(tr("Start prints on Bambu printers from the G-code check: there you choose the AMS "
                                   "slots, and AMPI knows the plate."))
@@ -1301,14 +1303,16 @@ class BambuPrinter(PrinterDriver):
         waiting = asyncio.get_running_loop().create_future()
         self._acks[seq] = ("project_file", waiting)
         self._pending_trays = start_trays(mappings)     # in case the printer's ams_mapping echo is missed
-        log.info("%s: starting %s (url %s, plate %s, use_ams %s, ams_mapping %s)", self.state.name, filename, url,
-                 int(plate or 1), bool(mappings.get("use_ams")), mappings.get("ams_mapping"))
+        log.info("%s: starting %s (url %s, plate %s, use_ams %s, ams_mapping %s, leveling %s, flow_cali %s)",
+                 self.state.name, filename, url, int(plate or 1), bool(mappings.get("use_ams")),
+                 mappings.get("ams_mapping"), bool(leveling), bool(flow_cali))
         try:
             # The booleans and their 0/1 forms: newer models (P2S) read only the numbers and calibrate without them
             self._command("project_file", seq=seq, param=f"Metadata/plate_{int(plate or 1)}.gcode", url=url,
                           subtask_name=stem, project_id="0", profile_id="0", task_id="0", subtask_id="0",
                           bed_type="auto", timelapse=False, bed_leveling=bool(leveling),
-                          auto_bed_leveling=1 if leveling else 0, flow_cali=False, extrude_cali_flag=0,
+                          auto_bed_leveling=1 if leveling else 0, flow_cali=bool(flow_cali),
+                          extrude_cali_flag=1 if flow_cali else 0,
                           vibration_cali=False, layer_inspect=False, use_ams=bool(mappings.get("use_ams")),
                           ams_mapping=list(mappings.get("ams_mapping") or [0]))
             try:

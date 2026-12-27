@@ -374,3 +374,36 @@ def test_a_file_on_the_card_prints_again_with_the_trays_chosen_in_the_check(tmp_
         "url": "file:///sdcard/cache/plate.gcode.3mf", "subtask_name": "plate", "param": "Metadata/plate_1.gcode",
         "ams_mapping": [1, -1, 0], "bed_leveling": True}
     assert "„cache/plate.gcode.3mf“ drucken (Filament 1 → " in message
+
+
+def test_flow_calibration_is_offered_where_the_start_g_code_runs_it():
+    """`M1002 judge_flag extrude_cali_flag` in the start G-code of the X1 series and the A1 mini (Bambu Studio's
+    machine templates); Bambu Studio's send dialog shows the option where `fun` has bit 7."""
+    from ampi.printers.bambu_cali import flow_at_start
+    assert flow_at_start("a1mini", {}, 0.4)
+    assert flow_at_start("x1c", {"fun": "80"}, 0.6)              # bit 7: automatic flow dynamics calibration
+    assert flow_at_start("x1c", {"fun": 128}, None)
+    assert not flow_at_start("x1c", {"fun": "1"}, 0.4)
+    assert not flow_at_start("x1c", {}, 0.4)                      # not reported: not offered
+    assert not flow_at_start("x1c", {"fun": "zz"}, 0.4)
+    assert not flow_at_start("a1mini", {}, 0.2)                   # the 0.2 mm templates have no such calibration
+    assert not flow_at_start("p1s", {"fun": "80"}, 0.4)           # other models: not offered yet
+    assert a1().state.can_flow_cali
+    assert not a1(control=False).state.can_flow_cali              # cloud mode: AMPI starts nothing
+
+
+def test_a_start_can_ask_for_the_flow_calibration():
+    async def scenario():
+        printer = a1()
+        printer._loop = asyncio.get_running_loop()
+        sent = connect(printer)
+        task = asyncio.create_task(printer.start_print("plate.gcode.3mf", flow_cali=True,
+                                                       mappings={"use_ams": True, "ams_mapping": [0]}))
+        await asyncio.sleep(0)
+        command = sent[-1]["print"]
+        printer._apply({"print": {"command": "project_file", "sequence_id": command["sequence_id"], "result": "success"}})
+        await task
+        return command
+    command = asyncio.run(scenario())
+    assert (command["flow_cali"], command["extrude_cali_flag"]) == (True, 1)
+    assert (command["bed_leveling"], command["auto_bed_leveling"]) == (False, 0)     # each option on its own

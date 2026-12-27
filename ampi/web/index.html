@@ -99,12 +99,14 @@
       <div class="chat">
         <div id="chat-log" class="chat-log" aria-live="polite"></div>
         <div id="pending" class="pending"></div>
+        <div id="chat-suggest" class="chat-suggest" hidden></div>
         <form id="chat-form" class="chat-form" autocomplete="off">
           <input id="chat-input" data-i18n-placeholder="Ask something, e.g. “How long until the print is done?”" placeholder="Ask something">
           <button type="submit" class="primary" data-i18n="Send">Send</button>
         </form>
         <div class="chat-tools">
           <span id="chat-busy" class="chat-busy muted" hidden><span id="chat-ampi" class="ampi-slot"></span><span data-i18n="Ampi is thinking …">Ampi is thinking …</span></span>
+          <button id="chat-ideas" type="button" class="ghost" aria-pressed="false" data-i18n="💡 Suggestions">💡 Suggestions</button>
           <button id="chat-reset" type="button" class="ghost" data-i18n="Start a new conversation">Start a new conversation</button>
         </div>
       </div>

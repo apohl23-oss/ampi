@@ -43,7 +43,7 @@ def test_the_ai_starts_a_stored_u1_file_on_the_head_with_its_material(tmp_path):
     assert "Filament 1 → Kopf 2" in pending.description
     assert before == [] and driver.requests == []
     assert driver.calls[-1][:2] == ("server.files.start_local_print",
-                                    {"path": "petg.gcode", "options": {"map_table": "[[0,1]]", "bed_level": 1}})
+                                    {"path": "petg.gcode", "options": {"map_table": "[[0,1]]", "bed_level": 1, "flow_calibrate": 0}})
     assert not any("/printer/print/start" in r[1] for r in driver.requests)
     assert hub._start_heads["u1"] == ("petg.gcode", {0: 1})
 
@@ -97,11 +97,15 @@ def test_a_stored_u1_file_starts_with_the_heads_chosen_in_the_check(tmp_path):
         hub, driver = hub_with_u1(tmp_path, FILE)
         message = await hub.perform("u1", "start_print", {"file": "zwei.gcode", "mapping": {"0": 1, "1": 4},
                                                           "leveling": True})
-        return driver, message
+        first = driver.calls[-1][:2]
+        await hub.perform("u1", "start_print", {"file": "zwei.gcode", "mapping": {"0": 1, "1": 4},
+                                                "flow_cali": True})       # the send card's flow calibration
+        return first, driver, message
 
-    driver, message = asyncio.run(scenario())
-    assert driver.calls[-1][:2] == ("server.files.start_local_print",
-                                    {"path": "zwei.gcode", "options": {"map_table": "[[0,0],[1,3]]", "bed_level": 1}})
+    first, driver, message = asyncio.run(scenario())
+    assert first == ("server.files.start_local_print",
+                     {"path": "zwei.gcode", "options": {"map_table": "[[0,0],[1,3]]", "bed_level": 1, "flow_calibrate": 0}})
+    assert driver.calls[-1][1]["options"] == {"map_table": "[[0,0],[1,3]]", "bed_level": 0, "flow_calibrate": 1}
     assert "Filament 2 → Kopf 4" in message
 
 

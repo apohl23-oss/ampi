@@ -60,7 +60,7 @@ SECURITY_HEADERS = {
 ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
            "jog", "home", "extrude", "set_speed", "set_light", "preheat", "set_z_offset", "set_auto_off", "set_slot",
            "skip_objects", "firmware_restart", "calibrate", "apply_calibration", "answer_prompt",
-           "run_macro")   # the AI gets none of the device-panel actions
+           "run_macro")   # of the device-panel actions the AI only gets the light (at once) and homing (to confirm)
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
@@ -1286,8 +1286,9 @@ async def gcode_analyze(request: web.Request) -> web.Response:
 
 
 async def printer_send(request: web.Request) -> web.Response:
-    """Sends a file to the printer: the raw file in the body; name, start, leveling (on unless "0"), force and the
-    filament → slot mapping ({"0": 3, …} as JSON) as query parameters. Checked by the hub like every print start."""
+    """Sends a file to the printer: the raw file in the body; name, start, leveling (on unless "0"), flow_cali (off
+    unless "1"), force and the filament → slot mapping ({"0": 3, …} as JSON) as query parameters. Checked by the hub
+    like every print start."""
     data = await request.read()
     query = request.query
     try:
@@ -1298,7 +1299,8 @@ async def printer_send(request: web.Request) -> web.Response:
         raise ValueError(tr("The head assignment could not be read."))
     message = await request.app[HUB].send_file(
         request.match_info["pid"], query.get("name", ""), data, start=query.get("start", "1") == "1",
-        mapping=mapping, leveling=query.get("leveling", "1") != "0", force=query.get("force") == "1")
+        mapping=mapping, leveling=query.get("leveling", "1") != "0", force=query.get("force") == "1",
+        flow_cali=query.get("flow_cali") == "1")
     return web.json_response({"message": message})
 
 
@@ -1307,9 +1309,9 @@ async def queue_list(request: web.Request) -> web.Response:
 
 
 async def queue_add(request: web.Request) -> web.Response:
-    """Adds a file to a printer's queue: the raw file in the body; name, copies, leveling (on unless "0"), reference
-    (e.g. an order number) and the filament → slot mapping (JSON) as query parameters. Checked now and before every
-    copy."""
+    """Adds a file to a printer's queue: the raw file in the body; name, copies, leveling (on unless "0"), flow_cali
+    (off unless "1"), reference (e.g. an order number) and the filament → slot mapping (JSON) as query parameters.
+    Checked now and before every copy."""
     data = await request.read()
     query = request.query
     try:
@@ -1320,7 +1322,8 @@ async def queue_add(request: web.Request) -> web.Response:
         raise ValueError(tr("The head assignment could not be read."))
     entry = await request.app[HUB].enqueue(
         request.match_info["pid"], query.get("name", ""), data, copies=query.get("copies", "1"), mapping=mapping,
-        leveling=query.get("leveling", "1") != "0", reference=query.get("reference", ""))
+        leveling=query.get("leveling", "1") != "0", reference=query.get("reference", ""),
+        flow_cali=query.get("flow_cali") == "1")
     return web.json_response({"entry": entry, "message": tr("Queued: “{file}”, {copies} ×.", file=entry["file"],
                                                             copies=entry["copies"])})
 

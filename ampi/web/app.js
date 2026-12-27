@@ -3572,6 +3572,10 @@ function sendCard(r, file) {
     });
   const startBox = h("input", { type: "checkbox", checked: true });
   const levelBox = h("input", { type: "checkbox", checked: true });     // measuring the bed is the safe default
+  // The printer's own flow dynamics calibration at the start (U1, Bambu X1/A1 mini, Creator 5): off, as in the slicers,
+  // because it makes every start a few minutes longer
+  const flowBox = h("input", { type: "checkbox" });
+  const flow = () => (s.can_flow_cali && flowBox.checked ? "1" : "0");
   const btn = h("button", { type: "button" });
   const caption = () => { btn.textContent = stored ? t("Print") : startBox.checked ? t("Send and print") : t("Send only"); };
   startBox.addEventListener("change", caption);
@@ -3582,14 +3586,14 @@ function sendCard(r, file) {
   const send = async (force) => {
     const pid = encodeURIComponent(r.printer_id);
     const q = new URLSearchParams({ name: file.name, start: startBox.checked ? "1" : "0", leveling: levelBox.checked ? "1" : "0",
-      force: force ? "1" : "0", mapping: JSON.stringify(choosable ? choice : {}) });
+      flow_cali: flow(), force: force ? "1" : "0", mapping: JSON.stringify(choosable ? choice : {}) });
     btn.disabled = true;
     toast(stored ? t("Checking the file before printing …") : t("Sending {file} to {printer} …", { file: shortFile(file.name), printer: s.name }));
     try {
       // A stored file: the same check and slot mapping as a sent one, started where it lies
       const res = stored
         ? await api(`/api/printers/${pid}/action`, { method: "POST", body: { action: "start_print",
-          params: { file: file.name, mapping: choice, leveling: levelBox.checked, force } } })
+          params: { file: file.name, mapping: choice, leveling: levelBox.checked, flow_cali: flow() === "1", force } } })
         : await api(`/api/printers/${pid}/send?${q}`, { method: "POST", body: file });
       toast(res.message);
     } catch (e) {
@@ -3609,7 +3613,8 @@ function sendCard(r, file) {
       : startBox.checked ? t("Send {file} to {printer} and start the print?", vars) : t("Send {file} to {printer}?", vars);
     if (await confirmBox(ask, btn.textContent)) send(false);
   });
-  // Print queue: the same file, head or slot choice and bed measuring, printed as often as wanted, one plate at a time.
+  // Print queue: the same file, head or slot choice, bed measuring and flow calibration, printed as often as wanted, one
+  // plate at a time.
   // Allowed while the printer prints: the entry just waits for its turn.
   const copies = h("input", { type: "number", min: 1, max: 999, value: 1, class: "q-copies", "aria-label": t("Copies") });
   const reference = h("input", { type: "text", maxlength: 100, class: "q-reference", "aria-label": t("Reference"),
@@ -3617,7 +3622,7 @@ function sendCard(r, file) {
   const queueBtn = h("button", { type: "button", class: "plain", disabled: !(s.online && (gcodeOnly ? !is3mf : is3mf || heads)) }, t("Add to queue"));
   queueBtn.addEventListener("click", async () => {
     const q = new URLSearchParams({ name: file.name, copies: copies.value || "1", leveling: levelBox.checked ? "1" : "0",
-      reference: reference.value, mapping: JSON.stringify(choosable ? choice : {}) });
+      flow_cali: flow(), reference: reference.value, mapping: JSON.stringify(choosable ? choice : {}) });
     queueBtn.disabled = true;
     try {
       const res = await api(`/api/printers/${encodeURIComponent(r.printer_id)}/queue?${q}`, { method: "POST", body: file });
@@ -3635,6 +3640,8 @@ function sendCard(r, file) {
     rows,
     stored ? null : h("label", { class: "check" }, startBox, h("span", {}, t("Start the print right away"))),
     asSliced ? null : h("label", { class: "check" }, levelBox, h("span", {}, t("Measure the bed before printing"))),
+    s.can_flow_cali ? h("label", { class: "check", title: t("The printer measures the pressure advance of each filament it prints; the start takes a few minutes longer.") },
+      flowBox, h("span", {}, t("Calibrate the flow dynamics before printing"))) : null,
     ready ? null : h("div", { class: "notice" }, t("{printer} is not ready: it is printing, busy or offline.", { printer: s.name })),
     // Sending as a supervised test (FlashForge): what to watch for; the queue waits until the test is over
     s.upload_trial && s.upload_note ? h("div", { class: "notice" }, s.upload_note) : null,
@@ -3645,9 +3652,68 @@ function sendCard(r, file) {
 }
 
 /* ---------- Assistant ---------- */
+// The answers of a question of the assistant (ask_user), under its latest answer only: 🟢 recommended, 🟡 to check,
+// 🔴 declining. A tap sends the answer as the next message; "own answer" puts the cursor into the input.
+const CHOICE_MARK = { recommended: "🟢", check: "🟡", reject: "🔴", neutral: "" };
+function choiceButtons(choices) {
+  const pick = (e, text) => {       // a double tap must not answer twice: lock the group before the answer goes out
+    e.currentTarget.closest(".choices").querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    sendChat(text);
+  };
+  const options = (choices.options || []).map((o) => h("button", { type: "button", class: `choice ${o.kind}`,
+    onclick: (e) => pick(e, o.label) },
+  CHOICE_MARK[o.kind] ? `${CHOICE_MARK[o.kind]} ${o.label}` : o.label,
+  o.kind === "recommended" ? h("small", {}, ` · ${t("recommended")}`) : null));
+  const own = h("button", { type: "button", class: "choice own", onclick: () => {
+    const input = $("#chat-input");
+    input.dataset.placeholder = input.dataset.placeholder || input.placeholder;
+    input.placeholder = t("Your own answer …");
+    input.focus();
+  } }, `✏️ ${t("Own answer")}`);
+  return h("div", { class: "choices", role: "group", "aria-label": choices.question || t("Answers") }, options, own);
+}
+
+// Prompt suggestions that fit the printers right now: shown in an empty chat, later behind "💡 Suggestions"
+let chatIdeas = false;
+function chatSuggestions() {
+  const all = Object.values(S.states || {}).filter((s) => s.online);
+  const busy = all.find((s) => ["printing", "paused"].includes(s.status));
+  const idle = all.find((s) => s.motion && s.can_control !== false && !["printing", "paused", "busy"].includes(s.status));
+  const lights = all.filter((s) => typeof s.light === "boolean");
+  const out = [];
+  if (busy) {
+    out.push(t("How long until the print on {printer} is done?", { printer: busy.name }));
+    if (busy.camera) out.push(t("How does the print on {printer} look on the camera?", { printer: busy.name }));
+  }
+  if (lights.length) out.push(lights.some((s) => s.light) ? t("Switch all lights off") : t("Switch all lights on"));
+  if (idle) out.push(t("Home {printer}", { printer: idle.name }));
+  out.push(t("Which filaments are loaded?"));
+  if (idle) out.push(t("Preheat {printer} for PLA", { printer: idle.name }));
+  out.push(t("What is in the print queue?"));
+  return out.slice(0, 6);
+}
+function renderSuggest() {
+  const ready = !!S.client.ai_ready;
+  const show = ready && (!S.chat.length || chatIdeas);
+  const toggle = $("#chat-ideas");
+  toggle.hidden = !ready || !S.chat.length;
+  toggle.setAttribute("aria-pressed", String(chatIdeas));
+  $("#chat-suggest").hidden = !show;
+  if (!show) return;
+  $("#chat-suggest").replaceChildren(...chatSuggestions().map((text) => h("button", { type: "button", class: "suggest",
+    onclick: (e) => {
+      if (e.currentTarget.disabled) return;
+      $("#chat-suggest").querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      chatIdeas = false;
+      sendChat(text);
+    } }, text)));
+}
+$("#chat-ideas").addEventListener("click", () => { chatIdeas = !chatIdeas; renderSuggest(); });
+
 function renderChat() {
   const log = $("#chat-log");
   renderAmpiChat();
+  renderSuggest();
   if (!S.chat.length) {
     log.replaceChildren(h("div", { class: "chat-hello" }, ampiFigure("wave", 84),
       h("p", {}, t("Hi, I am Ampi. Ask me about your printers or let me do something, e.g. “How long until the print is done?” or “Pause the print”. I only carry out actions after you confirm them."))));
@@ -3658,11 +3724,14 @@ function renderChat() {
     const src = `/api/images/${encodeURIComponent(name)}`;
     return imageLink(src, t("Camera image"), "chat-image", h("img", { src, alt: t("Camera image"), loading: "lazy" }));
   });
+  const last = S.chat[S.chat.length - 1];
   log.replaceChildren(...S.chat.map((m) => {
     const bubble = h("div", { class: `bubble ${m.role}` + (m.ok === false ? " failed" : "") }, m.text, pics(m),
       m.role === "assistant" && m.provider ? h("small", { class: "via" }, m.provider) : null);
     if (m.role !== "assistant") return bubble;
-    return h("div", { class: "chat-row" }, ampiFigure(m.ok === false ? "bad" : "ok", 34, { face: true, label: false }), bubble);
+    const row = h("div", { class: "chat-row" }, ampiFigure(m.ok === false ? "bad" : "ok", 34, { face: true, label: false }), bubble);
+    // Only the latest answer keeps its buttons: once anything follows, the question is answered or overtaken
+    return m === last && m.choices ? h("div", { class: "chat-ask" }, row, choiceButtons(m.choices)) : row;
   }));
   if (S.tab === "assistant" || S.drawer) log.lastElementChild.scrollIntoView({ block: "end" });
 }
@@ -3714,9 +3783,14 @@ function renderPending() {
   lastPendingCount = S.pending.length;
 }
 
+function resetChatPlaceholder() {     // after "own answer": back to the usual hint, however the turn ended
+  const input = $("#chat-input");
+  if (input.dataset.placeholder) input.placeholder = input.dataset.placeholder;
+}
 async function sendChat(text) {
   text = (text || "").trim();
   if (!text) return;
+  resetChatPlaceholder();
   $("#chat-busy").hidden = false;
   renderAmpiChat();
   try {
@@ -3735,7 +3809,10 @@ $("#chat-form").addEventListener("submit", (e) => {
   input.value = "";
   sendChat(text);
 });
-$("#chat-reset").addEventListener("click", () => api("/api/chat/reset", { method: "POST" }).catch((e) => toast(e.message, "warn")));
+$("#chat-reset").addEventListener("click", () => {
+  resetChatPlaceholder();
+  api("/api/chat/reset", { method: "POST" }).catch((e) => toast(e.message, "warn"));
+});
 
 /* ---------- Speech output ---------- */
 const sayQueue = [];

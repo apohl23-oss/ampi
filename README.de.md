@@ -5,7 +5,7 @@
 **Eine lokale Leitwarte für deine 3D-Drucker.** AMPI überwacht Klipper-/Moonraker-Drucker (z. B. Snapmaker U1),
 Bambu-Lab-, FlashForge-Creator-5- und RepRapFirmware-Drucker (Duet) im Heimnetz, sagt an, was passiert, beantwortet Fragen über eine **lokale oder Cloud-KI**, prüft
 G-Code vor dem Druck und lässt sich per Sprache steuern. Aktionen, die die KI vorschlägt, laufen erst nach deiner
-Bestätigung.
+Bestätigung; nur das Licht schaltet sie sofort.
 
 Läuft unter Windows, macOS, Linux und in Docker (z. B. auf einer Synology-NAS). Die Weboberfläche funktioniert am
 PC, auf dem Tablet und auf dem Handy und lässt sich auf iPhone, iPad und Android als App installieren. Deutsch und Englisch, neun Designs.
@@ -66,7 +66,11 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   Bruttopreis, in 13 Währungen. Mit eigenen Preisen; recherchierte Demo-Preise zum Start sind dabei.
 - **KI-Chat und Sprachsteuerung** – jeder OpenAI-kompatible Server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …)
   oder Claude. Mehrere Anbieter bilden eine Rückfallkette. Die KI kennt den Live-Zustand aller Drucker, schaut sich
-  auf die Frage, wie ein Druck aussieht, das Kamerabild an und ist auf jeder Seite einen Tipp entfernt.
+  auf die Frage, wie ein Druck aussieht, das Kamerabild an und ist auf jeder Seite einen Tipp entfernt. Sie schaltet
+  das Licht eines Druckers oder aller Drucker sofort und schlägt eine Referenzfahrt zur Bestätigung vor (MCP-Clients
+  schlagen beides vor). Braucht sie eine Entscheidung, fragt sie mit Antwortknöpfen – 🟢 empfohlen, 🟡 prüfen,
+  🔴 ablehnen – oder du schreibst eine eigene Antwort; 💡-Vorschläge passend zu deinen Druckern starten ein Gespräch
+  mit einem Tipp.
 - **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware);
   geprüfte Dateien senden und drucken (Klipper, RepRapFirmware), mit gewählten Köpfen bzw. AMS-Plätzen
   (Snapmaker U1, Bambu Lab; FlashForge vorerst abgeschaltet, siehe unten).
@@ -329,7 +333,9 @@ U1 prüfen und *Senden und drucken* drücken. AMPI schlägt für jedes Filament 
 wenn er dieses Material in passender Farbe hält, sonst den Kopf mit diesem Material und der nächsten Farbe –, den du
 ändern kannst. Die Datei geht per Moonraker auf den Drucker und startet so wie in Snapmakers eigener App:
 `server.files.start_local_print` (WebSocket) mit der Zuordnungstabelle (`MAP_TABLE`, Filament → Kopf, aus
-`Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`) und der Bettvermessung (`BED_LEVEL`). So druckt der U1
+`Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`), der Bettvermessung (`BED_LEVEL`) und, wenn du
+*Flussdynamik vor dem Druck kalibrieren* ankreuzt, der Flusskalibrierung (`FLOW_CALIBRATE`: Der U1 kalibriert dann
+jeden Kopf, sobald er zum ersten Mal druckt). So druckt der U1
 auch eine für andere Köpfe geslicte Datei mit den gewählten Köpfen, und die G-Code-Prüfung prüft genau diese Köpfe.
 Eine Datei, die schon auf dem U1 liegt, startet genauso: *Drucken …* in der Dateiliste des Druckers unter Steuerung
 öffnet die G-Code-Prüfung mit derselben Kopfwahl. Bittest du den Assistenten, eine Datei zu drucken, schlägt AMPI die
@@ -373,7 +379,9 @@ den Drucker und startet sie mit dieser Druckplatte und diesen Plätzen, so wie B
 Drucker mit einer Düse (nicht H2D/H2C und die Werkzeugwechsler), die externe Spule nur bei Drucken mit einem Filament.
 Bestätigt an einem A1 mini (Firmware 01.09.00.00): Die Datei war in 1,4 s auf dem Drucker, er hat den Start angenommen
 und aus dem gewählten AMS-Platz gedruckt; ein Zweifarbdruck aus zwei AMS-Plätzen kam in den richtigen Farben heraus.
-AMPI vermisst das Bett vor jedem Druck, außer du nimmst den Haken heraus.
+AMPI vermisst das Bett vor jedem Druck, außer du nimmst den Haken heraus. *Flussdynamik vor dem Druck kalibrieren*
+(X1-Serie und A1 mini, nicht mit 0,2-mm-Düse) lässt den Drucker beim Start seine Flussdynamik-Kalibrierung fahren, wie
+die gleichnamige Option in Bambu Studio.
 
 **Filament eines AMS-Platzes (Entwicklermodus):** Unter *Steuerung → Gerät → Filament* einen Platz oder die externe
 Spule antippen, um Material und Farbe am Drucker einzutragen, etwa für eine Spule ohne RFID-Chip. AMPI schlägt die
@@ -416,7 +424,9 @@ und Dateien starten, die auf dem Drucker liegen – der Drucker nennt über das 
 > druckte sie mit den gewählten Köpfen (26.12.2026). Bis weitere Drucke bestätigt sind, ist das noch ein Test: Ab
 > Firmware 2.0.2 in den Druckereinstellungen
 > **Senden von Dateien testen** einschalten, beim Senden das Display beobachten und bitte erzählen, was passiert ist.
-> Während des Tests sendest nur du, über die Sendekarte – die Warteschlange, die KI und MCP-Programme nicht. Ohne den
+> Während des Tests sendest nur du, über die Sendekarte – die Warteschlange, die KI und MCP-Programme nicht. Wie
+> OrcaSlicer kann die Sendekarte beim Start auch die Flusskalibrierung des Druckers anfordern (*Flussdynamik vor dem
+> Druck kalibrieren*). Ohne den
 > Schalter Dateien mit Flash Studio, OrcaSlicer oder per USB-Stick übertragen; Dateien auf dem Drucker lassen sich
 > weiter aus AMPI starten. Die G-Code-Prüfung prüft Dateien für diese Drucker weiterhin.
 
@@ -872,7 +882,8 @@ curl -X POST -H "Authorization: Bearer <volles Zugangstoken>" --data-binary @cli
   "http://192.168.1.50:8770/api/printers/<Drucker-ID>/queue?name=clip.gcode.3mf&copies=5&reference=Bestellung%2017"
 ```
 
-Vor jedem Druck wird das Bett vermessen, außer mit `leveling=0`; `mapping` (JSON, Filament → Kopf bzw. AMS-Platz wie bei
+Vor jedem Druck wird das Bett vermessen, außer mit `leveling=0`; `flow_cali=1` kalibriert zusätzlich die Flussdynamik auf
+Druckern, die das anbieten (Snapmaker U1, Bambu X1 und A1 mini, FlashForge Creator 5); `mapping` (JSON, Filament → Kopf bzw. AMS-Platz wie bei
 *Senden und drucken*) ist optional – ohne nimmt AMPI seinen Vorschlag. `GET /api/queue` listet die Aufträge und welche Platten frei sind; `POST /api/printers/<id>/plate-clear`
 bestätigt eine Platte; `DELETE /api/queue/<Auftrag>`, `POST /api/queue/<Auftrag>/move?step=-1` (oder `1`) und
 `POST /api/queue/<Auftrag>/retry` verwalten Aufträge. Die Webhooks (Auswahl *Druckaufträge*) melden `queue_added`,

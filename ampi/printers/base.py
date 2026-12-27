@@ -156,7 +156,7 @@ class PrinterDriver(ABC):
 
     async def upload(self, filename: str, data: bytes) -> None:
         """Stores a file on the printer without starting it (drivers with state.can_upload; their start_print then
-        takes the keywords mappings – from filament_mapping –, leveling and plate)."""
+        takes the keywords mappings – from filament_mapping –, leveling, flow_cali and plate)."""
         raise NotSupported(tr("AMPI cannot send files to this printer yet."))
 
     # Whether the upload request itself starts the print (FlashForge): the hub then sends with upload_and_start instead
@@ -164,8 +164,9 @@ class PrinterDriver(ABC):
     starts_with_upload = False
 
     async def upload_and_start(self, filename: str, data: bytes, mappings=None, leveling: bool = False,
-                               plate: int | None = None) -> None:
-        """Sends a file and starts it in one request (drivers with starts_with_upload)."""
+                               plate: int | None = None, flow_cali: bool = False) -> None:
+        """Sends a file and starts it in one request (drivers with starts_with_upload). flow_cali: calibrate the flow
+        at the start (only asked of a printer with state.can_flow_cali)."""
         raise NotSupported(tr("AMPI cannot send files to this printer yet."))
 
     def stored_file(self, filename: str, data: bytes, plate: int | None = None) -> tuple[str, bytes]:

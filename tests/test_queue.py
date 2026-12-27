@@ -41,6 +41,7 @@ class TestPrinter(PrinterDriver):
         super().__init__(cfg, on_update)
         self.state.online, self.state.status, self.state.can_upload = True, "standby", True
         self.sent: list[tuple] = []
+        self.flow_calis: list[bool] = []         # flow_cali of every start, in order
         self.refuse = ""
         self.files: dict[str, bytes] = {}
 
@@ -63,10 +64,11 @@ class TestPrinter(PrinterDriver):
     async def upload(self, filename, data):
         self.sent.append(("upload", filename, len(data)))
 
-    async def start_print(self, filename, mappings=None, leveling=False, plate=None):
+    async def start_print(self, filename, mappings=None, leveling=False, plate=None, flow_cali=False):
         if self.refuse:
             raise PrinterError(self.refuse)
         self.sent.append(("start", filename, leveling))
+        self.flow_calis.append(flow_cali)
 
     def go(self, status: str) -> None:
         """The printer reports a new status, as a driver does."""
@@ -424,3 +426,66 @@ def test_queue_tools_over_mcp_and_in_the_state(tmp_path):
     assert proposed["status"].startswith("waiting") and [p.action for p in pending] == ["queue_file"]
     tools = {t["name"]: t["annotations"]["readOnlyHint"] for t in mcp.TOOLS}
     assert tools["list_queue"] and not tools["queue_file"] and not tools["confirm_plate_clear"]
+
+
+# --- Flow calibration at the start ----------------------------------------------
+OLD_SCHEMA = """
+CREATE TABLE queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    printer_id TEXT NOT NULL, file TEXT NOT NULL, path TEXT NOT NULL,
+    copies INTEGER NOT NULL DEFAULT 1, done INTEGER NOT NULL DEFAULT 0,
+    position REAL NOT NULL, status TEXT NOT NULL DEFAULT 'waiting',
+    mapping TEXT NOT NULL DEFAULT '{}', leveling INTEGER NOT NULL DEFAULT 0,
+    reference TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', job TEXT NOT NULL DEFAULT '',
+    created REAL NOT NULL, updated REAL NOT NULL
+);
+"""
+
+
+def test_a_queue_from_an_older_version_gets_the_flow_calibration_column(tmp_path):
+    """A queue made by AMPI 0.12 or older has no flow_cali column: it gets it on opening, and its entries keep
+    printing without the calibration."""
+    import sqlite3
+    from ampi.db import Database
+    con = sqlite3.connect(tmp_path / "ampi.db")
+    con.executescript(OLD_SCHEMA)
+    con.execute("INSERT INTO queue (printer_id, file, path, position, leveling, created, updated) "
+                "VALUES ('p1', 'a.gcode', '1-a.gcode', 1, 1, 0, 0)")
+    con.commit()
+    con.close()
+    queue = PrintQueue(Database(tmp_path / "ampi.db"), tmp_path / "queue")
+    (old,) = queue.entries("p1")
+    assert old["leveling"] is True and old["flow_cali"] is False
+    assert queue.add("p1", "b.gcode", b"B", flow_cali=True)["flow_cali"] is True
+    PrintQueue(queue.db, tmp_path / "queue")                         # opening it again adds nothing twice
+
+
+def test_the_flow_calibration_goes_only_to_a_printer_that_offers_it(tmp_path):
+    async def scenario(hub, printer):
+        await hub.send_file("p1", "part.gcode", GCODE, flow_cali=True)              # this printer cannot: left out
+        printer.state.can_flow_cali = True
+        await hub.send_file("p1", "part.gcode", GCODE, flow_cali=True)
+        await hub.send_file("p1", "part.gcode", GCODE)
+        entry = await hub.enqueue("p1", "part.gcode", GCODE, flow_cali=True)
+        await hub.confirm_plate_clear("p1")
+        await settle()
+        printer.state.can_flow_cali = False
+        later = await hub.enqueue("p1", "part.gcode", GCODE, flow_cali=True)
+        return entry, later, printer.flow_calis
+    entry, later, flows = with_hub(tmp_path, scenario)
+    assert flows == [False, True, False, True]                     # the queued copy calibrates too
+    assert entry["flow_cali"] is True and later["flow_cali"] is False
+
+
+def test_flow_calibration_over_the_web(tmp_path):
+    async def scenario(hub, printer):
+        hub.config.data["server"].update(access_token="full-token", read_token="read-token")
+        async with TestClient(TestServer(__import__("ampi.web", fromlist=["create_app"]).create_app(hub))) as client:
+            hub.drivers["p1"], hub.states["p1"] = printer, printer.state
+            printer.state.can_flow_cali = True
+            full = {"Authorization": "Bearer full-token"}
+            sent = await client.post("/api/printers/p1/send?name=part.gcode&flow_cali=1", data=GCODE, headers=full)
+            plain = await client.post("/api/printers/p1/send?name=part.gcode", data=GCODE, headers=full)
+            queued = await client.post("/api/printers/p1/queue?name=part.gcode&flow_cali=1", data=GCODE, headers=full)
+            return sent.status, plain.status, (await queued.json())["entry"]["flow_cali"], printer.flow_calis
+    assert with_hub(tmp_path, scenario) == (200, 200, True, [True, False])     # off unless flow_cali=1

@@ -27,10 +27,12 @@ CREATE TABLE IF NOT EXISTS queue (
     position REAL NOT NULL, status TEXT NOT NULL DEFAULT 'waiting',
     mapping TEXT NOT NULL DEFAULT '{}', leveling INTEGER NOT NULL DEFAULT 0,
     reference TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', job TEXT NOT NULL DEFAULT '',
-    created REAL NOT NULL, updated REAL NOT NULL
+    created REAL NOT NULL, updated REAL NOT NULL, flow_cali INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS queue_printer ON queue(printer_id, status, position);
 """
+# Columns added after the first release, with their definition: a queue made before gets them on opening
+ADDED_COLUMNS = {"flow_cali": "INTEGER NOT NULL DEFAULT 0"}
 OPEN = ("waiting", "printing", "failed")          # still in the queue; "done" and "cancelled" are history
 MAX_COPIES = 999
 MAX_REFERENCE = 100
@@ -63,6 +65,10 @@ class PrintQueue:
         self.folder = folder
         with self._conn() as con:
             con.executescript(SCHEMA)
+            have = {row[1] for row in con.execute("PRAGMA table_info(queue)")}
+            for name, definition in ADDED_COLUMNS.items():
+                if name not in have:
+                    con.execute(f"ALTER TABLE queue ADD COLUMN {name} {definition}")
 
     @contextmanager
     def _conn(self):
@@ -78,6 +84,7 @@ class PrintQueue:
         for row in rows:
             row["mapping"] = json.loads(row["mapping"] or "{}")
             row["leveling"] = bool(row["leveling"])
+            row["flow_cali"] = bool(row["flow_cali"])
         return rows
 
     def _set(self, entry_id: int, **fields) -> dict:
@@ -127,16 +134,16 @@ class PrintQueue:
 
     # --- Changing -------------------------------------------------------
     def add(self, printer_id: str, filename: str, data: bytes, *, copies: int = 1, mapping: dict | None = None,
-            leveling: bool = False, reference: str = "") -> dict:
+            leveling: bool = False, reference: str = "", flow_cali: bool = False) -> dict:
         copies = check_copies(copies)
         now = time.time()
         with self._conn() as con:
             last = con.execute("SELECT MAX(position) FROM queue WHERE printer_id = ?", (printer_id,)).fetchone()[0]
             cur = con.execute(
-                "INSERT INTO queue (printer_id, file, path, copies, position, mapping, leveling, reference, created, "
-                "updated) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO queue (printer_id, file, path, copies, position, mapping, leveling, flow_cali, reference, "
+                "created, updated) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)",
                 (printer_id, filename, copies, (last or 0) + 1, json.dumps(mapping or {}), int(bool(leveling)),
-                 clean_reference(reference), now, now))
+                 int(bool(flow_cali)), clean_reference(reference), now, now))
             entry_id = cur.lastrowid
         path = f"{entry_id}-{filename}"
         self.folder.mkdir(parents=True, exist_ok=True)

@@ -5,7 +5,7 @@
 **A local control room for your 3D printers.** AMPI watches Klipper/Moonraker printers (e.g. Snapmaker U1),
 Bambu Lab, FlashForge Creator 5 and RepRapFirmware (Duet) printers on your network, announces what happens, answers questions through a **local or cloud AI**,
 checks G-code before you print, and lets you control everything by voice. Printer actions proposed by the AI only
-run after you confirm them.
+run after you confirm them; only a light it switches at once.
 
 Runs on Windows, macOS, Linux and in Docker (e.g. on a Synology NAS). The web UI works on desktop, tablet and phone
 and can be installed as an app on iPhone, iPad and Android. English and German, nine designs.
@@ -63,7 +63,10 @@ send, print queues and the filament of an AMS tray.
   13 currencies. Your own prices, with researched demo prices to start from.
 - **AI chat and voice control** – any OpenAI-compatible server (llama.cpp, Ollama, LM Studio, OpenAI, Gemini …) or
   Claude. Several providers form a fallback chain. The AI sees the live state of all printers, can look at a camera
-  image when you ask how a print looks, and is one tap away on every tab.
+  image when you ask how a print looks, and is one tap away on every tab. It switches the light of one printer or of
+  all of them at once, and proposes homing a printer for your confirmation (MCP clients propose both). When it needs a
+  decision it asks with answer buttons – 🟢 recommended, 🟡 to check, 🔴 decline – or you type your own answer; and
+  💡 suggestions that fit your printers start a conversation with one tap.
 - **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware); send checked
   files and print them (Klipper, RepRapFirmware), with the chosen heads or AMS slots (Snapmaker U1,
   Bambu Lab; FlashForge switched off for now, see below).
@@ -312,7 +315,9 @@ U1 and press *Send and print*. AMPI proposes a head for each filament – the sl
 a fitting colour, else the head with that material whose colour comes nearest – which you can change. It uploads the
 file over Moonraker and starts it the way Snapmaker's own app does: `server.files.start_local_print` (WebSocket) with
 the map table (`MAP_TABLE`, filament → head, from `Snapmaker/u1-klipper`, `klippy/extras/print_task_config.py`) and
-bed levelling (`BED_LEVEL`), so the U1 also prints a file sliced for other heads with the heads you chose. The G-code
+bed levelling (`BED_LEVEL`) – and, if you tick *Calibrate the flow dynamics before printing*, the flow calibration
+(`FLOW_CALIBRATE`: the U1 then calibrates each head the first time it prints) – so the U1 also prints a file sliced for
+other heads with the heads you chose. The G-code
 check then looks at the chosen heads. A file already on the U1 starts the same way: *Print …* in the printer's file
 list under Control opens the G-code check with the same head choice. When you ask the assistant to print a file, AMPI
 proposes the heads the same way, or takes the head you name, and shows them in the confirmation. Confirmed on a real U1
@@ -355,7 +360,8 @@ that plate and those slots, as Bambu Studio does in LAN mode. For now for printe
 tool changers), and the external spool only for single-filament prints. Confirmed on an A1 mini (firmware
 01.09.00.00): the file was on the printer in 1.4 s, the printer accepted the start and printed from the chosen AMS
 slot; a two-colour print from two AMS slots came out in the right colours. AMPI measures the bed before every print
-unless you untick it.
+unless you untick it. *Calibrate the flow dynamics before printing* (X1 series and A1 mini, not with a 0.2 mm nozzle)
+has the printer run its flow dynamics calibration at the start, as the option of the same name in Bambu Studio does.
 
 **Filament of an AMS slot (developer mode):** under *Control → Device → Filament*, tap a slot or the external spool to
 enter material and colour on the printer, for example for a spool without an RFID tag. AMPI proposes the spool you
@@ -397,7 +403,8 @@ started on the printer itself.
 > is still a test:
 > with firmware 2.0.2 or later, switch on **Test sending files** in the printer's settings, watch the display while a
 > file goes out and please tell us what happened. During the test only you send, from the send card – the queue, the
-> AI and MCP clients do not. Without the switch, send files with Flash Studio, OrcaSlicer or on a USB stick; files on
+> AI and MCP clients do not. Like OrcaSlicer, the send card can also ask for the printer's flow calibration at the start
+> (*Calibrate the flow dynamics before printing*). Without the switch, send files with Flash Studio, OrcaSlicer or on a USB stick; files on
 > the printer can still be started from AMPI. The G-code check still checks files for these printers.
 
 **Filament of a head:** under *Control → Device → Filament*, tap a head to enter its material and colour on the printer.
@@ -828,7 +835,8 @@ curl -X POST -H "Authorization: Bearer <full access token>" --data-binary @clip.
   "http://192.168.1.50:8770/api/printers/<printer id>/queue?name=clip.gcode.3mf&copies=5&reference=Order%2017"
 ```
 
-The bed is measured before every copy unless you add `leveling=0`; `mapping` (JSON, filament → head or AMS slot, as for
+The bed is measured before every copy unless you add `leveling=0`; `flow_cali=1` also calibrates the flow dynamics on
+printers that offer it (Snapmaker U1, Bambu X1 and A1 mini, FlashForge Creator 5); `mapping` (JSON, filament → head or AMS slot, as for
 *Send and print*) is optional – without it AMPI uses its proposal. `GET /api/queue` lists the entries and which
 plates are clear; `POST /api/printers/<id>/plate-clear` confirms a plate; `DELETE /api/queue/<entry>`, `POST /api/queue/<entry>/move?step=-1` (or `1`) and
 `POST /api/queue/<entry>/retry` manage entries. The webhooks (selection *print jobs*) report `queue_added`,

@@ -1169,6 +1169,7 @@ class MoonrakerPrinter(PrinterDriver):
         self.state.skip_supported = configured and not lock
         self.state.skip_note = lock or ("" if configured else tr_marked(NO_EXCLUDE))
         self.state.can_upload = True                  # Moonraker's file upload; a head assignment only on the U1
+        self.state.can_flow_cali = self.is_u1         # start_local_print's FLOW_CALIBRATE (see start_print)
         self.state.can_emergency_stop = True          # /printer/emergency_stop (M112), /printer/firmware_restart
         self.state.totals = self._totals
         self._watch_job_end()
@@ -1741,17 +1742,21 @@ class MoonrakerPrinter(PrinterDriver):
         log.info("%s: %s sent in %.1f s", self.state.name, filename, time.monotonic() - started)
 
     async def start_print(self, filename: str, mappings: list[list[int]] | None = None, leveling: bool = False,
-                          plate: int | None = None) -> None:
+                          plate: int | None = None, flow_cali: bool = False) -> None:
         """Starts a file from the printer's list. On the U1 with mappings (from filament_mapping) through
-        start_local_print with the map table and bed levelling; otherwise as Moonraker's plain print start, which
-        prints every tool as the file says (bed levelling is up to the slicer's start G-code there)."""
+        start_local_print with the map table, bed levelling and flow calibration; otherwise as Moonraker's plain print
+        start, which prints every tool as the file says (bed levelling is up to the slicer's start G-code there).
+
+        The options become SDCARD_PRINT_FILE_WITH_PARAMETERS' parameters (u1-klipper print_task_config): with
+        FLOW_CALIBRATE=1 the firmware calibrates each head the first time it prints (flow_calibrator.py), so only the
+        heads the print uses; the setting ends with the print."""
         if self.state.status in ACTIVE:
             raise PrinterError(tr("The printer is already printing."))
         if not (self.is_u1 and mappings is not None):
             await self._request("POST", "/printer/print/start", params={"filename": filename})
             return
         options = {"map_table": json.dumps(mappings, separators=(",", ":")),     # no spaces inside the parameter
-                   "bed_level": 1 if leveling else 0}
+                   "bed_level": 1 if leveling else 0, "flow_calibrate": 1 if flow_cali else 0}
         log.info("%s: start %s with %s", self.state.name, filename, options)
         try:
             answer = await self._call("server.files.start_local_print", {"path": filename, "options": options},

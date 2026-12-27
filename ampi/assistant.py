@@ -131,7 +131,29 @@ TOOLS = [
                                                       "optional with spool"},
            "spool": {"type": "integer", "description": "Spool number from list_spools"}},
           ["printer", "slot"]),
+    _tool("set_light", "Switches the light (chamber or work light) of a printer on or off; with printer 'all', of "
+          "every printer that has one. Takes effect at once, without confirmation.",
+          {"printer": {"type": "string", "description": "ID or name of the printer, or 'all' for every printer with a "
+                                                        "light"},
+           "on": {"type": "boolean", "description": "true = on, false = off"}}, ["printer", "on"]),
+    _tool("home_printer", "Homes all axes of a printer: it moves to its home position, e.g. after a power cut or "
+          f"before the user moves it in the device view. Only while it is idle. {_CONFIRM}", _P, ["printer"]),
+    _tool("ask_user", "Asks the user a question with two to four answers shown as buttons, whenever you need a "
+          "decision from them (which printer, which file, whether to go on). Put the answer you recommend first with "
+          "kind 'recommended'; 'check' for an answer that needs a closer look, 'reject' for declining, 'neutral' "
+          "otherwise. The user may also type an answer of their own; it arrives as their next message. Ask the "
+          "question in your text as well, and do not list the answers there.",
+          {"question": {"type": "string", "description": "The question, one sentence"},
+           "options": {"type": "array", "minItems": 2, "maxItems": 4, "description": "The answers to choose from",
+                       "items": {"type": "object", "properties": {
+                           "label": {"type": "string", "description": "A short answer, a few words"},
+                           "kind": {"type": "string", "enum": ["recommended", "check", "reject", "neutral"]}},
+                           "required": ["label", "kind"]}}},
+          ["question", "options"]),
 ]
+CHOICE_KINDS = ("recommended", "check", "reject", "neutral")
+ALL_PRINTERS = ("all", "alle", "*", "every printer", "alle drucker")
+MAX_CHOICE_LABEL = 80
 
 REVIEW_PROMPT = N_(
     "You are an experienced 3D printing expert. You receive the automatic analysis of a sliced print file "
@@ -259,6 +281,10 @@ def summarize_state(state, maintenance: dict | None = None) -> dict:
         out["layer"] = f"{state.layer}/{state.total_layers or '?'}"
     if state.active_tool:
         out["active_tool"] = state.active_tool
+    if state.light is not None:                      # set_light switches it
+        out["light"] = tr("on") if state.light else tr("off")
+    if state.motion:                                 # home_printer while idle
+        out["can_home"] = True
     out["temperatures"] = {h.label: _temperature(h) for h in state.heaters}
     if state.fans:
         out["fans"] = {f.label: f"{round((f.speed or 0) * 100)} %" for f in state.fans}
@@ -302,6 +328,7 @@ class Assistant:
         self._providers: dict[str, tuple[dict, ChatProvider]] = {}
         self._turn = ""          # id of the current AI answer; its proposals carry it
         self._images: list[str] = []   # camera images the model looked at in the current answer (shown with it)
+        self._choices: dict | None = None   # the question of ask_user in the current answer (buttons under it)
         self.reachable: bool | None = None   # last check of the active providers (None = not checked yet)
 
     @property
@@ -394,6 +421,10 @@ class Assistant:
         prompt += "\n" + tr("- Only a tool call prepares an action. Never say that you have paused, started or "
                             "changed something: say what you have prepared and that it waits for the user's "
                             "confirmation.")
+        prompt += "\n" + tr("- The one exception is the light: set_light switches it at once, so say that it is done "
+                            "once the tool reports it.")
+        prompt += "\n" + tr("- When you need a decision from the user, ask with ask_user: two to four short answers, "
+                            "the one you recommend first.")
         profiles = "; ".join(_profile(p) for p in self.hub.materials)
         if profiles:
             prompt += "\n" + tr("Material profiles of the user (preheat nozzle/bed in °C, ranges, heat soak): "
@@ -427,7 +458,15 @@ class Assistant:
                 return queue_entries(self.hub)
             if name == "list_spools":                # the library needs no printer
                 return spool_list(self.hub, str(args.get("query") or ""))
+            if name == "ask_user":
+                return self._ask_user(args)
+            if name == "set_light" and str(args.get("printer") or "").strip().lower() in ALL_PRINTERS:
+                return await self._all_lights(args.get("on") is True)
             state = self._resolve(args.get("printer"))
+            if name == "set_light":                  # harmless: at once, as a light switch (rules still apply)
+                message = await self.hub.perform(state.id, "set_light", {"on": args.get("on") is True},
+                                                 source=tr("AI assistant"))
+                return {"done": True, "result": message}
             if name == "get_queue":
                 return queue_entries(self.hub, state)
             if name == "get_printer_status":
@@ -474,6 +513,8 @@ class Assistant:
                     state.id, str(args.get("file") or ""), args.get("copies") or 1, str(args.get("reference") or ""))
             elif name == "confirm_plate_clear":
                 action, params = "plate_clear", {}
+            elif name == "home_printer":
+                action, params = "home", {}
             elif name == "set_slot":
                 action, params = "set_slot", await self.hub.slot_request(
                     state.id, args.get("slot"), args.get("material"), args.get("color"), args.get("spool"))
@@ -485,6 +526,37 @@ class Assistant:
                                "effect only once they confirm; do not say it is done.")}
         except Exception as exc:
             return {"error": str(exc)}
+
+    def _ask_user(self, args: dict) -> dict:
+        """Keeps the question of ask_user for the answer it belongs to: the chat shows its answers as buttons."""
+        question = " ".join(str(args.get("question") or "").split())
+        options = []
+        for item in args.get("options") or []:
+            if not isinstance(item, dict):
+                continue
+            label = " ".join(str(item.get("label") or "").split())[:MAX_CHOICE_LABEL]
+            kind = str(item.get("kind") or "neutral").lower()
+            if label and label not in [o["label"] for o in options]:
+                options.append({"label": label, "kind": kind if kind in CHOICE_KINDS else "neutral"})
+        if not question or len(options) < 2:
+            return {"error": tr("Ask a question with at least two different answers.")}
+        self._choices = {"question": question, "options": options[:4]}
+        return {"status": tr("the answers are shown to the user as buttons"),
+                "note": tr("Wait for the user's answer; it arrives as their next message.")}
+
+    async def _all_lights(self, on: bool) -> dict:
+        """set_light for every printer with a light AMPI can switch; each one on its own, a failure stops no other."""
+        targets = [s for s in self.hub.states.values() if s.light is not None and s.online and s.can_control]
+        if not targets:
+            return {"error": tr("No printer has a light that AMPI can switch right now.")}
+        done, failed = [], []
+        for state in targets:
+            try:
+                await self.hub.perform(state.id, "set_light", {"on": on}, source=tr("AI assistant"))
+                done.append(state.name)
+            except Exception as exc:
+                failed.append(f"{state.name}: {exc}")
+        return {"done": bool(done), "switched": done, "failed": failed}
 
     # --- Conversation -------------------------------------------------
     async def _confirm_last_answer(self) -> str:
@@ -522,12 +594,14 @@ class Assistant:
         if not ids:
             raise AIError(tr("No AI provider is active. Set one up under Settings → AI."))
         self._turn = uuid.uuid4().hex[:8]
-        self._images = []
         system = self.system_prompt()
         tools = TOOLS if self.settings.get("use_tools", True) else None
         errors = []
         for provider_id in ids:   # order = fallback chain, e.g. local first, cloud as a backup
             name = next(p["name"] for p in self.settings["providers"] if p["id"] == provider_id)
+            # Images and a question belong to the answer of the provider that gives it, not to one that failed halfway
+            self._images = []
+            self._choices = None
             try:
                 provider = self.provider(provider_id)
                 reply = await provider.chat(system, self.history[-12:], text, tools, self.run_tool)
@@ -539,7 +613,10 @@ class Assistant:
                 reply = (tr("I have prepared the action. Please confirm it.") if self.hub.pending
                          else tr("I don't have an answer to that right now."))
             self._remember(text, reply)
-            return {"text": reply, "provider": name, "images": list(dict.fromkeys(self._images))}
+            answer = {"text": reply, "provider": name, "images": list(dict.fromkeys(self._images))}
+            if self._choices:
+                answer["choices"] = self._choices
+            return answer
         raise AIError(" | ".join(errors))
 
     async def analyze(self, prompt: str, text: str, image: Image | None = None,

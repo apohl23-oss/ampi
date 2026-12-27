@@ -88,7 +88,7 @@ class Fake(PrinterDriver):
             await self.upload_gate.wait()
         self.calls.append("upload")
 
-    async def start_print(self, filename, mappings=None, leveling=False, plate=None):
+    async def start_print(self, filename, mappings=None, leveling=False, plate=None, flow_cali=False):
         self.calls.append("start")
 
     def go(self, status: str) -> None:

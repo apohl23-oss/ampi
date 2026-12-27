@@ -160,7 +160,7 @@ def test_upload_and_start_with_map_table_and_levelling():
     assert received == {"root": "gcodes", "name": "zwei.gcode", "size": len(FILE)}
     method, params, timeout = start
     assert method == "server.files.start_local_print" and timeout >= 60
-    assert params == {"path": "zwei.gcode", "options": {"map_table": "[[0,0],[1,3]]", "bed_level": 1}}
+    assert params == {"path": "zwei.gcode", "options": {"map_table": "[[0,0],[1,3]]", "bed_level": 1, "flow_calibrate": 0}}
     assert requests == [("POST", "/printer/print/start", {"filename": "alt.gcode"})]
 
 
@@ -226,7 +226,7 @@ def test_sending_checks_the_heads_it_will_use(tmp_path):
         return message, sent, driver.calls, blocked
     message, sent, calls, blocked = asyncio.run(scenario())
     assert sent == ["zwei.gcode"] and "Filament 2 → Kopf 4" in message
-    assert calls[0][1]["options"] == {"map_table": "[[0,0],[1,3]]", "bed_level": 1}
+    assert calls[0][1]["options"] == {"map_table": "[[0,0],[1,3]]", "bed_level": 1, "flow_calibrate": 0}
     assert blocked and "Kopf 2" in blocked and len(calls) == 1            # the empty head is refused, nothing starts
 
 
@@ -313,3 +313,22 @@ def test_the_u1_part_fan_follows_the_active_head():
                     ("fan_generic e3_fan", "Bauteillüfter Kopf 4"), ("fan_generic cavity_fan", "Kammerlüfter")]
     assert [r[2]["script"] for r in driver.requests if r[1] == "/printer/gcode/script"] == [
         "M106 S128", "SET_FAN_SPEED FAN=e1_fan SPEED=1.00"]
+
+
+def test_the_send_card_can_ask_the_u1_for_its_flow_calibration(tmp_path):
+    """FLOW_CALIBRATE=1 with start_local_print (u1-klipper print_task_config): the firmware then calibrates each head
+    the first time it prints. Other Klipper printers have no such start parameter."""
+    async def scenario():
+        hub = Hub(tmp_path)
+        driver = u1(hub._on_state)
+        hub.drivers["u1"], hub.states["u1"] = driver, driver.state
+
+        async def upload(name, data):
+            pass
+        driver.upload = upload
+        await hub.send_file("u1", "zwei.gcode", FILE, start=True, mapping={"0": 1, "1": 4}, leveling=False,
+                            flow_cali=True)
+        return driver.state.can_flow_cali, driver.calls
+    offered, calls = asyncio.run(scenario())
+    assert offered
+    assert calls[0][1]["options"] == {"map_table": "[[0,0],[1,3]]", "bed_level": 0, "flow_calibrate": 1}

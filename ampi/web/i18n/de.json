@@ -622,6 +622,8 @@
   "Choose the head that prints each filament of the file.": "Wähle für jedes Filament der Datei den Kopf, der es druckt.",
   "Start the print right away": "Druck gleich starten",
   "Measure the bed before printing": "Bett vor dem Druck vermessen",
+  "Calibrate the flow dynamics before printing": "Flussdynamik vor dem Druck kalibrieren",
+  "The printer measures the pressure advance of each filament it prints; the start takes a few minutes longer.": "Der Drucker misst den Pressure Advance jedes Filaments, das er druckt; der Start dauert einige Minuten länger.",
   "{printer} is not ready: it is printing, busy or offline.": "{printer} ist nicht bereit: Er druckt, ist beschäftigt oder nicht erreichbar.",
   "Preview of the print": "Vorschau des Drucks",
   "Door or lid is open.": "Tür oder Deckel ist offen.",
@@ -1486,5 +1488,18 @@
   "Announce when the humidity in an AMS rises above the limit set under Monitoring.": "Ansagen, wenn die Luftfeuchte in einem AMS über die Grenze aus „Überwachung“ steigt.",
   "Watches hotend fans with a tachometer (Klipper, e.g. Snapmaker U1): one that is on but stands still lets the filament soften above the nozzle. A fan counts once AMPI has seen it turning.": "Überwacht Hotend-Lüfter mit Drehzahlmesser (Klipper, z. B. Snapmaker U1): Steht ein eingeschalteter Lüfter, wird das Filament über der Düse weich. Ein Lüfter zählt, sobald AMPI ihn drehen sah.",
   "Test sending files": "Senden von Dateien testen",
-  "Firmware 2.0.2 or later. Files go out as OrcaSlicer sends them, only from the send card; watch the printer's display while a file goes out.": "Ab Firmware 2.0.2. Dateien gehen so hinaus, wie OrcaSlicer sie sendet, nur über die Sendekarte; während eine Datei übertragen wird, das Display des Druckers beobachten."
+  "Firmware 2.0.2 or later. Files go out as OrcaSlicer sends them, only from the send card; watch the printer's display while a file goes out.": "Ab Firmware 2.0.2. Dateien gehen so hinaus, wie OrcaSlicer sie sendet, nur über die Sendekarte; während eine Datei übertragen wird, das Display des Druckers beobachten.",
+  "recommended": "empfohlen",
+  "Your own answer …": "Deine eigene Antwort …",
+  "Own answer": "Eigene Antwort",
+  "Answers": "Antworten",
+  "How long until the print on {printer} is done?": "Wie lange dauert der Druck auf dem {printer} noch?",
+  "How does the print on {printer} look on the camera?": "Wie sieht der Druck auf dem {printer} in der Kamera aus?",
+  "Switch all lights off": "Schalte alle Lichter aus",
+  "Switch all lights on": "Schalte alle Lichter an",
+  "Home {printer}": "Fahre den {printer} in die Home-Position",
+  "Which filaments are loaded?": "Welche Filamente sind geladen?",
+  "Preheat {printer} for PLA": "Heize den {printer} für PLA vor",
+  "What is in the print queue?": "Was steht in der Warteschlange?",
+  "💡 Suggestions": "💡 Vorschläge"
 }

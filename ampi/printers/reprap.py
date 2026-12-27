@@ -949,9 +949,10 @@ class RepRapPrinter(PrinterDriver):
             raise PrinterError(tr("The file could not be sent: {error}", error=exc or type(exc).__name__)) from exc
         log.info("%s: %s sent in %.1f s", self.state.name, filename, time.monotonic() - started)
 
-    async def start_print(self, filename: str, mappings=None, leveling: bool = False, plate: int | None = None) -> None:
-        """Starts a file from 0:/gcodes with M32; tools print as the file says (mappings and leveling do not apply:
-        bed compensation is part of the slicer's start G-code)."""
+    async def start_print(self, filename: str, mappings=None, leveling: bool = False, plate: int | None = None,
+                          flow_cali: bool = False) -> None:
+        """Starts a file from 0:/gcodes with M32; tools print as the file says (mappings, leveling and flow_cali do
+        not apply: bed compensation is part of the slicer's start G-code)."""
         if self.state.status in ACTIVE or self.state.status == "busy":
             raise PrinterError(tr("The printer is already printing."))
         await self.gcode(f'M32 "{_quoted(GCODES + "/" + filename.lstrip("/"))}"')
