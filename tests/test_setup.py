@@ -94,6 +94,7 @@ def fast_checks(monkeypatch, hw=None, servers=None, online=True):
     monkeypatch.setattr(sysinfo, "internet", internet)
     monkeypatch.setattr(sysinfo, "local_servers", local_servers)
     monkeypatch.setattr(sysinfo, "hardware", lambda: hw or sysinfo.Hardware(ram_gb=16, cores=8))
+    monkeypatch.setattr(sysinfo, "usb_check", lambda: [])        # what is plugged into the test computer
 
 
 def test_the_check_lists_every_item_and_recommends_an_ai(tmp_path, monkeypatch):

@@ -154,7 +154,8 @@ TOOLS = [
           ["question", "options"]),
     _tool("find_printers", "Searches the home network for 3D printers (takes a few seconds) and lists what it "
           "found, numbered by ref: type, name, address, model, whether AMPI supports it, whether it is set up "
-          "already and what setting it up needs. Serial numbers are hidden. Read only.", {}, []),
+          "already and what setting it up needs; also the USB serial devices and cameras plugged into the "
+          "computer AMPI runs on. Serial numbers are hidden. Read only.", {}, []),
     _tool("propose_printer_setup", "Shows the user a setup card in the chat for a printer that find_printers found "
           "(its ref), filled in with type, address and model. The user types the access code or the password into "
           "the card and connects there: you never see it and never ask for it. Only for supported printers that "
@@ -366,6 +367,7 @@ class Assistant:
         self._setups: list[dict] = []       # setup cards of propose_printer_setup in the current answer
         self._issue: dict | None = None     # the GitHub draft of draft_issue in the current answer
         self._found: list[dict] = []        # the last find_printers result, with the values the model never sees
+        self._usb: dict = {}                # ... and the USB devices of that search
         self._found_at = 0.0                # when it was searched (a model in a loop must not flood the network)
         self.reachable: bool | None = None   # last check of the active providers (None = not checked yet)
 
@@ -608,9 +610,12 @@ class Assistant:
         if not self._found or time.monotonic() - self._found_at > SEARCH_AGAIN_S:
             result = await search(self.hub)
             self._found = [dict(f) for f in result.get("printers") or []]
+            self._usb = dict(result.get("usb") or {})
             self._found_at = time.monotonic()
             container = bool(result.get("container"))
         out: dict = {"printers": assistant_tools.found_for_ai(self._found), "note": assistant_tools.data_note()}
+        if self._usb.get("serial") or self._usb.get("cameras"):
+            out["usb"] = assistant_tools.usb_for_ai(self._usb)
         if container and not self._found:
             out["hint"] = tr("AMPI runs in Docker and cannot search the home network from there; the user enters "
                              "the printer by hand under Settings.")

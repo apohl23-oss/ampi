@@ -8,14 +8,17 @@ from __future__ import annotations
 import asyncio
 import copy
 import ipaddress
+import logging
 import re
 
 from aiohttp import web
 
-from . import discovery, sysinfo
+from . import discovery, sysinfo, usb
 from .config import normalize_printer
 from .i18n import tr
 from .printers.probe import check_connection
+
+log = logging.getLogger(__name__)
 
 SETUP_TYPES = ("moonraker", "bambu", "flashforge", "reprap")
 BAMBU_SERIES = ("p1", "a1", "a1mini", "x1", "p2", "p3c", "h2", "h2s", "h2c", "h3c")
@@ -36,6 +39,16 @@ DEMO_FOUND = [
 ]
 
 
+# What is plugged in by USB in the demo: a board behind a CH340 that answers as Marlin, and a webcam
+DEMO_USB = {
+    "serial": [{"key": "demo0000usb00001", "port": "/dev/ttyUSB0", "vid": "1a86", "pid": "7523", "chip": "CH340",
+                "kind": "adapter", "name": "USB Serial", "manufacturer": ""}],
+    "cameras": [{"name": "USB Camera", "vid": "", "pid": "", "backend": "v4l2"}],
+    "cameras_listed": True}
+DEMO_USB_ANSWER = {"ok": True, "baud": 115200, "family": "marlin", "firmware": "Marlin", "version": "2.1.2.5",
+                   "machine": "Ender-3 V2", "capabilities": ["AUTOREPORT_TEMP", "EMERGENCY_PARSER", "HOST_ACTION_COMMANDS"]}
+
+
 def demo(hub) -> bool:
     printers = hub.config.get("printers") or []
     return bool(printers) and all(p.get("type") == "demo" for p in printers)
@@ -49,8 +62,23 @@ async def search(hub) -> dict:
         await asyncio.sleep(1.5)                  # the search takes a moment in real life too
         found = discovery.mark_known(discovery.merge([dict(f) for f in DEMO_FOUND]), printers)
         return {"printers": found, "networks": [str(ipaddress.IPv4Network("192.168.1.50/24", strict=False))],
-                "container": False}
-    return await discovery.discover(printers, container=sysinfo.in_container())
+                "container": False, "usb": copy.deepcopy(DEMO_USB)}
+    result, attached = await asyncio.gather(discovery.discover(printers, container=sysinfo.in_container()),
+                                            asyncio.to_thread(usb_scan))
+    return {**result, "usb": attached}
+
+
+def usb_scan() -> dict:
+    """The USB devices for the page and the AI, without what holds the USB serial numbers (the number itself and
+    the stable Linux names): the page names a port by its key, and of a camera it shows the name."""
+    try:
+        found = usb.scan()
+    except Exception as e:                    # a broken device query costs only the USB list
+        log.warning("USB scan failed: %s", e)
+        return {"serial": [], "cameras": [], "cameras_listed": False}
+    found["serial"] = [{k: v for k, v in p.items() if k not in ("serial", "device")} for p in found["serial"]]
+    found["cameras"] = [{k: v for k, v in c.items() if k not in ("device", "path")} for c in found["cameras"]]
+    return found
 
 
 def _signed_in_accounts() -> list[dict]:
@@ -97,6 +125,23 @@ def add_routes(app: web.Application, hub_key) -> None:
         job = _hub(request, hub_key).setup_jobs.start(str(data.get("what") or ""), str(data.get("model") or ""))
         return web.json_response({"job": job})
 
+    async def usb_check(request: web.Request) -> web.Response:
+        """Asks the board behind a USB serial port for its firmware (M115), only when the user presses "Check":
+        opening the port restarts many boards."""
+        hub = _hub(request, hub_key)
+        key = str((await _body(request)).get("key") or "")[:64]
+        if demo(hub):
+            await asyncio.sleep(2.0)
+            if key not in [p["key"] for p in DEMO_USB["serial"]]:
+                return web.json_response({"ok": False, "message": tr("This device is not connected (any more). "
+                                                                     "Search once more.")})
+            answer = dict(DEMO_USB_ANSWER)
+            answer["message"] = usb.answer_text({"name": answer["firmware"], "version": answer["version"],
+                                                 "machine": answer["machine"], "family": answer["family"]},
+                                                DEMO_USB["serial"][0]["port"])
+            return web.json_response(answer)
+        return web.json_response(await asyncio.to_thread(usb.check_port, key))
+
     async def jobs(request: web.Request) -> web.Response:
         return web.json_response({"jobs": _hub(request, hub_key).setup_jobs.status()})
 
@@ -139,6 +184,7 @@ def add_routes(app: web.Application, hub_key) -> None:
     r = app.router
     r.add_get("/api/setup/check", check)
     r.add_post("/api/setup/discover", discover)
+    r.add_post("/api/setup/usb-check", usb_check)
     r.add_post("/api/setup/install", install)
     r.add_get("/api/setup/jobs", jobs)
     r.add_post("/api/setup/printer", add_printer)

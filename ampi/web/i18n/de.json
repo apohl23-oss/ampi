@@ -1518,5 +1518,16 @@
   "AMPI sends nothing. Copy the text, open GitHub, paste it there and attach the report if you like.": "AMPI schickt nichts ab. Kopiere den Text, öffne GitHub, füge ihn dort ein und hänge auf Wunsch den Bericht an.",
   "Changed:": "Geändert:",
   "Undo": "Rückgängig",
-  "before a setting change": "vor einer Einstellungsänderung"
+  "before a setting change": "vor einer Einstellungsänderung",
+  "USB serial adapter, maybe a printer board": "USB-Seriell-Adapter, vielleicht ein Drucker-Board",
+  "Probably a printer board": "Wahrscheinlich ein Drucker-Board",
+  "Prusa printer": "Prusa-Drucker",
+  "Board with Klipper firmware": "Board mit Klipper-Firmware",
+  "USB serial device": "USB-Seriell-Gerät",
+  "Checking …": "Prüfe …",
+  "AMPI talks to the computer that runs Klipper: set that up from the network list or by its address.": "AMPI spricht mit dem Computer, auf dem Klipper läuft: Richte ihn über die Netzwerkliste oder über seine Adresse ein.",
+  "“Check” opens the port and asks the board which firmware it runs. Many boards restart when the port opens: do not check a printer that is printing.": "„Prüfen“ öffnet den Port und fragt das Board nach seiner Firmware. Viele Boards starten beim Öffnen des Ports neu: Prüfe keinen Drucker, der gerade druckt.",
+  "Cameras: {names}": "Kameras: {names}",
+  "Plugged by USB into the computer AMPI runs on:": "Per USB an den Computer mit AMPI angeschlossen:",
+  "Opening {port} restarts many boards, and a print running from their SD card stops. Check it now?": "Beim Öffnen von {port} starten viele Boards neu, und ein Druck von ihrer SD-Karte bricht ab. Jetzt prüfen?"
 }

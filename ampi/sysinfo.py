@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ctypes
+import logging
 import os
 import platform
 import shutil
@@ -24,6 +25,8 @@ import aiohttp
 from . import __version__
 from .i18n import tr
 from .proc import no_window
+
+log = logging.getLogger(__name__)
 
 GB = 1024 ** 3
 INTERNET_PROBE = ("github.com", 443)     # the host AMPI asks for updates anyway
@@ -296,6 +299,36 @@ async def local_servers(extra: list[str] | None = None) -> list[dict]:
     return [f for f in found if f]
 
 
+def usb_check() -> list[dict]:
+    """The lines of the check about USB devices: what is plugged in, and what keeps AMPI from opening it (a group
+    on Linux, a driver on Windows). Nothing when no USB printer board or camera is connected. What is missing is
+    optional: AMPI does not drive printers over USB yet, and a USB camera is no source of its own yet either."""
+    from . import usb
+
+    try:
+        found = usb.scan()
+        groups = usb.missing_groups(found)
+        drivers = usb.missing_drivers()
+    except Exception as e:                # a broken device query must not break the whole check
+        log.warning("USB check failed: %s", e)
+        return []
+    items = []
+    if found["serial"] or found["cameras"]:
+        names = [p["chip"] or p["name"] or p["port"] for p in found["serial"]] + [c["name"] for c in found["cameras"]]
+        items.append(_item("usb", "info", tr("USB devices"), ", ".join(dict.fromkeys(names))))
+    if groups:
+        items.append(_item("usb-access", "optional", tr("Access to USB devices"),
+                           tr("AMPI may not open the printer board or camera. Add your user to the group {groups}, "
+                              "then log out and back in (or restart the computer).", groups=", ".join(groups)),
+                           command=usb.group_command(groups)))
+    for chip in drivers:
+        items.append(_item("usb-driver", "optional", tr("Driver for {chip}", chip=chip),
+                           tr("A {chip} USB serial adapter is plugged in, but Windows has no working driver for it, "
+                              "so it gets no COM port. Install the driver from the chip maker, then plug it in "
+                              "again.", chip=chip)))
+    return items
+
+
 def _item(ident: str, status: str, title: str, detail: str, **extra) -> dict:
     return {"id": ident, "status": status, "title": title, "detail": detail, **extra}
 
@@ -303,8 +336,8 @@ def _item(ident: str, status: str, title: str, detail: str, **extra) -> dict:
 async def check(data_folder: Path, models: list[str], provider_urls: list[str] | None = None,
                 ai_accounts: int = 0, update: dict | None = None) -> dict:
     """The whole system check for the setup page. models: the Bambu model series set up or found in the network."""
-    hw, online, servers = await asyncio.gather(asyncio.to_thread(hardware), internet(),
-                                               local_servers(provider_urls))
+    hw, online, servers, attached = await asyncio.gather(asyncio.to_thread(hardware), internet(),
+                                                         local_servers(provider_urls), asyncio.to_thread(usb_check))
     container = in_container()
     items = [_item("system", "ok", tr("Operating system"), system_name() + (tr(", in Docker") if container else ""))]
     newer = bool(update and update.get("available"))
@@ -340,6 +373,7 @@ async def check(data_folder: Path, models: list[str], provider_urls: list[str] |
     else:
         parts.append(tr("no graphics card for AI"))
     items.append(_item("hardware", "info", tr("Memory and graphics card"), ", ".join(parts)))
+    items += attached
     with_models = [s for s in servers if s["models"]]
     recommended = ("local" if with_models or tier == "large" else "chatgpt")
     if ai_accounts:

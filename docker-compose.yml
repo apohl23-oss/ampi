@@ -13,3 +13,9 @@ services:
       - ./data:/data
       # Optional for the voice chain over SSH: mount key and known_hosts read-only
       # - ./ssh:/root/.ssh:ro
+    # Optional: a printer board or a webcam plugged into this computer by USB. The container sees only the devices
+    # listed here; keep the name the same inside. Whether a NAS has the drivers for USB serial adapters and webcams
+    # depends on its model and system version: check with "ls /dev/ttyUSB* /dev/ttyACM* /dev/video*" on the NAS.
+    # devices:
+    #   - /dev/ttyUSB0:/dev/ttyUSB0
+    #   - /dev/video0:/dev/video0

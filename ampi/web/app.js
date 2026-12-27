@@ -6281,7 +6281,7 @@ $("#chat-fab .fab-face").replaceChildren(ampiFigure("ok", 44, { face: true, labe
    Everything it sets goes through /api/setup/*; the server checks each field again. */
 const SETUP = { step: 0, reached: 0, check: null, checkError: "", found: null, searching: false, searchError: "",
   container: false, cards: {}, manual: null, jobs: {}, ai: null, aiBusy: "", aiError: "", aiResult: null,
-  later: false, finished: false };
+  later: false, finished: false, usb: null, usbChecks: {} };
 const setupDialog = $("#setup-dialog");
 const setupLocal = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const FFMPEG_FREE = /^(p1|a1)/;         // Bambu models whose camera sends JPEG frames (no ffmpeg needed)
@@ -6380,6 +6380,8 @@ async function setupSearch() {
     const r = await api("/api/setup/discover", { method: "POST", body: {} });
     SETUP.found = r.printers || [];
     SETUP.container = !!r.container;
+    SETUP.usb = r.usb || null;
+    SETUP.usbChecks = {};                // a port found anew may be another board: no old result for it
   } catch (e) {
     SETUP.searchError = e.message;
     SETUP.found = SETUP.found || [];
@@ -6599,7 +6601,7 @@ function setupCheckRow(item) {
   if (cam) detail += ` ${t("In your network I saw a {name}.", { name: cam })}`;
   const extra = [];
   if (job && job.state === "failed") extra.push(h("p", { class: "setup-error" }, job.message));
-  if (item.install && !item.auto && item.command) {
+  if (item.command && !(item.install && item.auto)) {
     extra.push(setupCommand(item.command),
       h("p", { class: "setup-small" }, t("Open a terminal, paste the command and enter your password. Then press “Check again”.")));
   }
@@ -6698,6 +6700,47 @@ function setupOtherCard(f) {
   const sub = [f.product && f.product !== f.name ? f.product : "", f.host, t("not supported yet")].filter(Boolean);
   return h("div", { class: "setup-card unsupported" }, setupIcon("printer", 34), h("div", { class: "setup-card-text" },
     h("div", { class: "setup-card-name" }, f.name || f.product), h("div", { class: "muted" }, sub.join(" · "))));
+}
+
+// Plugged in by USB: a serial port is only a hint until the user presses "Check" (opening it restarts many boards)
+function setupUsbCard(p) {
+  const state = SETUP.usbChecks[p.key] || {};
+  const hint = { adapter: t("USB serial adapter, maybe a printer board"), board: t("Probably a printer board"),
+    printer: t("Prusa printer"), klipper: t("Board with Klipper firmware") }[p.kind] || t("USB serial device");
+  const sub = [p.chip && p.chip !== p.name ? p.chip : "", p.port, hint].filter(Boolean).join(" · ");
+  const side = p.kind === "klipper" ? null : state.busy ? h("span", { class: "setup-wait" }, t("Checking …"))
+    : h("button", { type: "button", class: "plain setup-act", onclick: () => setupUsbCheck(p) },
+      state.result ? t("Check again") : t("Check"));
+  const parts = [setupIcon("printer", 34), h("div", { class: "setup-card-text" },
+    h("div", { class: "setup-card-name" }, p.name || p.chip || p.port), h("div", { class: "muted" }, sub)), side];
+  const note = p.kind === "klipper" ? t("AMPI talks to the computer that runs Klipper: set that up from the network list or by its address.")
+    : state.result ? state.result.message : "";
+  if (note) parts.push(h("p", { class: `${state.result && !state.result.ok ? "setup-error" : "setup-small"} setup-wide` }, note));
+  return h("div", { class: "setup-card" }, ...parts);
+}
+async function setupUsbCheck(p) {
+  if (!(await confirmBox(t("Opening {port} restarts many boards, and a print running from their SD card stops. Check it now?", { port: p.port }), t("Check")))) return;
+  SETUP.usbChecks[p.key] = { busy: true };
+  renderSetup();
+  let result;
+  try {
+    result = await api("/api/setup/usb-check", { method: "POST", body: { key: p.key } });
+  } catch (e) {
+    result = { ok: false, message: e.message };
+  }
+  SETUP.usbChecks[p.key] = { busy: false, result };
+  renderSetup();
+}
+function setupUsb() {
+  const u = SETUP.usb;
+  const serial = (u && u.serial) || [], cameras = (u && u.cameras) || [];
+  if (SETUP.searching || (!serial.length && !cameras.length)) return null;
+  return [h("p", { class: "setup-small setup-others" }, t("Plugged by USB into the computer AMPI runs on:")),
+    serial.length ? h("div", { class: "setup-cards" }, serial.map(setupUsbCard)) : null,
+    serial.some((p) => p.kind !== "klipper")
+      ? h("p", { class: "setup-small" }, t("“Check” opens the port and asks the board which firmware it runs. Many boards restart when the port opens: do not check a printer that is printing."))
+      : null,
+    cameras.length ? h("p", { class: "setup-small" }, t("Cameras: {names}", { names: cameras.map((c) => c.name).join(", ") })) : null];
 }
 
 function setupPasswordField(card, key, connect, optional = false) {
@@ -6817,6 +6860,7 @@ function setupPrinters() {
     others.length && !SETUP.searching ? [h("p", { class: "setup-small setup-others" },
       t("Also in the network, not supported by AMPI yet:")), h("div", { class: "setup-cards" }, others.map(setupOtherCard))]
       : null,
+    setupUsb(),
     h("div", { class: "setup-links" },
       h("button", { type: "button", class: "link setup-link", disabled: SETUP.searching, onclick: setupSearch }, t("Search once more")),
       h("button", { type: "button", class: "link setup-link", "aria-expanded": String(!!SETUP.manual), onclick: () => {

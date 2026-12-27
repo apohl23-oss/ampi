@@ -12,7 +12,7 @@ import json
 import platform
 from typing import Any
 
-from . import __version__, diagnose, fixes
+from . import __version__, diagnose, fixes, usb
 from .discovery import clean
 from .i18n import tr
 
@@ -53,6 +53,21 @@ def found_for_ai(found: list[dict]) -> list[dict]:
                                    else tr("nothing, only a tap on Add"))
         out.append(item)
     return out
+
+
+def usb_for_ai(found: dict | None) -> dict:
+    """The USB devices of the search as the model sees them: the port the system uses now (COM3, /dev/ttyUSB0;
+    on macOS without the serial number in its name), never the stable Linux name; no serial numbers."""
+    found = found or {}
+    hints = {"adapter": tr("USB serial adapter, maybe a printer board"), "board": tr("probably a printer board"),
+             "printer": tr("a Prusa printer"),
+             "klipper": tr("a board with Klipper firmware (driven by its Klipper computer, not by USB)")}
+    serial = [{"port": clean(usb.public_port(p.get("port") or ""), 40), "chip": clean(p.get("chip"), 40), "name": clean(p.get("name")),
+               "hint": hints.get(p.get("kind"), tr("USB serial device"))} for p in found.get("serial") or []]
+    return {"serial": serial, "cameras": [clean(c.get("name")) for c in found.get("cameras") or []],
+            "note": tr("What runs on a USB board only the check tells: the user presses “Check” for it in the setup "
+                       "assistant (opening the port restarts many boards, so only when it does not print). AMPI cannot "
+                       "control printers over USB yet.")}
 
 
 SETUP_KEYS = ("type", "host", "port", "name", "product", "model", "serial", "password", "supported", "known",
