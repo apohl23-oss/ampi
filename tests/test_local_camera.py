@@ -246,6 +246,7 @@ def test_error_lines_lose_the_device_and_say_what_they_mean(monkeypatch):
     scrubbed = local_camera._scrub(line, CAMS[0])
     assert "TEST0001" not in scrubbed and scrubbed.startswith("Cannot open video device")
     assert "TEST" not in local_camera._scrub("open /dev/v4l/by-path/pci-TEST9-usb-0:1:1.0-video-index0", {})
+    monkeypatch.setattr(local_camera.sys, "platform", "linux")      # macOS explains a missing permission otherwise
     assert "Close it" in local_camera.explain([line])
     assert "group video" in local_camera.explain(["Cannot open video device /dev/video0: Permission denied"])
     monkeypatch.setattr(local_camera.sys, "platform", "darwin")
@@ -455,7 +456,9 @@ def test_a_camera_that_stalls_or_never_sends_says_so_in_plain_words(quick, ways,
         ways([("copy", quiet)])
         cam = webcam()
         assert await cam.snapshot() is None
-        assert cam.error == "The camera on this computer sent no image in time."
+        # macOS gives a program without camera access no error, only no images: there that is what it says
+        assert cam.error == (local_camera.explain([local_camera.NO_IMAGE])
+                             or "The camera on this computer sent no image in time.")
     asyncio.run(scenario())
 
 
