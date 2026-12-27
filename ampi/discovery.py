@@ -435,9 +435,11 @@ def local_sender(address: str) -> bool:
     return False
 
 
-def _broadcast(probes: list[tuple[bytes, tuple[str, int]]], seconds: float, interfaces: list[str]) -> list[tuple]:
+def _broadcast(probes: list[tuple[bytes, tuple[str, int]]], seconds: float, interfaces: list[str],
+               size: int = 4096) -> list[tuple]:
     """Blocking: sends the probes at each RESEND_S offset (multicast on every interface) and collects up to
-    MAX_DATAGRAMS (data, sender) pairs for `seconds`."""
+    MAX_DATAGRAMS (data, sender) pairs for `seconds`. size: the largest answer read (Windows drops a datagram that
+    does not fit, where other systems cut it)."""
     answers: list[tuple[bytes, str]] = []
     s = None
     try:
@@ -455,7 +457,7 @@ def _broadcast(probes: list[tuple[bytes, tuple[str, int]]], seconds: float, inte
             ready, _, _ = select.select([s], [], [], max(wait, 0))
             if ready:
                 with contextlib.suppress(OSError):
-                    data, addr = s.recvfrom(4096)
+                    data, addr = s.recvfrom(size)
                     if len(answers) < MAX_DATAGRAMS:
                         answers.append((data, addr[0]))
     except OSError as exc:

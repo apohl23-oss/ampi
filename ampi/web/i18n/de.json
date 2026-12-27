@@ -1537,6 +1537,20 @@
   "{address} is now the camera address. Save the settings to keep it.": "{address} ist jetzt die Kamera-Adresse. Speichere die Einstellungen, um sie zu behalten.",
   "Cameras plugged into the computer AMPI runs on:": "Kameras am Computer, auf dem AMPI läuft:",
   "No camera found on the computer AMPI runs on.": "Am Computer, auf dem AMPI läuft, wurde keine Kamera gefunden.",
-  "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type. usb:<name> takes a USB camera on AMPI's computer, rpicam:0 a Raspberry Pi camera module.": "Stream-Adresse der Kamera. Leer heißt: AMPI sucht die üblichen Adressen des Druckertyps. usb:<Name> nimmt eine USB-Kamera am AMPI-Computer, rpicam:0 ein Raspberry-Pi-Kameramodul.",
-  "Same name as another camera: #1 and #2 can swap when they are plugged in again.": "Gleicher Name wie eine andere Kamera: #1 und #2 können nach dem Umstecken tauschen."
+  "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type. usb:<name> is a USB camera on AMPI's computer, rpicam:0 a Pi camera module, rtsp://… a network camera (sign-in below).": "Stream-Adresse der Kamera. Leer heißt: AMPI sucht die üblichen Adressen des Druckertyps. usb:<Name> ist eine USB-Kamera an AMPIs Rechner, rpicam:0 ein Pi-Kameramodul, rtsp://… eine Netzwerkkamera (Anmeldung darunter).",
+  "Same name as another camera: #1 and #2 can swap when they are plugged in again.": "Gleicher Name wie eine andere Kamera: #1 und #2 können nach dem Umstecken tauschen.",
+  "The user name of a network camera (rtsp://…), if it asks for one. AMPI signs in with it for the stream and when it reads the camera's streams.": "Der Benutzername einer Netzwerkkamera (rtsp://…), falls sie einen verlangt. AMPI meldet sich damit für den Videostrom an und wenn es die Videoströme der Kamera ausliest.",
+  "The password of a network camera. AMPI keeps it apart from the address and hides it like every access code.": "Das Passwort einer Netzwerkkamera. AMPI speichert es getrennt von der Adresse und verdeckt es wie jeden Zugangscode.",
+  "Sign-in for a network camera": "Anmeldung für eine Netzwerkkamera",
+  "User name": "Benutzername",
+  "Find a network camera": "Netzwerkkamera suchen",
+  "Looking for network cameras … (a few seconds)": "Suche Netzwerkkameras … (einige Sekunden)",
+  "Asking the camera for its streams …": "Frage die Kamera nach ihren Videoströmen …",
+  "Streams of this camera: the recommended one is light to decode and enough for the print check.": "Videoströme dieser Kamera: Der empfohlene lässt sich leicht dekodieren und reicht für die Druckprüfung.",
+  "IP address of the camera": "IP-Adresse der Kamera",
+  "Network cameras (ONVIF) in the home network:": "Netzwerkkameras (ONVIF) im Heimnetz:",
+  "AMPI runs in Docker and cannot search the home network from there. Enter the camera's IP address below.": "AMPI läuft in Docker und kann von dort das Heimnetz nicht durchsuchen. Gib unten die IP-Adresse der Kamera ein.",
+  "No network camera answered. Many cameras only answer once ONVIF is switched on in their own settings; you can also enter the IP address.": "Keine Netzwerkkamera hat geantwortet. Viele Kameras antworten erst, wenn ONVIF in ihren eigenen Einstellungen eingeschaltet ist; du kannst auch die IP-Adresse eingeben.",
+  "Show streams": "Videoströme zeigen",
+  "AMPI signs in with the user name and password under “Sign-in for a network camera”.": "AMPI meldet sich mit Benutzername und Passwort unter „Anmeldung für eine Netzwerkkamera“ an."
 }

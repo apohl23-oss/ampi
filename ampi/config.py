@@ -9,11 +9,13 @@ import logging
 import re
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import unquote, urlsplit
 
 from . import costs
 from .i18n import N_, tr, tr_marked
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS, normalize_materials
-from .plugins import FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN, RESERVED_FIELD_KEYS, RESERVED_KEYS, RUNTIMES
+from .plugins import (CAMERA_LOGIN_KEYS, FIELD_KEY_PATTERN, ID_PATTERN, KEY_PATTERN, RESERVED_FIELD_KEYS,
+                      RESERVED_KEYS, RUNTIMES)
 from .printer_files import normalize_settings as normalize_storage
 from .printers import BUILT_IN as BUILT_IN_DRIVERS
 from .storage import read_json, restrict, slugify, write_json
@@ -22,7 +24,8 @@ log = logging.getLogger(__name__)
 
 MASK = "********"
 SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "mcp_token", "password", "secret",
-               "obico_token"}
+               "obico_token", "camera_password"}
+MAX_CAMERA_LOGIN = 128      # characters of a network camera's user name and of its password
 
 # The printer types that come with AMPI, as printers.BUILT_IN lists them; anything else that is a key stands for a
 # building block (plugins.py).
@@ -230,6 +233,28 @@ def keep_plugin_fields(raw: dict, out: dict, reserved: tuple[str, ...] = ()) -> 
     return out
 
 
+def camera_host(address: Any) -> str:
+    """The host a camera address names, in lower case ("" for none): a saved camera password belongs to it."""
+    try:
+        return (urlsplit(str(address or "").strip()).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def split_camera_login(url: str) -> tuple[str, str, str]:
+    """An rtsp:// or rtsps:// address with a login in it: (the address without it, user, password), decoded. Any other
+    address comes back as it is, with an empty login (an http:// camera may need its login where it is)."""
+    scheme, sep, rest = url.partition("://")      # by hand: a login comes out of a malformed address too
+    if not sep or scheme.lower() not in ("rtsp", "rtsps"):
+        return url, "", ""
+    cut = min((i for i in (rest.find(c) for c in "/?#") if i >= 0), default=len(rest))
+    login, at, host = rest[:cut].rpartition("@")
+    if not at:
+        return url, "", ""
+    user, _, password = login.partition(":")
+    return f"{scheme}://{host}{rest[cut:]}", unquote(user), unquote(password)
+
+
 def normalize_printer(p: dict, existing: set[str]) -> dict:
     out = {
         "id": p.get("id") or make_printer_id(p.get("name", ""), existing),
@@ -239,6 +264,16 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
         "host": (p.get("host") or "").strip(),
         "camera_url": (p.get("camera_url") or "").strip(),
     }
+    # A network camera's sign-in, apart from its address so that the password is masked like every secret; for
+    # every printer type, and only when set (a printer without a network camera stays as it was). A login typed
+    # into an rtsp:// address moves here; the fields win over it.
+    out["camera_url"], url_user, url_password = split_camera_login(out["camera_url"])
+    user = (str(p.get("camera_user") or "").strip() or url_user.strip())[:MAX_CAMERA_LOGIN]
+    password = str(p.get("camera_password") or url_password or "")[:MAX_CAMERA_LOGIN]
+    if user:
+        out["camera_user"] = user
+    if password:
+        out["camera_password"] = password
     if out["type"] == "moonraker":
         out["port"] = int(p.get("port") or 80)
         out["api_key"] = p.get("api_key", "")
@@ -269,8 +304,9 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
         out["control"] = bool(p.get("control", False))
     else:
         # A printer from a building block: its extra settings stay, but only plain values under a sensible key,
-        # so an old or hand-edited file cannot keep whatever the plugin form once sent.
-        keep_plugin_fields(p, out)
+        # so an old or hand-edited file cannot keep whatever the plugin form once sent. An empty camera sign-in is
+        # no field of the block either.
+        keep_plugin_fields(p, out, CAMERA_LOGIN_KEYS)
     if out["type"] in HOURS_BEFORE_TYPES:
         hours = print_hours_before(p.get("print_hours_before"))
         if hours:
@@ -451,13 +487,15 @@ def mask_secrets(data: Any) -> Any:
 
 
 def restore_secrets(new: Any, old: Any) -> Any:
-    """Replaces MASK placeholders in new with the stored values from old."""
+    """Replaces MASK placeholders in new with the stored values from old. A camera password only comes back for the
+    same camera host: one saved with a new camera address would go to whatever device that address names."""
     if isinstance(new, dict):
         old = old if isinstance(old, dict) else {}
         out = {}
         for k, v in new.items():
             if k in SECRET_KEYS and v == MASK:
-                out[k] = old.get(k, "")
+                same = k != "camera_password" or camera_host(new.get("camera_url")) == camera_host(old.get("camera_url"))
+                out[k] = old.get(k, "") if same else ""
             else:
                 out[k] = restore_secrets(v, old.get(k))
         return out

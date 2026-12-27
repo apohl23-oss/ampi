@@ -826,6 +826,7 @@ th > label { display: inline-flex; align-items: center; cursor: help; }
 
 /* ---------- Connection test (settings → printers) ---------- */
 .local-cams { margin-top: 8px; }
+.fields > details.camera-login { grid-column: 1 / -1; margin: 0; }
 .local-cam span { min-width: 12em; }
 .cam-preview { display: block; max-width: 100%; max-height: 260px; margin-top: 8px; border-radius: var(--radius-sm); }
 .test-result { margin: 8px 0 0; padding: 8px 10px; border-radius: var(--radius-sm); font-size: 13px; }

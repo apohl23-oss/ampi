@@ -3,7 +3,8 @@ with its own check, for the printer types it belongs to. A proposal only takes e
 after a backup; it can be undone for a while.
 
 Addresses, serial numbers, access codes, passwords and API keys are never on the list: a changed address would send
-the printer's credentials to another device, and a secret never passes through a model. A camera address the
+the printer's credentials to another device, and a secret never passes through a model. For the same reason a camera
+address may only move to another host while no camera password is saved. A camera address the
 assistant proposes must stay in the home network (the printer's own host, a private address or a .local name), and
 it is shown masked wherever it appears (confirmation, undo, events), as it may hold a password itself."""
 
@@ -13,7 +14,7 @@ import ipaddress
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from .config import MAX_HOURS_BEFORE, print_hours_before
+from .config import MAX_HOURS_BEFORE, camera_host, print_hours_before
 from .discovery import clean
 from .i18n import N_, tr, tr_marked
 from .setup_api import BAMBU_SERIES
@@ -110,6 +111,10 @@ def check(cfg: dict, key: str, value) -> tuple[object, object]:
             # AMPI fetches the image from there (some drivers with the printer's key): never from outside
             raise ValueError(tr("The assistant may only set a camera address in the home network. Enter other "
                                 "addresses in Settings."))
+        if new and cfg.get("camera_password") and camera_host(new) != camera_host(before):
+            # the saved camera password belongs to the camera's host: it would go to the new device with the address
+            raise ValueError(tr("The camera's saved password belongs to its current address. Enter the address of "
+                                "another camera in Settings, together with its password."))
     elif key == "model":
         new = text.lower().replace(" ", "")
         allowed = BAMBU_SERIES if kind == "bambu" else FLASHFORGE_MODELS

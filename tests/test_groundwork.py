@@ -67,8 +67,9 @@ def test_the_kinds_are_the_contract():
 
 
 def test_the_reserved_keys_are_the_contract():
+    assert plugins.CAMERA_LOGIN_KEYS == ("camera_user", "camera_password")
     assert RESERVED_FIELD_KEYS == {
-        "printer": plugins.GENERIC_PRINTER_KEYS,
+        "printer": (*plugins.GENERIC_PRINTER_KEYS, "camera_user", "camera_password"),
         "ai": ("id", "name", "kind", "enabled"),
         "notify": ("id", "name", "url", "enabled", "format", "events", "secret"),
         "tts": (),

@@ -113,6 +113,31 @@ wird, und gibt sie etwa 30 Sekunden danach wieder frei.
   Kamera). macOS gibt Kameras nur dem Benutzer, der am Bildschirm angemeldet ist; ohne Freigabe kommt kein Bild.
 - Eine Webcam kann immer nur ein Programm nutzen: einen Videoanruf oder OBS schließen, der sie belegt.
 
+### Eine Netzwerkkamera (RTSP / ONVIF)
+
+Jeder Druckertyp kann eine IP-Kamera im Heimnetz nutzen. **Einstellungen → Drucker → Netzwerkkamera suchen** fragt
+das Heimnetz nach ONVIF-Kameras (oder nimmt die IP-Adresse der Kamera, falls sie auf die Suche nicht antwortet).
+Vorher Benutzername und Passwort der Kamera unter **Anmeldung für eine Netzwerkkamera** eintragen; *Videoströme zeigen*
+liest dann die Videoströme der Kamera aus, *empfohlen* markiert den leichten zweiten Strom, der für die
+Fehldruckerkennung reicht und einen Raspberry Pi schont. *Vorschau* zeigt ein Bild, *Verwenden* trägt die
+Kamera-Adresse ein (`rtsp://…`), danach speichern. Eine bekannte Kamera-Adresse geht genauso: einfach ins Feld
+Kamera-URL eintragen.
+
+- **ffmpeg** nimmt den Videostrom auf (wie bei einer USB-Kamera), zuerst über TCP, damit er durch Firewalls kommt und
+  keine Bilder verliert.
+- Benutzername und Passwort stehen nicht in der Adresse: AMPI speichert das Passwort verdeckt wie jeden Zugangscode
+  und entfernt beides aus jeder Meldung, jeder Logzeile und jedem Bericht. Eine in eine `rtsp://`-Adresse getippte
+  Anmeldung verschiebt AMPI beim Speichern in diese Felder. Nur wenn eine Kamera die Anmeldung in ihrer eigenen
+  Adresse verlangt (manche günstige Kameras schreiben sie in den Pfad), bleibt sie dort stehen.
+- Ein gespeichertes Passwort gehört zu der Kamera-Adresse (IP-Adresse oder Name), mit der es gespeichert wurde: Nach
+  einer Änderung der Adresse das Passwort neu eingeben.
+- AMPI liest nur von der Kamera und ändert nie ihre Einstellungen. Suche, Videoströme und Vorschau fragen nur Kameras
+  im Heimnetz, und AMPI folgt keiner Adresse, mit der die Kamera auf ein anderes Gerät zeigt.
+- ffmpeg bekommt beim Start die Adresse samt Anmeldung: Auf einem Rechner mit mehreren Benutzerkonten können die
+  anderen Konten sie in der Prozessliste sehen.
+- Viele Kameras antworten über ONVIF erst, wenn es auf ihrer eigenen Webseite eingeschaltet ist (oft mit eigenem
+  Benutzer). In Docker erreicht die Suche das Heimnetz nicht: dann die IP-Adresse eingeben.
+
 ## 4. Die Geräteansicht
 
 **Steuerung → Gerät** funktioniert wie das Display des Druckers: Eine Temperatur antippen und das Ziel am

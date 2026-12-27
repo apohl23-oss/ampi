@@ -4394,7 +4394,9 @@ const SETTINGS_HELP = {
   "printers[].port": "Network port of the printer's web interface or API. 80 for the web interface, 7125 for Moonraker directly.",
   "printers[].password": "Only needed if a password is set on the Duet (M551). Leave it empty otherwise.",
   "printers[].api_key": "Only needed if Moonraker requires a key. Leave it empty for the usual local setup.",
-  "printers[].camera_url": "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type. usb:<name> takes a USB camera on AMPI's computer, rpicam:0 a Raspberry Pi camera module.",
+  "printers[].camera_url": "Stream address of the camera. Empty means AMPI looks for the usual addresses of the printer type. usb:<name> is a USB camera on AMPI's computer, rpicam:0 a Pi camera module, rtsp://… a network camera (sign-in below).",
+  "printers[].camera_user": "The user name of a network camera (rtsp://…), if it asks for one. AMPI signs in with it for the stream and when it reads the camera's streams.",
+  "printers[].camera_password": "The password of a network camera. AMPI keeps it apart from the address and hides it like every access code.",
   "printers[].enabled": "Switches this printer off in AMPI without deleting it: no cards, no monitoring, no announcements.",
   "bambu.hms_texts": "Lets AMPI load Bambu Lab's HMS texts once per model, so messages read as text instead of a code. Applies to all Bambu printers.",
   "ai.enabled": "Turns the assistant, the AI image check and the AI watcher on or off. Needs at least one active provider below.",
@@ -5007,18 +5009,30 @@ async function renderSettings(reload = true) {
 
   // A camera plugged into the computer AMPI runs on as the printer's camera: the list fills in its address
   // ("usb:<name>", "rpicam:0"); a preview shows which camera an entry is before it is chosen
+  // The USB and the network camera list share one box: the last one opened wins, a late answer of the other is dropped,
+  // and the button that opened a list waits until its answer is there.
+  const openList = (box, btn) => {
+    const id = String(Number(box.dataset.run || 0) + 1);
+    box.dataset.run = id;
+    box.hidden = false;
+    if (btn) btn.disabled = true;
+    return { current: () => box.dataset.run === id, done: () => { if (btn) btn.disabled = false; } };
+  };
   const pickLocalCamera = (i) => async (ev) => {
     const box = ev.target.closest(".printer-box").querySelector(".local-cams");
     const input = (fields.find((f) => f.path === `printers.${i}.camera_url`) || {}).el;
-    box.hidden = false;
+    const run = openList(box, ev.currentTarget);
     box.replaceChildren(h("p", { class: "hint" }, t("Looking for cameras …")));
     let r;
     try {
       r = await api("/api/cameras/local");
     } catch (e) {
-      box.replaceChildren(h("p", { class: "notice" }, e.message));
+      if (run.current()) box.replaceChildren(h("p", { class: "notice" }, e.message));
       return;
+    } finally {
+      run.done();
     }
+    if (!run.current()) return;
     const preview = h("img", { class: "cam-preview", alt: t("Preview"), hidden: true });
     const status = h("p", { class: "hint", "aria-live": "polite" });
     const show = async (cam, btn) => {
@@ -5052,6 +5066,87 @@ async function renderSettings(reload = true) {
         h("button", { class: "plain", type: "button", onclick: (e) => show(cam, e.currentTarget) }, t("Preview")),
         h("button", { class: "plain", type: "button", onclick: () => use(cam) }, t("Use")))),
       preview, status));
+  };
+
+  // A network camera (ONVIF) as the printer's camera: the search lists the cameras in the home network (or the user
+  // types the camera's IP address), AMPI reads the camera's streams with the sign-in of the form, the light sub stream
+  // recommended, and a preview shows a stream before it becomes the camera address. A masked password stands for the
+  // saved one; the server takes it only for the camera it was saved with.
+  const pickNetworkCamera = (i) => async (ev) => {
+    const box = ev.target.closest(".printer-box").querySelector(".local-cams");
+    const el = (key) => (fields.find((f) => f.path === `printers.${i}.${key}`) || {}).el;
+    const login = () => ({ user: (el("camera_user") || {}).value || "", password: (el("camera_password") || {}).value || "",
+      printer: (c.printers[i] && c.printers[i].id) || "" });
+    const run = openList(box, ev.currentTarget);
+    box.replaceChildren(h("p", { class: "hint" }, t("Looking for network cameras … (a few seconds)")));
+    let r;
+    try {
+      r = await api("/api/cameras/network/search", { method: "POST", body: {} });
+    } catch (e) {
+      if (run.current()) box.replaceChildren(h("p", { class: "notice" }, e.message));
+      return;
+    } finally {
+      run.done();
+    }
+    if (!run.current()) return;
+    const streams = h("div", {});
+    const preview = h("img", { class: "cam-preview", alt: t("Preview"), hidden: true });
+    const status = h("p", { class: "hint", "aria-live": "polite" });
+    const show = async (stream, btn) => {
+      btn.disabled = true;
+      status.textContent = t("Taking a picture … (up to 15 s)");
+      try {
+        const blob = await api("/api/cameras/network/preview", { method: "POST", body: { address: stream.address, ...login() } });
+        const old = preview.src;
+        preview.src = URL.createObjectURL(blob);
+        if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+        preview.hidden = false;
+        status.textContent = stream.name;
+      } catch (e) {
+        preview.hidden = true;
+        status.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    const use = (stream) => {
+      const input = el("camera_url");
+      if (input) input.value = stream.address;
+      status.textContent = t("{address} is now the camera address. Save the settings to keep it.", { address: stream.address });
+    };
+    const describe = (s) => [s.width && s.height ? `${s.width}×${s.height}` : "", s.encoding, s.fps ? `${s.fps} fps` : ""]
+      .filter(Boolean).join(" · ");
+    const ask = async (address, btn) => {
+      btn.disabled = true;
+      fill(streams, h("p", { class: "hint" }, t("Asking the camera for its streams …")));
+      try {
+        const res = await api("/api/cameras/network/streams", { method: "POST", body: { address, ...login() } });
+        fill(streams,
+          h("p", { class: "hint" }, t("Streams of this camera: the recommended one is light to decode and enough for the print check.")),
+          res.profiles.map((s) => h("div", { class: "row local-cam" },
+            h("span", {}, s.name, " ", h("small", { class: "muted" }, describe(s)),
+              s.token === res.choice ? [" ", h("span", { class: "badge" }, t("recommended"))] : null),
+            h("button", { class: "plain", type: "button", onclick: (e) => show(s, e.currentTarget) }, t("Preview")),
+            h("button", { class: "plain", type: "button", onclick: () => use(s) }, t("Use")))));
+      } catch (e) {
+        fill(streams, h("p", { class: "notice" }, e.message));
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    const typed = h("input", { type: "text", placeholder: "192.168.1.50", "aria-label": t("IP address of the camera"),
+      autocomplete: "off" });
+    box.replaceChildren(h("div", {},
+      h("p", { class: "hint" }, t("Network cameras (ONVIF) in the home network:")),
+      r.container ? h("p", { class: "notice" }, t("AMPI runs in Docker and cannot search the home network from there. Enter the camera's IP address below.")) : null,
+      r.cameras.length || r.container ? null : h("p", { class: "muted" }, t("No network camera answered. Many cameras only answer once ONVIF is switched on in their own settings; you can also enter the IP address.")),
+      r.cameras.map((cam) => h("div", { class: "row local-cam" },
+        h("span", {}, cam.name, " ", h("small", { class: "muted" }, [cam.hardware, cam.host].filter(Boolean).join(" · "))),
+        h("button", { class: "plain", type: "button", onclick: (e) => ask(cam.xaddr, e.currentTarget) }, t("Show streams")))),
+      h("div", { class: "row local-cam" }, typed,
+        h("button", { class: "plain", type: "button", onclick: (e) => ask(typed.value.trim(), e.currentTarget) }, t("Show streams"))),
+      h("p", { class: "hint" }, t("AMPI signs in with the user name and password under “Sign-in for a network camera”.")),
+      streams, preview, status));
   };
 
   const pluginList = (S.plugins && S.plugins.plugins) || [];
@@ -5185,10 +5280,17 @@ async function renderSettings(reload = true) {
           field(t("API key (optional)"), `printers.${i}.api_key`, "secret"),
         ] : pluginFieldsFor("printer", p.type, `printers.${i}`)),
         field(t("Camera URL (optional)"), `printers.${i}.camera_url`, "text", { placeholder: t("empty = detect automatically") }),
+        // a closed group keeps its inputs, so collectConfig() reads them; open when a sign-in is set
+        h("details", { class: "advanced camera-login", open: !!(p.camera_user || p.camera_password) },
+          h("summary", {}, t("Sign-in for a network camera")),
+          h("div", { class: "fields" },
+            field(t("User name"), `printers.${i}.camera_user`, "text", { placeholder: "admin" }),
+            field(t("Password"), `printers.${i}.camera_password`, "secret"))),
         field(t("Use this printer"), `printers.${i}.enabled`, "bool")),
       h("div", { class: "row", style: "margin-top:8px" },
         h("button", { class: "plain", type: "button", onclick: testPrinter(i) }, t("Test connection")),
         h("button", { class: "plain", type: "button", onclick: pickLocalCamera(i) }, t("Use a USB camera")),
+        h("button", { class: "plain", type: "button", onclick: pickNetworkCamera(i) }, t("Find a network camera")),
         h("button", { class: "ghost", type: "button", onclick: () => {
           S.config = collectConfig();
           S.config.printers.splice(i, 1);

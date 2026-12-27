@@ -86,7 +86,8 @@ def _sanitize(data: Any, secrets: list[str], key: str) -> Any:
 
 def secrets_of(cfg: dict) -> list[str]:
     """Values of a printer configuration that must not appear in a report."""
-    values = [cfg.get(k) for k in ("host", "serial", "access_code", "api_key", "password", "camera_url")]
+    values = [cfg.get(k) for k in ("host", "serial", "access_code", "api_key", "password", "camera_url",
+                                   "camera_user", "camera_password")]
     camera = cfg.get("camera_url") or ""
     if "://" in camera:
         values.append(camera.split("://", 1)[1].split("/", 1)[0])

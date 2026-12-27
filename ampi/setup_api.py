@@ -10,11 +10,12 @@ import copy
 import ipaddress
 import logging
 import re
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from . import discovery, local_camera, sysinfo, usb
-from .config import normalize_printer
+from . import discovery, local_camera, onvif, sysinfo, usb
+from .config import MASK, MAX_CAMERA_LOGIN, camera_host, normalize_printer
 from .i18n import tr
 from .printers import create_driver
 from .printers.base import PrinterError
@@ -49,6 +50,19 @@ DEMO_USB = {
     "cameras_listed": True}
 DEMO_USB_ANSWER = {"ok": True, "baud": 115200, "family": "marlin", "firmware": "Marlin", "version": "2.1.2.5",
                    "machine": "Ender-3 V2", "capabilities": ["AUTOREPORT_TEMP", "EMERGENCY_PARSER", "HOST_ACTION_COMMANDS"]}
+# The network cameras (ONVIF) the demo finds, and the two streams each of them offers
+DEMO_CAMERAS = [
+    {"name": "Print room", "hardware": "Demo IP Camera", "host": "192.0.2.60",
+     "xaddr": "http://192.0.2.60/onvif/device_service"},
+    {"name": "Workshop", "hardware": "Demo IP Camera", "host": "192.0.2.61",
+     "xaddr": "http://192.0.2.61/onvif/device_service"},
+]
+DEMO_STREAMS = [
+    {"token": "main", "name": "MainStream", "encoding": "H264", "width": 2560, "height": 1440, "fps": 25,
+     "path": "/stream1"},
+    {"token": "sub", "name": "SubStream", "encoding": "H264", "width": 640, "height": 360, "fps": 15,
+     "path": "/stream2"},
+]
 
 
 def demo(hub) -> bool:
@@ -82,6 +96,47 @@ def usb_scan() -> dict:
     # of a camera only what the page shows: its device names (devices, ports, Windows' PnP name) can hold serials
     found["cameras"] = [{k: c.get(k, "") for k in ("name", "vid", "pid", "backend")} for c in found["cameras"]]
     return found
+
+
+def camera_login(data: dict, printers: list[dict], address: str) -> tuple[str, str]:
+    """The user name and password for a network camera from what the settings page sends. The form shows a saved
+    password masked: that stands for the printer's saved one, but only for the camera it was saved with (same host),
+    so an address changed in the form never takes the password to another device."""
+    user = str(data.get("user") or "").strip()[:MAX_CAMERA_LOGIN]
+    password = str(data.get("password") or "")[:MAX_CAMERA_LOGIN]
+    if password == MASK:
+        saved = next((p for p in printers if p.get("id") and p.get("id") == data.get("printer")), {})
+        host = camera_host(address)
+        if not host or host != camera_host(saved.get("camera_url")):
+            raise ValueError(tr("Enter the camera's password again: the saved one belongs to another camera address."))
+        password = str(saved.get("camera_password") or "")
+    return user, password
+
+
+def demo_streams(xaddr: str) -> dict:
+    """What a demo camera offers: its two streams with their addresses, the sub stream chosen."""
+    host = urlsplit(xaddr).hostname or "192.0.2.60"
+    host = f"[{host}]" if ":" in host else host
+    profiles = [{**{k: v for k, v in s.items() if k != "path"}, "address": f"rtsp://{host}:554{s['path']}"}
+                for s in DEMO_STREAMS]
+    return {"profiles": profiles, "choice": onvif.sub_stream(profiles)}
+
+
+async def _demo_picture(hub) -> web.Response:
+    """The drawn picture of a demo printer, as a camera preview in the demo."""
+    driver = next((d for d in hub.drivers.values() if d.state.camera), None)
+    if driver is not None:
+        shot = await driver.snapshot()
+    else:                                   # no demo printer with a camera: a driver of its own, closed again
+        driver = create_driver({"id": "demo-camera", "name": "Demo", "type": "demo", "model": "u1"},
+                               lambda state: None)
+        try:
+            shot = await driver.snapshot()
+        finally:
+            await driver.close()
+    if not shot:
+        return web.json_response({"error": tr("No camera image available")}, status=404)
+    return web.Response(body=shot[0], content_type=shot[1], headers={"Cache-Control": "no-store"})
 
 
 def _signed_in_accounts() -> list[dict]:
@@ -167,14 +222,61 @@ def add_routes(app: web.Application, hub_key) -> None:
             return web.json_response({"error": tr("Only a camera on the computer AMPI runs on can be shown here.")},
                                      status=400)
         if demo(hub):                         # the drawn picture of a demo printer
-            driver = next((d for d in hub.drivers.values() if d.state.camera), None) or create_driver(
-                {"id": "demo-camera", "name": "Demo", "type": "demo", "model": "u1"}, lambda state: None)
-            shot = await driver.snapshot()
-            if not shot:
-                return web.json_response({"error": tr("No camera image available")}, status=404)
-            return web.Response(body=shot[0], content_type=shot[1], headers={"Cache-Control": "no-store"})
+            return await _demo_picture(hub)
         try:
             body = await local_camera.camera(address).capture_one()
+        except PrinterError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        return web.Response(body=body, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    async def network_cameras(request: web.Request) -> web.Response:
+        """The network cameras (ONVIF) in the home network, found by WS-Discovery, for a printer's camera address.
+        In Docker the search cannot reach the home network: the page then asks for the camera's IP address."""
+        if demo(_hub(request, hub_key)):
+            await asyncio.sleep(1.0)
+            return web.json_response({"cameras": copy.deepcopy(DEMO_CAMERAS), "container": False})
+        if sysinfo.in_container():
+            return web.json_response({"cameras": [], "container": True})
+        try:
+            cams = await onvif.find_cameras()
+        except Exception as e:                # a broken network query costs only the list
+            log.warning("Network camera search failed: %s", e)
+            cams = []
+        return web.json_response({"cameras": cams, "container": False})
+
+    async def network_camera_streams(request: web.Request) -> web.Response:
+        """The streams of a network camera (one the search found, or an IP address typed in), each with its address,
+        read over ONVIF with the sign-in from the form. Only a camera in the home network is asked."""
+        hub = _hub(request, hub_key)
+        data = await _body(request)
+        xaddr = onvif.device_address(str(data.get("address") or ""))
+        if not xaddr:
+            raise ValueError(tr("Enter the camera's IP address, e.g. 192.168.1.50."))
+        if demo(hub):
+            await asyncio.sleep(1.0)
+            return web.json_response(demo_streams(xaddr))
+        if not onvif.in_home_network(xaddr, ""):
+            raise ValueError(tr("AMPI only asks cameras in the home network."))
+        user, password = camera_login(data, hub.config.get("printers") or [], xaddr)
+        try:
+            return web.json_response(await onvif.read_streams(xaddr, user, password))
+        except onvif.OnvifError as e:
+            raise ValueError(str(e)) from None
+
+    async def network_camera_preview(request: web.Request) -> web.Response:
+        """One image of a network camera's stream (rtsp:// or rtsps:// in the home network), so the user sees a
+        stream before it becomes the camera address."""
+        hub = _hub(request, hub_key)
+        data = await _body(request)
+        address = str(data.get("address") or "").strip()[:local_camera.MAX_ADDRESS]
+        if not local_camera.is_stream(address) or not onvif.in_home_network(address, ""):
+            raise ValueError(tr("Only the stream of a network camera in the home network (rtsp:// or rtsps://) can "
+                                "be shown here."))
+        if demo(hub):
+            return await _demo_picture(hub)
+        user, password = camera_login(data, hub.config.get("printers") or [], address)
+        try:
+            body = await local_camera.camera(address, user, password).capture_one()
         except PrinterError as e:
             return web.json_response({"error": str(e)}, status=404)
         return web.Response(body=body, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -224,6 +326,9 @@ def add_routes(app: web.Application, hub_key) -> None:
     r.add_post("/api/setup/usb-check", usb_check)
     r.add_get("/api/cameras/local", local_cameras)
     r.add_post("/api/cameras/local/preview", local_camera_preview)
+    r.add_post("/api/cameras/network/search", network_cameras)
+    r.add_post("/api/cameras/network/streams", network_camera_streams)
+    r.add_post("/api/cameras/network/preview", network_camera_preview)
     r.add_post("/api/setup/install", install)
     r.add_get("/api/setup/jobs", jobs)
     r.add_post("/api/setup/printer", add_printer)

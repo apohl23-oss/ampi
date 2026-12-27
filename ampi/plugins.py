@@ -37,8 +37,11 @@ ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{1,63}$"
 KEY_PATTERN = r"^[a-z][a-z0-9_-]{1,31}$"
 FIELD_KEY_PATTERN = r"^[a-z_][a-z0-9_]{0,39}$"
 GENERIC_PRINTER_KEYS = ("id", "name", "type", "enabled", "host", "camera_url")
+# A network camera's sign-in (camera_url rtsp://… or rtsps://…): AMPI's own settings, so no field may take these keys,
+# but a block never gets them either: the host captures the stream itself (local_camera.attach).
+CAMERA_LOGIN_KEYS = ("camera_user", "camera_password")
 RESERVED_FIELD_KEYS: dict[str, tuple[str, ...]] = {
-    "printer": GENERIC_PRINTER_KEYS,
+    "printer": (*GENERIC_PRINTER_KEYS, *CAMERA_LOGIN_KEYS),
     "ai": ("id", "name", "kind", "enabled"),
     "notify": ("id", "name", "url", "enabled", "format", "events", "secret"),
     "tts": (),

@@ -5,11 +5,16 @@ One capture process per camera while anyone needs its images (the live view, a s
 JPEG images shared by all of them; it ends a while after the last one. Most webcams send MJPEG themselves, which
 is passed on as it is (hardly any CPU, even on a Raspberry Pi); for the others ffmpeg makes the JPEGs. The address
 names the camera, not its socket or serial number: it survives plugging the camera into another port and puts no
-serial number into the settings. ffmpeg and rpicam-vid run as programs of their own; no library is linked."""
+serial number into the settings. ffmpeg and rpicam-vid run as programs of their own; no library is linked.
+
+A network camera's stream ("rtsp://…", "rtsps://…") runs the same way, for every printer type: one ffmpeg per
+stream, its images shared. Its user name and password come from the printer's settings (camera_user and the masked
+camera_password), never from the address, and every line ffmpeg writes loses them before anyone sees it."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -18,6 +23,7 @@ import sys
 import time
 from collections import deque
 from typing import AsyncIterator, Awaitable, Callable
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from . import usb
 from .camera import _cancel_and_wait
@@ -29,6 +35,7 @@ from .proc import no_window, reap
 log = logging.getLogger(__name__)
 
 SCHEMES = ("usb:", "rpicam:")
+STREAM_SCHEMES = ("rtsp://", "rtsps://")
 WIDTH, HEIGHT = 1280, 720
 FPS = 10                # asked of the camera; the live view takes at most camera.live_fps of it
 ENCODE_FPS = 5          # a camera without MJPEG: ffmpeg encodes, and fewer images spare a Raspberry Pi
@@ -37,14 +44,16 @@ FIRST_IMAGE_S = 12.0    # a capture that brings no image in this time failed
 STALL_S = 20.0          # a running capture that brings no image this long has stalled
 KEEP_S = 20.0           # no viewer and no snapshot for this long: the capture ends (the camera's light goes out)
 FRESH_S = 2.0           # a snapshot takes the running capture's newest image when it is at most this old
-MAX_ADDRESS = 200
+MAX_ADDRESS = 300
 NO_IMAGE = "no image in time"       # put in the error tail for explain() (macOS: no access looks like this);
-STALLED = "the camera stalled"      # never shown: the user reads a translated text instead (_last_error)
+STALLED = "the camera stalled"      # never shown: the user reads a translated text instead (_last_line)
 
 FFMPEG_NOTE = N_("The camera on this computer needs ffmpeg. Install it (Windows: winget install Gyan.FFmpeg, "
                  "macOS: brew install ffmpeg, Linux: the ffmpeg package) and restart AMPI.")
 RPICAM_NOTE = N_("The camera module needs rpicam-apps (Raspberry Pi OS: sudo apt install rpicam-apps). Install it "
                  "and restart AMPI.")
+STREAM_NOTE = N_("A network camera (RTSP) needs ffmpeg on the computer AMPI runs on. Install it (Windows: winget "
+                 "install Gyan.FFmpeg, macOS: brew install ffmpeg, Linux: the ffmpeg package) and restart AMPI.")
 
 _NUMBER = re.compile(r"\s*#\s*(\d{1,2})$")      # the n-th of several cameras with one name
 _MODE = re.compile(r"(\d+)x(\d+)@\[([\d.]+)\s+([\d.]+)\]fps")
@@ -53,6 +62,43 @@ _MODE = re.compile(r"(\d+)x(\d+)@\[([\d.]+)\s+([\d.]+)\]fps")
 def is_local(address) -> bool:
     """Whether a camera address names a camera on this computer rather than one in the network."""
     return str(address or "").strip().lower().startswith(SCHEMES)
+
+
+def is_stream(address) -> bool:
+    """Whether a camera address is a network camera's RTSP stream, which AMPI captures with ffmpeg itself."""
+    return str(address or "").strip().lower().startswith(STREAM_SCHEMES)
+
+
+def captured(address) -> bool:
+    """Whether AMPI runs a capture program for this camera address (one on this computer, or an RTSP stream)."""
+    return is_local(address) or is_stream(address)
+
+
+def with_login(url: str, user: str, password: str) -> str:
+    """A stream address with the user name and password put in (percent-encoded: ffmpeg decodes them, so a password
+    with an @ or : in it still works). An address that holds a login already keeps it."""
+    url = str(url or "").strip()
+    if not user and not password:
+        return url
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    if "@" in parts.netloc:
+        return url
+    login = quote(str(user or ""), safe="") + (":" + quote(str(password or ""), safe="") if password else "")
+    return urlunsplit((parts.scheme, f"{login}@{parts.netloc}", parts.path, parts.query, ""))
+
+
+def stream_commands(url: str, ffmpeg: str | None) -> list[tuple[str, list[str]]]:
+    """The ways to capture a network camera's stream: over TCP first (it passes any firewall and loses no packets),
+    then as ffmpeg chooses. ffmpeg decodes the stream (H.264, H.265 or MJPEG) and makes JPEGs of at most 1280 wide.
+    No -timeout: before ffmpeg 5 it made the RTSP client a server that waits; AMPI's own STALL_S ends a stalled one."""
+    if not ffmpeg or not url:
+        return []
+    base = _ffmpeg_base(ffmpeg)
+    return [("encode", [*base, "-rtsp_transport", "tcp", "-i", url, *_encode(scale=True)]),
+            ("encode", [*base, "-i", url, *_encode(scale=True)])]
 
 
 def address_for(cam: dict, cams: list[dict]) -> str:
@@ -216,12 +262,6 @@ def _scrub(line: str, cam: dict) -> str:
     return clean(text, 200)
 
 
-def _last_error(tail, cam: dict) -> str:
-    """The capture program's last error line for a message, without AMPI's own markers (NO_IMAGE, STALLED)."""
-    line = next((line for line in reversed(tail) if line not in (NO_IMAGE, STALLED)), "")
-    return _scrub(line, cam) if line else ""
-
-
 def explain(lines: list[str]) -> str:
     """What the capture program's last error lines mean for the user, or "" when they say nothing known."""
     text = " ".join(lines).lower()
@@ -237,6 +277,36 @@ def explain(lines: list[str]) -> str:
     if "permission denied" in text:
         return tr("AMPI may not open the camera: the user who runs AMPI needs to be in the group video (see the "
                   "system check).")
+    return ""
+
+
+_URL = re.compile(r"(?i)\b(?:rtsps?|https?)://\S+")
+
+
+def scrub_stream(line: str, secrets: list[str]) -> str:
+    """An error line of ffmpeg about a stream for the page and the report: ffmpeg names the whole address, login
+    included, so every secret goes (as typed and percent-encoded) and every address keeps only its host and path."""
+    from .fixes import mask_url         # here: fixes imports setup_api, which imports this module
+
+    text = usb._LOG_PREFIX.sub("", line)
+    for value in sorted({s for s in secrets if s} | {quote(s, safe="") for s in secrets if s}, key=len, reverse=True):
+        text = text.replace(value, "***")
+    text = _URL.sub(lambda m: mask_url(m.group(0).rstrip(".,:;)")), text)
+    return clean(text, 200)
+
+
+def explain_stream(lines: list[str]) -> str:
+    """What ffmpeg's last error lines about a network camera's stream mean for the user, or "" for anything else."""
+    text = _URL.sub(" ", " ".join(lines)).lower()      # a port or path of the address is no HTTP status
+    if re.search(r"\b401\b", text) or "unauthorized" in text or "authorization failed" in text:
+        return tr("The camera refused the user name or password. Enter them under “Sign-in for a network camera” in "
+                  "the printer's settings.")
+    if re.search(r"\b404\b", text):
+        return tr("The camera has no stream at this address. “Find a network camera” in the printer's settings "
+                  "reads the right one from the camera.")
+    if any(word in text for word in ("connection refused", "no route", "timed out", "unreachable", "timeout",
+                                     NO_IMAGE)):
+        return tr("The network camera does not answer at this address. Check that it is on and in the home network.")
     return ""
 
 
@@ -273,11 +343,15 @@ def _tools() -> tuple[str | None, str | None]:
 
 
 class LocalCamera:
-    """One camera on this computer: a capture process while anyone needs images, the newest image shared."""
+    """One camera AMPI captures itself (on this computer, or a network camera's RTSP stream): a capture process
+    while anyone needs images, the newest image shared."""
 
     def __init__(self, address: str, cameras: Callable[[], list[dict]] | None = None,
-                 tools: Callable[[], tuple[str | None, str | None]] | None = None):
+                 tools: Callable[[], tuple[str | None, str | None]] | None = None, user: str = "",
+                 password: str = ""):
         self.address = address.strip()
+        self._user, self._password = str(user or ""), str(password or "")    # a stream's login: never shown
+        self._cam: dict = {}      # the camera the running capture took (resolve()), for cleaning its error lines
         self.error = ""           # why the camera gave no image last: for the page and the report, no device names
         self.mode = ""            # "copy" or "encode": how the last capture that brought images ran
         self._list, self._find_tools = cameras, tools     # None: the real ones (looked up when used)
@@ -300,6 +374,10 @@ class LocalCamera:
         return self.address.partition(":")[0].lower()
 
     @property
+    def stream(self) -> bool:
+        return is_stream(self.address)
+
+    @property
     def capturing(self) -> bool:
         return self._task is not None and not self._task.done()
 
@@ -309,13 +387,41 @@ class LocalCamera:
     def missing_tool(self) -> str:
         """Why this camera cannot be used on this computer at all ("" when it can): the program is missing."""
         ffmpeg, rpicam = self._tools()
+        if self.stream:
+            return "" if ffmpeg else tr_marked(STREAM_NOTE)
         if self.scheme == "rpicam":
             return "" if rpicam else tr_marked(RPICAM_NOTE)
         return "" if ffmpeg else tr_marked(FFMPEG_NOTE)
 
     def info(self) -> dict:
-        """For the report: how AMPI reaches the camera and why it last failed (no name, no device)."""
-        return {"mode": "local-" + self.scheme, "capture": self.mode, "running": self.capturing, "error": self.error}
+        """For the report: how AMPI reaches the camera and why it last failed (no name, no device, no address)."""
+        kind = ("stream-" if self.stream else "local-") + self.scheme
+        return {"mode": kind, "capture": self.mode, "running": self.capturing, "error": self.error}
+
+    def _no_images(self) -> str:
+        return (tr("The network camera sends no images.") if self.stream
+                else tr("The camera on this computer sends no images."))
+
+    def _too_late(self) -> str:
+        return (tr("The network camera sent no image in time.") if self.stream
+                else tr("The camera on this computer sent no image in time."))
+
+    def _secrets(self) -> list[str]:
+        """What a stream's error lines must not show: its address with the login, the password and the user name
+        (a value of one or two characters would blot out other text; the address masking covers it)."""
+        return [with_login(self.address, self._user, self._password),
+                *(s for s in (self._password, self._user) if len(s) >= 3)]
+
+    def _clean(self, line: str) -> str:
+        return scrub_stream(line, self._secrets()) if self.stream else _scrub(line, self._cam)
+
+    def _meaning(self, tail: list[str]) -> str:
+        return explain_stream(tail) if self.stream else explain(tail)
+
+    def _last_line(self, tail) -> str:
+        """The capture program's last error line for a message, without AMPI's own markers (NO_IMAGE, STALLED)."""
+        line = next((line for line in reversed(tail) if line not in (NO_IMAGE, STALLED)), "")
+        return self._clean(line) if line else ""
 
     # --- Consumers --------------------------------------------------------------------------------------------
     async def capture_one(self) -> bytes:
@@ -383,10 +489,10 @@ class LocalCamera:
                 if self._idle_end and not self.error:      # it went off for want of use just as this one came
                     self._start()
                     continue
-                raise PrinterError(self.error or tr("The camera on this computer sends no images."))
+                raise PrinterError(self.error or self._no_images())
             left = deadline - time.monotonic()
             if left <= 0:
-                raise PrinterError(tr("The camera on this computer sent no image in time."))
+                raise PrinterError(self._too_late())
             pulse = self._pulse
             if pulse is not None:
                 await _within(pulse.wait(), left)
@@ -395,7 +501,8 @@ class LocalCamera:
     def _start(self) -> None:
         if not self.capturing:
             self._idle_end = False
-            CAMERAS.setdefault(_key(self.address), self)    # again, when _forget() dropped it a moment ago
+            # again, when _forget() dropped it a moment ago: under the key camera() gives it, the login's too
+            CAMERAS.setdefault(_camera_key(self.address, self._user, self._password), self)
             self._pulse = asyncio.Event()
             self._task = asyncio.get_running_loop().create_task(self._capture(), name="local-camera")
 
@@ -410,8 +517,8 @@ class LocalCamera:
         except asyncio.CancelledError:
             raise
         except Exception as exc:              # a capture that fails oddly costs the image, not the caller
-            log.info("Camera on this computer failed: %s", exc)
-            self.error = tr("The camera on this computer sends no images.")
+            log.info("Camera (%s) failed: %s", self.scheme, self._clean(str(exc)))
+            self.error = self._no_images()
         finally:
             self._latest = None
             self._wake()                      # waiting viewers and snapshots see the end
@@ -423,13 +530,19 @@ class LocalCamera:
         if note:
             self.error = note
             return
-        cam = resolve(self.address, await asyncio.to_thread(self._list or _list_cameras))
-        if cam is None:
-            self.error = tr("The camera is not plugged in (or the system does not list it). Plug it in and choose it "
-                            "again in the printer's settings.")
-            return
         ffmpeg, rpicam = self._tools()
-        ways = commands(cam, ffmpeg, rpicam)
+        if self.stream:
+            cam: dict = {"backend": "stream"}
+            ways = stream_commands(with_login(self.address, self._user, self._password), ffmpeg)
+        else:
+            found = resolve(self.address, await asyncio.to_thread(self._list or _list_cameras))
+            if found is None:
+                self.error = tr("The camera is not plugged in (or the system does not list it). Plug it in and "
+                                "choose it again in the printer's settings.")
+                return
+            cam = found
+            ways = commands(cam, ffmpeg, rpicam)
+        self._cam = cam
         if not ways:
             self.error = tr("AMPI cannot capture this camera.")
             return
@@ -447,17 +560,17 @@ class LocalCamera:
                     delivered, tail, ended = await self._run(_with_mode(argv, fitting), mode, index, took=fitting)
             if delivered:
                 if ended:                        # it stopped sending by itself (unplugged, taken by another program)
-                    meaning, last = explain(tail), _last_error(tail, cam)
+                    meaning, last = self._meaning(tail), self._last_line(tail)
                     self.error = meaning or (tr("The camera stopped sending images ({error}).", error=last) if last
                                              else tr("The camera stopped sending images."))
-                    log.info("Camera on this computer stopped: %s", " | ".join(_scrub(line, cam) for line in tail[-3:]))
+                    log.info("Camera (%s) stopped: %s", self.scheme,
+                             " | ".join(self._clean(line) for line in tail[-3:]))
                 return
-        meaning = explain(tail)
-        last = _last_error(tail, cam)
+        meaning = self._meaning(tail)
+        last = self._last_line(tail)
         self.error = meaning or (tr("The camera could not be started: {error}", error=last) if last
-                                 else tr("The camera on this computer sent no image in time.") if NO_IMAGE in tail
-                                 else tr("The camera on this computer sends no images."))
-        log.info("Camera on this computer: %s", " | ".join(_scrub(line, cam) for line in tail[-3:]))
+                                 else self._too_late() if NO_IMAGE in tail else self._no_images())
+        log.info("Camera (%s): %s", self.scheme, " | ".join(self._clean(line) for line in tail[-3:]))
 
     async def _run(self, argv: list[str], mode: str, index: int,
                    took: tuple[str, str] | None = None) -> tuple[bool, list[str], bool]:
@@ -492,7 +605,7 @@ class LocalCamera:
                         delivered, self.error, self.mode, self._good = True, "", mode, index
                         if took is not None:
                             self._avf_mode = took
-                        self._warm_at = now + WARMUP_S
+                        self._warm_at = now + (0.0 if self.stream else WARMUP_S)   # a stream needs no exposure
                     self._seq += 1
                     self._latest = (images[-1], now)
                     self._wake()
@@ -514,12 +627,22 @@ def _key(address: str) -> str:
     return f"{scheme.lower()}{sep}{name}"
 
 
-def camera(address: str) -> LocalCamera:
-    """The camera for an address, the same object for every driver that names it (one capture for all)."""
+def _camera_key(address: str, user: str = "", password: str = "") -> str:
+    """The key of a camera in CAMERAS: a stream with another login is another capture, so its key holds a hash of the
+    login (never the login itself)."""
     key = _key(address)
+    if is_stream(address) and (user or password):
+        key += "#" + hashlib.sha256(f"{user}\0{password}".encode()).hexdigest()[:16]
+    return key
+
+
+def camera(address: str, user: str = "", password: str = "") -> LocalCamera:
+    """The camera for an address, the same object for every driver that names it (one capture for all). A stream
+    with another login is another capture: the key holds a hash of the login, never the login itself."""
+    key = _camera_key(address, user, password)
     cam = CAMERAS.get(key)
     if cam is None:
-        cam = CAMERAS[key] = LocalCamera(str(address or "").strip()[:MAX_ADDRESS])
+        cam = CAMERAS[key] = LocalCamera(str(address or "").strip()[:MAX_ADDRESS], user=user, password=password)
     return cam
 
 
@@ -531,14 +654,15 @@ def _forget(cam: LocalCamera) -> None:
 
 
 def attach(driver) -> None:
-    """Makes the camera on this computer that a printer's camera address names ("usb:…", "rpicam:…") that
-    printer's camera: snapshot(), frames() and camera_info() come from it, whatever the driver does with its own
-    camera, and every state the driver reports says whether the camera can be used. printers.create_driver calls
-    it for every new driver, the drivers of building blocks included."""
+    """Makes the camera that a printer's camera address names that printer's camera, when AMPI captures it itself:
+    one on this computer ("usb:…", "rpicam:…") or a network camera's stream ("rtsp://…", "rtsps://…", with the login
+    of camera_user and camera_password). snapshot(), frames() and camera_info() come from it, whatever the driver
+    does with its own camera, and every state the driver reports says whether the camera can be used.
+    printers.create_driver calls it for every new driver, the drivers of building blocks included."""
     address = str(driver.cfg.get("camera_url") or "")
-    if not is_local(address) or driver.kind == "demo":     # a demo printer keeps its drawn picture
+    if not captured(address) or driver.kind == "demo":     # a demo printer keeps its drawn picture
         return
-    cam = camera(address)
+    cam = camera(address, str(driver.cfg.get("camera_user") or ""), str(driver.cfg.get("camera_password") or ""))
     cam.pinned = True
     note = cam.missing_tool()
     driver.snapshot = cam.snapshot

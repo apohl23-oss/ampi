@@ -111,6 +111,29 @@ pictures then use that camera. AMPI starts it only while an image is needed and 
   macOS gives cameras only to the user signed in at the screen; without the permission the camera sends no image.
 - Only one program can use a webcam at a time: close a video call or OBS that holds it.
 
+### A network camera (RTSP / ONVIF)
+
+Any printer type can use an IP camera in your home network. **Settings → Printers → Find a network camera** asks
+the home network for ONVIF cameras (or takes the camera's IP address, for a camera that does not answer the search).
+Enter the camera's user name and password under **Sign-in for a network camera** first; *Show streams* then reads the
+camera's streams, *recommended* marks the light second stream, which is enough for the print check and easy on a
+Raspberry Pi. *Preview* shows a picture, *Use* fills in the camera address (`rtsp://…`), then save. A camera address
+you know works as well: type it in the camera URL field.
+
+- **ffmpeg** captures the stream (as for a USB camera), over TCP first, so it passes firewalls and loses no images.
+- The user name and password stay out of the address: AMPI stores the password masked like every access code and
+  removes both from every message, log line and report. A login typed into an `rtsp://` address moves into these
+  fields when you save. Only a camera that wants its login inside its own address (some low-cost cameras put it in
+  the path) keeps it there.
+- A saved password belongs to the camera address (IP address or name) it was saved with: after changing the address,
+  type the password again.
+- AMPI only reads from the camera and never changes its settings. The search, the streams and the preview only ask
+  cameras in the home network, and AMPI follows no address the camera names on another device.
+- ffmpeg gets the address with the login when it starts: on a computer with several user accounts, the other
+  accounts can see it in the process list.
+- Many cameras answer ONVIF only once it is switched on in their own web page (often with its own user). In Docker
+  the search cannot reach the home network: enter the IP address.
+
 ## 4. The device panel
 
 **Control → Device** works like the printer's own screen: tap a temperature to type a target on the keypad, open
