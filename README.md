@@ -290,9 +290,10 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
 **Finding printers:** the printer search now also asks by mDNS and by the discovery broadcasts of FlashForge,
 Elegoo (SDCP) and Snapmaker 2.0/J1/Artisan, besides Bambu Lab's announcement, a scan of your own /24 network for
 Moonraker and mDNS service types (OctoPrint, PrusaLink, Creality's own type, `_http._tcp` for a Duet). Printers
-AMPI has no driver for (OctoPrint, PrusaLink, Creality outside Klipper/Moonraker, Elegoo, Snapmaker 2 and FlashForge
+AMPI has no driver for (Creality outside Klipper/Moonraker, Elegoo, Snapmaker 2 and FlashForge
 models its driver does not know) are listed as *not supported yet*, so you can see they were found; nothing is
-stored until you add a printer. The assistant can run the same search in the chat (see *AI chat* above). New, not
+stored until you add a printer. OctoPrint printers have a driver (pairing via Application Keys in the setup
+card, or a pasted API key in the settings) and PrusaLink printers have a driver (modern v1 API with Digest sign-in, user name and the password shown on the printer) – new, not yet confirmed (see the compatibility list). The assistant can run the same search in the chat (see *AI chat* above). New, not
 yet confirmed – reports welcome ([compatibility](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).
 
 **USB devices on the computer AMPI runs on:** the printer step of the setup assistant (*Settings → Setup assistant*)

@@ -5281,7 +5281,7 @@ async function renderSettings(reload = true) {
     : source === "folder" ? t("plugin folder") : t("Python package"));
   const typeOptions = (current) => kindOptions("printer", [["moonraker", "Klipper / Moonraker"],
     ["bambu", "Bambu Lab (LAN)"], ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"],
-    ...(current === "demo" ? [["demo", t("Demo (simulated)")]] : [])], current);
+    ["octoprint", "OctoPrint"], ["prusalink", "PrusaLink (Prusa)"], ...(current === "demo" ? [["demo", t("Demo (simulated)")]] : [])], current);
   const newPluginPrinter = (p) => ({ name: p.name, type: p.key, host: "", enabled: true, ...pluginDefaults(p) });
   // Stage 2 (docs/adr/0003): level B = Landlock holds a block in its own process away from the data folder
   const isolation = (S.plugins && S.plugins.isolation) || { level: "A" };
@@ -5397,6 +5397,14 @@ async function renderSettings(reload = true) {
           field(t("Check code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer under Settings → Network → LAN Only, once LAN-only mode is on.") }),
           field(t("Model"), `printers.${i}.model`, "select", { options: [["creator5", "Creator 5"], ["creator5pro", "Creator 5 Pro"]] }),
           field(t("Test sending files"), `printers.${i}.send_test`, "bool", { wide: true, hint: t("Firmware 2.0.2 or later. Files go out as OrcaSlicer sends them, only from the send card; watch the printer's display while a file goes out.") }),
+        ] : p.type === "octoprint" ? [
+          field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 unless the OctoPrint web interface runs on another port.") }),
+          field(t("Path (only if OctoPrint is behind a prefix, usually empty)"), `printers.${i}.path`, "text"),
+          field(t("API key"), `printers.${i}.api_key`, "secret", { hint: t("In OctoPrint: Settings, then API Key -- paste it here. It stays on this computer.") }),
+        ] : p.type === "prusalink" ? [
+          field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 unless the web interface runs on another port.") }),
+          field(t("User name"), `printers.${i}.username`, "text", { placeholder: "maker", hint: t("Usually maker; on a Raspberry Pi PrusaLink the name you chose there.") }),
+          field(t("Password (shown on the printer)"), `printers.${i}.password`, "secret"),
         ] : p.type === "moonraker" ? [
           field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 via the web interface, 7125 directly to Moonraker.") }),
           field(t("API key (optional)"), `printers.${i}.api_key`, "secret"),
@@ -5425,6 +5433,8 @@ async function renderSettings(reload = true) {
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Bambu Lab", type: "bambu", host: "", serial: "", access_code: "", model: "p1", enabled: true }) }, t("Add Bambu printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Creator 5", type: "flashforge", host: "", serial: "", access_code: "", model: "creator5", enabled: true }) }, t("Add FlashForge printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Duet", type: "reprap", host: "", port: 80, password: "", enabled: true }) }, t("Add RepRapFirmware printer")),
+      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "OctoPrint", type: "octoprint", host: "", port: 80, path: "", api_key: "", enabled: true }) }, t("Add OctoPrint printer")),
+      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "PrusaLink", type: "prusalink", host: "", port: 80, username: "maker", password: "", enabled: true }) }, t("Add PrusaLink printer")),
       ...usablePlugins("printer").map((p) => h("button", { class: "plain", type: "button",
         onclick: addPrinter(newPluginPrinter(p)) }, t("Add {name}", { name: p.name })))),
     h("p", { class: "hint" }, t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")),
@@ -6930,11 +6940,74 @@ async function setupConnect(entry, card, rerender = renderSetup) {
       card.state = "failed";
       card.message = r.message || "";
       card.hint = r.hint || "";
+      card.pairText = "";        // no stale "OctoPrint confirmed..." next to the failure
     }
   } catch (e) {
     card.state = "failed";
     card.message = e.message;
+    card.pairText = "";
   }
+  rerender();
+}
+
+async function setupOctoprintPair(f, card, rerender = renderSetup) {
+  card.state = "busy"; card.message = card.hint = ""; card.pairCancel = false;
+  card.pairText = t("Connect OctoPrint: confirm the request in OctoPrint, then this continues by itself.");
+  rerender();
+  try {
+    const r = await api("/api/setup/octoprint/pair-start", { method: "POST",
+      body: { host: f.host || "", port: f.port || 80, path: card.path ?? f.path ?? "", name: f.name || "" } });
+    if (!r.ok || r.mode === "manual") {
+      card.state = "manualkey"; card.message = r.message || "";
+      card.pairText = t("In OctoPrint: Settings, then API Key -- paste it here. It stays on this computer.");
+      rerender(); return;
+    }
+    card.pairToken = r.token; card.authDialog = r.auth_dialog || "";
+    if (card.pairCancel) { setupOctoprintCancel(card, () => {}); return; }   // abandoned while the request was on its way
+    rerender();
+    for (let i = 0; i < 180 && !card.pairCancel; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (card.pairCancel) return;
+      const p = await api("/api/setup/octoprint/pair-poll", { method: "POST", body: { token: r.token } });
+      if (card.pairCancel) return;      // cancelled while this poll was in flight: neither add nor report "expired"
+      if (p.state === "pending") continue;
+      if (p.state === "granted") {
+        card.pairText = t("OctoPrint confirmed. Adding the printer...");
+        await setupConnect({ ...f, path: card.path ?? f.path ?? "", pairing_token: r.token }, card, rerender);
+        return;
+      }
+      card.state = p.state === "expired" ? "failed" : "manualkey";
+      card.message = p.state === "expired" ? t("Pairing expired: please start again.")
+        : t("OctoPrint did not confirm. You can paste a key instead.");
+      card.pairText = t("In OctoPrint: Settings, then API Key -- paste it here. It stays on this computer.");
+      rerender(); return;
+    }
+    if (card.pairCancel) { card.state = "new"; card.pairText = ""; rerender(); return; }
+    // loop exhausted: 180 pending polls without a decision - drop the stash and offer the manual key
+    if (card.pairToken) { try { await api("/api/setup/octoprint/pair-cancel", { method: "POST", body: { token: card.pairToken } }); } catch (e) { /* already gone */ } card.pairToken = ""; }
+    card.state = "manualkey"; card.message = t("Pairing expired: please start again.");
+    card.pairText = t("In OctoPrint: Settings, then API Key -- paste it here. It stays on this computer.");
+    rerender();
+  } catch (e) {
+    if (card.pairToken) { try { await api("/api/setup/octoprint/pair-cancel", { method: "POST", body: { token: card.pairToken } }); } catch (e2) { /* already gone */ } card.pairToken = ""; }
+    card.state = "manualkey"; card.message = e.message;
+    card.pairText = t("In OctoPrint: Settings, then API Key -- paste it here. It stays on this computer.");
+    rerender();
+  }
+}
+
+// A manual pairing the user walked away from (other type, form closed): stop its poll loop and withdraw the
+// request, so a later grant in OctoPrint adds nothing
+function setupDropPairing(card) {
+  if (!card) return;
+  card.pairCancel = true;
+  if (card.pairToken) setupOctoprintCancel(card, () => {});
+}
+
+async function setupOctoprintCancel(card, rerender = renderSetup) {
+  card.pairCancel = true;
+  if (card.pairToken) { try { await api("/api/setup/octoprint/pair-cancel", { method: "POST", body: { token: card.pairToken } }); } catch (e) { /* already gone */ } }
+  card.state = "new"; card.pairText = ""; card.pairToken = "";
   rerender();
 }
 
@@ -7082,20 +7155,22 @@ function setupPrinterCard(f, { cards = SETUP.cards, rerender = renderSetup, root
   const key = setupCardKey(f);
   // the fields' ids: the setup dialog keeps its cards when closed, so a card in the chat gets ids of its own
   const fieldKey = root === setupDialog ? key : `chat${key}`;
-  const card = cards[key] || (cards[key] = { state: f.known ? "known" : "new", code: "", password: "",
+  const card = cards[key] || (cards[key] = { state: f.known ? "known" : "new", code: "", password: "", username: "maker", path: f.path || "", apiKey: "",
     kind: f.type, model: f.type === "flashforge" ? "flashforge" : f.model || "" });
+  const octo = f.type === "octoprint";
   const bambu = f.type === "bambu";
   const coded = bambu || f.type === "flashforge";         // these need the access code from the printer's screen
   const needSerial = coded && !f.serial;                  // the search did not bring the serial number along
   const duet = f.type === "reprap";
+  const prusa = f.type === "prusalink";
   const locked = duet && f.password === true;             // a Duet with a password (rr_connect answered err 1)
   // a Duet that refused to connect (wrong guess, or no free session in the search) offers the password from now on
   if (duet && card.state === "failed") card.ask = true;
-  const asks = coded || locked || (duet && !!card.ask);
+  const asks = coded || locked || (duet && !!card.ask) || prusa;
   // the product says what it is when the name is the owner's own (a host name such as "voron")
   const product = f.product && f.product !== f.name && !String(f.name || "").includes(f.product) ? f.product : "";
   const sub = card.state === "added" ? f.host : [product, f.host, card.state === "known" ? t("already set up")
-    : coded ? t("needs the access code") : locked ? t("needs the password")
+    : octo ? t("Connect with OctoPrint") : coded ? t("needs the access code") : locked || prusa ? t("needs the password")
     : duet && f.password !== false ? "" : t("no password needed")].filter(Boolean).join(" · ");
   let side = null;
   if (card.state === "added" || card.state === "known") {
@@ -7105,23 +7180,51 @@ function setupPrinterCard(f, { cards = SETUP.cards, rerender = renderSetup, root
     side = h("span", { class: "setup-wait" }, t("Connecting …"));
   } else if (card.state === "new" || (card.state === "failed" && !asks)) {
     side = h("button", { type: "button", class: "primary setup-act", onclick: () => {
+      if (octo) return setupOctoprintPair(f, card, rerender);
       if (!asks) return setupConnect(f, card, rerender);
       card.state = "code";
       rerender();
       const field = root.querySelector(`#setup-${locked ? "password" : "code"}-${fieldKey.replace(/[^A-Za-z0-9]/g, "")}`);
       if (field) field.focus();
-    } }, card.state === "failed" ? t("Try again") : t("Add"));
+    } }, octo ? t("Connect with OctoPrint") : card.state === "failed" ? t("Try again") : t("Add"));
   }
   const parts = [setupIcon("printer", 34), h("div", { class: "setup-card-text" },
     h("div", { class: "setup-card-name" }, f.name || f.product), h("div", { class: "muted" }, sub)), side];
   if (card.state === "failed" && card.message) {
     parts.push(h("p", { class: "setup-error setup-wide" }, card.message, card.hint ? ` ${card.hint}` : ""));
   }
-  const connect = () => setupConnect(duet ? { ...f, password: card.password || "" }
+  const connect = () => setupConnect(prusa ? { ...f, username: card.username || "maker", password: card.password || "" }
+    : duet ? { ...f, password: card.password || "" }
     : needSerial ? { ...f, serial: card.serial || "" } : f, card, rerender);
-  if (asks && ["code", "failed", "busy"].includes(card.state)) {
+  if (prusa && ["code", "failed", "busy"].includes(card.state)) {
+    const fid = `setup-prusa-${fieldKey.replace(/[^A-Za-z0-9]/g, "")}`;
+    const pfield = (label, val, setter, attrs = {}) => h("div", { class: "setup-field" }, h("label", { for: `${fid}-${label}` }, label),
+      h("input", { id: `${fid}-${label}`, value: val || "", autocomplete: "off", ...attrs, oninput: (e) => setter(e.target.value) }));
+    parts.push(h("div", { class: "setup-wide" },
+      pfield(t("User name"), card.username, (v) => { card.username = v; }, { placeholder: "maker" }),
+      pfield(t("Password (shown on the printer)"), card.password, (v) => { card.password = v; }, { type: "password", maxlength: "64" }),
+      h("button", { type: "button", class: "primary", disabled: card.state === "busy" || !card.password, onclick: connect }, t("Connect"))));
+  }
+  if (asks && !prusa && ["code", "failed", "busy"].includes(card.state)) {
     parts.push(h("div", { class: "setup-wide" }, duet ? setupPasswordField(card, fieldKey, connect, !locked)
       : setupCodeFields(card, fieldKey, bambu && !f.model, connect, needSerial)));
+  }
+  if (octo && (card.state === "busy" || card.state === "manualkey" || card.pairText) && card.state !== "failed") {
+    const fid = `setup-octo-${fieldKey.replace(/[^A-Za-z0-9]/g, "")}`;
+    const textField = (label, val, setter, attrs = {}) => h("div", { class: "setup-field" }, h("label", { for: `${fid}-${label}` }, label),
+      h("input", { id: `${fid}-${label}`, value: val || "", autocomplete: "off", ...attrs,
+        oninput: (e) => setter(e.target.value) }));
+    const panel = [card.pairText ? h("p", { class: "setup-small" }, card.pairText) : null,
+      card.state !== "busy" ? textField(t("Path (only if OctoPrint is behind a prefix, usually empty)"), card.path, (v) => { card.path = v; }) : null,
+      card.authDialog && card.state === "busy" ? h("a", { class: "button plain setup-act", href: card.authDialog, target: "_blank", rel: "noopener" }, t("Confirm in OctoPrint")) : null,
+      card.state === "busy" ? h("span", { class: "setup-wait" }, t("Waiting for OctoPrint to confirm...")) : null,
+      card.state === "manualkey" ? [textField(t("API key"), card.apiKey, (v) => { card.apiKey = v; }, { type: "password" }),
+        h("p", { class: "setup-small" }, t("In OctoPrint: Settings, then API Key -- paste it here. It stays on this computer.")),
+        h("button", { type: "button", class: "primary setup-act", disabled: !card.apiKey,
+          onclick: () => setupConnect({ ...f, path: card.path || "", api_key: card.apiKey }, card, rerender) }, t("Use your own API key instead"))] : null,
+      card.state === "busy" && card.pairToken ? h("button", { type: "button", class: "plain setup-act",
+        onclick: () => setupOctoprintCancel(card, rerender) }, t("Cancel")) : null];
+    parts.push(h("div", { class: "setup-wide" }, panel));
   }
   if (bambu && card.state === "added") {
     parts.push(h("p", { class: "setup-small setup-wide" },
@@ -7138,26 +7241,52 @@ function setupManualForm() {
       h("input", { id, value: m[key] || "", autocomplete: "off", ...attrs, oninput: (e) => { m[key] = e.target.value.trim(); } }));
   };
   const types = [["moonraker", "Klipper / Moonraker"], ["bambu", "Bambu Lab (LAN)"],
-    ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"]];
+    ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"], ["octoprint", "OctoPrint"], ["prusalink", "PrusaLink (Prusa)"]];
   const type = h("div", { class: "setup-field" }, h("label", { for: "setup-manual-type" }, t("Type")),
     h("select", { id: "setup-manual-type", onchange: (e) => {
-      SETUP.manual = { ...m, type: e.target.value, state: "new", message: "" };
+      setupDropPairing(m);
+      SETUP.manual = { ...m, type: e.target.value, state: "new", message: "", pairToken: "", pairText: "",
+        pairCancel: false, authDialog: "" };
       renderSetup();
     } }, types.map(([v, label]) => h("option", { value: v, selected: m.type === v }, label))));
   const fields = [type, field(t("Name"), "name", { placeholder: t("optional") }),
     field(t("Address (IP or host name)"), "host", { placeholder: "192.168.1.50", inputmode: "url" })];
-  if (m.type === "moonraker" || m.type === "reprap") fields.push(field(t("Port"), "port", { placeholder: "80", inputmode: "numeric" }));
+  if (m.type === "moonraker" || m.type === "reprap" || m.type === "octoprint" || m.type === "prusalink") fields.push(field(t("Port"), "port", { placeholder: "80", inputmode: "numeric" }));
+  if (m.type === "prusalink") {
+    fields.push(field(t("User name"), "username", { placeholder: "maker" }));
+    fields.push(field(t("Password (shown on the printer)"), "password", { type: "password" }));
+  }
+  if (m.type === "octoprint") {
+    fields.push(field(t("Path (only if OctoPrint is behind a prefix, usually empty)"), "path", { placeholder: "" }));
+    fields.push(field(t("API key"), "apiKey", { type: "password" }));
+  }
   if (m.type === "bambu" || m.type === "flashforge") fields.push(field(t("Serial number"), "serial"));
   if (m.type === "reprap") fields.push(field(t("Password (optional)"), "password", { type: "password" }));
-  const connect = () => setupConnect({ type: m.type, host: m.host || "", port: m.port || "", serial: m.serial || "",
-    name: m.name || "", password: m.password || "" }, m);
+  const connect = () => {
+    if (m.type === "octoprint") {
+      const entry = { type: "octoprint", host: m.host || "", port: m.port || 80, path: m.path || "", name: m.name || "", product: "OctoPrint" };
+      if (m.apiKey) return setupConnect({ ...entry, api_key: m.apiKey }, m);
+      m.path = m.path || "";
+      return setupOctoprintPair(entry, m);
+    }
+    return setupConnect({ type: m.type, host: m.host || "", port: m.port || "", serial: m.serial || "",
+      name: m.name || "", username: m.username || "maker", password: m.password || "" }, m);
+  };
   const parts = [h("div", { class: "setup-manual-fields" }, fields)];
   if (m.type === "bambu" || m.type === "flashforge") {
     if (m.type === "flashforge") m.model = "flashforge";        // no series to choose: the code fields need one
     parts.push(setupCodeFields(m, "manual", m.type === "bambu", connect));
   } else {
     parts.push(h("button", { type: "button", class: "primary setup-act", disabled: m.state === "busy", onclick: connect },
-      m.state === "busy" ? t("Connecting …") : t("Connect")));
+      m.type === "octoprint" ? t("Connect with OctoPrint") : m.state === "busy" ? t("Connecting …") : t("Connect")));
+    if (m.type === "octoprint" && m.pairText) parts.push(h("p", { class: "setup-small" }, m.pairText));
+    if (m.type === "octoprint" && m.authDialog && m.state === "busy")
+      parts.push(h("a", { class: "button plain setup-act", href: m.authDialog, target: "_blank", rel: "noopener" }, t("Confirm in OctoPrint")));
+    if (m.type === "octoprint" && m.state === "busy" && m.pairToken)
+      parts.push(h("button", { type: "button", class: "plain setup-act", onclick: () => setupOctoprintCancel(m) }, t("Cancel")));
+    if (m.type === "octoprint" && m.state === "manualkey")
+      parts.push(h("button", { type: "button", class: "plain setup-act", disabled: !m.apiKey,
+        onclick: () => setupConnect({ type: "octoprint", host: m.host || "", port: m.port || 80, path: m.path || "", name: m.name || "", api_key: m.apiKey || "" }, m) }, t("Use your own API key instead")));
   }
   if (m.state === "failed" && m.message) parts.push(h("p", { class: "setup-error" }, m.message, m.hint ? ` ${m.hint}` : ""));
   return h("div", { class: "setup-card setup-manual" }, h("div", { class: "setup-card-name setup-wide" },
@@ -7188,6 +7317,7 @@ function setupPrinters() {
     h("div", { class: "setup-links" },
       h("button", { type: "button", class: "link setup-link", disabled: SETUP.searching, onclick: setupSearch }, t("Search once more")),
       h("button", { type: "button", class: "link setup-link", "aria-expanded": String(!!SETUP.manual), onclick: () => {
+        if (SETUP.manual) setupDropPairing(SETUP.manual);
         SETUP.manual = SETUP.manual ? null : { type: "moonraker", state: "new", code: "", model: "" };
         renderSetup();
       } }, t("My printer is not listed"))),

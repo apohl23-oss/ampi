@@ -41,7 +41,7 @@ def test_every_discovery_family_is_known():
     assert set(discovery.PRIORITY) == set(DEVICE_FAMILIES)
 
 
-def block_registry(tmp_path, *, enabled=False, devices=("octoprint",), api=">=1.0,<2"):
+def block_registry(tmp_path, *, enabled=False, devices=("creality",), api=">=1.0,<2"):
     folder = tmp_path / "plugins" / "octodriver"
     folder.mkdir(parents=True)
     (folder / "octodriver.py").write_text("raise RuntimeError('must not be imported')\n", encoding="utf-8")
@@ -53,8 +53,10 @@ def block_registry(tmp_path, *, enabled=False, devices=("octoprint",), api=">=1.
     return registry
 
 
-def found(family="octoprint"):
-    return {"type": family, "host": "192.0.2.52", "port": 80, "name": "OctoPi", "product": "OctoPrint"}
+def found(family="creality"):
+    # an unsupported family: octoprint/prusalink have built-in drivers now, so they can no longer
+    # serve as the example of a printer AMPI cannot drive yet
+    return {"type": family, "host": "192.0.2.52", "port": 80, "name": "Creality Printer", "product": "Creality"}
 
 
 def test_suggestion_for_a_disabled_block(tmp_path):
@@ -118,7 +120,7 @@ def test_search_attaches_the_suggestion(monkeypatch):
 
     monkeypatch.setattr(discovery, "discover", fake_discover)
     monkeypatch.setattr(setup_api, "disabled_device_blocks",
-                        lambda: [{"id": "printer.octodriver", "name": "OctoDriver", "devices": ["octoprint"]}])
+                        lambda: [{"id": "printer.octodriver", "name": "OctoDriver", "devices": ["creality"]}])
     monkeypatch.setattr(setup_api, "usb_scan", lambda: {"serial": [], "cameras": []})
     hub = SimpleNamespace(config={"printers": [{"type": "moonraker", "host": "192.0.2.1"}]})
     result = asyncio.run(setup_api.search(hub))
@@ -142,9 +144,9 @@ def test_search_uses_the_real_registry(tmp_path, monkeypatch):
 
 def test_the_demo_search_attaches_the_suggestion(monkeypatch):
     monkeypatch.setattr(setup_api, "disabled_device_blocks",
-                        lambda: [{"id": "printer.octodriver", "name": "OctoDriver", "devices": ["octoprint"]}])
+                        lambda: [{"id": "printer.octodriver", "name": "OctoDriver", "devices": ["elegoo"]}])
     hub = SimpleNamespace(config={"printers": [{"type": "demo", "host": ""}]})
     result = asyncio.run(setup_api.search(hub))
     by_host = {p["host"]: p for p in result["printers"]}
-    assert by_host["192.0.2.52"]["suggestion"] == {"id": "printer.octodriver", "name": "OctoDriver"}
+    assert by_host["192.0.2.53"]["suggestion"] == {"id": "printer.octodriver", "name": "OctoDriver"}
     assert "suggestion" not in by_host["192.168.1.50"]

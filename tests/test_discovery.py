@@ -322,6 +322,7 @@ def test_each_mdns_answer_is_checked_before_it_counts(monkeypatch):
                        R("duet3\x07._http._tcp.local", mdns.SRV, (d.port, "duet3.local"), local),
                        R("_octoprint._tcp.local", mdns.PTR, "Octo._octoprint._tcp.local", "192.0.2.80"),
                        R("octo._octoprint._tcp.local", mdns.SRV, (5000, "octopi.local"), "192.0.2.80"),
+                       R("octo._octoprint._tcp.local", mdns.TXT, {"path": "/octoprint"}, "192.0.2.80"),
                        R(mdns.SERVICES, mdns.PTR, "_Creality-0011._udp.local", "192.0.2.81")]
             monkeypatch.setattr(discovery.mdns, "query", lambda names, seconds, interfaces: records)
             everything = {"moonraker": True, "reprap": True}
@@ -331,7 +332,7 @@ def test_each_mdns_answer_is_checked_before_it_counts(monkeypatch):
             assert found["reprap"] == {"type": "reprap", "host": local, "port": d.port, "name": "Duet3",
                                        "product": "Duet / RepRapFirmware", "password": True}
             assert found["octoprint"] == {"type": "octoprint", "host": "192.0.2.80", "port": 5000,
-                                          "product": "OctoPrint", "name": "Octo"}
+                                          "product": "OctoPrint", "name": "Octo", "path": "/octoprint"}
             assert asked == [""]                                     # an empty password, never a guessed one
             # a Duet already set up is left alone: the probe could end the session of AMPI's own driver
             found = await discovery.find_mdns([HOST], everything, frozenset({local}))
@@ -461,7 +462,9 @@ def test_one_entry_per_address_and_a_driver_wins():
                              {"type": "moonraker", "host": "192.0.2.81", "port": 80},
                              {"type": "octoprint", "host": "192.0.2.92"}])
     assert [(f["type"], f["host"], f["supported"]) for f in found] == [
-        ("moonraker", "192.0.2.81", True), ("elegoo", "192.0.2.91", False), ("flashforge", "192.0.2.92", False)]
+        ("moonraker", "192.0.2.81", True), ("elegoo", "192.0.2.91", False), ("octoprint", "192.0.2.92", True)]
+    supported = discovery.merge([{"type": "octoprint", "host": "192.0.2.93"}, {"type": "prusalink", "host": "192.0.2.94"}])
+    assert [(f["type"], f["supported"]) for f in supported] == [("octoprint", True), ("prusalink", True)]
     assert found[0]["port"] == 7125                             # of two equal answers the first stays
 
 
@@ -491,7 +494,7 @@ def test_the_whole_search_merges_and_marks_what_is_set_up(monkeypatch):
     assert calls["nets"] == [HOME] and calls["skip"] == {HOST}
     summary = [(f["type"], f["host"], f["supported"], f["known"]) for f in result["printers"]]
     assert summary == [("moonraker", HOST, True, True), ("bambu", "192.0.2.51", True, False),
-                       ("octoprint", "192.0.2.80", False, False), ("flashforge", "192.0.2.90", True, False)]
+                       ("octoprint", "192.0.2.80", True, False), ("flashforge", "192.0.2.90", True, False)]
     assert result["printers"][0]["port"] == 80 and result["printers"][0]["known_name"] == "Snappy"
 
 

@@ -99,6 +99,32 @@ and the machine password if one is set with `M551`. AMPI finds out by itself whe
 directly or runs with a Raspberry Pi (SBC mode). For a camera, enter the camera URL from the Duet Web Control
 settings. Details and limits: [README](../README.md#reprapfirmware-duet).
 
+### OctoPrint
+
+**Settings → Printers → Add OctoPrint printer**, or the OctoPrint card in the setup assistant / printer search:
+the address, the port (80 unless changed) and, only if the OctoPrint instance lives behind a path prefix, that
+path. AMPI connects with OctoPrint's Application Keys: it asks OctoPrint for a pairing request, you confirm it
+in OctoPrint (the *Confirm in OctoPrint* button opens the login page if there is one), and AMPI then continues
+by itself. The granted key stays on this computer, is stored masked like every secret, and is never sent back
+to the browser. If pairing is not available, or does not confirm within three minutes, you can paste a per-user
+API key instead (in OctoPrint: Settings → API Key). A read-only STATUS key is enough to watch a printer; a
+control request it may not perform shows that clearly. OctoPrint 2.0 is the tested line; 1.x shapes are read
+where they differ (storage flag) but are not promised. Heaters and fan are shown read-only; pause, resume,
+cancel, upload and start work over the documented HTTP API (2 s polling while printing, 5 s otherwise).
+New, not yet confirmed on a real printer by the project (the progress scale, camera-settings shape and upload
+status were measured once against a throwaway OctoPrint 2.0.3 with its virtual printer).
+
+### PrusaLink (Prusa)
+
+**Settings → Printers → Add PrusaLink printer**, or the PrusaLink card in the setup assistant / printer
+search: the address, the port (80 unless changed), the user name (usually `maker`, on a Raspberry Pi PrusaLink
+the name chosen there) and the password shown on the printer. AMPI connects to the modern `/api/v1/*` API with
+HTTP Digest only: status, temperatures (read-only), progress and times; pause, resume and cancel by job; upload
+with the raw PUT the firmware advertises (`capabilities.upload-by-put`), then start. A firmware without that
+capability gets no upload. The camera, if any, is snapshot-only (no stream in v1). Polling is 2 s while printing,
+5 s otherwise; on multi-tool printers (XL) only one nozzle is reported, as v1 has no per-tool telemetry.
+New, not yet confirmed.
+
 ### A USB camera on the computer AMPI runs on
 
 A printer without a camera (or with a poor one) can use a webcam plugged into the computer AMPI runs on, or the

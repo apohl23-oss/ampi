@@ -281,6 +281,18 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     if out["type"] == "moonraker":
         out["port"] = int(p.get("port") or 80)
         out["api_key"] = p.get("api_key", "")
+    elif out["type"] == "octoprint":    # OctoPrint over its HTTP API; api_key is a secret (SECRET_KEYS)
+        out["port"] = int(p.get("port") or 80)
+        out["api_key"] = p.get("api_key", "")
+        raw_path = str(p.get("path") or "").strip()
+        if any(c in raw_path for c in "?#") or "//" in raw_path or any(c.isspace() for c in raw_path):
+            raw_path = ""        # a hand-edited path must not smuggle a query or whitespace into request paths
+        out["path"] = "/" + raw_path.strip("/") if raw_path.strip("/") else ""
+    elif out["type"] == "prusalink":    # PrusaLink over Digest; password is a secret (SECRET_KEYS)
+        out["port"] = int(p.get("port") or 80)
+        out["username"] = (str(p.get("username") or "maker").strip() or "maker")[:64]
+        out["password"] = p.get("password", "")
+        out["serial"] = (p.get("serial") or "").strip()   # from /api/v1/info, for de-duplication like Bambu
     elif out["type"] == "reprap":       # Duet / RepRapFirmware, standalone or SBC mode
         out["port"] = int(p.get("port") or 80)
         out["password"] = p.get("password", "")
@@ -494,13 +506,19 @@ def mask_secrets(data: Any) -> Any:
 
 def restore_secrets(new: Any, old: Any) -> Any:
     """Replaces MASK placeholders in new with the stored values from old. A camera password only comes back for the
-    same camera host: one saved with a new camera address would go to whatever device that address names."""
+    same camera host: one saved with a new camera address would go to whatever device that address names. Any other
+    secret only comes back while the entry keeps its type: an OctoPrint key must not reach a printer switched to
+    Moonraker (both use api_key), nor a PrusaLink password one switched to RepRap (both use password)."""
     if isinstance(new, dict):
         old = old if isinstance(old, dict) else {}
+        same_type = new.get("type") == old.get("type") or "type" not in new or "type" not in old
         out = {}
         for k, v in new.items():
             if k in SECRET_KEYS and v == MASK:
-                same = k != "camera_password" or camera_host(new.get("camera_url")) == camera_host(old.get("camera_url"))
+                if k == "camera_password":
+                    same = camera_host(new.get("camera_url")) == camera_host(old.get("camera_url"))
+                else:
+                    same = same_type
                 out[k] = old.get(k, "") if same else ""
             else:
                 out[k] = restore_secrets(v, old.get(k))

@@ -19,12 +19,14 @@ from ampi.printers.base import NotSupported
 from ampi.printers.demo import DemoPrinter
 from ampi.printers.flashforge import FlashForgePrinter
 from ampi.printers.moonraker import MoonrakerPrinter
+from ampi.printers.octoprint import OctoPrintPrinter
+from ampi.printers.prusalink import PrusaLinkPrinter
 from ampi.printers.reprap import RepRapPrinter
 from ampi.printers.unavailable import UnavailablePrinter
 
 # The drivers that come with AMPI, in the order they register themselves
 BUILT_INS = (("moonraker", MoonrakerPrinter), ("bambu", BambuPrinter), ("flashforge", FlashForgePrinter),
-             ("reprap", RepRapPrinter), ("demo", DemoPrinter))
+             ("reprap", RepRapPrinter), ("octoprint", OctoPrintPrinter), ("prusalink", PrusaLinkPrinter), ("demo", DemoPrinter))
 DRIVER_MODULES = tuple(f"ampi.printers.{key}" for key, _type in BUILT_INS)
 
 
@@ -96,13 +98,13 @@ def test_a_printer_without_a_type_is_a_moonraker(registry):
     assert isinstance(driver, MoonrakerPrinter) and driver.kind == "moonraker"
 
 
-def test_the_five_built_ins_are_registered_as_building_blocks(registry):
+def test_the_seven_built_ins_are_registered_as_building_blocks(registry):
     described, classes = registry.describe(), dict(BUILT_INS)
     assert [entry["id"] for entry in described] == [f"printer.{key}" for key, _type in BUILT_INS]
     assert [entry["key"] for entry in described] == [key for key, _type in BUILT_INS]
     assert [entry["name"] for entry in described] == ["Klipper / Moonraker", "Bambu Lab (LAN)",
                                                        "FlashForge Creator 5 (LAN)", "RepRapFirmware (Duet)",
-                                                       "Demo (simuliert)"]      # as Settings names them
+                                                       "OctoPrint", "PrusaLink (Prusa)", "Demo (simuliert)"]      # as Settings names them
     for entry in described:
         key = entry["key"]
         assert entry["source"] == "builtin" and entry["builtin"] is True and entry["location"] == ""
@@ -172,7 +174,7 @@ async def settle() -> None:
     await asyncio.sleep(0.5)
 
 
-def test_plugins_overview_lists_the_five_built_ins(tmp_path, registry):
+def test_plugins_overview_lists_the_six_built_ins(tmp_path, registry):
     overview = Hub(tmp_path).plugins_overview()
     assert overview["api"] == plugins.API_VERSION_TEXT and overview["folder"] == str(tmp_path / "plugins")
     assert [entry["id"] for entry in overview["plugins"]] == [f"printer.{key}" for key, _type in BUILT_INS]

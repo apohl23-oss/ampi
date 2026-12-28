@@ -100,6 +100,35 @@ falls nicht geändert) und das Maschinenpasswort, falls eines mit `M551` gesetzt
 hängt oder mit einem Raspberry Pi läuft (SBC-Modus), erkennt AMPI selbst. Für eine Kamera die Kamera-URL aus den
 Einstellungen von Duet Web Control eintragen. Details und Grenzen: [README](../README.de.md#reprapfirmware-duet).
 
+### OctoPrint
+
+**Einstellungen → Drucker → OctoPrint-Drucker hinzufügen** oder die OctoPrint-Karte im Einrichtungsassistenten:
+die Adresse, den Port (80, falls nicht geändert) und, nur falls die Instanz hinter einem Pfadpräfix steht,
+diesen Pfad. AMPI verbindet sich über die Application Keys von OctoPrint: Es fragt eine Kopplungsanfrage an,
+die Bestätigung erfolgt in OctoPrint (die Schaltfläche *In OctoPrint bestätigen* öffnet ggf. die Anmeldeseite),
+dann geht es hier automatisch weiter. Der erteilte Schlüssel bleibt auf diesem Computer, wird wie jedes
+Geheimnis maskiert gespeichert und nie an den Browser zurückgeschickt. Wenn die Kopplung nicht verfügbar ist
+oder binnen drei Minuten nicht bestätigt wird, können Sie stattdessen einen eigenen API-Schlüssel einfügen
+(in OctoPrint: Einstellungen → API-Schlüssel). Ein reiner STATUS-Schlüssel reicht zum Beobachten; eine
+Steueranfrage, die er nicht ausführen darf, wird klar gemeldet. Getestete Linie ist OctoPrint 2.0; 1.x-Formen
+werden gelesen, wo sie abweichen (Speicher-Flag), aber nicht versprochen. Heizungen und Lüfter sind nur
+lesend; Pausieren, Fortsetzen, Abbrechen, Senden und Starten laufen über die dokumentierte HTTP-API
+(2 s Abfrage beim Drucken, sonst 5 s). Neu, vom Projekt noch nicht an einem echten Drucker bestätigt (Fort-
+schrittsmaßstab, Kamera-Einstellungen und Upload-Status wurden einmal an einem wegwerfbaren OctoPrint 2.0.3
+mit seinem virtuellen Drucker gemessen).
+
+### PrusaLink (Prusa)
+
+**Einstellungen → Drucker → PrusaLink-Drucker hinzufügen** oder die PrusaLink-Karte im Einrichtungsassistenten:
+die Adresse, den Port (80, falls nicht geändert), den Benutzernamen (meist `maker`, bei einem PrusaLink auf einem
+Raspberry Pi der dort gewählte Name) und das auf dem Drucker angezeigte Passwort. AMPI verbindet sich nur mit der
+modernen `/api/v1/*`-API per HTTP Digest: Status, Temperaturen (nur lesend), Fortschritt und Zeiten; Pausieren,
+Fortsetzen und Abbrechen per Auftrag; Senden mit dem rohen PUT, den die Firmware meldet
+(`capabilities.upload-by-put`), dann Starten. Eine Firmware ohne diese Fähigkeit bekommt keinen Upload. Die
+Kamera ist, falls vorhanden, nur als Einzelbild verfügbar (kein Stream in v1). Abfrage alle 2 s beim Drucken,
+sonst 5 s; bei Druckern mit mehreren Werkzeugen (XL) wird nur eine Düse gemeldet, weil v1 keine Werte je
+Werkzeug hat. Neu, noch nicht bestätigt.
+
 ### Eine USB-Kamera am Computer, auf dem AMPI läuft
 
 Ein Drucker ohne Kamera (oder mit einer schwachen) kann eine Webcam nutzen, die am Computer mit AMPI steckt, oder das

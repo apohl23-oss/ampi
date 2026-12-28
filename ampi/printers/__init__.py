@@ -23,6 +23,8 @@ BUILT_IN = (
     ("printer.bambu", "bambu", N_("Bambu Lab (LAN)"), "bambu", "BambuPrinter"),
     ("printer.flashforge", "flashforge", N_("FlashForge Creator 5 (LAN)"), "flashforge", "FlashForgePrinter"),
     ("printer.reprap", "reprap", N_("RepRapFirmware (Duet)"), "reprap", "RepRapPrinter"),
+    ("printer.octoprint", "octoprint", N_("OctoPrint"), "octoprint", "OctoPrintPrinter"),
+    ("printer.prusalink", "prusalink", N_("PrusaLink (Prusa)"), "prusalink", "PrusaLinkPrinter"),
     ("printer.demo", "demo", N_("Demo (simulated)"), "demo", "DemoPrinter"),
 )
 BUILT_IN_API = ">=1.0,<2"

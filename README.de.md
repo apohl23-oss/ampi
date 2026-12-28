@@ -307,8 +307,10 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
 **Drucker finden:** Die Druckersuche fragt jetzt auch per mDNS und mit den Discovery-Anfragen von FlashForge, Elegoo
 (SDCP) und Snapmaker 2.0/J1/Artisan, neben Bambu Labs Ankündigung, einem Scan des eigenen /24-Netzes nach Moonraker und
 mDNS-Diensttypen (OctoPrint, PrusaLink, Crealitys eigener Typ, `_http._tcp` für ein Duet). Drucker ohne Treiber in AMPI
-(OctoPrint, PrusaLink, Creality außerhalb von Klipper/Moonraker, Elegoo, Snapmaker 2 und FlashForge-Modelle, die sein
-Treiber nicht kennt) werden als *noch nicht unterstützt* aufgelistet, damit du siehst, dass sie gefunden wurden;
+(Creality außerhalb von Klipper/Moonraker, Elegoo, Snapmaker 2 und FlashForge-Modelle, die sein
+Treiber nicht kennt) werden als *noch nicht unterstützt* aufgelistet, damit du siehst, dass sie gefunden wurden.
+OctoPrint-Drucker haben einen Treiber (Kopplung über Application Keys in der Einrichtungs-Karte oder ein
+Schlüssel in den Einstellungen) und PrusaLink-Drucker haben einen Treiber (moderne v1-API mit Digest-Anmeldung, Benutzername und dem auf dem Drucker angezeigten Passwort) – neu, noch unbestätigt (siehe Kompatibilitätsliste);
 gespeichert wird nichts, bis du einen Drucker hinzufügst. Dieselbe Suche kann der Assistent im Chat ausführen (siehe
 *KI-Chat* oben). Neu, noch unbestätigt – Berichte willkommen
 ([Kompatibilität](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).

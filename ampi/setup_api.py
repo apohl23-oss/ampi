@@ -10,20 +10,28 @@ import copy
 import ipaddress
 import logging
 import re
+import secrets as _secrets
+import time
 from urllib.parse import urlsplit
 
-from aiohttp import web
+from aiohttp import ClientError, web
 
 from . import discovery, local_camera, onvif, sysinfo, usb
 from .config import MASK, MAX_CAMERA_LOGIN, camera_host, normalize_printer
 from .i18n import tr
 from .printers import create_driver
 from .printers.base import PrinterError
+from .printers import octoprint as _octoprint_module
 from .printers.probe import check_connection
 
 log = logging.getLogger(__name__)
 
-SETUP_TYPES = ("moonraker", "bambu", "flashforge", "reprap")
+SETUP_TYPES = ("moonraker", "bambu", "flashforge", "reprap", "octoprint", "prusalink")
+# OctoPrint pairing stashes, keyed by an opaque token: the granted API key stays server-side here and is
+# consumed by add_printer (never sent to the browser). Entries die after 180 s or on any terminal state.
+_OCTOPRINT_PAIRING: dict = {}
+PAIRING_TTL_S = 180.0
+PAIRING_SWEEP_INTERVAL_S = 30.0    # the timer sweep drops expired stashes even if no pairing/setup request follows
 BAMBU_SERIES = ("p1", "a1", "a1mini", "x1", "p2", "p3c", "h2", "h2s", "h2c", "h3c")
 HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 SERIAL_RE = re.compile(r"^[A-Za-z0-9]{6,32}$")
@@ -36,7 +44,6 @@ DEMO_FOUND = [
      "demo_model": "u1"},
     {"type": "bambu", "host": "192.0.2.51", "serial": "00M00A000000000", "name": "Bambu Lab X1C", "model": "x1",
      "product": "Bambu Lab X1 Carbon", "lan": True, "demo_model": "x1"},
-    # found but without a driver yet: the page lists them apart, without a button
     {"type": "octoprint", "host": "192.0.2.52", "port": 80, "name": "OctoPi", "product": "OctoPrint"},
     {"type": "elegoo", "host": "192.0.2.53", "name": "Centauri Carbon", "product": "ELEGOO Centauri Carbon"},
 ]
@@ -174,6 +181,87 @@ def _hub(request: web.Request, key):
     return request.app[key]
 
 
+def octoprint_base_path(raw) -> str:
+    path = str(raw or "").strip()
+    if any(c in path for c in "?#") or "//" in path or any(c.isspace() for c in path):
+        return ""
+    return "/" + path.strip("/") if path.strip("/") else ""
+
+
+def octoprint_base(data: dict) -> tuple[str, dict]:
+    """(base URL, entry fields) for a pairing start; validates host/port like printer_entry."""
+    host = str(data.get("host") or "").strip()
+    if not HOST_RE.fullmatch(host):
+        raise ValueError(tr("Please enter the address of the printer, e.g. 192.168.1.50."))
+    try:
+        port = int(data.get("port") or 80)
+    except (TypeError, ValueError):
+        port = 0
+    if not 0 < port < 65536:
+        raise ValueError(tr("Invalid port."))
+    path = octoprint_base_path(data.get("path"))
+    netloc = host if port == 80 else f"{host}:{port}"
+    entry = {"type": "octoprint", "host": host, "port": port, "path": path,
+             "name": str(data.get("name") or data.get("product") or "").strip()[:60]}
+    return f"http://{netloc}{path}", entry
+
+
+def _purge_pairings() -> None:
+    """Drops every expired pairing stash (incl. granted keys) so abandoned pairings cannot accumulate."""
+    now = time.monotonic()
+    for tok in [t for t, s in _OCTOPRINT_PAIRING.items() if now - s.get("started", 0.0) > PAIRING_TTL_S]:
+        _OCTOPRINT_PAIRING.pop(tok, None)
+
+
+def clear_pairings() -> None:
+    """Drops every pairing stash, granted keys included (app shutdown)."""
+    _OCTOPRINT_PAIRING.clear()
+
+
+async def pairing_sweep_loop() -> None:
+    """Timer sweep: an abandoned granted key dies after its lifetime even when no further
+    pairing or setup request ever comes in (the review's no-further-request sequence)."""
+    while True:
+        await asyncio.sleep(PAIRING_SWEEP_INTERVAL_S)
+        _purge_pairings()
+
+
+def _pair_alive(token: str) -> dict | None:
+    _purge_pairings()
+    return _OCTOPRINT_PAIRING.get(token)
+
+
+def _consume_granted_pairing(token: str, data: dict) -> dict:
+    """The stashed entry is authoritative for type/host/port/path; a missing, expired or not-yet-granted
+    token, an empty key, or any attempted connection-field override is refused (consuming the stash)."""
+    stash = _pair_alive(token)
+    if stash is None:
+        raise ValueError(tr("Pairing expired: please start again."))
+    _OCTOPRINT_PAIRING.pop(token, None)          # one-shot, even when the checks below refuse
+    entry = dict(stash.get("entry") or {})
+    if not str(stash.get("api_key") or ""):
+        raise ValueError(tr("Pairing expired: please start again."))
+    if "type" in data and str(data.get("type") or "") != str(entry.get("type") or ""):
+        raise ValueError(tr("Pairing expired: please start again."))
+    if "host" in data and str(data.get("host") or "").strip() != str(entry.get("host") or ""):
+        raise ValueError(tr("Pairing expired: please start again."))
+    if "port" in data and data.get("port") not in (None, ""):
+        try:
+            asked_port = int(data.get("port"))
+        except (TypeError, ValueError):
+            raise ValueError(tr("Pairing expired: please start again.")) from None
+        if asked_port != int(entry.get("port") or 80):
+            raise ValueError(tr("Pairing expired: please start again."))
+    if "path" in data and data.get("path") not in (None, ""):
+        if octoprint_base_path(data.get("path")) != str(entry.get("path") or ""):
+            raise ValueError(tr("Pairing expired: please start again."))
+    merged = {**data, **{k: entry[k] for k in ("type", "host", "port", "path") if k in entry},
+              "api_key": stash.get("api_key", "")}
+    if "name" not in merged and entry.get("name"):
+        merged["name"] = entry["name"]
+    return merged
+
+
 def add_routes(app: web.Application, hub_key) -> None:
     async def check(request: web.Request) -> web.Response:
         hub = _hub(request, hub_key)
@@ -298,19 +386,84 @@ def add_routes(app: web.Application, hub_key) -> None:
     async def jobs(request: web.Request) -> web.Response:
         return web.json_response({"jobs": _hub(request, hub_key).setup_jobs.status()})
 
+    async def octoprint_pair_start(request: web.Request) -> web.Response:
+        _purge_pairings()
+        hub = _hub(request, hub_key)
+        data = await _body(request)
+        base, entry = octoprint_base(data)
+        if demo(hub):
+            token = _secrets.token_urlsafe(18)
+            _OCTOPRINT_PAIRING[token] = {"base": base, "poll_url": "", "entry": entry, "demo": True,
+                                        "started": time.monotonic(), "polls": 0, "api_key": ""}
+            return web.json_response({"ok": True, "mode": "appkeys", "auth_dialog": None, "token": token})
+        if not await _octoprint_module.probe_appkeys(base):
+            return web.json_response({"ok": False, "mode": "manual", "auth_dialog": None, "token": ""})
+        try:
+            asked = await _octoprint_module.request_appkey(base)
+        except (PrinterError, ClientError, asyncio.TimeoutError, ValueError) as e:
+            return web.json_response({"ok": False, "mode": "manual", "auth_dialog": None, "token": "",
+                                      "message": str(e)})
+        token = _secrets.token_urlsafe(18)
+        _OCTOPRINT_PAIRING[token] = {"base": base, "poll_url": asked.get("poll_url") or "", "entry": entry,
+                                    "started": time.monotonic(), "api_key": ""}
+        return web.json_response({"ok": True, "mode": "appkeys",
+                                  "auth_dialog": _octoprint_module.same_origin_url(base, asked.get("auth_dialog")),
+                                  "token": token})
+
+    async def octoprint_pair_poll(request: web.Request) -> web.Response:
+        data = await _body(request)
+        token = str(data.get("token") or "")
+        stash = _pair_alive(token)
+        if stash is None:
+            return web.json_response({"state": "expired"})
+        if stash.get("demo"):
+            stash["polls"] = stash.get("polls", 0) + 1
+            if stash["polls"] >= 2:
+                stash["api_key"] = "test-key"
+                return web.json_response({"state": "granted"})
+            return web.json_response({"state": "pending"})
+        try:
+            state, key = await _octoprint_module.poll_appkey_once(stash["base"], stash["poll_url"])
+        except (PrinterError, ClientError, asyncio.TimeoutError, ValueError):
+            _OCTOPRINT_PAIRING.pop(token, None)
+            return web.json_response({"state": "denied"})
+        if state == "granted":
+            stash["api_key"] = key or ""      # stays server-side; add_printer consumes it via the token
+            return web.json_response({"state": "granted"})
+        if state == "denied":
+            _OCTOPRINT_PAIRING.pop(token, None)
+        return web.json_response({"state": state})
+
+    async def octoprint_pair_cancel(request: web.Request) -> web.Response:
+        _purge_pairings()
+        _OCTOPRINT_PAIRING.pop(str((await _body(request)).get("token") or ""), None)
+        return web.json_response({"ok": True})
+
     async def add_printer(request: web.Request) -> web.Response:
         """Adds a printer found by the search (or typed in) once it answers: {"ok", "message", "hint", "id"}."""
         hub = _hub(request, hub_key)
         data = await _body(request)
+        _purge_pairings()
+        pair_token = str(data.get("pairing_token") or "")
+        if pair_token:
+            data = _consume_granted_pairing(pair_token, data)
         entry = printer_entry(data, demo(hub))
         existing = {p["id"] for p in hub.config.get("printers") or []}
         entry = normalize_printer(entry, existing)
         if any(same_printer(entry, p) for p in hub.config.get("printers") or []):
             # e.g. a setup card in the chat shown again after a reload: the printer is there already
             return web.json_response({"ok": False, "added": False, "message": tr("This printer is set up already.")})
-        result = await check_connection(entry)
+        if demo(hub) and entry.get("type") in ("octoprint", "prusalink"):
+            result = {"ok": True, "message": "", "hint": ""}   # demo: the pairing already answered canned
+        else:
+            result = await check_connection(entry)
         if not result.get("ok"):
             return web.json_response({**result, "added": False})
+        if entry.get("type") == "prusalink" and result.get("serial"):
+            entry["serial"] = result["serial"]   # from /api/v1/info: de-duplication like Bambu (Q7)
+            if any(same_printer(entry, p) for p in hub.config.get("printers") or []):
+                return web.json_response({"ok": False, "added": False,
+                                          "message": tr("This printer is set up already.")})
         hub.config.update({"printers": [*hub.config.data["printers"], entry]})
         await hub.reload_printers()
         await hub.broadcast({"type": "client", "client": hub.client_config()})
@@ -345,9 +498,27 @@ def add_routes(app: web.Application, hub_key) -> None:
     r.add_post("/api/cameras/network/preview", network_camera_preview)
     r.add_post("/api/setup/install", install)
     r.add_get("/api/setup/jobs", jobs)
+    r.add_post("/api/setup/octoprint/pair-start", octoprint_pair_start)
+    r.add_post("/api/setup/octoprint/pair-poll", octoprint_pair_poll)
+    r.add_post("/api/setup/octoprint/pair-cancel", octoprint_pair_cancel)
     r.add_post("/api/setup/printer", add_printer)
     r.add_post("/api/setup/ai", choose_ai)
     r.add_post("/api/setup/finish", finish)
+
+    sweep_tasks: list[asyncio.Task] = []
+
+    async def _pairing_sweep_start(app: web.Application) -> None:
+        sweep_tasks.append(asyncio.create_task(pairing_sweep_loop()))
+
+    async def _pairing_sweep_stop(app: web.Application) -> None:
+        for task in sweep_tasks:
+            task.cancel()
+        if sweep_tasks:
+            await asyncio.gather(*sweep_tasks, return_exceptions=True)
+        clear_pairings()
+
+    app.on_startup.append(_pairing_sweep_start)
+    app.on_cleanup.append(_pairing_sweep_stop)
 
 
 def printer_entry(data: dict, demo_mode: bool = False) -> dict:
@@ -364,6 +535,29 @@ def printer_entry(data: dict, demo_mode: bool = False) -> dict:
             raise ValueError(tr("The access code has 8 characters."))
         return {"type": "demo", "model": data["demo_model"], "scenario": "idle", "name": name or "Demo", "host": host}
     entry: dict = {"type": kind, "host": host, "name": name, "enabled": True}
+    if kind == "octoprint":
+        try:
+            port = int(data.get("port") or 80)
+        except (TypeError, ValueError):
+            port = 0
+        if not 0 < port < 65536:
+            raise ValueError(tr("Invalid port."))
+        api_key = str(data.get("api_key") or "")
+        if not demo_mode and not api_key:
+            raise ValueError(tr("Please enter the API key."))
+        entry.update({"port": port, "api_key": api_key, "path": octoprint_base_path(data.get("path"))})
+    if kind == "prusalink":
+        try:
+            port = int(data.get("port") or 80)
+        except (TypeError, ValueError):
+            port = 0
+        if not 0 < port < 65536:
+            raise ValueError(tr("Invalid port."))
+        password = str(data.get("password") or "")
+        if not demo_mode and not password:
+            raise ValueError(tr("Please enter the password shown on the printer."))
+        entry.update({"port": port, "password": password,
+                      "username": (str(data.get("username") or "").strip() or "maker")[:64]})
     if kind in ("moonraker", "reprap"):
         try:
             port = int(data.get("port") or 80)
@@ -388,7 +582,7 @@ def printer_entry(data: dict, demo_mode: bool = False) -> dict:
             raise ValueError(tr("Please choose the model of the printer."))
         entry["model"] = model
     if not entry["name"]:
-        entry["name"] = str(data.get("product") or "").strip()[:60] or tr("Printer")
+        entry["name"] = str(data.get("product") or "").strip()[:60] or (tr("OctoPrint printer") if kind == "octoprint" else tr("PrusaLink printer") if kind == "prusalink" else tr("Printer"))
     return entry
 
 

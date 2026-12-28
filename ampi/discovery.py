@@ -17,8 +17,9 @@ Three vendors answer a broadcast with their own discovery string, all from publi
 FlashForge (an empty datagram to 225.0.0.9:19000 or port 48899, a binary answer with name, model and serial number),
 Elegoo's SDCP printers ("M99999" to port 3000, JSON) and Snapmaker 2.0/J1/Artisan ("discover" to port 20054).
 
-Printers AMPI has no driver for (OctoPrint, PrusaLink, Creality, Elegoo, Snapmaker 2) are listed as "not supported
-yet" so the user sees they were found. Names and texts come from the network and are cleaned before anyone sees them;
+Printers AMPI has no driver for (Creality, Elegoo, Snapmaker 2) are listed as "not supported
+yet" so the user sees they were found. OctoPrint and PrusaLink have drivers; an _octoprint._tcp hit is provisionally
+supported and the setup pairing/check_connection flow is the real verification (SPEC 10.3). Names and texts come from the network and are cleaned before anyone sees them;
 the address is always the one the answer came from, never one the answer claims. Nothing found here is stored; the
 page shows it and adds a printer only when the user asks for it.
 """
@@ -62,7 +63,7 @@ HTTP_S = 2.5
 PARALLEL = 96
 MAX_NETWORKS = 2
 
-SUPPORTED = ("bambu", "moonraker", "flashforge", "reprap")      # the types AMPI has a driver for
+SUPPORTED = ("bambu", "moonraker", "flashforge", "reprap", "octoprint", "prusalink")  # the types AMPI has a driver for
 # The order in which two answers from one address win: a driver first, then the more specific product
 PRIORITY = ("moonraker", "bambu", "flashforge", "reprap", "prusalink", "octoprint", "creality", "elegoo",
             "snapmaker2")
@@ -361,8 +362,12 @@ async def find_mdns(interfaces: list[str], want: dict[str, bool], skip: frozense
                     duets[host] = (service.port or 80, label)
             else:
                 product = "OctoPrint" if kind == "octoprint" else "PrusaLink"
-                found.append({"type": kind, "host": host, "port": service.port, "product": product,
-                              "name": label or f"{product} ({host})"})
+                entry = {"type": kind, "host": host, "port": service.port, "product": product,
+                         "name": label or f"{product} ({host})"}
+                txt_path = clean((service.txt or {}).get("path") or "", 60) if kind == "octoprint" else ""
+                if txt_path and "?" not in txt_path and "#" not in txt_path and "//" not in txt_path:
+                    entry["path"] = "/" + txt_path.strip("/") if txt_path.strip("/") else ""
+                found.append(entry)
     creality = sorted({source for stype, source in mdns.service_types(records) if "creality" in stype.lower()})
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=HTTP_S)) as session:
         async def moonraker(host: str, port: int) -> dict | None:

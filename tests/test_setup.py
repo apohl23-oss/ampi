@@ -4,6 +4,7 @@ request, and the routes that add a printer, choose the AI and finish the setup."
 import asyncio
 import ipaddress
 import sys
+import time
 
 import pytest
 from aiohttp import web
@@ -330,7 +331,16 @@ def test_a_printer_entry_takes_only_checked_fields():
                      "access_code": "12345678", "model": "x1"}               # control stays off: developer mode
     assert setup_api.printer_entry({"type": "moonraker", "host": "192.168.1.50", "port": 7125,
                                     "product": "Klipper / Moonraker"})["name"] == "Klipper / Moonraker"
+    octo = setup_api.printer_entry({"type": "octoprint", "host": "192.168.1.50", "port": 5000,
+                                    "path": "octoprint", "api_key": "test-key", "product": "OctoPrint"})
+    assert octo == {"type": "octoprint", "host": "192.168.1.50", "name": "OctoPrint", "enabled": True,
+                    "port": 5000, "api_key": "test-key", "path": "/octoprint"}
+    prusa = setup_api.printer_entry({"type": "prusalink", "host": "192.168.1.50", "password": "test-password", "product": "PrusaLink"})
+    assert prusa == {"type": "prusalink", "host": "192.168.1.50", "name": "PrusaLink", "enabled": True,
+                     "port": 80, "password": "test-password", "username": "maker"}
     for bad in ({"type": "demo", "host": "x"}, {"type": "moonraker", "host": "http://x/"},
+                {"type": "octoprint", "host": "192.168.1.50", "port": 80},
+                {"type": "prusalink", "host": "192.168.1.50", "port": 80},
                 {"type": "moonraker", "host": "192.168.1.50", "port": 99999},
                 {"type": "bambu", "host": "192.168.1.50", "serial": SERIAL, "access_code": "123", "model": "x1"},
                 {"type": "bambu", "host": "192.168.1.50", "serial": SERIAL, "access_code": "12345678", "model": ""}):
@@ -384,8 +394,8 @@ def test_the_setup_routes_in_the_demo(tmp_path, monkeypatch):
             assert report["demo"] and report["accounts"] == [{"id": "p1", "email": "someone@example.com"}]
             assert report["setup"] == {"done": False, "skipped": False}
             found = (await (await client.post("/api/setup/discover", headers=FULL)).json())["printers"]
-            assert {f["name"] for f in found if f["supported"]} == {"Snapmaker U1", "Bambu Lab X1C"}
-            assert {f["type"] for f in found if not f["supported"]} == {"octoprint", "elegoo"}
+            assert {f["name"] for f in found if f["supported"]} == {"Snapmaker U1", "Bambu Lab X1C", "OctoPi"}
+            assert {f["type"] for f in found if not f["supported"]} == {"elegoo"}
             x1c = next(f for f in found if f["type"] == "bambu")
             resp = await client.post("/api/setup/printer", json={**x1c, "access_code": "123"}, headers=FULL)
             assert resp.status == 400                                     # the code has 8 characters
@@ -399,6 +409,43 @@ def test_the_setup_routes_in_the_demo(tmp_path, monkeypatch):
             resp = await client.post("/api/setup/finish", json={"skipped": False}, headers=FULL)
             assert await resp.json() == {"done": True, "skipped": False}
             assert hub.config.get("setup") == {"done": True, "skipped": False}
+        hub.db.close()
+    asyncio.run(scenario())
+
+
+def test_octoprint_pairing_in_the_demo_grants_and_adds(tmp_path, monkeypatch):
+    async def scenario():
+        hub = demo_hub(tmp_path, monkeypatch)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            resp = await client.post("/api/setup/octoprint/pair-start", headers=FULL,
+                                     json={"host": "192.0.2.52", "port": 80, "path": ""})
+            assert resp.status == 200
+            started = await resp.json()
+            assert started["ok"] and started["mode"] == "appkeys" and started["token"]
+            assert "test-key" not in str(started)
+            token = started["token"]
+            polled = await (await client.post("/api/setup/octoprint/pair-poll", headers=FULL,
+                                               json={"token": token})).json()
+            assert polled == {"state": "pending"}
+            polled = await (await client.post("/api/setup/octoprint/pair-poll", headers=FULL,
+                                              json={"token": token})).json()
+            assert polled == {"state": "granted"} and "test-key" not in str(polled)
+            resp = await client.post("/api/setup/printer", headers=FULL, json={"pairing_token": token,
+                                                                              "type": "octoprint"})
+            result = await resp.json()
+            assert result["ok"] and result["added"], result
+            saved = hub.config.get("printers")[-1]
+            assert saved["type"] == "octoprint" and saved["api_key"] == "test-key"
+            assert "test-key" not in str(result)
+            again = await client.post("/api/setup/printer", headers=FULL, json={"pairing_token": token,
+                                                                                "type": "octoprint",
+                                                                                "host": "192.0.2.52"})
+            assert again.status == 400          # the stash was consumed by the first add
+            resp = await client.post("/api/setup/octoprint/pair-cancel", headers=FULL, json={"token": "nope"})
+            assert await resp.json() == {"ok": True}
+            polled = await (await client.post("/api/setup/octoprint/pair-poll", headers=FULL,
+                                              json={"token": "nope"})).json()
+            assert polled == {"state": "expired"}
         hub.db.close()
     asyncio.run(scenario())
 
@@ -440,3 +487,117 @@ def test_the_assistant_opens_by_itself_only_on_a_fresh_ampi(tmp_path):
     hub.config.update({"setup": {"done": "yes", "skipped": 1}})
     assert hub.config.get("setup") == {"done": False, "skipped": False}
     hub.db.close()
+
+
+async def _granted_demo_token(client):
+    started = await (await client.post("/api/setup/octoprint/pair-start", headers=FULL,
+                                       json={"host": "192.0.2.52", "port": 80, "path": ""})).json()
+    token = started["token"]
+    await client.post("/api/setup/octoprint/pair-poll", headers=FULL, json={"token": token})
+    polled = await (await client.post("/api/setup/octoprint/pair-poll", headers=FULL, json={"token": token})).json()
+    assert polled == {"state": "granted"}
+    return token
+
+
+def test_pairing_token_cannot_redirect_key_or_be_reused_after_expiry(tmp_path, monkeypatch):
+    async def scenario():
+        hub = demo_hub(tmp_path, monkeypatch)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            token = await _granted_demo_token(client)
+            resp = await client.post("/api/setup/printer", headers=FULL,
+                                     json={"pairing_token": token, "type": "octoprint", "host": "192.0.2.200"})
+            assert resp.status == 400
+            assert [p["type"] for p in hub.config.get("printers")] == ["demo"]
+            assert token not in setup_api._OCTOPRINT_PAIRING
+            resp = await client.post("/api/setup/printer", headers=FULL,
+                                     json={"pairing_token": "nope", "type": "octoprint", "host": "192.0.2.52"})
+            assert resp.status == 400
+            token = await _granted_demo_token(client)
+            setup_api._OCTOPRINT_PAIRING[token]["started"] -= 9999
+            resp = await client.post("/api/setup/printer", headers=FULL,
+                                     json={"pairing_token": token, "type": "octoprint"})
+            assert resp.status == 400
+            assert token not in setup_api._OCTOPRINT_PAIRING
+            started = await (await client.post("/api/setup/octoprint/pair-start", headers=FULL,
+                                                json={"host": "192.0.2.52", "port": 80})).json()
+            resp = await client.post("/api/setup/printer", headers=FULL,
+                                     json={"pairing_token": started["token"], "type": "octoprint"})
+            assert resp.status == 400
+            setup_api._OCTOPRINT_PAIRING["stale-token"] = {"started": 0.0, "api_key": "test-key", "entry": {}}
+            await client.post("/api/setup/octoprint/pair-start", headers=FULL,
+                              json={"host": "192.0.2.52", "port": 80})
+            assert "stale-token" not in setup_api._OCTOPRINT_PAIRING
+            assert [p["type"] for p in hub.config.get("printers")] == ["demo"]
+        hub.db.close()
+    asyncio.run(scenario())
+
+
+def test_pairing_sweep_drops_abandoned_granted_key_without_a_further_request(monkeypatch):
+    monkeypatch.setattr(setup_api, "PAIRING_SWEEP_INTERVAL_S", 0.01)
+
+    async def scenario():
+        setup_api._OCTOPRINT_PAIRING["tok"] = {"started": time.monotonic() - 9999.0, "api_key": "test-key", "entry": {}}
+        task = asyncio.create_task(setup_api.pairing_sweep_loop())
+        try:
+            for _ in range(200):
+                if "tok" not in setup_api._OCTOPRINT_PAIRING:
+                    break
+                await asyncio.sleep(0.01)
+            assert "tok" not in setup_api._OCTOPRINT_PAIRING
+        finally:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            setup_api.clear_pairings()
+    asyncio.run(scenario())
+
+
+def test_pair_start_offers_only_a_same_origin_confirmation_url(tmp_path, monkeypatch):
+    async def probe(base):
+        return True
+    monkeypatch.setattr(setup_api._octoprint_module, "probe_appkeys", probe)
+
+    async def scenario():
+        hub = demo_hub(tmp_path, monkeypatch)
+        hub.config.update({"printers": []})     # no demo printer: the real pairing branch runs (faked above)
+
+        async def foreign(base):
+            return {"poll_url": "/plugin/appkeys/poll/x", "token": "t", "auth_dialog": "https://192.0.2.200/login"}
+        monkeypatch.setattr(setup_api._octoprint_module, "request_appkey", foreign)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            started = await (await client.post("/api/setup/octoprint/pair-start", headers=FULL,
+                                                json={"host": "192.0.2.50", "port": 80, "path": "/printer"})).json()
+            assert started["ok"] and started["auth_dialog"] is None
+
+            async def prefixed(base):
+                return {"poll_url": "/plugin/appkeys/poll/x", "token": "t", "auth_dialog": "/plugin/appkeys/auth/token"}
+            monkeypatch.setattr(setup_api._octoprint_module, "request_appkey", prefixed)
+            started = await (await client.post("/api/setup/octoprint/pair-start", headers=FULL,
+                                                json={"host": "192.0.2.50", "port": 80, "path": "/printer"})).json()
+            assert started["auth_dialog"] == "http://192.0.2.50/printer/plugin/appkeys/auth/token"
+        setup_api.clear_pairings()
+        hub.db.close()
+    asyncio.run(scenario())
+
+
+def test_prusalink_same_serial_at_new_address_is_a_duplicate(tmp_path, monkeypatch):
+    async def scenario():
+        hub = demo_hub(tmp_path, monkeypatch)
+        hub.config.update({"printers": [{"id": "existing-pl", "name": "PL", "type": "prusalink",
+                                          "host": "192.0.2.60", "port": 80, "serial": "test-serial-1",
+                                          "username": "maker", "password": "test-password"}]})
+
+        async def fake_check(entry):
+            return {"ok": True, "message": "", "hint": "", "serial": "test-serial-1"}
+        monkeypatch.setattr(setup_api, "check_connection", fake_check)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            resp = await client.post("/api/setup/printer", headers=FULL,
+                                     json={"type": "prusalink", "host": "192.0.2.61", "port": 80,
+                                           "username": "maker", "password": "test-password"})
+            result = await resp.json()
+            assert not result["added"] and result["message"]
+            assert len(hub.config.get("printers")) == 1
+        hub.db.close()
+    asyncio.run(scenario())
