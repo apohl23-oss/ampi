@@ -43,7 +43,7 @@ def test_demo_marlin_connect_sd_list_start_pause_disconnect():
         await driver.start()
         assert not driver.state.online and driver.state.status == "offline"
         from ampi.i18n import tr
-        assert driver.state.message == tr("Not connected. Use Connect to open the port.")
+        assert driver.state.message == tr("Not connected. Use Connect in the Control tab to open the port.")
         with pytest.raises(PrinterError):
             await driver.list_files()
         assert await driver.reconnect()

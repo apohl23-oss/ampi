@@ -812,8 +812,10 @@ class DemoMarlinPrinter(PrinterDriver):
         self.state.kind = "marlin"
         self.state.can_list_files = True
         self.state.can_emergency_stop = True
-        self.state.heaters = [Heater("hotend", tr("Nozzle"), "nozzle"), Heater("bed", tr("Bed"), "bed")]
-        self.state.message = tr("Not connected. Use Connect to open the port.")
+        # Read only, as on a real Marlin: set_temperature, set_fan and heaters_off below refuse (BEFUNDE B2)
+        self.state.heaters = [Heater("hotend", tr("Nozzle"), "nozzle", settable=False),
+                              Heater("bed", tr("Bed"), "bed", settable=False)]
+        self.state.message = tr("Not connected. Use Connect in the Control tab to open the port.")
         self._printing = False
         self._paused = False
         self._started = 0.0
@@ -859,7 +861,7 @@ class DemoMarlinPrinter(PrinterDriver):
         self.state.online, self.state.status, self.state.progress = False, "offline", None
         self.state.filename = ""
         self._printing = self._paused = False
-        self.state.message = tr("Not connected. Use Connect to open the port.")
+        self.state.message = tr("Not connected. Use Connect in the Control tab to open the port.")
         self._set_temps()
         self.publish()
 

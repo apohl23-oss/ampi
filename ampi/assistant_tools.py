@@ -23,8 +23,47 @@ MAX_EXCERPT = 6000      # characters of the raw report shown to the model
 MAX_ITEMS = 12          # list entries per list in that excerpt
 MAX_TEXT = 200          # characters per text in it
 MAX_DEPTH = 6
+MAX_TOOL_RESULT = 8000   # characters of JSON a single tool result may hand to the model (see cap_tool_result)
 HIDDEN = fixes.HIDDEN
 CODED = ("bambu", "flashforge")       # set up with the access code from the printer's screen
+
+
+def cap_tool_result(result: Any) -> Any:
+    """Cuts one tool result to MAX_TOOL_RESULT characters of JSON, with a note that it was shortened.
+
+    A result can grow past that on its own: the printer search lists every device the network answers with,
+    and several hundred found printers would otherwise fill a small model's context (num_ctx 8192) before the
+    answer starts. 8000 characters are roughly 2000 tokens - roomy for a search list, yet a fraction of even
+    the smallest context in use. Applied in Assistant.run_tool, so every provider sees the same cap."""
+    text = json.dumps(result, ensure_ascii=False, default=str)
+    if len(text) <= MAX_TOOL_RESULT:
+        return result
+    note = tr("This tool result was too long and has been shortened to fit. Work with what remains; if "
+              "something is missing, ask for it more narrowly.")
+    def size(data: Any) -> int:
+        return len(json.dumps(data, ensure_ascii=False, default=str))
+
+    if isinstance(result, dict):
+        out: dict[str, Any] = {}
+        for key, value in result.items():
+            trial = {**out, key: value, "_shortened_note": note}
+            if size(trial) > MAX_TOOL_RESULT:
+                if isinstance(value, list) and value:      # e.g. a long printer search: keep a fitting prefix
+                    per = size(value[0]) + 2
+                    base = size({**out, "_shortened_note": note})
+                    trimmed = value[:max(0, (MAX_TOOL_RESULT - base) // max(per, 1))]
+                    while trimmed and size({**out, key: trimmed, "_shortened_note": note}) > MAX_TOOL_RESULT:
+                        trimmed.pop()
+                    if trimmed:
+                        out[key] = trimmed
+                break
+            out[key] = value
+        if out:
+            return {**out, "_shortened_note": note}
+    preview = text[:max(0, MAX_TOOL_RESULT - len(note) - 40)]
+    while preview and size({"_shortened_note": note, "preview": preview}) > MAX_TOOL_RESULT:
+        preview = preview[:-(size({"_shortened_note": note, "preview": preview}) - MAX_TOOL_RESULT + 10)]
+    return {"_shortened_note": note, "preview": preview}
 
 
 def data_note() -> str:

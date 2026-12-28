@@ -300,19 +300,9 @@ async def local_servers(extra: list[str] | None = None) -> list[dict]:
     return [f for f in found if f]
 
 
-def usb_check() -> list[dict]:
-    """The lines of the check about USB devices: what is plugged in, and what keeps AMPI from opening it (a group
-    on Linux, a driver on Windows). Nothing when no USB printer board or camera is connected. What is missing is
-    optional: AMPI does not drive printers over USB yet, and a USB camera is no source of its own yet either."""
+def _usb_items(found: dict, groups: list[str], drivers: list[str]) -> list[dict]:
     from . import usb
 
-    try:
-        found = usb.scan()
-        groups = usb.missing_groups(found)
-        drivers = usb.missing_drivers()
-    except Exception as e:                # a broken device query must not break the whole check
-        log.warning("USB check failed: %s", e)
-        return []
     items = []
     if found["serial"] or found["cameras"]:
         names = [p["chip"] or p["name"] or p["port"] for p in found["serial"]] + [c["name"] for c in found["cameras"]]
@@ -330,15 +320,37 @@ def usb_check() -> list[dict]:
     return items
 
 
+def usb_check(found: dict | None = None) -> list[dict]:
+    """The lines of the check about USB devices: what is plugged in, and what keeps AMPI from opening it (a group
+    on Linux, a driver on Windows). Nothing when no USB printer board or camera is connected. What is missing is
+    optional: AMPI does not drive printers over USB yet, and a USB camera is no source of its own yet either.
+    With `found` given (the demo), those are the devices to name and no real device query runs."""
+    if found is not None:
+        return _usb_items(found, [], [])
+    from . import usb
+
+    try:
+        scanned = usb.scan()
+        groups = usb.missing_groups(scanned)
+        drivers = usb.missing_drivers()
+    except Exception as e:                # a broken device query must not break the whole check
+        log.warning("USB check failed: %s", e)
+        return []
+    return _usb_items(scanned, groups, drivers)
+
+
 def _item(ident: str, status: str, title: str, detail: str, **extra) -> dict:
     return {"id": ident, "status": status, "title": title, "detail": detail, **extra}
 
 
 async def check(data_folder: Path, models: list[str], provider_urls: list[str] | None = None,
-                ai_accounts: int = 0, update: dict | None = None) -> dict:
-    """The whole system check for the setup page. models: the Bambu model series set up or found in the network."""
+                ai_accounts: int = 0, update: dict | None = None, usb_found: dict | None = None) -> dict:
+    """The whole system check for the setup page. models: the Bambu model series set up or found in the network.
+    usb_found: the USB devices to name instead of querying the real ones (the demo)."""
+    attached_task = (asyncio.to_thread(_usb_items, usb_found, [], []) if usb_found is not None
+                   else asyncio.to_thread(usb_check))
     hw, online, servers, attached = await asyncio.gather(asyncio.to_thread(hardware), internet(),
-                                                         local_servers(provider_urls), asyncio.to_thread(usb_check))
+                                                         local_servers(provider_urls), attached_task)
     container = in_container()
     items = [_item("system", "ok", tr("Operating system"), system_name() + (tr(", in Docker") if container else ""))]
     newer = bool(update and update.get("available"))

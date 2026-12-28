@@ -1263,6 +1263,12 @@ $("#control-printer").addEventListener("change", (e) => {
   renderControl();
 });
 
+// Like can_heat() on the server: false only when the printer reports heaters and AMPI can set none of them
+// (OctoPrint, PrusaLink, Marlin over USB stage 1). A printer that has not reported any yet keeps the buttons.
+function canHeat(s) {
+  return !s.heaters.length || s.heaters.some((x) => x.settable);
+}
+
 function renderControl() {
   const id = currentControlId();
   $("#control-printer").replaceChildren(...Object.values(S.states).map((s) => h("option", { value: s.id, selected: s.id === id }, s.name)));
@@ -1318,7 +1324,7 @@ function renderControl() {
       h("button", { class: "plain", id: "ctl-pause", onclick: act("pause") }, t("Pause")),
       h("button", { class: "plain", id: "ctl-resume", onclick: act("resume", {}, t("{name}: resume the print?", { name: s.name })) }, t("Resume")),
       h("button", { class: "danger", id: "ctl-cancel", onclick: act("cancel", {}, t("{name}: cancel the print? This cannot be undone.", { name: s.name })) }, t("Cancel print")),
-      h("button", { class: "ghost", onclick: act("heaters_off", {}, t("{name}: turn off all heaters?", { name: s.name })) }, t("Heaters off")),
+      canHeat(s) ? h("button", { class: "ghost", onclick: act("heaters_off", {}, t("{name}: turn off all heaters?", { name: s.name })) }, t("Heaters off")) : null,
       s.can_emergency_stop && s.kind !== "marlin" ? h("button", { class: "plain", id: "ctl-restart", hidden: s.status !== "error",
         onclick: act("firmware_restart", {}, t("{name}: restart the firmware? Do it only when the cause of the stop is cleared.", { name: s.name })) },
         t("Restart firmware")) : null));
@@ -1399,7 +1405,7 @@ function renderControl() {
     buildLock(s),
     s.can_upload || (S.queue.entries || []).some((e) => e.printer_id === s.id) ? buildQueue(s) : null,
     buildObjects(),
-    buildPreheat(s, act),
+    canHeat(s) ? buildPreheat(s, act) : null,
     buildPanel(s, act),
     h("div", { class: "grid2" }, files, detect, report),
   ].filter(Boolean))));
@@ -1782,7 +1788,13 @@ function buildPreheat(s, act) {
     current = null;
     start.disabled = true;
     try {
-      current = await api(`/api/printers/${encodeURIComponent(s.id)}/preheat-plan`, { method: "POST", body: params() });
+      const result = await api(`/api/printers/${encodeURIComponent(s.id)}/preheat-plan`, { method: "POST", body: params() });
+      if (result.available === false) {   // busy printer: expected, no error – the server owns the idle rule
+        plan.textContent = result.reason || "";
+        soakBox.hidden = true;
+        return;
+      }
+      current = result;
       plan.textContent = current.description;
       soakBox.hidden = !current.soak_available_min;
       soakText.textContent = t("Heat soak ({minutes} min)", { minutes: current.soak_available_min });

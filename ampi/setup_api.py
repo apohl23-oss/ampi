@@ -272,7 +272,8 @@ def add_routes(app: web.Application, hub_key) -> None:
         models = asked + [p.get("model", "") for p in hub.config.get("printers") or [] if p.get("type") == "bambu"]
         urls = [p.get("base_url", "") for p in hub.config.get("ai", "providers") or [] if p.get("kind") == "openai"]
         accounts = await asyncio.to_thread(_signed_in_accounts)
-        report = await sysinfo.check(hub.data_dir, models, urls, len(accounts), hub.updater.status)
+        report = await sysinfo.check(hub.data_dir, models, urls, len(accounts), hub.updater.status,
+                                     usb_found=copy.deepcopy(DEMO_USB) if demo(hub) else None)
         report["jobs"] = hub.setup_jobs.status()
         report["setup"] = hub.config.get("setup")
         report["accounts"] = [{"id": a["id"], "email": a.get("email") or ""} for a in accounts]

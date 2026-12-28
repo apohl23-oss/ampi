@@ -518,6 +518,11 @@ class Assistant:
                             printer=ident, names=", ".join(s.name for s in states)))
 
     async def run_tool(self, name: str, args: dict) -> dict:
+        """Runs a tool call and caps its result (assistant_tools.cap_tool_result), so one long result cannot
+        fill the model's context. Keys are English; readable values follow the current language."""
+        return assistant_tools.cap_tool_result(await self._run_tool(name, args))
+
+    async def _run_tool(self, name: str, args: dict) -> dict:
         """Runs a tool call of the model. Keys are English; readable values follow the current language."""
         try:
             if name == "get_queue" and not str(args.get("printer") or "").strip():

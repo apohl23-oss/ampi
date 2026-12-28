@@ -168,6 +168,75 @@ def test_a_model_without_tools_is_told_so_and_the_user_sees_it(monkeypatch):
     assert reply.startswith("Dazu kann ich") and "gemma3:4b" in reply and "qwen3-vl:4b-instruct" in reply
 
 
+def test_context_overflow_is_no_tool_refusal(monkeypatch):
+    """Ollama 400 'the prompt is longer than the context length': after a tool call the prompt outgrew num_ctx.
+    That must raise the context error at once - no retry without temperature/tools, no NO_TOOLS_NOTE."""
+    import pytest
+    sent = []
+
+    async def post(self, path, payload):
+        sent.append(payload)
+        if any(m.get("role") == "tool" for m in payload["messages"]):
+            raise ProviderError("Server returned 400: {\"error\": \"the prompt is longer than the context "
+                                "length currently available to the model\"}", 400)
+        return {"choices": [{"message": {"content": "", "tool_calls": [{"id": "1", "function": {
+            "name": "find_printers", "arguments": "{}"}}]}}]}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", post)
+    provider = OpenAICompatProvider({"id": "lokal", "kind": "openai", "base_url": "http://x/v1",
+                                     "model": "qwen3:4b", "send_temperature": True}, {"reasoning": "low"})
+
+    async def run_tool(name, args):
+        return {"printers": [{"name": "x" * 100}]}
+
+    with pytest.raises(ProviderError) as caught:
+        asyncio.run(provider.chat("SYSTEM", [], "Such meine Drucker", TOOLS, run_tool))
+    msg = str(caught.value)
+    assert ("context" in msg.lower() or "kontext" in msg.lower()) and "num_ctx" in msg
+    assert "new conversation" in msg or "neues Gespräch" in msg     # tests run in German
+    assert "cannot use AMPI's tools" not in msg and "Werkzeuge nicht nutzen" not in msg
+    assert len(sent) == 2                     # first call + the overflowing one, no retry at all
+    assert "tools" in sent[1] and "temperature" in sent[1] and "reasoning_effort" in sent[1]
+
+
+def test_400_without_detail_still_falls_back_to_no_tools(monkeypatch):
+    """A 400/422 with no detail at all: as before, temperature and reasoning go first, then the tools."""
+    sent = []
+
+    async def post(self, path, payload):
+        sent.append(payload)
+        if "tools" in payload:
+            raise ProviderError("Server returned 400: ", 400)
+        return {"choices": [{"message": {"content": "Antwort ohne Werkzeuge."}}]}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", post)
+    provider = OpenAICompatProvider({"id": "lokal", "kind": "openai", "base_url": "http://x/v1",
+                                     "model": "qwen3:4b", "send_temperature": True}, {"reasoning": "low"})
+
+    async def run_tool(name, args):
+        raise AssertionError("no tool can run")
+
+    reply = asyncio.run(provider.chat("SYSTEM", [], "Hallo", TOOLS, run_tool))
+    assert [("temperature" in p, "reasoning_effort" in p, "tools" in p) for p in sent] == [
+        (True, True, True), (False, True, True), (False, False, True), (False, False, False)]
+    assert reply.startswith("Antwort ohne Werkzeuge") and "qwen3:4b" in reply   # NO_TOOLS_NOTE appended
+
+
+def test_tool_result_is_capped_with_a_note():
+    """One tool result (e.g. a long printer search) must not fill a small model's context."""
+    import json
+    from ampi.assistant_tools import MAX_TOOL_RESULT, cap_tool_result
+    small = {"printers": [{"name": "U1"}]}
+    assert cap_tool_result(small) is small
+    big = {"printers": [{"name": "p", "address": "192.168.1.50"}] * 200, "note": "n"}
+    capped = cap_tool_result(big)
+    text = json.dumps(capped, ensure_ascii=False)
+    assert len(text) <= MAX_TOOL_RESULT + 50
+    assert "_shortened_note" in capped and ("shortened to fit" in capped["_shortened_note"]
+                                            or "passend gekürzt" in capped["_shortened_note"])
+    assert capped["printers"], "the beginning of the result stays usable"
+
+
 def test_a_server_that_takes_the_tools_adds_no_note(monkeypatch):
     async def post(self, path, payload):
         return {"choices": [{"message": {"content": "Alles gut."}}]}
@@ -176,3 +245,36 @@ def test_a_server_that_takes_the_tools_adds_no_note(monkeypatch):
     provider = OpenAICompatProvider({"id": "lokal", "name": "Ollama", "kind": "openai", "base_url": "http://x/v1",
                                      "model": "qwen3-vl:4b-instruct"}, {})
     assert asyncio.run(provider.chat("SYSTEM", [], "Hallo", TOOLS, lambda n, a: None)) == "Alles gut."
+
+
+def test_detailed_refusal_without_the_word_tool_still_falls_back_to_no_tools(monkeypatch):
+    """A server that words its refusal otherwise ("function calling is not supported") keeps the old fallback:
+    temperature and reasoning go first, then the tools, and the answer carries the no-tools note."""
+    sent = []
+
+    async def post(self, path, payload):
+        sent.append(payload)
+        if "tools" in payload:
+            raise ProviderError('Server returned 400: {"error": "function calling is not supported"}', 400)
+        return {"choices": [{"message": {"content": "Antwort ohne Werkzeuge."}}]}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", post)
+    provider = OpenAICompatProvider({"id": "lokal", "kind": "openai", "base_url": "http://x/v1",
+                                     "model": "qwen3:4b", "send_temperature": True}, {"reasoning": "low"})
+
+    async def run_tool(name, args):
+        raise AssertionError("no tool can run")
+
+    reply = asyncio.run(provider.chat("SYSTEM", [], "Hallo", TOOLS, run_tool))
+    assert [("temperature" in p, "reasoning_effort" in p, "tools" in p) for p in sent] == [
+        (True, True, True), (False, True, True), (False, False, True), (False, False, False)]
+    assert reply.startswith("Antwort ohne Werkzeuge") and "qwen3:4b" in reply
+
+
+def test_other_context_wordings_are_recognised():
+    from ampi.llm.openai_compat import _context_overflow
+    for text in ("the request exceeds the available context size, try increasing it",     # llama.cpp
+                 "prompt is too long: 210000 tokens > 200000 maximum",                     # Anthropic-style
+                 "This model's maximum context length is 8192 tokens"):                    # OpenAI-style
+        assert _context_overflow(text), text
+    assert not _context_overflow("function calling is not supported")

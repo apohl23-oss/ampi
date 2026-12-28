@@ -384,6 +384,23 @@ def demo_hub(folder, monkeypatch):
     return hub
 
 
+def test_the_demo_system_check_names_the_demo_usb_devices_without_a_real_query(tmp_path, monkeypatch):
+    from ampi import usb
+    def no_real_query(*args, **kwargs):
+        raise AssertionError("the demo check must not query the real USB devices")
+    monkeypatch.setattr(usb, "scan", no_real_query)
+    monkeypatch.setattr(usb, "missing_groups", no_real_query)
+    monkeypatch.setattr(usb, "missing_drivers", no_real_query)
+
+    async def scenario():
+        hub = demo_hub(tmp_path, monkeypatch)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            report = await (await client.get("/api/setup/check", headers=FULL)).json()
+        items = {i["id"]: i for i in report["items"]}
+        assert items["usb"]["detail"] == "CH340, USB Camera"   # setup_api.DEMO_USB, not this computer's devices
+    asyncio.run(scenario())
+
+
 def test_the_setup_routes_in_the_demo(tmp_path, monkeypatch):
     async def scenario():
         hub = demo_hub(tmp_path, monkeypatch)

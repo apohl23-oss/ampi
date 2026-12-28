@@ -102,10 +102,22 @@ def loaded_material(state: PrinterState, head: Heater, profiles: list[dict]) -> 
     return present[0].material if len(kinds) == 1 else ""
 
 
+def preheat_unavailable(state: PrinterState) -> str | None:
+    """Why no preheat is possible right now, or None while the printer is idle.
+
+    The single source of truth for the idle rule: make_plan() raises it for a real preheat,
+    the preheat-plan preview answers 200 with it (a busy printer is the expected case when
+    the control tab opens, not an error), and the UI only shows the text it gets.
+    """
+    if not state.online or state.status in (*ACTIVE, "busy", "offline"):
+        return tr("{name}: preheating is only possible while the printer is idle.", name=state.name)
+    return None
+
+
 def make_plan(state: PrinterState, profiles: list[dict], params: dict) -> Plan:
     name = state.name
-    if not state.online or state.status in (*ACTIVE, "busy", "offline"):
-        raise PrinterError(tr("{name}: preheating is only possible while the printer is idle.", name=name))
+    if reason := preheat_unavailable(state):
+        raise PrinterError(reason)
     head = _nozzle(state, str(params.get("head") or "").strip())
     material = str(params.get("material") or "").strip() or loaded_material(state, head, profiles)
     if not material:

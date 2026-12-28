@@ -42,6 +42,15 @@ def status_label(status: str) -> str:
     return tr_marked(label) if label else status
 
 
+def can_heat(state: PrinterState) -> bool:
+    """Whether AMPI may set this printer's heaters at all.
+
+    False only when the printer reports heaters and none of them is settable (OctoPrint, PrusaLink and
+    Marlin over USB stage 1 raise NotSupported for set_temperature/set_fan/heaters_off). A printer that
+    has not reported any heater yet is left to its driver, which refuses on its own if it must."""
+    return not state.heaters or any(h.settable for h in state.heaters)
+
+
 @dataclass
 class Heater:
     id: str           # driver ID, e.g. "extruder1" or "heater_bed"

@@ -7,7 +7,7 @@ import time
 from dataclasses import asdict, dataclass, field
 
 from .i18n import tr
-from .model import ACTIVE, PrinterState
+from .model import ACTIVE, PrinterState, can_heat
 from .speech import dauer
 
 # Hotend fan watch: a fan counts as turning from this many rpm on, as stopped below the other value, and as switched
@@ -80,6 +80,11 @@ class Monitor:
         events: list[Event] = []
 
         def emit(kind: str, severity: str, text: str, action: str = "none") -> None:
+            if not can_heat(state):    # this printer's heaters cannot be set from AMPI: drop that part
+                if action == "pause_heaters_off":
+                    action = "pause"
+                elif action == "heaters_off":
+                    action = "none"
             events.append(Event(state.id, state.name, kind, severity, text, action, now))
 
         name = state.name

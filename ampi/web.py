@@ -33,7 +33,7 @@ from .hub import CheckBlocked, Hub
 from .i18n import tr
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
 from .model import ACTIVE
-from .preheat import make_plan
+from .preheat import make_plan, preheat_unavailable
 from .printers import PrinterError
 from .printers.probe import check_connection
 from .spoolman_db import ATTRIBUTION, CatalogError
@@ -593,11 +593,19 @@ async def lightshow_music_delete(request: web.Request) -> web.Response:
 
 
 async def preheat_plan(request: web.Request) -> web.Response:
-    """What a preheat with these settings would do, without heating: for the button's preview."""
+    """What a preheat with these settings would do, without heating: for the button's preview.
+
+    A printer that is not idle is the normal case when the control tab opens, so it answers
+    200 with available=False and the reason instead of an error (the automated idle rule lives
+    in preheat_unavailable(), shared with make_plan()). Real errors (unknown printer, bad
+    material) still raise and become 4xx via the error middleware.
+    """
     hub = request.app[HUB]
     state = hub.driver(request.match_info["pid"]).state
+    if reason := preheat_unavailable(state):
+        return web.json_response({"available": False, "reason": reason})
     plan = make_plan(state, hub.materials, await request.json())
-    return web.json_response({"description": plan.description, "material": plan.material,
+    return web.json_response({"available": True, "description": plan.description, "material": plan.material,
                               "profile": plan.profile["name"], "soak_min": round(plan.soak_s / 60),
                               "soak_available_min": plan.soak_available_min})
 

@@ -337,4 +337,27 @@ def test_assistant_mcp_and_web_offer_preheating(tmp_path):
             assert plan["profile"] == "ABS" and plan["soak_min"] == 30 and plan["soak_available_min"] == 30
             resp = await client.post("/api/printers/u1/preheat-plan", json={"material": "PCTG"})
             assert resp.status == 409 or resp.status == 400
+            resp = await client.post("/api/printers/u1/preheat-plan", json={"head": "Head 3"})
+            assert resp.status == 200 and (await resp.json())["available"] is True
+            resp = await client.post("/api/printers/none/preheat-plan", json={})
+            assert resp.status >= 400                     # unknown printer stays an error
+    asyncio.run(scenario())
+
+
+def test_preheat_plan_of_a_busy_printer_is_no_error(tmp_path):
+    """Opening the control tab while printing previews the plan: 200 with the idle reason, not a 400."""
+    async def scenario():
+        hub = Hub(tmp_path)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            add_printer(hub, tool_changer(status="printing"))
+            resp = await client.post("/api/printers/u1/preheat-plan", json={"material": "PLA"})
+            assert resp.status == 200
+            body = await resp.json()
+            assert body["available"] is False and body["reason"]
+            # a real preheat still refuses, with the same reason (one source of truth)
+            from ampi.preheat import preheat_unavailable
+            reason = preheat_unavailable(tool_changer(status="printing"))
+            assert body["reason"] == reason
+            with pytest.raises(PrinterError, match="idle|nichts tut"):
+                make_plan(tool_changer(status="printing"), PROFILES, {})
     asyncio.run(scenario())

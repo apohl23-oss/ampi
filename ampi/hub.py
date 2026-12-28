@@ -27,7 +27,7 @@ from .db import Database
 from .gcode_check import HEAD_KINDS, analyze, summary_for_ai
 from .i18n import N_, tr, tr_marked
 from .lightshow import LightShow
-from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject
+from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject, can_heat
 from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
 from .object_use import ObjectUse
 from .preheat import Preheater, make_plan
@@ -711,6 +711,10 @@ class Hub:
         except Exception as exc:
             done.append(tr("The automatic reaction failed: {error}", error=exc))
         if "heaters_off" in event.action:
+            if not can_heat(driver.state):
+                done.append(tr("Heaters off skipped: AMPI cannot set this printer's heaters – switch them off "
+                               "at the printer's display or at the power switch."))
+                return " ".join(done)
             try:
                 await driver.heaters_off()
                 await self.preheater.stop(event.printer_id)
@@ -784,6 +788,9 @@ class Hub:
             heater = state.find_heater(params.get("heater", ""))
             if heater is None:
                 raise PrinterError(tr("{name} has no heater '{heater}'.", name=name, heater=params.get("heater")))
+            if not heater.settable:
+                raise PrinterError(tr("{name}: AMPI can only read {part}, not set it.", name=name,
+                                      part=heater.label))
             target = float(params.get("target", 0))
             if target == 0:
                 return tr("{name}: switch off {heater}", name=name, heater=heater.label)
@@ -792,6 +799,8 @@ class Hub:
             fan = state.find_fan(params.get("fan", ""))
             if fan is None:
                 raise PrinterError(tr("{name} has no fan '{fan}'.", name=name, fan=params.get("fan")))
+            if not fan.settable:
+                raise PrinterError(tr("{name}: AMPI can only read {part}, not set it.", name=name, part=fan.label))
             return tr("{name}: set {fan} to {percent} %", name=name, fan=fan.label,
                       percent=round(float(params.get("speed", 0)) * 100))
         if action in MOTION_ACTIONS and not state.motion:    # refused before a proposal, not after the confirmation
@@ -866,7 +875,14 @@ class Hub:
         if action == "cancel":
             return tr("{name}: cancel print", name=name)
         if action == "heaters_off":
+            if not can_heat(state):
+                raise PrinterError(tr("{name}: AMPI cannot switch off the heaters of this printer because it "
+                                      "cannot set them – switch them off at the printer's display or at the "
+                                      "power switch.", name=name))
             return tr("{name}: switch off all heaters", name=name)
+        if action == "preheat" and not can_heat(state):
+            raise PrinterError(tr("{name}: AMPI cannot preheat this printer because it cannot set its heaters.",
+                                  name=name))
         if action == "reconnect":
             # A statement like Disconnect's: it is the toast and the event after Connect (BEFUNDE B10). The question
             # with the reset warning is asked by the Connect button itself; only the user may connect.

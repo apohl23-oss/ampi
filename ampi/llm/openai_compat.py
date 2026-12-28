@@ -19,6 +19,16 @@ NO_TOOLS = N_("The server does not let this model use tools in this answer: you 
               "change anything. Never claim a result you did not look up; say what the user can do instead.")
 NO_TOOLS_NOTE = N_("(Note: the model {model} cannot use AMPI's tools, so this answer did not look at your printers. "
                    "A model with tools, such as qwen3-vl:4b-instruct, can.)")
+# A prompt that outgrows the context (Ollama with a small num_ctx, after a long tool result) is a 400 too, but it is
+# no refusal of the tools: retrying without them would only lose the conversation, and the note would be wrong.
+CONTEXT_OVERFLOW = ("context length", "context size", "context window", "context limit", "context_length",
+                    "maximum context", "exceeds the context", "prompt is longer", "prompt is too long",
+                    "prompt too long", "too many tokens")
+
+
+def _context_overflow(text: str) -> bool:
+    low = text.lower()
+    return any(marker in low for marker in CONTEXT_OVERFLOW)
 
 
 class OpenAICompatProvider:
@@ -110,6 +120,13 @@ class OpenAICompatProvider:
                 # Some servers refuse temperature, thinking or tools: retry without them, one at a time. A refusal
                 # that names the tools drops them first (Ollama: "… does not support tools").
                 refused = exc.status in (400, 422)
+                if refused and _context_overflow(str(exc)):
+                    raise ProviderError(tr("The conversation no longer fits in the model's context ({detail}). "
+                                           "Start a new conversation, give the model a larger context (for "
+                                           "example with Ollama's num_ctx) or choose a model with a longer "
+                                           "context.", detail=str(exc)[:300]), exc.status) from exc
+                # Any other refusal left once temperature and thinking are gone is taken for one of the tools:
+                # servers word it differently ("function calling is not supported") or give no detail at all.
                 if refused and oa_tools and ("tool" in str(exc).lower() or not (send_temperature or reasoning)):
                     log.info("Server rejects tools, continuing without: %s", exc)
                     oa_tools, tools_refused = None, True

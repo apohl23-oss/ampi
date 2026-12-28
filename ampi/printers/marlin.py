@@ -214,7 +214,7 @@ class MarlinPrinter(PrinterDriver):
         self._init_heaters()
         message = thermal_warning_text({})
         self._thermal_alert_text = message
-        self.state.message = tr("Not connected. Use Connect to open the port.")
+        self.state.message = tr("Not connected. Use Connect in the Control tab to open the port.")
 
     # --- public properties / reading helpers ---------------------------------------------------------
 
@@ -321,7 +321,7 @@ class MarlinPrinter(PrinterDriver):
         self._thermal_alert_text = warning
         if warning and not self.thermal_risk_accepted:
             self._add_alert("thermal_warning", "critical", warning)
-        message = warning or tr("Not connected. Use Connect to open the port.")
+        message = warning or tr("Not connected. Use Connect in the Control tab to open the port.")
         if self.state.message != message:
             self.state.message = message
         self.publish()
@@ -384,7 +384,7 @@ class MarlinPrinter(PrinterDriver):
                 self._reader_thread = None
             self._reset_connection_state()
             if self.state.online:
-                self.set_offline(tr("Not connected. Use Connect to open the port."))
+                self.set_offline(tr("Not connected. Use Connect in the Control tab to open the port."))
             self._closed_generation = gen
             self._closing = False
 

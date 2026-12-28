@@ -797,8 +797,9 @@ def test_heaters_off_not_supported_in_panel_global_stop_reactions_and_fallback(t
         hub = Hub(tmp_path)
         hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE"}]})
         hub.drivers["m1"], hub.states["m1"] = driver, driver.state
-        # Device-panel button through Hub.perform: refused with the display/power-switch text, no heater-off claim.
-        with pytest.raises(NotSupported) as panel:
+        # Device-panel button through Hub.perform: refused with the display/power-switch text, no heater-off claim
+        # (B2: the hub refuses heaters_off for a printer whose heaters are not settable, before the driver is asked).
+        with pytest.raises((NotSupported, PrinterError)) as panel:
             await hub.perform("m1", "heaters_off", {})
         assert "display" in str(panel.value).lower() and "power switch" in str(panel.value).lower()
         # Automatic reaction rules handle NotSupported.
