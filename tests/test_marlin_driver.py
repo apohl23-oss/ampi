@@ -290,10 +290,13 @@ def test_reader_read_error_offline_and_fails_pending_immediately():
         clock = FakeClock()
         driver = make_driver(fake, clock=clock)
         assert await connect(driver, clock)
+        # Swallow the reply so the command stays pending (without waiting for a deadline). The fake answers inside
+        # write(), so the drop must be set before M20 is written: set after it, a fast reader thread has already
+        # taken the ok (the test failed that way on most CI hosts).
+        await quiesce(driver)
+        fake.drop_next_ok()
         task = asyncio.create_task(driver._send_ordinary("M20"))
         await settle(3)
-        # Swallow the reply so the command is pending (without waiting for a deadline).
-        fake.drop_next_ok()
         # Something already waiting: drop all output and pull the cable.
         fake._tx.clear()
         fake.fail_reads(SerialException("device disconnected"))
