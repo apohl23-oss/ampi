@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 
-from . import __version__, plugins
+from . import __version__, camera_advisor, plugins
 from .i18n import N_, get_language, tr, tr_marked
 from .imaging import for_ai
 from .model import ACTIVE
@@ -170,7 +170,8 @@ class Vision:
         self.status: dict[str, dict] = {}                         # last result per printer
         self._jobs: dict[str, dict] = {}                          # per running job: checks, hits, ewm, alerted
         self._last: dict[str, float] = {}
-        self._busy: set[str] = set()
+        self._busy: set[str] = set()       # print checks; camera placement checks have their own set below
+        self._camera_checks: set[str] = set()
         self.history: dict[str, list[dict]] = {}                  # per job: what the checks saw (for its report)
 
     @property
@@ -360,6 +361,67 @@ class Vision:
         text, provider = await self.hub.assistant.ask_image(
             prompt, f"{context}\nQuestion: {question or '-'}\nAnswer in {language}.", small, _plain)
         return {"text": text, "image": image, "provider": provider}
+
+    async def check_camera_image(self, pid: str, save_reference: bool = True) -> dict:
+        """One placement check of a printer's camera: snapshot -> vision model -> five-area checklist. Stores
+        the snapshot as the printer's reference image when every area passes and save_reference is set.
+        Raises ValueError (user-readable tr() text) on any refusal. Never touches the printer."""
+        driver, state = self.hub.drivers.get(pid), self.hub.states.get(pid)
+        if driver is None or state is None:
+            raise ValueError(tr("Printer unknown or disabled."))
+        if not state.camera or not state.online:
+            raise ValueError(tr("{name}: no camera image.", name=state.name))
+        if pid in self._camera_checks:
+            raise ValueError(tr("A check of this camera is already running."))
+        self._camera_checks.add(pid)
+        try:
+            try:
+                shot = await asyncio.wait_for(driver.snapshot(), 15)
+            except TimeoutError:    # read-only snapshot: no printer command may be running
+                raise ValueError(tr("{name}: no camera image.", name=state.name))
+            if not shot or not shot[0]:
+                raise ValueError(tr("{name}: no camera image.", name=state.name))
+            data, mime = shot
+            if getattr(driver, "stale_image_time", None):   # a sleeping camera's old frame proves nothing
+                raise ValueError(tr("{name}: the camera image is not current.", name=state.name))
+            if len(data) > camera_advisor.MAX_REFERENCE_BYTES:
+                raise ValueError(tr("The camera image is too large."))
+            image = self.hub.store_image(pid, data, mime)   # the assessed snapshot, shown back to the user
+            # Placement only: progress/file are deliberately left out of the context.
+            context = f"Printer {state.name}: {state.status}"
+            language = LANGUAGES.get(get_language(), "English")
+            prompt = camera_advisor.CHECK_PROMPT.format(language=language)
+            small = await asyncio.to_thread(for_ai, data, mime)      # the stored image keeps its size
+            try:
+                answer, provider = await self.hub.assistant.ask_image(
+                    prompt, f"{context}\nCheck this image. Write hints and summary in {language}.", small,
+                    camera_advisor.parse_check_answer, max_tokens=600)
+            except ValueError as exc:
+                if str(exc) == tr("No AI provider is active. Set one up under Settings → AI."):
+                    raise                       # no provider at all: ask_image's own translated error
+                log.exception("No image model gave a usable camera-check answer for %s", pid)
+                # with the providers' reasons: "not reachable" needs another fix than a bad answer
+                raise ValueError(tr("The image model gave no usable answer ({reason}). Please try again.",
+                                    reason=str(exc)))
+            result = {**answer, "provider": provider, "image": image, "taken_at": time.time(),
+                      "reference_saved": False, "reference_at": None}
+            if answer["overall"] == "pass" and save_reference:
+                saved_at = time.time()
+                try:
+                    camera_advisor.save_reference_image(
+                        self.hub.data_dir, pid, data, mime,
+                        {"provider": provider, "saved_at": saved_at, "overall": "pass"})
+                except Exception:
+                    log.exception("Could not save the reference image of %s", pid)
+                    result["reference_note"] = tr("The reference image could not be saved.")
+                else:
+                    state.camera_reference_at = saved_at
+                    self.hub.refresh_state(pid)
+                    result["reference_saved"] = True
+                    result["reference_at"] = saved_at
+            return result
+        finally:
+            self._camera_checks.discard(pid)
 
     def _judge(self, pid: str, result: dict, now: float, uid: str = "") -> bool:
         backend = str(self.cfg.get("backend") or "ai")

@@ -20,7 +20,7 @@ from urllib.parse import quote, urlparse
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-from . import __version__, costs, i18n
+from . import __version__, camera_advisor, costs, i18n
 from . import colorimetry
 from . import label as spool_label
 from . import mcp as mcp_server
@@ -1452,6 +1452,38 @@ async def vision_test(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HUB].vision.check(request.match_info["pid"], alert=False))
 
 
+async def camera_check(request: web.Request) -> web.Response:
+    """One placement check of a printer's camera image (POST /api/printers/{pid}/camera-check)."""
+    hub = request.app[HUB]
+    pid = request.match_info["pid"]
+    if pid not in hub.drivers or pid not in hub.states:
+        return web.json_response({"error": tr("Printer unknown or disabled.")}, status=404)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    save_reference = not (isinstance(body, dict) and body.get("save_reference") is False)
+    try:
+        result = await hub.vision.check_camera_image(pid, save_reference)
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    return web.json_response(result)
+
+
+async def camera_reference(request: web.Request) -> web.Response:
+    """The reference image saved by a passed placement check (GET .../camera-reference)."""
+    hub = request.app[HUB]
+    pid = request.match_info["pid"]
+    if pid not in hub.drivers or pid not in hub.states:
+        return web.json_response({"error": tr("No reference image saved for this printer.")}, status=404)
+    path = camera_advisor.reference_file(hub.data_dir, pid)
+    if path is not None:
+        content_type = "image/png" if path.suffix == ".png" else "image/jpeg"
+        return web.Response(body=path.read_bytes(), content_type=content_type,
+                            headers={"Cache-Control": "no-store"})
+    return web.json_response({"error": tr("No reference image saved for this printer.")}, status=404)
+
+
 async def webhook_test(request: web.Request) -> web.Response:
     hub = request.app[HUB]
     hook = next((w for w in hub.config.get("webhooks") or [] if w["id"] == request.match_info["id"]), None)
@@ -1666,6 +1698,8 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_route("*", "/mcp", mcp_endpoint)
     r.add_get("/vision/frame/{token}", vision_frame)
     r.add_post("/api/vision/{pid}/test", vision_test)
+    r.add_post("/api/printers/{pid}/camera-check", camera_check)
+    r.add_get("/api/printers/{pid}/camera-reference", camera_reference)
     r.add_post("/api/webhooks/{id}/test", webhook_test)
     r.add_get("/api/pair", pair_info)
     r.add_post("/api/pair", pair_create)

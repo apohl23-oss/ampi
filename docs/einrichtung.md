@@ -142,6 +142,18 @@ Kamera-URL eintragen.
 - Viele Kameras antworten über ONVIF erst, wenn es auf ihrer eigenen Webseite eingeschaltet ist (oft mit eigenem
   Benutzer). In Docker erreicht die Suche das Heimnetz nicht: dann die IP-Adresse eingeben.
 
+### Die Kamera gut platzieren
+
+Ein Drucker ohne Kamera zeigt eine Karte **Kamera hinzufügen** mit Hinweisen zur Platzierung (Position und
+Winkel, Licht, Fokus, Auflösung und Kabelführung) und Links, die auf Printables, MakerWorld und Thingiverse
+eine Halterung für diesen Drucker suchen — AMPI selbst kontaktiert diese Seiten nie; nur der Suchbegriff
+verlässt dieses Gerät, wenn du klickst. Mit einer Kamera schickt **Kamerabild prüfen** (in der großen
+Kameraansicht und unter Steuerung) ein Bild an das von dir eingerichtete Bildmodell und bewertet fünf Punkte:
+Bett vollständig sichtbar, Düse sichtbar, Schärfe, Licht und Blendung und Hintergrund. Die Kamera nach den
+Hinweisen umstellen und erneut prüfen; wenn alles passt, wird das Bild als Referenzbild des Druckers
+aufbewahrt (die vorige Version bleibt als `.previous`-Datei für eine Generation erhalten) und kann aus der
+Karte wieder angezeigt werden. Die Prüfung kann auch der Assistent im Chat ausführen.
+
 ## 4. Die Geräteansicht
 
 **Steuerung → Gerät** funktioniert wie das Display des Druckers: Eine Temperatur antippen und das Ziel am

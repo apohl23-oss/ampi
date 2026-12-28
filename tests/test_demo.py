@@ -3,7 +3,7 @@
 import asyncio
 import json
 
-from ampi.config import Config
+from ampi.config import Config, normalize_printer
 from ampi.gcode_check import analyze
 from ampi.hub import Hub
 from ampi.printers import create_driver
@@ -41,6 +41,21 @@ def test_demo_printers_look_like_real_ones():
     mmu = states["demo-mmu"]                     # a Voron with a four-gate Happy Hare MMU
     assert [f.label for f in mmu.filaments] == ["Gate 0", "Gate 1", "Gate 2", "Gate 3"]
     assert mmu.filaments[1].loaded and mmu.filaments[3].present is None
+
+
+def test_demo_printer_without_camera():
+    # Through the config normalisation, as `ampi serve --demo` loads them: it keeps only the keys it knows
+    drivers = {}
+    for raw in json.loads(json.dumps(DEMO_PRINTERS)):
+        cfg = normalize_printer(raw, set())
+        driver = create_driver(cfg, lambda s: None)
+        driver.refresh()
+        drivers[cfg["id"]] = driver
+    assert drivers["demo-a1mini-2"].state.camera is False
+    assert asyncio.run(drivers["demo-a1mini-2"].snapshot()) is None
+    for pid, driver in drivers.items():
+        if pid != "demo-a1mini-2":
+            assert driver.state.camera is True, pid
 
 
 def test_demo_files_trigger_different_findings():

@@ -50,7 +50,8 @@ DEMO_PRINTERS = [
     {"id": "demo-x1c", "name": "Bambu X1C", "type": "demo", "model": "x1", "scenario": "printing",
      "print_hours_before": 2500},
     {"id": "demo-a1mini", "name": "A1 mini", "type": "demo", "model": "a1mini", "scenario": "alert"},
-    {"id": "demo-a1mini-2", "name": "A1 mini 2", "type": "demo", "model": "a1mini", "scenario": "idle"},
+    {"id": "demo-a1mini-2", "name": "A1 mini 2", "type": "demo", "model": "a1mini", "scenario": "idle",
+     "camera": False},
     {"id": "demo-voron", "name": "Voron 2.4", "type": "demo", "model": "voron", "scenario": "printing"},
     {"id": "demo-mmu", "name": "Voron 2.4 (Happy Hare)", "type": "demo", "model": "hh", "scenario": "printing"},
 ]
@@ -289,7 +290,7 @@ class DemoPrinter(PrinterDriver):
         else:
             self._bambu()
         self.state.kind = "demo"
-        self.state.camera = True                  # a drawn picture (snapshot), so the camera views can be tried
+        self.state.camera = self.cfg.get("camera", True) is not False
         self.state.can_control = True
         self.state.can_list_files = True
         self.state.model, self.state.nozzle_diameter = self.model, 0.4
@@ -568,6 +569,8 @@ class DemoPrinter(PrinterDriver):
     async def snapshot(self) -> tuple[bytes, str] | None:
         """A drawn camera picture (PNG): the bed, the part growing with the progress, the print head moving to and fro
         while it prints, dark with the light off."""
+        if self.cfg.get("camera", True) is False:
+            return None
         progress = self._progress() if self.active else 0.0
         lit = self.light is not False
         rects = [(0, 0, CAM_W, CAM_H, (43, 47, 54) if lit else (11, 12, 14)),       # chamber

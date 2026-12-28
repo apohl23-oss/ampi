@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import backup, costs, fixes, gcode_check, i18n, local_camera, openai_oauth, plugin_process, plugins, policy
+from . import backup, camera_advisor, costs, fixes, gcode_check, i18n, local_camera, openai_oauth, plugin_process, plugins, policy
 from .assistant import Assistant
 from .calibrations import CalibrationLog
 from .camera import CameraFeeds
@@ -289,6 +289,10 @@ class Hub:
                 self._block_reasons[pid] = unavailable_reason(pcfg)
                 self._block_classes[pid] = driver_class(pcfg)
                 await driver.start()
+        for pid, state in self.states.items():
+            info = camera_advisor.reference_info(self.data_dir, pid)
+            if info and isinstance(info.get("saved_at"), (int, float)):
+                state.camera_reference_at = float(info["saved_at"])
         await self.broadcast({"type": "printers", "states": [s.to_dict() for s in self.states.values()]})
 
     async def _ticker(self) -> None:

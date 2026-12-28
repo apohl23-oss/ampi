@@ -138,6 +138,17 @@ you know works as well: type it in the camera URL field.
 - Many cameras answer ONVIF only once it is switched on in their own web page (often with its own user). In Docker
   the search cannot reach the home network: enter the IP address.
 
+### Placing the camera well
+
+A printer without a camera shows an **Add a camera** card with placement advice (position and angle, light,
+focus, resolution and cable routing) and links that search Printables, MakerWorld and Thingiverse for a mount
+for that printer — AMPI itself never contacts those sites; only the search term leaves this device when you
+click. With a camera, **Check camera image** (in the large camera view and under Control) sends one snapshot to
+the image model you configured and judges five things: bed fully visible, nozzle visible, sharpness, light and
+glare, and background. Move the camera as the hints suggest and check again; when everything passes, the image
+is kept as the printer's reference image (the previous one stays as a `.previous` file, one generation) and can
+be shown again from the panel. The assistant can do the same check from chat.
+
 ## 4. The device panel
 
 **Control → Device** works like the printer's own screen: tap a temperature to type a target on the keypad, open

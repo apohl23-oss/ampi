@@ -606,7 +606,8 @@ function openCamera(pid) {
       h("button", { class: "ghost close", type: "button", "aria-label": t("Close"), onclick: () => d.close() }, "×")),
     cameraFor(pid, "big"),
     h("div", { class: "row camera-actions" }, lightBar(s),
-      h("button", { class: "plain", type: "button", onclick: () => { d.close(); openControl(pid); } }, t("Open in Control"))));
+      h("button", { class: "plain", type: "button", onclick: () => { d.close(); openControl(pid); } }, t("Open in Control"))),
+    cameraCheckBox(s));
   bigLive.pid = pid;
   bigLive.key = key;
   d.onclose = () => { if (bigLive.key === key) stopBigLive(); };
@@ -655,7 +656,7 @@ function openControl(pid) {
   switchTab("control");
   window.scrollTo({ top: 0 });
 }
-const OWN_TAP = "button, a, input, select, textarea, label, .camera-box, .light-bar";
+const OWN_TAP = "button, a, input, select, textarea, label, .camera-box, .light-bar, .add-camera";
 
 // Status lamp: the signature of AMPI (Ampel = traffic light)
 const lamp = (status) => h("span", { class: `lamp ${status}`, "aria-hidden": "true" });
@@ -729,13 +730,136 @@ function buildCard(s) {
         f.spool ? spoolBar(f.spool.remaining, f.spool.net_weight) : null,
         spoolAsk(s, f)))) : null,
     lightBar(s),
-    s.camera && s.online ? cameraFor(s.id) : camNote(s),
+    s.camera && s.online ? cameraFor(s.id) : addCameraCard(s),
   );
 }
 
 // Why a printer with a camera shows no image (no ffmpeg, LAN liveview off): said where the image would be
 function camNote(s) {
   return s.online && !s.camera && s.camera_note ? h("p", { class: "muted cam-note" }, s.camera_note) : null;
+}
+
+// Where a camera mount can be found: AMPI itself never fetches these, the user clicks through
+function mountSearchUrls(s) {
+  const base = String(s.name || s.model || "").trim();
+  if (!base) return null;
+  const term = encodeURIComponent(`${base} camera mount`);
+  return {
+    printables: `https://www.printables.com/search/models?q=${term}`,
+    makerworld: `https://makerworld.com/en/search/models?keyword=${term}`,
+    thingiverse: `https://www.thingiverse.com/search?q=${term}`,
+  };
+}
+
+// No camera at all: placement advice and mount searches where the image would be. A printer that has a
+// camera AMPI cannot read (camera_note) keeps its note instead – "add a camera" would be wrong there.
+const cameraAdviceOpen = new Set();   // printer ids whose advice is unfolded: every state update rebuilds the card
+function addCameraCard(s) {
+  if (s.camera_note) return camNote(s);
+  if (s.camera) return null;
+  const urls = mountSearchUrls(s);
+  const advice = [
+    t("Mount the camera at a frame corner or on the side, tilted slightly down (about 15°), so the whole bed is visible and the print head does not hide it."),
+    t("Light the print from the camera's side, diffusely (an LED strip hidden behind the frame rail works well). Avoid light coming from behind the printer."),
+    t("Set a fixed or manual focus on the print area instead of autofocus — autofocus hunts when the head moves past."),
+    t("720p at 5–10 frames per second is enough; more only loads the computer."),
+    t("On a bed slinger, a frame mount keeps the cable still; a bed-mounted camera needs a generous service loop that follows the bed's travel."),
+    t("On a CoreXY or enclosed gantry printer the frame mount's cable stays still too; only a nozzle camera's cable follows the toolhead loom."),
+    t("A camera at the nozzle (30–50 mm away) is a useful extra for the first layer — it does not replace the overview."),
+  ];
+  const link = (url, label) => h("a", { class: "button ghost", href: url, target: "_blank", rel: "noopener noreferrer" }, label);
+  // Folded: the advice would make a camera-less printer's card much taller than its neighbours
+  return h("details", { class: "add-camera", open: cameraAdviceOpen.has(s.id),
+    ontoggle: (e) => { if (e.currentTarget.open) cameraAdviceOpen.add(s.id); else cameraAdviceOpen.delete(s.id); } },
+    h("summary", {}, t("Add a camera")),
+    h("ul", {}, advice.map((text) => h("li", {}, text))),
+    urls ? h("div", { class: "row mount-links" },
+      link(urls.printables, t("Find a mount on Printables")),
+      link(urls.makerworld, t("Find a mount on MakerWorld")),
+      link(urls.thingiverse, t("Find a mount on Thingiverse"))) : null,
+    urls ? h("p", { class: "muted" }, t("Only the search term leaves this device.")) : null);
+}
+
+// Camera placement check: one snapshot judged by the configured image model, area by area, until it passes
+const cameraChecks = {};
+const CAMERA_CHECK_LABELS = () => ({
+  bed: t("Bed fully visible"), nozzle: t("Nozzle visible"), sharpness: t("Sharpness"),
+  lighting: t("Light and glare"), background: t("Background"),
+});
+function paintCameraCheck(s, box) {
+  const st = cameraChecks[s.id] || {};
+  const result = st.result;
+  const labels = CAMERA_CHECK_LABELS();
+  const row = (key) => {
+    const area = (result && result.areas && result.areas[key]) || { status: "warn", hint: "" };
+    const word = area.status === "pass" ? t("OK") : area.status === "fail" ? t("Problem") : t("Check");
+    return h("div", { class: `camera-check-area ${area.status}` },
+      h("strong", {}, labels[key]), h("span", { class: "camera-check-status" }, word),
+      area.hint ? h("span", { class: "muted" }, area.hint) : null);
+  };
+  const referenceAt = (result && result.reference_saved ? result.reference_at : null) || s.camera_reference_at;
+  const justSaved = !!(result && result.reference_saved);
+  box.replaceChildren(...[
+    h("p", { class: "muted" }, t("The image is sent to the image model you configured.")),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", disabled: !!st.running || S.access === "read",
+        onclick: () => checkCameraImage(s, box) },
+        st.running ? t("Checking the camera image …") : result ? t("Check again") : t("Check camera image"))),
+    result ? h("div", {}, ["bed", "nozzle", "sharpness", "lighting", "background"].map(row),
+      result.summary ? h("p", {}, result.summary) : null) : null,
+    result && result.reference_note ? h("p", { class: "notice" }, result.reference_note) : null,
+    referenceAt ? h("p", {}, justSaved ? t("Reference image saved.") : t("Reference image saved {when}.", { when: agoText(referenceAt) }), " ",
+      h("button", { class: "plain", type: "button", onclick: () => showReferenceImage(s, box) }, t("Show reference image"))) : null,
+    st.referenceUrl ? h("img", { class: "camera-reference-img", src: st.referenceUrl, alt: t("Camera image") }) : null].filter(Boolean));
+}
+function cameraCheckBox(s) {
+  const box = h("div", { class: "camera-check" });
+  box.dataset.cameraPrinter = s.id;
+  paintCameraCheck(s, box);
+  return box;
+}
+function revokeReferenceUrl(st) {
+  if (st.referenceUrl) { URL.revokeObjectURL(st.referenceUrl); st.referenceUrl = null; }
+}
+function repaintCameraChecks(s) {
+  // A re-render (tab switch, broadcast, language change) replaces the panel while a check is running;
+  // repaint every currently connected panel for this printer, from the latest state, not just the originator.
+  const live = (S.states && S.states[s.id]) || s;
+  document.querySelectorAll(".camera-check").forEach((box) => {
+    if (box.isConnected && box.dataset.cameraPrinter === s.id) paintCameraCheck(live, box);
+  });
+}
+async function checkCameraImage(s, box) {
+  const st = cameraChecks[s.id] || (cameraChecks[s.id] = {});
+  if (st.running) return;
+  st.running = true;
+  paintCameraCheck(s, box);
+  try {
+    st.result = await api(`/api/printers/${encodeURIComponent(s.id)}/camera-check`,
+      { method: "POST", body: { save_reference: true } });
+    if (st.result.reference_saved) {
+      s.camera_reference_at = st.result.reference_at;
+      if (S.states && S.states[s.id]) S.states[s.id].camera_reference_at = st.result.reference_at;
+      revokeReferenceUrl(st);   // the shown blob is the replaced reference: release it, do not leak it
+    }
+  } catch (err) {
+    toast(err.message, "warn");
+  } finally {
+    st.running = false;
+    repaintCameraChecks(s);
+  }
+}
+async function showReferenceImage(s, box) {
+  const st = cameraChecks[s.id] || (cameraChecks[s.id] = {});
+  try {
+    const res = await api(`/api/printers/${encodeURIComponent(s.id)}/camera-reference`, { raw: true });
+    const blob = await res.blob();
+    revokeReferenceUrl(st);
+    st.referenceUrl = URL.createObjectURL(blob);
+    repaintCameraChecks(s);
+  } catch (err) {
+    toast(err.message, "warn");
+  }
 }
 
 // AI watcher: what the last image check of the running print saw (Settings → Image recognition)
@@ -982,7 +1106,7 @@ function renderControl() {
       h("a", { class: "button ghost", href: REPORT_URL, target: "_blank", rel: "noopener" }, t("Open a printer report")))) : null;
 
   // The camera stays in view beside (on a phone: above) the controls, so the printer is never out of sight
-  const cam = s.camera && s.online ? h("aside", { class: "control-cam" }, cameraFor(id, "ctl"), lightBar(s)) : null;
+  const cam = s.camera && s.online ? h("aside", { class: "control-cam" }, cameraFor(id, "ctl"), lightBar(s), cameraCheckBox(s)) : null;
   // replaceChildren() would insert null as the text "null", so filter first
   box.replaceChildren(h("div", { class: "control-layout" + (cam ? " with-cam" : "") }, cam, h("div", { class: "control-main" }, ...[
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
@@ -999,7 +1123,10 @@ function renderControl() {
   ].filter(Boolean))));
   if (s.can_control === false || S.access === "read") {
     // Monitor only: lock all controls; loading and checking files stays possible
-    box.querySelectorAll("button:not([data-keep]), input").forEach((el) => (el.disabled = true));
+    // The camera panel is exempt: showing the reference (a GET read tokens may use) and running the
+    // snapshot-only placement check are not printer control. paintCameraCheck disables the check
+    // button itself for read access or while a check runs.
+    box.querySelectorAll("button:not([data-keep]), input").forEach((el) => { if (!el.closest(".camera-check")) el.disabled = true; });
   }
   updateControl(s);
 }

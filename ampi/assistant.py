@@ -99,6 +99,19 @@ TOOLS = [
           {**_P, "question": {"type": "string", "description": "What to look for, e.g. 'Is the first layer even?'; "
                                                                "empty = a general look"}},
           ["printer"]),
+    _tool("check_camera_image",
+          "Takes one camera image of a printer and checks whether the camera is well placed: the "
+          "whole bed visible, the nozzle visible, sharpness, light without glare or backlight, and "
+          "a calm background. Returns per-area verdicts with a concrete hint for each problem "
+          "(for example moving the camera higher or adding light on the camera side). When every "
+          "area passes, the image is saved as the printer's reference image. Use it when the user "
+          "asks whether their camera placement is good, after they moved a camera, or wants to set "
+          "one up. The user sees the image too; tell them the hints and let them reposition and ask "
+          "again.",
+          {**_P, "save_reference": {"type": "boolean",
+                                    "description": "Save as the reference image when everything "
+                                                     "passes (default true); false while iterating"}},
+          ["printer"]),
     _tool("check_file", "Checks a print file on the printer before printing: matching printer profile, build "
           "volume, temperatures, material, volumetric flow. Returns the verdict, the findings and what printing "
           "it costs with the prices under Settings → Print costs.",
@@ -460,6 +473,8 @@ class Assistant:
             "- If there is only one printer, that one is always meant.",
             now=now, printers=json.dumps(printers, ensure_ascii=False))
         prompt += "\n" + tr("- To see how a print looks, use look_at_camera; never guess what a camera shows.")
+        prompt += "\n" + tr("- To check whether a camera is well placed, use check_camera_image; after the "
+                              "user moves the camera, check again until it passes.")
         prompt += "\n" + tr("- Only a tool call prepares an action. Never say that you have paused, started or "
                             "changed something: say what you have prepared and that it waits for the user's "
                             "confirmation.")
@@ -539,6 +554,16 @@ class Assistant:
                 look = await self.hub.vision.look(state.id, str(args.get("question") or ""))
                 self._images.append(look["image"])
                 return {"seen": look["text"], "image_shown_to_user": True}
+            if name == "check_camera_image":
+                result = await self.hub.vision.check_camera_image(
+                    state.id, args.get("save_reference") is not False)
+                self._images.append(result["image"])     # stored image name, shown in chat like look's
+                tool_result = {"overall": result["overall"], "visible": result["visible"],
+                        "areas": result["areas"], "summary": result["summary"],
+                        "reference_saved": result["reference_saved"]}
+                if result.get("reference_note"):
+                    tool_result["reference_note"] = result["reference_note"]
+                return tool_result
             if name == "check_file":
                 report = await self.hub.analyze_printer_file(state.id, args.get("file", ""))
                 verdicts = {"ok": tr("fine"), "warnung": tr("printable with warnings"),

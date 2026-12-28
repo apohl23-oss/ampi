@@ -156,6 +156,7 @@ class PrinterState:
     error: str = ""
     camera: bool = False
     camera_note: str = ""             # why there is no camera image although the printer has a camera
+    camera_reference_at: float | None = None   # when a passed camera placement check saved its reference image
     can_list_files: bool = True
     can_upload: bool = False          # AMPI can send a checked file to the printer (and start it there)
     upload_note: str = ""             # why it cannot, when sending is switched off on purpose; during a trial: what to watch

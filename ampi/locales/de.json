@@ -1,5 +1,11 @@
 {
   "offline": "nicht erreichbar",
+  "The image model gave no usable answer ({reason}). Please try again.": "Das Bildmodell hat keine brauchbare Antwort gegeben ({reason}). Bitte erneut versuchen.",
+  "A check of this camera is already running.": "Eine Prüfung dieser Kamera läuft bereits.",
+  "The camera image is too large.": "Das Kamerabild ist zu groß.",
+  "The reference image could not be saved.": "Das Referenzbild konnte nicht gespeichert werden.",
+  "No reference image saved for this printer.": "Für diesen Drucker ist kein Referenzbild gespeichert.",
+  "- To check whether a camera is well placed, use check_camera_image; after the user moves the camera, check again until it passes.": "- Ob eine Kamera gut platziert ist, prüft check_camera_image; nach dem Umstellen der Kamera erneut prüfen, bis alles passt.",
   "ready": "bereit",
   "busy": "beschäftigt",
   "printing": "druckt",
