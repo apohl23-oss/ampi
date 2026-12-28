@@ -7237,6 +7237,7 @@ async function setupConnect(entry, card, rerender = renderSetup) {
       model: card.model || entry.model || "" } });
     if (r.added) {
       card.state = "added";
+      card.pairText = "";        // the pairing panel ("Adding the printer...") closes once it is added
       card.label = entry.product || entry.name || entry.host;
       if (card === SETUP.manual) {        // a printer entered by hand joins the list of found ones
         SETUP.found = [...(SETUP.found || []), { ...entry, name: entry.name || card.label, known: false }];
@@ -7413,7 +7414,8 @@ async function setupUsbAddMarlin(p, result) {
     const r = await api("/api/setup/printer", { method: "POST", body: { type: "marlin", port: p.port,
       baud: result.baud || 115200, name: result.machine || result.firmware || "Marlin (USB)" } });
     st.busy = false;
-    st.result = { ...result, added: !!r.added, message: r.added ? r.message : (r.message || result.message) };
+    st.result = { ...result, added: !!r.added, exists: !!r.exists,
+      message: r.added ? r.message : (r.message || result.message) };
   } catch (e) {
     st.busy = false;
     st.result = { ...result, added: false, message: e.message };
@@ -7425,15 +7427,18 @@ function setupUsbCard(p) {
   const hint = { adapter: t("USB serial adapter, maybe a printer board"), board: t("Probably a printer board"),
     printer: t("Prusa printer"), klipper: t("Board with Klipper firmware") }[p.kind] || t("USB serial device");
   const sub = [p.chip && p.chip !== p.name ? p.chip : "", p.port, hint].filter(Boolean).join(" · ");
-  const side = p.kind === "klipper" ? null : state.busy ? h("span", { class: "setup-wait" }, t("Checking …"))
+  const setUp = !!(state.result && state.result.exists);      // a printer AMPI already has on this port: never opened
+  const side = p.kind === "klipper" || setUp ? null : state.busy ? h("span", { class: "setup-wait" }, t("Checking …"))
     : h("button", { type: "button", class: "plain setup-act", onclick: () => setupUsbCheck(p) },
       state.result ? t("Check again") : t("Check"));
   const parts = [setupIcon("printer", 34), h("div", { class: "setup-card-text" },
     h("div", { class: "setup-card-name" }, p.name || p.chip || p.port), h("div", { class: "muted" }, sub)), side];
   const note = p.kind === "klipper" ? t("AMPI talks to the computer that runs Klipper: set that up from the network list or by its address.")
     : state.result ? state.result.message : "";
-  if (note) parts.push(h("p", { class: `${state.result && !state.result.ok ? "setup-error" : "setup-small"} setup-wide` }, note));
-  if (state.result && state.result.ok && state.result.family === "marlin") {
+  if (note) parts.push(h("p", { class: `${state.result && !state.result.ok && !setUp ? "setup-error" : "setup-small"} setup-wide` }, note));
+  if (setUp) {
+    parts.push(h("span", { class: "setup-connected setup-wide" }, setupIcon("check", 20), t("Set up")));
+  } else if (state.result && state.result.ok && state.result.family === "marlin") {
     const baud = state.result.baud || 115200;
     parts.push(h("p", { class: "setup-small setup-wide" },
       t("Add it as a Marlin printer on {port} at {baud} baud. Boards that reset when the port opens can end a print started from their display.",

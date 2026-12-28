@@ -56,6 +56,11 @@ def _driver_type(cfg: dict) -> tuple[type | None, str]:
         from .demo import DemoMarlinPrinter
 
         return DemoMarlinPrinter, ""
+    if printer_type == "octoprint" and cfg.get("demo"):
+        # The OctoPi of the demo search, once paired: simulated, it reaches nothing (ampi serve --demo)
+        from .demo import DemoOctoPrintPrinter
+
+        return DemoOctoPrintPrinter, ""
     plugin = plugins.REGISTRY.find("printer", printer_type)
     if plugin is None:
         return None, tr("No building block for the printer type “{type}”.", type=printer_type)

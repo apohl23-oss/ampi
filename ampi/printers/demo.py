@@ -22,8 +22,8 @@ from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Calibration, Heater, PrintObject
 from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report, start_trays
 from .bambu_files import PlateObjects, read_plate
-from .base import (EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, build_plates, calibration_label,
-                   calibration_rows_value, check_speed, check_target, plate_label)
+from .base import (GCODE_ONLY, EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, build_plates,
+                   calibration_label, calibration_rows_value, check_speed, check_target, plate_label)
 from .moonraker import (GATE_SLOT, build_state, check_mmu_slot, mmu_slot_options, mmu_slot_script,
                         mmu_slot_suggestion, mmu_slots, mmu_tools, skip_lock)
 
@@ -906,3 +906,81 @@ class DemoMarlinPrinter(PrinterDriver):
 
     async def set_fan(self, fan_id: str, speed: float) -> None:
         raise NotSupported(tr("This printer has no fans AMPI can switch."))
+
+
+class DemoOctoPrintPrinter(PrinterDriver):
+    """The OctoPi of the demo search, once paired (ampi serve --demo): a simulated OctoPrint printer. Nothing is
+    reached over the network, so the demo stays a demo (setup_api.demo); like the real driver it takes G-code
+    files, starts, pauses and cancels them, and leaves the heaters to OctoPrint."""
+
+    kind = "octoprint"
+    PRINT_S = 900.0           # a demo print takes 15 minutes
+
+    def __init__(self, cfg: dict, on_update):
+        super().__init__(cfg, on_update)
+        self.state.kind = "octoprint"
+        self.state.can_upload = True
+        self.state.can_list_files = False
+        self.state.can_control = True
+        self.state.heaters = [Heater("tool0", tr("Nozzle"), "nozzle", 24.0, 0.0, settable=False),
+                              Heater("bed", tr("Bed"), "bed", 23.0, 0.0, settable=False)]
+        self._files: set[str] = set()
+        self._printing = self._paused = False
+        self._started = 0.0
+
+    async def run(self) -> None:
+        self.state.online, self.state.status, self.state.message = True, "standby", ""
+        while not self._stopping:
+            nozzle, bed = self.state.heaters
+            if self._printing:
+                nozzle.actual, nozzle.target, bed.actual, bed.target = 205.0, 205.0, 60.0, 60.0
+                if not self._paused:
+                    self.state.elapsed_s = time.time() - self._started
+                    self.state.progress = min(0.99, self.state.elapsed_s / self.PRINT_S)
+                    self.state.remaining_s = max(0.0, self.PRINT_S - self.state.elapsed_s)
+            else:
+                nozzle.actual, nozzle.target, bed.actual, bed.target = 24.0, 0.0, 23.0, 0.0
+            self.publish()
+            await asyncio.sleep(2)
+
+    async def upload(self, filename: str, data: bytes) -> None:
+        if not filename.lower().endswith(".gcode"):
+            raise PrinterError(tr_marked(GCODE_ONLY))
+        self._files.add(filename)
+
+    async def start_print(self, filename: str, mappings=None, leveling: bool = False,
+                          plate: int | None = None, flow_cali: bool = False) -> None:
+        if self.state.status in ACTIVE:
+            raise PrinterError(tr("The printer is already printing."))
+        if filename not in self._files:
+            raise PrinterError(tr("File “{file}” does not exist on the printer.", file=filename))
+        self._printing, self._paused, self._started = True, False, time.time()
+        self.state.status, self.state.filename, self.state.progress = "printing", filename, 0.0
+        self.publish()
+
+    async def pause(self) -> None:
+        if self._printing:
+            self._paused, self.state.status = True, "paused"
+            self.publish()
+
+    async def resume(self, guard=None) -> None:
+        if guard is not None:
+            guard()
+        if self._printing:
+            self._paused, self.state.status = False, "printing"
+            self.publish()
+
+    async def cancel(self) -> None:
+        self._printing = self._paused = False
+        self.state.status, self.state.filename, self.state.progress = "standby", "", None
+        self.state.elapsed_s = self.state.remaining_s = None
+        self.publish()
+
+    async def set_temperature(self, heater_id: str, target: float) -> None:
+        raise NotSupported(tr("This printer's heaters cannot be set from AMPI."))
+
+    async def set_fan(self, fan_id: str, speed: float) -> None:
+        raise NotSupported(tr("This printer's fan cannot be set from AMPI."))
+
+    async def heaters_off(self) -> None:
+        raise NotSupported(tr("This printer's heaters cannot be set from AMPI."))

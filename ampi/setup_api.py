@@ -44,14 +44,16 @@ DEMO_FOUND = [
      "demo_model": "u1"},
     {"type": "bambu", "host": "192.0.2.51", "serial": "00M00A000000000", "name": "Bambu Lab X1C", "model": "x1",
      "product": "Bambu Lab X1 Carbon", "lan": True, "demo_model": "x1"},
-    {"type": "octoprint", "host": "192.0.2.52", "port": 80, "name": "OctoPi", "product": "OctoPrint"},
+    {"type": "octoprint", "host": "192.0.2.52", "port": 80, "name": "OctoPi", "product": "OctoPrint",
+     "demo_model": "octoprint"},
     {"type": "elegoo", "host": "192.0.2.53", "name": "Centauri Carbon", "product": "ELEGOO Centauri Carbon"},
 ]
 
 
-# What is plugged in by USB in the demo: a board behind a CH340 that answers as Marlin, and a webcam
+# What is plugged in by USB in the demo: a board behind a CH340 that answers as Marlin, and a webcam. Its port is
+# not the one of the seeded demo Marlin printer (/dev/ttyUSB0), so the setup can show it being added.
 DEMO_USB = {
-    "serial": [{"key": "demo0000usb00001", "port": "/dev/ttyUSB0", "vid": "1a86", "pid": "7523", "chip": "CH340",
+    "serial": [{"key": "demo0000usb00001", "port": "/dev/ttyUSB1", "vid": "1a86", "pid": "7523", "chip": "CH340",
                 "kind": "adapter", "name": "USB Serial", "manufacturer": ""}],
     "cameras": [{"name": "USB Camera", "vid": "", "pid": "", "backend": "v4l2"}],
     "cameras_listed": True}
@@ -296,12 +298,19 @@ def add_routes(app: web.Application, hub_key) -> None:
             if key not in [p["key"] for p in DEMO_USB["serial"]]:
                 return web.json_response({"ok": False, "message": tr("This device is not connected (any more). "
                                                                      "Search once more.")})
+            if _marlin_port_set_up(hub, DEMO_USB["serial"][0]["port"]):
+                return web.json_response(SET_UP_ALREADY | {"message": tr("This printer is set up already.")})
             answer = dict(DEMO_USB_ANSWER)
             answer["message"] = usb.answer_text({"name": answer["firmware"], "version": answer["version"],
                                                  "machine": answer["machine"], "family": answer["family"]},
                                                 DEMO_USB["serial"][0]["port"])
             return web.json_response(answer)
-        return web.json_response(await asyncio.to_thread(usb.check_port, key))
+        ports = await asyncio.to_thread(usb.serial_ports)
+        found = next((p for p in ports if key and key in (p.get("key"), p["device"], p["port"])), None)
+        if found is not None and _marlin_port_set_up(hub, found["port"], found["device"]):
+            # A printer AMPI already drives: opening the port again would reset its board, maybe mid-print
+            return web.json_response(SET_UP_ALREADY | {"message": tr("This printer is set up already.")})
+        return web.json_response(await asyncio.to_thread(usb.check_port, key, ports))
 
     async def local_cameras(request: web.Request) -> web.Response:
         """The cameras on the computer AMPI runs on, for the camera address in a printer's settings."""
@@ -453,7 +462,7 @@ def add_routes(app: web.Application, hub_key) -> None:
         entry = normalize_printer(entry, existing)
         if any(same_printer(entry, p) for p in hub.config.get("printers") or []):
             # e.g. a setup card in the chat shown again after a reload: the printer is there already
-            return web.json_response({"ok": False, "added": False, "message": tr("This printer is set up already.")})
+            return web.json_response(SET_UP_ALREADY | {"added": False, "message": tr("This printer is set up already.")})
         if entry.get("type") == "marlin":
             # The USB check already asked the board (M115) and found the port and baud rate; opening the port
             # again here would reset the board a second time, so nothing is probed over a network address.
@@ -468,8 +477,7 @@ def add_routes(app: web.Application, hub_key) -> None:
         if entry.get("type") == "prusalink" and result.get("serial"):
             entry["serial"] = result["serial"]   # from /api/v1/info: de-duplication like Bambu (Q7)
             if any(same_printer(entry, p) for p in hub.config.get("printers") or []):
-                return web.json_response({"ok": False, "added": False,
-                                          "message": tr("This printer is set up already.")})
+                return web.json_response(SET_UP_ALREADY | {"added": False, "message": tr("This printer is set up already.")})
         hub.config.update({"printers": [*hub.config.data["printers"], entry]})
         await hub.reload_printers()
         await hub.broadcast({"type": "client", "client": hub.client_config()})
@@ -571,6 +579,10 @@ def printer_entry(data: dict, demo_mode: bool = False) -> dict:
         if not demo_mode and not api_key:
             raise ValueError(tr("Please enter the API key."))
         entry.update({"port": port, "api_key": api_key, "path": octoprint_base_path(data.get("path"))})
+        if demo_mode and data.get("demo_model") == "octoprint":
+            # The OctoPi of the demo search becomes the simulated one: a real OctoPrint entry would end the demo
+            # (demo() needs every printer simulated), and the next search would reach the real network.
+            entry["demo"] = True
     if kind == "prusalink":
         try:
             port = int(data.get("port") or 80)
@@ -609,6 +621,16 @@ def printer_entry(data: dict, demo_mode: bool = False) -> dict:
     if not entry["name"]:
         entry["name"] = str(data.get("product") or "").strip()[:60] or (tr("OctoPrint printer") if kind == "octoprint" else tr("PrusaLink printer") if kind == "prusalink" else tr("Printer"))
     return entry
+
+
+# The answer for a printer that is set up already: the setup shows it as set up instead of offering to add it
+SET_UP_ALREADY = {"ok": False, "exists": True}
+
+
+def _marlin_port_set_up(hub, *ports: str) -> bool:
+    """Whether a Marlin printer is set up on one of these names of a serial port."""
+    names = {p for p in ports if p}
+    return any(p.get("type") == "marlin" and p.get("port") in names for p in hub.config.get("printers") or [])
 
 
 def same_printer(a: dict, b: dict) -> bool:

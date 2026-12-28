@@ -290,6 +290,8 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
         if any(c in raw_path for c in "?#") or "//" in raw_path or any(c.isspace() for c in raw_path):
             raw_path = ""        # a hand-edited path must not smuggle a query or whitespace into request paths
         out["path"] = "/" + raw_path.strip("/") if raw_path.strip("/") else ""
+        if p.get("demo"):       # the OctoPi of the demo search (ampi serve --demo): simulated, nothing is reached
+            out["demo"] = True
     elif out["type"] == "prusalink":    # PrusaLink over Digest; password is a secret (SECRET_KEYS)
         out["port"] = int(p.get("port") or 80)
         out["username"] = (str(p.get("username") or "maker").strip() or "maker")[:64]
