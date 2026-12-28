@@ -330,9 +330,30 @@ class Updater:
 
     def _apply_pip(self, sha: str) -> None:
         """An installed package (pip, pipx as in the Raspberry Pi guide): pip installs the source archive of the
-        commit into the same environment. GitHub stamps _build.py in that archive, so the next check knows it."""
-        run([sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check",
-             self.archive.format(sha=sha)], None, 600)        # a Raspberry Pi 3B needs a few minutes
+        commit into the same environment. GitHub stamps _build.py in that archive, so the next check knows it.
+
+        pip leaves a remote archive alone when its version is installed already, and a commit between two releases
+        keeps the version: so AMPI asks a fresh interpreter which commit is installed now and, while it is still the
+        old one, reinstalls AMPI itself (the first step already brought the dependencies up to date)."""
+        url = self.archive.format(sha=sha)
+        run([sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check", url],
+            None, 600)                                  # a Raspberry Pi 3B needs a few minutes
+        if self._pip_commit() == sha:
+            return
+        run([sys.executable, "-m", "pip", "install", "--force-reinstall", "--no-deps", "--disable-pip-version-check",
+             url], None, 600)
+        if self._pip_commit() != sha:
+            raise UpdateError(tr("pip finished, but commit {sha} is not installed; AMPI keeps running the version it "
+                                 "has.", sha=sha[:7]))
+
+    @staticmethod
+    def _pip_commit() -> str:
+        """The commit of the installed package, asked of a fresh interpreter: this one still runs the old code. -P
+        keeps a folder named ampi in the working directory out of the import."""
+        try:
+            return run([sys.executable, "-P", "-c", "from ampi import _build; print(_build.COMMIT)"], None, 60)
+        except UpdateError:
+            return ""
 
     async def _download(self, url: str, path: Path) -> None:
         async with aiohttp.ClientSession(headers={"User-Agent": f"AMPI/{__version__}"},

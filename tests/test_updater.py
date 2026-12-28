@@ -261,7 +261,11 @@ def test_pipx_install_is_upgraded_from_the_commit_archive(tmp_path, monkeypatch)
     monkeypatch.delenv("AMPI_DOCKER", raising=False)
     (tmp_path / "site-packages").mkdir()
     commands = []
-    monkeypatch.setattr(up, "run", lambda args, cwd=None, timeout=60: commands.append(args) or "")
+
+    def fake_run(args, cwd=None, timeout=60):
+        commands.append(args)
+        return NEW1 if "-c" in args else ""          # a new version: the first install brings the new commit
+    monkeypatch.setattr(up, "run", fake_run)
 
     async def scenario():
         hub = Hub(tmp_path / "data")
@@ -274,7 +278,47 @@ def test_pipx_install_is_upgraded_from_the_commit_archive(tmp_path, monkeypatch)
         assert restarts == [{}]
     asyncio.run(scenario())
     assert commands == [[sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check",
-                         f"https://github.com/apohl23-oss/ampi/archive/{NEW1}.tar.gz"]]
+                         f"https://github.com/apohl23-oss/ampi/archive/{NEW1}.tar.gz"], PIP_COMMIT_PROBE]
+
+
+PIP_COMMIT_PROBE = [sys.executable, "-P", "-c", "from ampi import _build; print(_build.COMMIT)"]
+
+
+def _pip_updater(tmp_path, monkeypatch, answers):
+    """A pip install whose commit probe answers in turn from `answers`; returns the updater, commands, restarts."""
+    monkeypatch.delenv("AMPI_DOCKER", raising=False)
+    (tmp_path / "site-packages").mkdir()
+    commands, answers = [], list(answers)
+
+    def fake_run(args, cwd=None, timeout=60):
+        commands.append(args)
+        return answers.pop(0) if "-c" in args else ""
+    monkeypatch.setattr(up, "run", fake_run)
+    updater = up.Updater(Hub(tmp_path / "data"), tmp_path / "site-packages")
+    restarts = []
+    monkeypatch.setattr(updater, "restart_soon", lambda **kw: restarts.append(kw))
+    updater.status.update(available=True, can_apply=True, target=NEW1)
+    return updater, commands, restarts
+
+
+def test_pip_update_between_releases_reinstalls_ampi_itself(tmp_path, monkeypatch):
+    """A commit between two releases keeps the version: pip skipped the archive and the old commit stayed (seen on
+    a Raspberry Pi 5, 0.13.1 to 0.13.1). AMPI then reinstalls itself, without the dependencies."""
+    updater, commands, restarts = _pip_updater(tmp_path, monkeypatch, [OLD, NEW1])
+    assert "Update installiert" in asyncio.run(updater.apply())
+    url = f"https://github.com/apohl23-oss/ampi/archive/{NEW1}.tar.gz"
+    assert commands == [
+        [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check", url], PIP_COMMIT_PROBE,
+        [sys.executable, "-m", "pip", "install", "--force-reinstall", "--no-deps", "--disable-pip-version-check",
+         url], PIP_COMMIT_PROBE]
+    assert restarts == [{}]
+
+
+def test_pip_update_that_leaves_the_old_commit_says_so_and_does_not_restart(tmp_path, monkeypatch):
+    updater, commands, restarts = _pip_updater(tmp_path, monkeypatch, [OLD, OLD])
+    with pytest.raises(up.UpdateError, match=f"Commit {NEW1[:7]} ist nicht installiert"):
+        asyncio.run(updater.apply())
+    assert len(commands) == 4 and restarts == []
 
 
 def test_pip_install_from_git_knows_its_commit(monkeypatch):

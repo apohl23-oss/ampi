@@ -95,6 +95,7 @@
   "This installation has changes that are not on GitHub; AMPI does not update it.": "Diese Installation hat Änderungen, die nicht auf GitHub sind; AMPI aktualisiert sie nicht.",
   "This version is not on GitHub (a local development state), so there is nothing to compare.": "Diese Version ist nicht auf GitHub (ein lokaler Entwicklungsstand), es gibt also nichts zu vergleichen.",
   "Update installed. AMPI starts again; the page reloads by itself.": "Update installiert. AMPI startet neu; die Seite lädt sich von selbst neu.",
+  "pip finished, but commit {sha} is not installed; AMPI keeps running the version it has.": "pip ist fertig, aber Commit {sha} ist nicht installiert; AMPI läuft mit der bisherigen Version weiter.",
   "{command} could not run: {error}": "{command} ließ sich nicht ausführen: {error}",
   "{command} failed: {error}": "{command} ist fehlgeschlagen: {error}",
   "The heaters are switched off.": "Die Heizungen sind ausgeschaltet.",
