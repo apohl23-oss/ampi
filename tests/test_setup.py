@@ -523,7 +523,9 @@ def test_pairing_token_cannot_redirect_key_or_be_reused_after_expiry(tmp_path, m
             resp = await client.post("/api/setup/printer", headers=FULL,
                                      json={"pairing_token": started["token"], "type": "octoprint"})
             assert resp.status == 400
-            setup_api._OCTOPRINT_PAIRING["stale-token"] = {"started": 0.0, "api_key": "test-key", "entry": {}}
+            # relative to the clock: a fresh CI machine has a monotonic clock below the TTL, so 0.0 would not be stale
+            setup_api._OCTOPRINT_PAIRING["stale-token"] = {"started": time.monotonic() - setup_api.PAIRING_TTL_S - 1,
+                                                           "api_key": "test-key", "entry": {}}
             await client.post("/api/setup/octoprint/pair-start", headers=FULL,
                               json={"host": "192.0.2.52", "port": 80})
             assert "stale-token" not in setup_api._OCTOPRINT_PAIRING

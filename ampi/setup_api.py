@@ -209,7 +209,7 @@ def octoprint_base(data: dict) -> tuple[str, dict]:
 def _purge_pairings() -> None:
     """Drops every expired pairing stash (incl. granted keys) so abandoned pairings cannot accumulate."""
     now = time.monotonic()
-    for tok in [t for t, s in _OCTOPRINT_PAIRING.items() if now - s.get("started", 0.0) > PAIRING_TTL_S]:
+    for tok in [t for t, s in _OCTOPRINT_PAIRING.items() if now - s.get("started", float("-inf")) > PAIRING_TTL_S]:
         _OCTOPRINT_PAIRING.pop(tok, None)
 
 
