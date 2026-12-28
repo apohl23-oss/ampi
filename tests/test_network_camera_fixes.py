@@ -395,9 +395,12 @@ def test_8_read_streams_closes_session_when_camera_raises(monkeypatch):
 # 8: the overall STREAMS_S deadline stops read_streams from asking every profile (at most two of five asked)
 def test_8_read_streams_deadline_asks_at_most_two_of_five(monkeypatch):
     patch_client_session(monkeypatch)
-    monkeypatch.setattr(onvif, "STREAMS_S", 0.05, raising=False)
+    # The deadline counts from the start, setup calls included: it must leave a slow CI machine (Windows on
+    # GitHub took over 50 ms before the first stream call) time for the first stream call, and two calls must
+    # still overrun it
+    monkeypatch.setattr(onvif, "STREAMS_S", 0.5, raising=False)
     asked = []
-    patch_camera_call(monkeypatch, tokens=("p1", "p2", "p3", "p4", "p5"), stream_sleep=0.1, stream_calls=asked)
+    patch_camera_call(monkeypatch, tokens=("p1", "p2", "p3", "p4", "p5"), stream_sleep=0.4, stream_calls=asked)
     result = asyncio.run(onvif.read_streams("http://192.0.2.60/onvif/device_service", "u", "p"))
     assert 1 <= len(asked) <= 2
     assert len(result["profiles"]) == len(asked)
