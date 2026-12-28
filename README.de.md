@@ -32,8 +32,8 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 
 - **Einrichtungs-Assistent** – beim ersten Start führt dich Ampi, ein kleiner Helfer, durch die Einrichtung: ein
   kurzer Systemcheck, der Fehlendes (etwa `ffmpeg`) unter Windows und macOS selbst installiert und unter Linux den
-  Befehl zeigt, die Suche nach deinen Druckern im Heimnetz (Bambu Lab, Klipper/Moonraker, FlashForge, Duet oder über
-  die Adresse) und die Wahl der KI: auf diesem Rechner (Ollama, LM Studio oder llama.cpp; Ollama samt passendem Modell
+  Befehl zeigt, die Suche nach deinen Druckern im Heimnetz (Bambu Lab, Klipper/Moonraker, FlashForge, Duet, OctoPrint,
+  PrusaLink oder über die Adresse, dazu Marlin-Boards am USB-Anschluss) und die Wahl der KI: auf diesem Rechner (Ollama, LM Studio oder llama.cpp; Ollama samt passendem Modell
   auf Wunsch installiert) oder dein ChatGPT-Abo. *Einstellungen → Einrichtung* öffnet ihn jederzeit wieder, und Ampi
   bleibt dir als Gesicht des Chats erhalten.
 - **Übersicht** – Status, Fortschritt, Restzeit, Schicht, Temperaturen (mehrere Köpfe und Kammer), Filament mit Farbe,
@@ -44,6 +44,11 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   Tipp auf die Karte öffnet den Drucker in der Steuerung, ein Tipp auf das Kamerabild zeigt es groß und live: als
   flüssiger Stream (5 Bilder pro Sekunde, bis 15 unter *Einstellungen → Live-Kamera*) über eine einzige
   Kameraverbindung pro Drucker, egal wie viele Geräte zuschauen.
+- **Kamera-Berater** – ein Drucker ohne Kamera zeigt, wo eine Kamera hingehört (Position und Winkel, Licht, Schärfe,
+  Auflösung, Kabelweg), und Links, die auf Printables, MakerWorld und Thingiverse nach einer Halterung suchen. Mit
+  Kamera lässt *Kamerabild prüfen* dein Bildmodell ein Standbild beurteilen – Bett und Düse sichtbar, Schärfe,
+  Licht, Hintergrund – und behält ein bestandenes Bild als Referenzbild des Druckers
+  ([Einrichtungsanleitung](docs/einrichtung.md#die-kamera-gut-platzieren)). Neu in 0.14.
 - **Not-Aus** – ein roter Knopf auf jeder Seite stoppt alle Drucker auf einmal: jeder Druck abgebrochen, jede Heizung
   aus, Vorheizen beendet, Warteschlangen angehalten. Klipper- und RepRapFirmware-Drucker lassen sich auch hart
   stoppen (M112).
@@ -81,7 +86,10 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   (siehe [Kompatibilität](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).
 - **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware);
   geprüfte Dateien senden und drucken (Klipper, RepRapFirmware), mit gewählten Köpfen bzw. AMS-Plätzen
-  (Snapmaker U1, Bambu Lab; FlashForge vorerst abgeschaltet, siehe unten).
+  (Snapmaker U1, Bambu Lab; FlashForge vorerst abgeschaltet, siehe unten). OctoPrint und PrusaLink: Pause,
+  Fortsetzen, Abbrechen, Hochladen und Starten (PrusaLink nur, wo die Firmware das Hochladen anbietet);
+  Marlin-Boards über USB: Pause, Fortsetzen, Abbrechen und eine Datei von der SD-Karte starten (Stufe 1). Alle drei
+  neu, noch unbestätigt.
 - **Warteschlange** – je Drucker eine Warteschlange für Serien desselben Teils oder Aufträge aus einem Webshop: nach
   jedem Druck bestätigst du, dass die Platte frei ist, dann startet der nächste; Webhooks melden jeden Druck mit seiner
   Bestellreferenz.
@@ -113,6 +121,10 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 - **Auf dem Handy** – das Handy per QR-Code koppeln, den AMPI anzeigt, AMPI wie eine App auf den Home-Bildschirm
   legen und dort Benachrichtigungen bekommen, auch wenn die App geschlossen ist (Web Push, iPhone/iPad ab iOS 16.4,
   Android, Desktop-Browser) – ohne Konto, ohne App-Store, ohne Vermittlungsdienst.
+- **Touch-Kiosk** – AMPI im Vollbild auf einem kleinen Touchscreen neben dem Drucker, etwa dem verbreiteten
+  5-Zoll-Display mit 800×480 an einem Raspberry Pi: mit eigener Bildschirmtastatur, und angemeldet wird mit einem
+  kurzen Code, den du auf einem angemeldeten Handy bestätigst – das Zugangstoken tippst du am Kiosk nie ein
+  ([Anleitung für den Raspberry Pi](docs/raspberry-pi.de.md#kiosk-ohne-desktop)). Neu in 0.14.
 - **Anbindungen** – Webhooks (JSON, ntfy, Discord, Slack), ein MCP-Server für KI-Clients wie Claude Code und
   Prometheus-Metriken für Grafana.
 

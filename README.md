@@ -32,7 +32,8 @@ send, print queues and the filament of an AMS tray.
 
 - **Setup assistant** – on the first start Ampi, a small helper, walks you through the setup: a short system check
   that installs what is missing (such as `ffmpeg`) on Windows and macOS and shows the command on Linux, a search for
-  your printers in your home network (Bambu Lab, Klipper/Moonraker, FlashForge and Duet, or by address) and the choice
+  your printers in your home network (Bambu Lab, Klipper/Moonraker, FlashForge, Duet, OctoPrint and PrusaLink, or by
+  address, plus Marlin boards on a USB port) and the choice
   of AI: on this computer (Ollama, LM Studio or llama.cpp; Ollama and a matching model installed on request) or your
   ChatGPT plan. *Settings → Setup* opens it again at any time, and Ampi stays with you as the face of the chat.
 - **Overview** – status, progress, time left, layer, temperatures (multiple heads and chamber), filament with colors,
@@ -43,6 +44,11 @@ send, print queues and the filament of an AMS tray.
   card to open that printer in Control, tap its camera image for a large live view: a smooth stream (5 frames a
   second by default, up to 15 under *Settings → Live camera*) over one camera connection per printer, however
   many devices watch.
+- **Camera advisor** – a printer without a camera shows where a camera belongs (position and angle, light, focus,
+  resolution, cable routing) and links that search Printables, MakerWorld and Thingiverse for a mount. With a
+  camera, *Check camera image* has your image model judge one snapshot – bed and nozzle visible, sharpness, light,
+  background – and keeps a passing image as the printer's reference image
+  ([setup guide](docs/setup.md#placing-the-camera-well)). New in 0.14.
 - **Emergency stop** – a red button on every tab stops all printers at once: every print cancelled, every heater off,
   preheating ended, print queues held. Klipper and RepRapFirmware printers can also be stopped hard (M112).
 - **Safety rules and printer lock** – one rule book for every button, the AI, MCP clients and the print queue: no
@@ -77,7 +83,9 @@ send, print queues and the filament of an AMS tray.
   [compatibility](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).
 - **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware); send checked
   files and print them (Klipper, RepRapFirmware), with the chosen heads or AMS slots (Snapmaker U1,
-  Bambu Lab; FlashForge switched off for now, see below).
+  Bambu Lab; FlashForge switched off for now, see below). OctoPrint and PrusaLink: pause, resume, cancel, upload
+  and start (PrusaLink only where its firmware takes uploads); Marlin boards over USB: pause, resume, cancel and
+  start a file from the SD card (stage 1). All three new, not yet confirmed.
 - **Print queue** – one queue per printer for series of the same part or jobs from a web shop: after each print you
   confirm the plate is clear, and the next copy starts; webhooks report each copy with its order reference.
 - **Storage on the printer** – see what fills the card of a Bambu Lab printer, download files and delete them, and
@@ -105,6 +113,10 @@ send, print queues and the filament of an AMS tray.
 - **On the phone** – pair a phone with a QR code AMPI shows, add AMPI to the home screen like an app and get its
   notifications there while the app is closed (Web Push, iPhone/iPad from iOS 16.4, Android, desktop browsers) –
   no account, no app store, no relay.
+- **Touch kiosk** – AMPI full-screen on a small touch screen beside the printer, such as the common 5-inch
+  800×480 one on a Raspberry Pi: its own on-screen keyboard, and you sign in with a short code you approve on a
+  signed-in phone, never by typing the access token on the kiosk
+  ([Raspberry Pi guide](docs/raspberry-pi.md#kiosk-without-a-desktop)). New in 0.14.
 - **Connections** – webhooks (JSON, ntfy, Discord, Slack), an MCP server for AI clients such as Claude Code, and
   Prometheus metrics for Grafana.
 
