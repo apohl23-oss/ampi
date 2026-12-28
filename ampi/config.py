@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -220,12 +221,15 @@ def printer_type(value) -> str:
 
 def keep_plugin_fields(raw: dict, out: dict, reserved: tuple[str, ...] = ()) -> dict:
     """The extra settings a building block keeps: plain values under a sensible key, no key AMPI manages, at most
-    MAX_PLUGIN_FIELDS of them."""
+    MAX_PLUGIN_FIELDS of them. NaN and infinity are no plain values: JSON has no word for them, and the browser
+    would refuse the whole settings document."""
     copied = 0
     for key, value in raw.items():
         if copied >= MAX_PLUGIN_FIELDS:
             break
         if key in out or key in reserved or not _PLUGIN_FIELD_RE.fullmatch(str(key)):
+            continue
+        if isinstance(value, float) and not math.isfinite(value):
             continue
         if isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= MAX_PLUGIN_TEXT):
             out[key] = value
@@ -294,7 +298,7 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
             swap = float(p.get("spool_swap_s") or 0)
         except (TypeError, ValueError):
             swap = 0.0
-        if swap > 0:
+        if swap > 0 and math.isfinite(swap):
             out["spool_swap_s"] = swap
     elif out["type"] == "bambu":      # Bambu Lab over the LAN interface; extra settings per model series
         out["serial"] = (p.get("serial") or "").strip()
@@ -520,6 +524,8 @@ def normalize_locks(raw, printers: set[str]) -> dict:
         try:
             since = float(lock.get("since") or 0)
         except (TypeError, ValueError):
+            since = 0.0
+        if not math.isfinite(since):     # NaN or infinity: JSON cannot carry it to the browser
             since = 0.0
         out[pid] = {"reason": reason, "since": since}
     return out
