@@ -6965,7 +6965,9 @@ function setupPrinterCard(f, { cards = SETUP.cards, rerender = renderSetup, root
   // a Duet that refused to connect (wrong guess, or no free session in the search) offers the password from now on
   if (duet && card.state === "failed") card.ask = true;
   const asks = coded || locked || (duet && !!card.ask);
-  const sub = card.state === "added" ? f.host : [f.host, card.state === "known" ? t("already set up")
+  // the product says what it is when the name is the owner's own (a host name such as "voron")
+  const product = f.product && f.product !== f.name && !String(f.name || "").includes(f.product) ? f.product : "";
+  const sub = card.state === "added" ? f.host : [product, f.host, card.state === "known" ? t("already set up")
     : coded ? t("needs the access code") : locked ? t("needs the password")
     : duet && f.password !== false ? "" : t("no password needed")].filter(Boolean).join(" · ");
   let side = null;
@@ -7073,7 +7075,8 @@ function setupPrinters() {
 const setupServer = () => ((SETUP.check && SETUP.check.ai.servers) || []).find((s) => s.models.length);
 function setupLocalModel(server) {
   const wanted = SETUP.check.ai.model;
-  return server.models.find((m) => m === wanted) || server.models.find((m) => m.includes("gemma3")) || server.models[0];
+  // the offered model, else one that reads images and calls tools (qwen3-vl), else whatever the server has
+  return server.models.find((m) => m === wanted) || server.models.find((m) => m.includes("qwen3-vl")) || server.models[0];
 }
 
 function setupAiNote() {

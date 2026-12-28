@@ -8,7 +8,8 @@ from aiohttp.test_utils import TestServer
 from ampi.hub import Hub
 from ampi.llm import ProviderError
 from ampi.llm.anthropic_api import AnthropicProvider
-from ampi.llm.openai_compat import OpenAICompatProvider
+from ampi.i18n import tr_marked
+from ampi.llm.openai_compat import NO_TOOLS, OpenAICompatProvider
 
 TOOLS = [{"name": "pause_print", "description": "Pausiert", "parameters": {
     "type": "object", "properties": {"printer": {"type": "string"}}, "required": ["printer"]}}]
@@ -138,3 +139,40 @@ def test_thinking_off_only_for_openai_compatible_providers():
     from ampi.config import normalize_provider
     assert normalize_provider({"kind": "openai", "effort": "none"}, set())["effort"] == "none"
     assert normalize_provider({"kind": "anthropic", "effort": "none"}, set())["effort"] == ""
+
+
+def test_a_model_without_tools_is_told_so_and_the_user_sees_it(monkeypatch):
+    """Ollama refuses tools for some models ("does not support tools"). The question goes again without them, and
+    without a detour over temperature and thinking; the model learns it cannot look anything up (Gemma 3 invented
+    search results), and the answer says so below."""
+    sent = []
+
+    async def post(self, path, payload):
+        sent.append(payload)
+        if "tools" in payload:
+            raise ProviderError('Server meldet 400: {"error":"registry.ollama.ai/library/gemma3:4b does not support '
+                                'tools"}', 400)
+        return {"choices": [{"message": {"content": "Dazu kann ich gerade nichts nachsehen."}}]}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", post)
+    provider = OpenAICompatProvider({"id": "lokal", "name": "Ollama", "kind": "openai", "base_url": "http://x/v1",
+                                     "model": "gemma3:4b"}, {})
+
+    async def run_tool(name, args):
+        raise AssertionError("no tool can run")
+
+    reply = asyncio.run(provider.chat("SYSTEM", [], "Such meine Drucker", TOOLS, run_tool))
+    assert len(sent) == 2 and "temperature" in sent[1]          # only the tools were dropped
+    assert "tools" not in sent[1] and sent[1]["messages"][0]["content"].startswith("SYSTEM\n\n")
+    assert sent[1]["messages"][0]["content"] == "SYSTEM\n\n" + tr_marked(NO_TOOLS)
+    assert reply.startswith("Dazu kann ich") and "gemma3:4b" in reply and "qwen3-vl:4b-instruct" in reply
+
+
+def test_a_server_that_takes_the_tools_adds_no_note(monkeypatch):
+    async def post(self, path, payload):
+        return {"choices": [{"message": {"content": "Alles gut."}}]}
+
+    monkeypatch.setattr(OpenAICompatProvider, "_post", post)
+    provider = OpenAICompatProvider({"id": "lokal", "name": "Ollama", "kind": "openai", "base_url": "http://x/v1",
+                                     "model": "qwen3-vl:4b-instruct"}, {})
+    assert asyncio.run(provider.chat("SYSTEM", [], "Hallo", TOOLS, lambda n, a: None)) == "Alles gut."

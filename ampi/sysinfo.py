@@ -33,9 +33,10 @@ INTERNET_PROBE = ("github.com", 443)     # the host AMPI asks for updates anyway
 LOW_DISK_GB = 2.0
 MODEL_DISK_GB = {"small": 5.0, "slow": 5.0, "large": 12.0}   # free space a local model needs, with some room
 MODEL_DOWNLOAD_GB = {"small": 3.3, "slow": 3.3, "large": 8.1}   # what Ollama downloads for it
-# Local models offered for download through Ollama, per tier. Both read images (camera checks, label photos), both
-# speak German. Gemma 3: https://ollama.com/library/gemma3
-LOCAL_MODELS = {"small": "gemma3:4b", "slow": "gemma3:4b", "large": "gemma3:12b"}
+# Local models offered for download through Ollama, per tier. Both read images (camera checks, label photos), speak
+# German and call tools (the chat's printer search and setup cards; Gemma 3 cannot in Ollama). Measured in README,
+# "A model for images". Qwen3-VL: https://ollama.com/library/qwen3-vl
+LOCAL_MODELS = {"small": "qwen3-vl:4b-instruct", "slow": "qwen3-vl:4b-instruct", "large": "qwen3-vl:8b-instruct"}
 # Bambu models whose camera needs ffmpeg (RTSPS); P1 and A1 send JPEG frames (printers/bambu.py JPEG_CAMERA_MODELS)
 FFMPEG_FREE_MODELS = ("p1", "a1")
 # Local AI servers AMPI can use without an API key, where they listen by default
@@ -180,7 +181,7 @@ def ai_tier(hw: Hardware) -> str:
     "none" (too little memory)."""
     if hw.vram_gb >= 16 or (hw.unified and hw.ram_gb >= 32):
         return "large"
-    if hw.vram_gb >= 4 or (hw.unified and hw.ram_gb >= 16):      # gemma3:4b takes about 3.3 GB
+    if hw.vram_gb >= 4 or (hw.unified and hw.ram_gb >= 16):      # qwen3-vl:4b-instruct takes about 3.3 GB
         return "small"
     if hw.ram_gb >= 16:
         return "slow"
@@ -358,11 +359,12 @@ async def check(data_folder: Path, models: list[str], provider_urls: list[str] |
 
     needed = ffmpeg_needed(models)
     if find_ffmpeg():
-        items.append(_item("ffmpeg", "ok", "ffmpeg", tr("Installed: shows the camera of the Bambu X1, H2 and P2.")))
+        items.append(_item("ffmpeg", "ok", "ffmpeg", tr("Installed: shows the camera of the Bambu X1, H2 and P2, USB cameras and network cameras (RTSP).")))
     else:
         plan = install_plan("ffmpeg")
         detail = (tr("Needed for the camera of your Bambu X1, H2 or P2.") if needed else
-                  tr("Only needed for the camera of the Bambu X1, H2 and P2. You can install it later."))
+                  tr("Needed for the camera of the Bambu X1, H2 and P2, for USB cameras and network cameras (RTSP). You can "
+                     "install it later."))
         items.append(_item("ffmpeg", "missing" if needed else "optional", "ffmpeg", detail, install="ffmpeg",
                            auto=plan["auto"], command=plan["command"]))
     tier = ai_tier(hw)

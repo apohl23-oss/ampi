@@ -32,7 +32,7 @@ MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,120}$")
 PLACEHOLDER_URL = "http://localhost:8083/v1"      # the local provider AMPI ships with, before anyone set it up
 # What the search finds in the demo (ampi serve --demo): two printers that answer at once, one needs a code
 DEMO_FOUND = [
-    {"type": "moonraker", "host": "192.168.1.50", "port": 80, "name": "Snapmaker U1", "product": "Klipper / Moonraker",
+    {"type": "moonraker", "host": "192.168.1.50", "port": 80, "name": "Snapmaker U1", "product": "Snapmaker U1",
      "demo_model": "u1"},
     {"type": "bambu", "host": "192.0.2.51", "serial": "00M00A000000000", "name": "Bambu Lab X1C", "model": "x1",
      "product": "Bambu Lab X1 Carbon", "lan": True, "demo_model": "x1"},

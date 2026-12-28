@@ -152,7 +152,9 @@ bekommen: Vergleiche die Datei mit den `SHA256SUMS` des Releases (`Get-FileHash 
 PowerShell), erlaube sie dann im Virenscanner und melde sie dem Hersteller als Fehlalarm. Jede Release-Datei und das
 Docker-Image tragen außerdem einen signierten Herkunftsnachweis: `gh attestation verify AMPI-Setup-<version>.exe -R
 apohl23-oss/ampi` belegt, dass die Datei vom Release-Workflow dieses Repositorys gebaut wurde
-([SECURITY.md](SECURITY.md#verifying-a-download)).
+([SECURITY.md](SECURITY.md#verifying-a-download)). Beim ersten Start fragt die Windows-Firewall, ob AMPI das Netzwerk
+nutzen darf: Die Druckersuche funktioniert so oder so; für den Zugriff vom Handy wähle **Zulassen** für private
+Netzwerke ([Einrichtungsanleitung](docs/einrichtung.md), Schritt 3).
 
 Die Downloads liegen auf der **Releases**-Seite dieses Repositorys. Schritt für Schritt von der Installation bis zum
 Zugriff vom Handy: **[Einrichtungsanleitung](docs/einrichtung.md)**.

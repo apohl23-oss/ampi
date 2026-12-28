@@ -275,8 +275,16 @@ async def moonraker_info(session: aiohttp.ClientSession, host: str, port: int) -
     if not ("klippy_state" in info or "moonraker_version" in info):
         return None
     name = clean(_result(await get_json(session, f"{base}/printer/info")).get("hostname"))
+    # The name is the host name the owner gave it; the Klipper objects tell a Snapmaker U1 (as the driver does)
+    objects = _result(await get_json(session, f"{base}/printer/objects/list")).get("objects")
+    product = "Klipper / Moonraker"
+    if isinstance(objects, list):
+        from .printers.moonraker import detect_model
+
+        if detect_model([o for o in objects if isinstance(o, str)]) == "u1":
+            product = "Snapmaker U1"
     return {"type": "moonraker", "host": host, "port": port, "name": name or f"Klipper ({host})",
-            "product": "Klipper / Moonraker", "state": clean(info.get("klippy_state"), 20)}
+            "product": product, "state": clean(info.get("klippy_state"), 20)}
 
 
 async def find_moonraker(networks: list[ipaddress.IPv4Network] | None = None,

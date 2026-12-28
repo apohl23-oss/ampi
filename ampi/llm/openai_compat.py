@@ -8,10 +8,17 @@ import logging
 
 import aiohttp
 
-from ..i18n import tr
+from ..i18n import N_, tr, tr_marked
 from . import Image, ProviderError, ToolRunner, clean_reply
 
 log = logging.getLogger(__name__)
+# A server that refuses tools for this model (Ollama: "… does not support tools") still gets the question, without
+# them. The model is told it cannot look anything up (a small one otherwise invents search results), and the user is
+# told below the answer.
+NO_TOOLS = N_("The server does not let this model use tools in this answer: you cannot search, look at a printer or "
+              "change anything. Never claim a result you did not look up; say what the user can do instead.")
+NO_TOOLS_NOTE = N_("(Note: the model {model} cannot use AMPI's tools, so this answer did not look at your printers. "
+                   "A model with tools, such as qwen3-vl:4b-instruct, can.)")
 
 
 class OpenAICompatProvider:
@@ -86,6 +93,7 @@ class OpenAICompatProvider:
         # Ollama, OpenAI and Gemini take reasoning_effort; a server that refuses it gets the request without.
         reasoning = str(self.settings.get("reasoning") or self.cfg.get("effort") or "").strip()
         model = await self.resolve_model()
+        tools_refused = False
         for _ in range(8):
             payload = {"model": model, "messages": messages, "stream": False,
                        "max_tokens": int(self.settings.get("max_tokens") or 900)}
@@ -99,23 +107,29 @@ class OpenAICompatProvider:
             try:
                 data = await self._post("/chat/completions", payload)
             except ProviderError as exc:
-                # Some servers reject temperature or tools: retry without them, one at a time
-                if exc.status in (400, 422) and send_temperature:
+                # Some servers refuse temperature, thinking or tools: retry without them, one at a time. A refusal
+                # that names the tools drops them first (Ollama: "… does not support tools").
+                refused = exc.status in (400, 422)
+                if refused and oa_tools and ("tool" in str(exc).lower() or not (send_temperature or reasoning)):
+                    log.info("Server rejects tools, continuing without: %s", exc)
+                    oa_tools, tools_refused = None, True
+                    messages[0] = {"role": "system", "content": f"{system}\n\n{tr_marked(NO_TOOLS)}"}
+                    continue
+                if refused and send_temperature:
                     send_temperature = False
                     continue
-                if exc.status in (400, 422) and reasoning:
+                if refused and reasoning:
                     log.info("Server rejects reasoning_effort %r, continuing without: %s", reasoning, exc)
                     reasoning = ""
-                    continue
-                if exc.status in (400, 422) and oa_tools:
-                    log.info("Server rejects tools, continuing without: %s", exc)
-                    oa_tools = None
                     continue
                 raise
             message = ((data.get("choices") or [{}])[0]).get("message") or {}
             calls = message.get("tool_calls") or []
             if not calls:
-                return clean_reply(message.get("content") or "")
+                reply = clean_reply(message.get("content") or "")
+                if tools_refused and reply:
+                    reply = f"{reply}\n\n{tr_marked(NO_TOOLS_NOTE, model=model)}"
+                return reply
             messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
             for call in calls:
                 fn = call.get("function") or {}

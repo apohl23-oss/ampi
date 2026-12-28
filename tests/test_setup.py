@@ -106,7 +106,7 @@ def test_the_check_lists_every_item_and_recommends_an_ai(tmp_path, monkeypatch):
     assert items["network"]["status"] == "missing"
     assert items["ffmpeg"]["status"] == "missing" and items["ffmpeg"]["install"] == "ffmpeg"
     assert report["ai"]["tier"] == "slow" and report["ai"]["recommended"] == "chatgpt"
-    assert report["ai"]["model"] == "gemma3:4b"
+    assert report["ai"]["model"] == "qwen3-vl:4b-instruct"      # reads images and calls tools (Gemma 3 cannot)
     report = asyncio.run(sysinfo.check(tmp_path, ["a1mini"]))
     assert {i["id"]: i for i in report["items"]}["ffmpeg"]["status"] == "optional"     # no camera needs it
 
@@ -180,6 +180,44 @@ def test_moonraker_is_recognised_and_other_web_servers_are_not():
         assert found["type"] == "moonraker" and found["name"] == "voron" and found["state"] == "ready"
         assert found["port"] == port
     asyncio.run(scenario())
+
+
+def test_a_large_computer_is_offered_the_bigger_qwen3_vl(tmp_path, monkeypatch):
+    fast_checks(monkeypatch, sysinfo.Hardware(ram_gb=64, gpu="RTX", vram_gb=24))
+    report = asyncio.run(sysinfo.check(tmp_path, []))
+    assert report["ai"]["tier"] == "large" and report["ai"]["model"] == "qwen3-vl:8b-instruct"
+
+
+def test_the_search_tells_a_snapmaker_u1_by_its_klipper_objects():
+    """The name is the owner's host name ("lava"); the objects the driver recognises a U1 by give the product."""
+    u1_objects = ["extruder", "extruder1", "extruder2", "extruder3", "defect_detection", "print_task_config",
+                  "heater_bed", "toolhead"]
+
+    def server(objects):
+        async def info(request):
+            return web.json_response({"result": {"klippy_state": "ready", "moonraker_version": "v0.9"}})
+
+        async def printer(request):
+            return web.json_response({"result": {"hostname": "lava"}})
+
+        async def listed(request):
+            return web.json_response({"result": {"objects": objects}})
+        app = web.Application()
+        app.router.add_get("/server/info", info)
+        app.router.add_get("/printer/info", printer)
+        if objects is not None:
+            app.router.add_get("/printer/objects/list", listed)
+        return TestServer(app, host="127.0.0.1")
+
+    async def scenario():
+        import aiohttp
+        async with server(u1_objects) as u1, server(["extruder", "heater_bed"]) as voron, server(None) as bare:
+            async with aiohttp.ClientSession() as session:
+                return [await discovery.moonraker_info(session, "127.0.0.1", s.port) for s in (u1, voron, bare)]
+
+    u1, voron, bare = asyncio.run(scenario())
+    assert u1["name"] == "lava" and u1["product"] == "Snapmaker U1"
+    assert voron["product"] == "Klipper / Moonraker" and bare["product"] == "Klipper / Moonraker"
 
 
 def test_printers_already_set_up_are_marked():

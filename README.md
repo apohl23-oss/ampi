@@ -141,7 +141,9 @@ a false positive that unsigned Python programs packed with PyInstaller often get
 `SHA256SUMS` (`Get-FileHash AMPI-Setup-<version>.exe` in PowerShell), then allow it in your antivirus and report it to
 the vendor as a false positive. Each release file and the Docker image also carry a signed build provenance:
 `gh attestation verify AMPI-Setup-<version>.exe -R apohl23-oss/ampi` proves the file was built by this repository's
-release workflow ([SECURITY.md](SECURITY.md#verifying-a-download)).
+release workflow ([SECURITY.md](SECURITY.md#verifying-a-download)). On the first start the Windows Firewall asks
+whether AMPI may use the network: the printer search works either way; for access from your phone choose **Allow**
+for private networks ([setup guide](docs/setup.md), step 3).
 
 Downloads are on the **Releases** page of this repository. Step by step from installation to phone access:
 **[Setup guide](docs/setup.md)**.

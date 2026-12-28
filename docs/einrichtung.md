@@ -31,6 +31,10 @@ nur einen API-Schlüssel. Alle Voraussetzungen: [Systemvoraussetzungen](../READM
 3. **Zugangstoken:** Bis du den Host auf `0.0.0.0` stellst, lauscht AMPI nur auf dem Rechner selbst. Ab dann läuft
    es nie ohne Zugangstoken: Es legt beim ersten Start eines an, `ampi token` zeigt es. Unter **Einstellungen →
    Server** kannst du es ändern oder ein Überwachungstoken anlegen, das nur zuschauen darf.
+   **Windows-Firewall:** Beim ersten Start fragt Windows, ob AMPI das Netzwerk nutzen darf (die Druckersuche wartet
+   auf Antworten). Die Suche funktioniert so oder so. Willst du AMPI später von anderen Geräten öffnen (Host
+   `0.0.0.0`), wähle **Zulassen** für private Netzwerke oder erlaube `ampiw.exe` nachträglich unter
+   **Windows-Sicherheit → Firewall- & Netzwerkschutz → Zugriff von App durch Firewall zulassen**.
 4. **Einrichtungs-Assistent:** Beim ersten Start öffnet sich Ampi und führt dich durch einen Systemcheck, die
    Druckersuche und die Wahl der KI. Was du dort überspringst, erledigen die Schritte unten von Hand;
    *Einstellungen → Einrichtung* öffnet den Assistenten wieder.
