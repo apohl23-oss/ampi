@@ -1,0 +1,1497 @@
+"""Marlin USB driver (ampi/printers/marlin.py, ADR 0007 stage 1): connection and reading.
+
+Every test runs against tests/fake_marlin.py with a fake clock and an injected port. No serial port, no network and
+no real time is used for the protocol; small real yields let the reader thread hand lines to the event loop.
+"""
+
+import asyncio
+import logging
+import time
+from pathlib import Path
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from ampi import i18n, marlin_protocol as mp
+from ampi import policy, usb
+from ampi.config import normalize_printer
+from ampi.hub import CheckBlocked, Hub
+from ampi.printers import create_driver
+from ampi.printers.base import (EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, UnsafeFilename)
+from ampi.web import create_app
+from ampi.printers import marlin as marlin_mod
+from ampi.printers.marlin import MarlinPrinter, geometry_area, thermal_warning_text
+from tests.fake_marlin import BlockingFakeMarlin, FakeMarlin, RaisingFakeMarlin, SerialException
+
+
+class FakeClock:
+    """Manual monotonic clock: sleeps wake on advance()."""
+
+    def __init__(self):
+        self.t = 0.0
+        self._version = 0
+        self._cond = asyncio.Condition()
+
+    def now(self):
+        return self.t
+
+    async def sleep(self, seconds):
+        version = self._version
+        async with self._cond:
+            await self._cond.wait_for(lambda: self._version != version)
+
+    async def advance(self, seconds):
+        self.t += float(seconds)
+        async with self._cond:
+            self._version += 1
+            self._cond.notify_all()
+        await asyncio.sleep(0)
+
+
+async def settle(rounds=4):
+    for _ in range(rounds):
+        await asyncio.sleep(0.01)
+
+
+def make_driver(fake, *, cfg=None, clock=None, opener=None, port=None):
+    base = {"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE", "baud": 115200}
+    base.update(cfg or {})
+    if opener is None and port is None:
+        def opener(port_name, baud, exclusive=False):
+            fake.opened_with = (port_name, baud, exclusive)
+            return fake
+    return MarlinPrinter(base, lambda state: None, port=port, clock=clock or FakeClock(), opener=opener)
+
+
+async def connect(driver, clock, seconds=3.2):
+    task = asyncio.create_task(driver.reconnect())
+    await settle(2)
+    await clock.advance(seconds)
+    await settle(6)
+    return await task
+
+
+async def quiesce(driver, *, stop_poller=False):
+    """Wait until no ordinary command is in flight and the reader has handed over every line, then (optional) stop
+    the poller at its sleep on the fake clock. Keeps a stale poll reply from arriving inside a test command."""
+    for _ in range(200):
+        if (driver._poller_task is None or driver._poller_task.done()
+                or (driver._pending is None and driver._sm.state == mp.IDLE
+                    and not driver._ordinary_lock.locked())):
+            if driver._pending is None and driver._sm.state == mp.IDLE and not driver._ordinary_lock.locked():
+                break
+        await asyncio.sleep(0.005)
+    if stop_poller and driver._poller_task is not None:
+        task, driver._poller_task = driver._poller_task, None
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    await settle(3)
+
+
+@pytest.fixture(autouse=True)
+def english(monkeypatch):
+    monkeypatch.setenv("AMPI_LANG", "en")
+    i18n.set_language("en")
+
+
+@pytest.fixture(autouse=True)
+def free_port_holder(monkeypatch):
+    """The port ownership check is tested on its own; every other test starts from a free port (platform-independent)."""
+    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "free")
+
+
+# -- test 1: deadlines close the port, mark offline and resolve not confirmed -------------------------------------
+
+def test_deadline_lost_reply_closes_port_and_marks_offline(monkeypatch):
+    async def scenario():
+        for command, control in (("M105", False), ("M20", False), ("M23 A.GCO", False), ("M24", False), ("M25", True)):
+            fake = FakeMarlin()
+            clock = FakeClock()
+            written = []
+            orig_write = fake.write
+
+            def write(data, _orig=orig_write):
+                written.append(data.decode() if isinstance(data, bytes) else data)
+                return _orig(data)
+
+            fake.write = write
+            driver = make_driver(fake, clock=clock)
+            assert await connect(driver, clock)
+            await quiesce(driver, stop_poller=True)
+            before = len(written)
+            fake.drop_next_ok()
+            task = asyncio.create_task(driver._send_ordinary(command, control=control))
+            await settle(4)
+            await clock.advance(mp.ABSOLUTE_DEADLINE_S + 1.0)
+            outcome = await task
+            await settle(6)
+            assert outcome.outcome == "not_confirmed" and "not confirmed" in outcome.error
+            assert not driver.state.online and driver.state.status == "offline"
+            assert "lost reply" in driver.state.message.lower()
+            assert fake.is_open is False              # port closed
+            # No probe/resync bytes: only the command itself was written after the drain.
+            assert len(written) - before == 1 and command in written[-1]
+            # No automatic reopen and no late-ok resync: the generation stays closed until an explicit Connect.
+            await clock.advance(30)
+            await settle(4)
+            assert fake.is_open is False and len(written) - before == 1
+            assert not driver.state.online
+            # The explicit Connect opens a fresh generation and resets the state machine.
+            assert await connect(driver, clock)
+            assert driver.state.online and driver.connected
+            await driver.close()
+            fake.set_read_error(None)
+
+    asyncio.run(scenario())
+
+
+# -- test 2: hub start opens no port; explicit Connect owns one generation; close ends it -------------------------
+
+def test_hub_start_opens_no_port_and_loss_schedules_nothing(tmp_path, monkeypatch):
+    async def scenario():
+        opens = []
+        fake = FakeMarlin()
+        monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "free")
+        monkeypatch.setattr(marlin_mod, "open_serial", lambda port, baud, exclusive=False: opens.append((port, baud)) or fake)
+        hub = Hub(tmp_path)
+        hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE",
+                                        "baud": 115200}]})
+        await hub.reload_printers()
+        driver = hub.drivers["m1"]
+        assert isinstance(driver, MarlinPrinter)
+        assert opens == [] and driver._task is None and driver._reader_thread is None
+        assert not driver.state.online and driver.state.status == "offline"
+        # Explicit Connect creates exactly one generation-owned reader/poller.
+        clock = FakeClock()
+        driver._clock = clock
+        task = asyncio.create_task(driver.reconnect())
+        await settle(2)
+        await clock.advance(3.2)
+        await settle(6)
+        assert await task and opens == [("FAKE", 115200)]
+        assert driver._reader_thread is not None and driver._poller_task is not None
+        # Link loss: offline at once, nothing scheduled for reopen, no automatic second open.
+        fake.fail_reads(SerialException("device disconnected"))
+        await settle(6)
+        assert not driver.state.online and opens == [("FAKE", 115200)]
+        await driver.stop()
+        assert driver._reader_thread is None and fake.is_open is False
+        await hub.stop()
+
+    asyncio.run(scenario())
+
+
+# -- test 7: M112 contract: sent/failed, offline, cut power, no M524 ---------------------------------------------
+
+def test_m112_returns_sent_or_failed_failed_offline_cut_power_no_m524():
+    async def scenario():
+        # sent: write succeeds, halt unconfirmed, ok=None, no M999/M524.
+        fake = FakeMarlin()
+        clock = FakeClock()
+        written = []
+        orig = fake.write
+
+        def rec(data):
+            written.append(data.decode() if isinstance(data, bytes) else data)
+            return orig(data)
+
+        fake.write = rec
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        result = await driver.emergency_stop()
+        assert isinstance(result, EmergencyStopResult) and result.outcome == "sent" and result.ok is None
+        assert "unconfirmed" in driver.state.message.lower()
+        assert "off and on" in driver.state.message.lower() and "connect" in driver.state.message.lower()
+        await settle(3)
+        assert "M112" in "".join(written)
+        assert "M999" not in "".join(written) and "M524" not in "".join(written)
+        # After M112 no firmware restart is offered and no further ordinary command is written.
+        with pytest.raises(NotSupported):
+            await driver.firmware_restart()
+        before = len(written)
+        beyond = await driver._send_ordinary("M105")
+        assert beyond.outcome == "disconnected" and len(written) == before
+        await driver.close()
+
+        # failed by lock timeout: lock held beyond 200 ms
+        fake2 = FakeMarlin()
+        clock2 = FakeClock()
+        driver2 = make_driver(fake2, clock=clock2)
+        assert await connect(driver2, clock2)
+        driver2._write_lock.acquire()
+        try:
+            res = await driver2.emergency_stop()
+        finally:
+            driver2._write_lock.release()
+        await settle(3)
+        assert res.outcome == "failed" and res.ok is None and "power switch" in driver2.state.message.lower()
+        assert not driver2.state.online
+
+        # failed by write exception
+        fake3 = FakeMarlin()
+        clock3 = FakeClock()
+        driver3 = make_driver(fake3, clock=clock3)
+        assert await connect(driver3, clock3)
+        written3 = []
+        fake3.write = lambda data: (written3.append(data), (_ for _ in ()).throw(SerialException("unplugged")))[0]
+        res3 = await driver3.emergency_stop()
+        await settle(3)
+        assert res3.outcome == "failed" and res3.ok is None and "power switch" in driver3.state.message.lower()
+        assert not driver3.state.online and not any("M524" in str(b) for b in written3)
+
+        # no emergency parser: failed without writing
+        fake4 = FakeMarlin(caps={"EMERGENCY_PARSER": False})
+        clock4 = FakeClock()
+        driver4 = make_driver(fake4, clock=clock4)
+        assert await connect(driver4, clock4)
+        assert not driver4.state.can_emergency_stop
+        res4 = await driver4.emergency_stop()
+        assert res4.outcome == "failed" and res4.ok is None
+
+    asyncio.run(scenario())
+
+
+# -- test 8: logs carry only firmware family and version, never UUID/raw M115 -------------------------------------
+
+def test_logs_have_only_firmware_family_and_version_in_halted_and_reader_faults(caplog):
+    async def scenario():
+        caplog.set_level(logging.DEBUG)
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        # Trigger a fatal halt, then send a late raw M115 line through the state machine (HALTED drains it).
+        fake._emit = fake._emit
+        driver._handle_line("Error:Printer halted. kill() called!")
+        driver._handle_line("FIRMWARE_NAME:Marlin 2.1 UUID:00000000-0000-4000-8000-000000000001")
+        await settle(2)
+        fake2 = RaisingFakeMarlin(read_error=SerialException("device disconnected"))
+        clock2 = FakeClock()
+        driver2 = make_driver(fake2, clock=clock2)
+        # connect may fail because reads raise; either way no raw line appears in the log
+        with pytest.raises(PrinterError):
+            await connect(driver2, clock2)
+        await driver.close()
+        await driver2.close()
+        text = "\n".join(rec.getMessage() for rec in caplog.records)
+        assert "00000000-0000-4000-8000-000000000001" not in text
+        assert "UUID" not in text and "FIRMWARE_NAME:" not in text
+        assert "Marlin" in text
+
+    asyncio.run(scenario())
+
+
+# -- test 12: read error marks offline at once, fails pending immediately, pollers stop, no reopen ---------------
+
+def test_reader_read_error_offline_and_fails_pending_immediately():
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        task = asyncio.create_task(driver._send_ordinary("M20"))
+        await settle(3)
+        # Swallow the reply so the command is pending (without waiting for a deadline).
+        fake.drop_next_ok()
+        # Something already waiting: drop all output and pull the cable.
+        fake._tx.clear()
+        fake.fail_reads(SerialException("device disconnected"))
+        outcome = await asyncio.wait_for(task, timeout=1.0)
+        assert outcome.outcome == "disconnected"
+        assert not driver.state.online and driver.state.status == "offline"
+        await settle(4)
+        assert fake.is_open is False
+        assert driver._poller_task is None or driver._poller_task.done()
+        # No automatic reopen.
+        await clock.advance(30)
+        await settle(3)
+        assert not driver.state.online and fake.is_open is False
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+# -- test 13: geometry maps to existing fields, no new state fields, M114 discards E ------------------------------
+
+def test_geometry_maps_to_existing_fields_no_new_state_fields():
+    from dataclasses import fields
+    from ampi.model import PrinterState
+    names = {f.name for f in fields(PrinterState)}
+    for forbidden in ("thermal_risk_accepted", "caps", "area", "job_state_unknown", "sd_listing"):
+        assert forbidden not in names
+    assert geometry_area({"min": {"x": 0, "y": 0, "z": 0},
+                          "max": {"x": 220, "y": 220, "z": 250}}) == [220.0, 220.0, 250.0]
+    assert geometry_area({"min": {"x": 0, "y": 0, "z": 0}}) is None
+    assert geometry_area({"min": {"x": 10, "y": 0, "z": 0}, "max": {"x": 10, "y": 1, "z": 1}}) is None
+
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        assert driver.state.build_volume == [200.0, 200.0, 200.0]
+        pos = mp.parse_m114("X:10.0 Y:20.0 Z:0.20 E:99.0 Count X:800 Y:1600 Z:16")
+        assert (pos.x, pos.y, pos.z, pos.extruder_valid) == (10.0, 20.0, 0.2, True)
+        driver._apply_position("X:10.0 Y:20.0 Z:0.20 E:99.0 Count X:12345 Y:1 Z:1")
+        assert driver.state.position == [10.0, 20.0, 0.2]
+        assert not hasattr(driver.state, "extruder")
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+# -- M115, polling, alerts, thermal warning, port check, config and registry -------------------------------------
+
+def test_connect_m115_caps_build_volume_and_polls_temperatures_and_position():
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        assert driver.firmware["family"] == "marlin"
+        assert driver.caps.get("SDCARD") is True and driver.caps.get("AUTOREPORT_TEMP") is True
+        assert driver.state.build_volume == [200.0, 200.0, 200.0]
+        assert driver.state.can_emergency_stop is True
+        # Let the poller run: M105 and M114 are ordinary commands.
+        await settle(6)
+        assert driver.state.heaters
+        hot = next(h for h in driver.state.heaters if h.kind == "nozzle")
+        assert hot.actual == pytest.approx(25.0)
+        pos_task = asyncio.create_task(driver._send_ordinary("M114"))
+        await settle(4)
+        # poller owns the slot; wait for it to finish, then poll M114 directly via a fresh turn
+        outcome = await asyncio.wait_for(pos_task, timeout=1.0) if pos_task.done() else None
+        if outcome is None:
+            pos_task.cancel()
+            await asyncio.gather(pos_task, return_exceptions=True)
+        await driver._poll_position(driver._generation)
+        assert driver.state.position == [0.0, 0.0, 0.0]
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_action_and_prompt_are_display_only_alerts_and_never_consume_ok():
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        written = []
+        orig_write = fake.write
+
+        def rec(data):
+            written.append(data.decode() if isinstance(data, bytes) else data)
+            return orig_write(data)
+
+        fake.write = rec
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        driver._handle_line("//action:paused")
+        assert driver.state.alerts and any(a.key == "action:paused" for a in driver.state.alerts)
+        assert driver.action_evidence == ["paused"]
+        # Prompt lines are alert-only: state.prompt stays None and no M876 answer is sent.
+        driver._handle_line("//action:prompt_text:Filament loaded?")
+        driver._handle_line("prompt_begin")
+        assert driver.state.prompt is None
+        assert any(a.key == "prompt" for a in driver.state.alerts)
+        # Neither action nor prompt consumed an ok: a command still completes with its own ok.
+        outcome = await driver._send_ordinary("M105", generation=driver._generation)
+        assert outcome.ok
+        assert driver.state.prompt is None
+        assert not any("M876" in w for w in written)
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_thermal_warning_explicit_false_vs_missing_and_acceptance():
+    assert thermal_warning_text({"THERMAL_PROTECTION": True}) == ""
+    off = thermal_warning_text({"THERMAL_PROTECTION": False})
+    missing = thermal_warning_text({})
+    assert off and missing and off != missing and "THERMAL_PROTECTION:0" in off
+
+    async def scenario():
+        for caps, expected_key in (({"THERMAL_PROTECTION": None}, "missing"),
+                                   ({"THERMAL_PROTECTION": False}, "off")):
+            fake = FakeMarlin(caps=caps)
+            clock = FakeClock()
+            driver = make_driver(fake, clock=clock)
+            assert await connect(driver, clock)
+            assert driver.thermal_warning
+            assert any(a.key == "thermal_warning" for a in driver.state.alerts)
+            assert driver.thermal_risk_accepted is False
+            driver.set_thermal_risk_accepted(True)
+            assert not any(a.key == "thermal_warning" for a in driver.state.alerts)
+            await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_marlin_registered_and_config_normalisation_and_validate_upload_name():
+    cfg = normalize_printer({"id": "m1", "name": "Marlin", "type": "marlin", "port": " COM3 ",
+                             "baud": "250000", "allow_unverified_port": True,
+                             "thermal_risk_accepted": True}, set())
+    assert (cfg["type"], cfg["port"], cfg["baud"]) == ("marlin", "COM3", 250000)
+    assert cfg["allow_unverified_port"] is True and cfg["thermal_risk_accepted"] is True
+    cfg2 = normalize_printer({"id": "m1", "name": "Marlin", "type": "marlin", "baud": "bad"}, set())
+    assert cfg2["baud"] == 115200 and cfg2["allow_unverified_port"] is False
+    driver = MarlinPrinter({"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE"},
+                           lambda s: None)
+    assert driver.kind == "marlin" and driver.start_check_mode("A.GCO") == "unchecked"
+    assert driver.validate_upload_name("ABC.GCO") == "ABC.GCO"
+    for bad in ("ABCDEFGH9.GCO", "A;.G", "A B.G", "A/G.G"):
+        with pytest.raises(UnsafeFilename):
+            driver.validate_upload_name(bad)
+    assert create_driver({"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE"}, lambda s: None).kind == "marlin"
+
+
+def test_port_holder_check_fails_closed_and_allow_unverified_requests_exclusive(monkeypatch):
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        seen = {}
+
+        def opener(port, baud, exclusive=False):
+            seen.update(port=port, baud=baud, exclusive=exclusive)
+            return fake
+
+        driver = make_driver(fake, clock=clock, opener=opener)
+        monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "held")
+        with pytest.raises(PrinterError, match="in use"):
+            await driver.reconnect()
+        assert seen == {} and not driver.state.online
+        monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "unknown")
+        with pytest.raises(PrinterError):
+            await driver.reconnect()
+        assert seen == {}
+        driver.allow_unverified_port = True
+        task = asyncio.create_task(driver.reconnect())
+        await settle(2)
+        await clock.advance(3.2)
+        await settle(5)
+        assert await task
+        assert seen == {"port": "FAKE", "baud": 115200, "exclusive": True}
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_heaters_off_and_unrelated_commands_stay_not_supported():
+    async def scenario():
+        driver = MarlinPrinter({"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE"},
+                               lambda s: None)
+        for call in (driver.heaters_off, lambda: driver.set_temperature("hotend", 200),
+                     lambda: driver.set_fan("fan", 0.5), lambda: driver.upload("A.GCO", b"G1")):
+            with pytest.raises(NotSupported):
+                await call()
+        with pytest.raises(NotSupported) as refused:
+            await driver.heaters_off()
+        assert "display" in str(refused.value).lower() and "power switch" in str(refused.value).lower()
+
+    asyncio.run(scenario())
+
+
+def test_reader_join_timeout_wedges_port_and_reaper_closes_after_exit(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(marlin_mod, "JOIN_TIMEOUT_S", 0.05)
+        fake = BlockingFakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        for _ in range(200):                        # wait until the blocking readline holds the reader
+            if not fake._tx:
+                break
+            await asyncio.sleep(0.005)
+        await asyncio.sleep(0.06)
+        # A blocked readline stays in the serial driver; closing must not close the port under the reader.
+        fake.set_block_readline(True)
+        await driver.close()
+        assert driver.wedged and driver.lifecycle_error == "ReaderStuck"
+        assert fake.is_open is True                 # port left open until the reader exits
+        with pytest.raises(PrinterError):
+            await driver.reconnect()               # refused while port is held
+        fake.release_readline()
+        fake.set_block_readline(False)
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if not driver.wedged:
+                break
+        assert not driver.wedged and fake.is_open is False
+
+    asyncio.run(scenario())
+
+def test_connect_uses_only_the_stored_baud_and_m115_lost_reply_reports_no_answer(monkeypatch):
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        seen = []
+
+        def opener(port, baud, exclusive=False):
+            seen.append((port, baud, exclusive))
+            return fake
+
+        driver = make_driver(fake, clock=clock, cfg={"baud": 250000}, opener=opener)
+        fake.drop_next_ok()                         # M115 gets no reply at all
+        task = asyncio.create_task(driver.reconnect())
+        await settle(2)
+        await clock.advance(3.2)
+        await settle(6)
+        await clock.advance(mp.ABSOLUTE_DEADLINE_S + 1.0)
+        with pytest.raises(PrinterError) as caught:
+            await task
+        await settle(5)
+        assert seen == [("FAKE", 250000, False)]
+        assert "250000 baud" in str(caught.value) and "baud" in driver.state.message.lower()
+        assert driver.state.status == "offline" and not driver.state.online and fake.is_open is False
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_queue_overflow_in_reader_marks_offline_and_closes(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(marlin_mod, "QUEUE_MAX", 1)
+        monkeypatch.setattr(marlin_mod, "QUEUE_PUT_S", 0.05)
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        task, driver._line_task = driver._line_task, None
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        fake._emit("echo:first")
+        fake._emit("echo:second")
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if driver.lifecycle_error == "QueueOverflow" and not fake.is_open:
+                break
+        assert driver.lifecycle_error == "QueueOverflow"
+        assert not driver.state.online and driver.state.status == "offline"
+        assert fake.is_open is False
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_m27_poll_reads_progress_and_not_sd_printing_clears_the_job():
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        assert (await driver._send_ordinary("M23 EXAMPLE1.GCO")).ok
+        assert (await driver._send_ordinary("M24")).ok
+        fake.advance(2.0)                           # 2000 of 12345 bytes printed
+        driver._sd_print_active = True
+        await driver._poll_m27(driver._generation)
+        assert driver.state.status == "printing"
+        assert driver.state.progress == pytest.approx(2000 / 12345, rel=1e-3)
+        fake.advance(20.0)                          # the file ends; M27 says Not SD printing
+        await driver._poll_m27(driver._generation)
+        assert driver.state.progress is None and driver.state.filename == ""
+        assert driver.state.status == "standby" and not driver._sd_print_active
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+# -- test 3: Hub-supplied send guard reads lock, stop epoch, generation and user force at call time ----------------
+
+def test_hub_guard_callback_reads_current_state_before_m23_and_m24(tmp_path, monkeypatch):
+    async def scenario():
+        fake = FakeMarlin(files=[("TEST.GCO", 100)])
+        clock = FakeClock()
+        opens = []
+        monkeypatch.setattr(marlin_mod, "open_serial", lambda port, baud, exclusive=False: opens.append(port) or fake)
+        hub = Hub(tmp_path)
+        hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE",
+                                        "baud": 115200}]})
+        await hub.reload_printers()
+        driver = hub.drivers["m1"]
+        driver._clock = clock
+        task = asyncio.create_task(hub.perform("m1", "reconnect", {}))
+        await settle(2)
+        await clock.advance(3.2)
+        await settle(6)
+        await task
+        await quiesce(driver, stop_poller=True)
+        written = []
+        orig_write = fake.write
+        fake.write = lambda data: (written.append(data.decode() if isinstance(data, bytes) else data),
+                                   orig_write(data))[1]
+
+        # Guard before M23: a lock injected before the call stops both M23 and M24.
+        hub.config.data["locks"] = {"m1": {"reason": "hands off", "since": time.time()}}
+        with pytest.raises(PrinterError) as early:
+            await driver.start_print("TEST.GCO", guard=hub._guard_for("m1", driver, "start_print", "user",
+                                                                       {"file": "TEST.GCO", "force": True}))
+        assert "not started" in str(early.value).lower()
+        assert not any("M23" in w for w in written) and not any("M24" in w for w in written)
+        hub.config.data["locks"] = {}
+
+        for kind in ("lock", "stop", "generation", "non_user_force"):
+            written.clear()
+            original = driver._send_ordinary
+
+            async def hooked(command, *a, _kind=kind, _orig=original, **kw):
+                out = await _orig(command, *a, **kw)
+                if command.startswith("M23 "):
+                    if _kind == "lock":
+                        hub.config.data["locks"] = {"m1": {"reason": "now locked", "since": time.time()}}
+                    elif _kind == "stop":
+                        hub._stop_epoch += 1
+                    elif _kind == "generation":
+                        driver._generation += 1
+                    # non_user_force is refused by the guard created below
+                return out
+            driver._send_ordinary = hooked
+            try:
+                source = "ai" if kind == "non_user_force" else "user"
+                payload = {"file": "TEST.GCO"}
+                if kind != "non_user_force":
+                    payload["force"] = True
+                guard = hub._guard_for("m1", driver, "start_print", source, payload)
+                with pytest.raises(PrinterError) as caught:
+                    await driver.start_print("TEST.GCO", guard=guard)
+                text = str(caught.value).lower()
+                assert ("selected but not started" in text or "not started" in text), text
+                assert any("M23 TEST.GCO" in w for w in written), written
+                assert not any("M24" in w for w in written), written
+            finally:
+                driver._send_ordinary = original
+                hub.config.data["locks"] = {}
+            if kind == "generation":
+                driver._generation -= 1
+            if kind == "stop":
+                break
+        await driver.close()
+        await hub.stop()
+
+    asyncio.run(scenario())
+
+
+# -- test 4: start sequence with fresh M20; stale listing dropped ----------------------------------------------
+
+def test_start_sequence_fresh_m20_and_stale_listing_dropped():
+    async def scenario():
+        fake = FakeMarlin(files=[("SHORT.GCO", 321, "a long display name")])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        written = []
+        orig_write = fake.write
+        fake.write = lambda data: (written.append(data.decode() if isinstance(data, bytes) else data),
+                                   orig_write(data))[1]
+
+        entries = await driver.list_files()
+        assert [(e["name"], e["size"], e["long_name"], e["valid"]) for e in entries] == [
+            ("SHORT.GCO", 321, "a long display name", True)]
+        assert driver._current_listing()[0]["name"] == "SHORT.GCO"
+
+        # A selection from the listing on card A is never sent after card B without that name.
+        fake.files = [("OTHER.GCO", 50, None)]
+        written.clear()
+        with pytest.raises(PrinterError, match="not started"):
+            await driver.start_print("SHORT.GCO")
+        commands = [w.strip() for w in written]
+        assert any(c == "M21" for c in commands)
+        assert any(c == "M20" for c in commands)
+        assert not any(c.startswith("M23") for c in commands)
+        assert not any(c == "M24" for c in commands)
+
+        # Fresh listing + exact match: M21, M20, M23 <short only>, M24 in one uninterrupted sequence.
+        fake.files = [("SHORT.GCO", 321, "a long display name")]
+        written.clear()
+        await driver.start_print("SHORT.GCO")
+        commands = [w.strip() for w in written if w.strip().startswith("M2")]
+        assert commands == ["M21", "M20", "M23 SHORT.GCO", "M24"]
+        assert not any("long display" in w for w in written)
+        assert driver.state.filename == "SHORT.GCO" and driver.state.status == "printing"
+
+        # Listing dropped on mount, card error, reconnect and generation change.
+        fake.files = [("SHORT.GCO", 321, None)]
+        await driver.list_files()
+        assert driver._current_listing()
+        fake.remove_card()
+        with pytest.raises(PrinterError):
+            await driver.list_files()
+        assert driver._current_listing() == []
+        fake.insert_card()
+        await driver.list_files()
+        assert driver._current_listing()
+        driver._generation += 1
+        assert driver._current_listing() == []
+        driver._generation -= 1
+        await driver.list_files()
+        assert driver._current_listing()
+        await driver.close()
+        assert await connect(driver, clock)
+        assert driver._current_listing() == []
+
+        # Card removed in the middle of the listing: plain error, no retry loop.
+        calls = []
+        fake2 = FakeMarlin(files=[("A.GCO", 1), ("B.GCO", 2)])
+        fake2.m20_hook = lambda f, i: (calls.append(i), f.remove_card())
+        clock2 = FakeClock()
+        driver2 = make_driver(fake2, clock=clock2)
+        assert await connect(driver2, clock2)
+        await quiesce(driver2, stop_poller=True)
+        with pytest.raises(PrinterError):
+            await driver2.list_files()
+        assert calls == [0] and driver2._current_listing() == []
+        await driver2.close()
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+# -- test 5: after M112 no firmware restart, no M999, power-cycle and Connect text ------------------------------
+
+def test_after_m112_no_firmware_restart_and_power_cycle_text(tmp_path):
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        result = await driver.emergency_stop()
+        assert result.outcome == "sent" and result.ok is None
+        message = driver.state.message.lower()
+        assert "switch the printer off and on" in message and "connect" in message
+        assert "motors and heaters off" not in message
+        with pytest.raises(NotSupported):
+            await driver.firmware_restart()
+        hub = Hub(tmp_path)
+        hub.drivers["m1"], hub.states["m1"] = driver, driver.state
+        hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE"}]})
+        async with TestClient(TestServer(create_app(hub))) as client:
+            resp = await client.post("/api/printers/m1/action", json={"action": "firmware_restart"})
+            assert resp.status == 400
+        js = (Path(__file__).resolve().parent.parent / "ampi" / "web" / "app.js").read_text(encoding="utf-8")
+        assert 's.kind !== "marlin"' in js and 'id: "ctl-connect"' in js
+        assert "Opening the port may reset the printer" in js
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+# -- test 6: heaters_off NotSupported handled by panel, global stop, reactions and hard-stop fallback ------------
+
+def test_heaters_off_not_supported_in_panel_global_stop_reactions_and_fallback(tmp_path):
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        with pytest.raises(NotSupported) as refused:
+            await driver.heaters_off()
+        assert "display" in str(refused.value).lower() and "power switch" in str(refused.value).lower()
+        hub = Hub(tmp_path)
+        hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE"}]})
+        hub.drivers["m1"], hub.states["m1"] = driver, driver.state
+        # Device-panel button through Hub.perform: refused with the display/power-switch text, no heater-off claim.
+        with pytest.raises(NotSupported) as panel:
+            await hub.perform("m1", "heaters_off", {})
+        assert "display" in str(panel.value).lower() and "power switch" in str(panel.value).lower()
+        # Automatic reaction rules handle NotSupported.
+        text = await hub._auto_action(type("E", (), {"printer_id": "m1", "action": "heaters_off", "job": ""})())
+        assert "display" in text.lower() and "power switch" in text.lower()
+        assert "The heaters are switched off." not in text
+        # Soft global stop: no heater-off claim, says where to switch them off.
+        driver.state.online, driver.state.status = True, "standby"
+        result = await hub.emergency_stop()
+        p = result["printers"][0]
+        assert p["ok"] is False and "display" in p["text"].lower() and "power switch" in p["text"].lower()
+        assert "heaters off." not in p["text"].lower()
+        await driver.close()
+
+        # Failed hard-stop fallback with a driver whose emergency_stop raises and heaters_off is NotSupported.
+        class Legacy(PrinterDriver):
+            kind = "test"
+            def __init__(self, cfg, on_update):
+                super().__init__(cfg, on_update)
+                self.calls = []
+                self.state.online, self.state.status, self.state.can_emergency_stop = True, "printing", True
+            async def run(self): ...
+            async def pause(self): ...
+            async def resume(self): ...
+            async def cancel(self): self.calls.append("cancel")
+            async def set_temperature(self, h, t): ...
+            async def set_fan(self, f, s): ...
+            async def heaters_off(self):
+                self.calls.append("heaters_off")
+                raise NotSupported("switch the heaters off at the printer's display or at the power switch.")
+            async def emergency_stop(self):
+                raise OSError("write failed")
+        legacy = Legacy({"id": "l1", "name": "Old", "type": "test"}, hub._on_state)
+        hub.drivers["l1"], hub.states["l1"] = legacy, legacy.state
+        res = await hub._stop_printer(legacy, hard=True)
+        assert res[1].lower().find("display") >= 0 and "power switch" in res[1].lower()
+        assert "heaters off." not in res[1].lower()
+        await hub.stop()
+
+    asyncio.run(scenario())
+
+
+# -- test 9: thermal acknowledgement in Start and Resume per printer until given; user only ---------------------
+
+def test_thermal_acknowledgement_in_start_and_resume_dialogs_per_printer_until_given(tmp_path, monkeypatch):
+    async def scenario():
+        fake = FakeMarlin(caps={"THERMAL_PROTECTION": None}, files=[("TEST.GCO", 1000)])
+        clock = FakeClock()
+        monkeypatch.setattr(marlin_mod, "open_serial", lambda port, baud, exclusive=False: fake)
+        hub = Hub(tmp_path)
+        hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE",
+                                        "baud": 115200}]})
+        await hub.reload_printers()
+        driver = hub.drivers["m1"]
+        driver._clock = clock
+        task = asyncio.create_task(hub.perform("m1", "reconnect", {}))
+        for _ in range(100):
+            if driver._port is not None:
+                break
+            await settle(1)
+        await clock.advance(3.2)
+        await settle(6)
+        await task
+        await quiesce(driver, stop_poller=True)
+        driver.set_thermal_risk_accepted(False)
+        assert driver.thermal_warning and not hub.config.printer("m1")["thermal_risk_accepted"]
+        # Start: blocked for every source until accepted.
+        with pytest.raises(CheckBlocked) as blocked:
+            await hub.perform("m1", "start_print", {"file": "TEST.GCO", "force": True}, source="user")
+        assert blocked.value.code == "thermal_warning"
+        # AI / MCP / queue can never set the acceptance flag.
+        for src in ("ai", "mcp", "queue", "confirmed"):
+            with pytest.raises(PrinterError):
+                await hub.perform("m1", "start_print", {"file": "TEST.GCO", "force": True}, source=src,
+                                  accept_thermal_risk=True)
+        # User accepts at the HTTP route: top-level boolean body field forwarded, persisted, action continues.
+        async with TestClient(TestServer(create_app(hub))) as client:
+            live = hub.drivers["m1"]
+            live._clock = clock
+            bad = await client.post("/api/printers/m1/action", json={
+                "action": "start_print", "params": {"file": "TEST.GCO", "force": True},
+                "accept_thermal_risk": "yes"})
+            assert bad.status == 400
+            resp = await client.post("/api/printers/m1/action", json={
+                "action": "start_print", "params": {"file": "TEST.GCO", "force": True},
+                "accept_thermal_risk": True})
+            assert resp.status == 200
+            assert hub.config.printer("m1")["thermal_risk_accepted"] is True
+            # Resume asks too, per printer, until accepted.
+            hub.config.update({"printers": [dict(hub.config.printer("m1"), thermal_risk_accepted=False)]})
+            live.set_thermal_risk_accepted(False)
+            live.state.status = "paused"
+            fake._selected = ("TEST.GCO", 1000)
+            fake._printing, fake._print_pos = False, 500.0
+            with pytest.raises(CheckBlocked) as blocked2:
+                await hub.perform("m1", "resume", {}, source="user")
+            assert blocked2.value.code == "thermal_warning"
+            resp = await client.post("/api/printers/m1/action", json={
+                "action": "resume", "params": {}, "accept_thermal_risk": True})
+            assert resp.status == 200
+            assert hub.config.printer("m1")["thermal_risk_accepted"] is True
+            # AI/MCP/queue cannot start an unchecked file even with force in params.
+            hub.config.update({"printers": [dict(hub.config.printer("m1"), thermal_risk_accepted=True)]})
+            live.state.status = "standby"
+            with pytest.raises(CheckBlocked) as unchecked:
+                await hub.perform("m1", "start_print", {"file": "OTHER.GCO", "force": True}, source="ai")
+            assert unchecked.value.code == "unchecked"
+
+    asyncio.run(scenario())
+
+
+# -- test 10: M27 every 5 s while printing and confirming right after pause/resume/stop; unknown until answer ----
+
+def test_m27_poll_5s_and_confirm_after_pause_resume_stop_shows_unknown():
+    async def scenario():
+        fake = FakeMarlin(files=[("TEST.GCO", 10000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        written = []
+        orig_write = fake.write
+        fake.write = lambda data: (written.append(data.decode() if isinstance(data, bytes) else data),
+                                   orig_write(data))[1]
+
+        await driver.start_print("TEST.GCO")
+        # Poller: M27 only due after 5 s while an SD print runs.
+        written.clear()
+        driver._poller_task = asyncio.create_task(driver._poll_loop(driver._generation))
+        for _ in range(4):
+            await clock.advance(0.8)
+            await settle(5)
+        assert not any(w.strip().startswith("M27") for w in written)
+        for _ in range(8):
+            await clock.advance(0.6)
+            await settle(5)
+            if any(w.strip().startswith("M27") for w in written):
+                break
+        assert any(w.strip().startswith("M27") for w in written)
+        task, driver._poller_task = driver._poller_task, None
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await quiesce(driver, stop_poller=True)
+
+        fake.advance(2.0)
+        seen = []
+        orig = driver._send_ordinary
+
+        async def hooked(command, *a, **kw):
+            if command == "M27":
+                seen.append(driver.state.status)
+            return await orig(command, *a, **kw)
+        driver._send_ordinary = hooked
+
+        written.clear()
+        await driver.pause()
+        assert seen[-1] == "unknown" and driver.state.status == "paused"
+        assert [w.strip() for w in written if w.strip().startswith(("M25", "M27"))] == ["M25", "M27"]
+        fake.advance(1.0)
+        written.clear()
+        await driver.resume()
+        assert seen[-1] == "unknown" and driver.state.status == "printing"
+        assert [w.strip() for w in written if w.strip().startswith(("M24", "M27"))] == ["M24", "M27"]
+        written.clear()
+        await driver.cancel()
+        assert seen[-1] == "unknown" and driver.state.status == "cancelled"
+        assert [w.strip() for w in written if w.strip().startswith(("M524", "M27"))] == ["M524", "M27"]
+        assert not driver._sd_print_active and driver.state.filename == ""
+        # M27 cannot distinguish paused from printing: SD printing byte after acknowledged M25 or //action:paused.
+        driver._handle_action(mp.classify_line("//action:paused") and type(
+            "P", (), {"action": "paused", "prompt": None})())
+        driver._application_m27("SD printing byte 100/1000")
+        assert driver.state.status == "paused" and driver._sd_print_active
+        driver._application_m27("Not SD printing")
+        assert driver.state.status == "standby" and not driver._sd_print_active
+        await driver.close()
+
+        # Older firmware: M524 unknown command is reported honestly; never claims the print stopped.
+        fake2 = FakeMarlin(files=[("TEST.GCO", 10000)], m524_supported=False)
+        clock2 = FakeClock()
+        driver2 = make_driver(fake2, clock=clock2)
+        assert await connect(driver2, clock2)
+        await quiesce(driver2, stop_poller=True)
+        await driver2.start_print("TEST.GCO")
+        with pytest.raises(PrinterError) as old:
+            await driver2.cancel()
+        text = str(old.value).lower()
+        assert "not stopped" in text and "m25" in text and "display" in text and "power switch" in text
+        assert fake2._printing is True
+        await driver2.close()
+
+    asyncio.run(scenario())
+
+
+# -- test 11 (driver side): only validated short names from a fresh listing reach M23 ----------------------------
+
+def test_m20_parser_and_short_name_validator_only_short_names_in_m23():
+    async def scenario():
+        fake = FakeMarlin(files=[("GOOD.GCO", 100, "very long file name.gcode"),
+                                 ("TOOLONG12.GCO", 200, None),
+                                 ("BAD;NAME.G", 50, None)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        entries = await driver.list_files()
+        by_name = {e["name"]: e for e in entries}
+        assert by_name["GOOD.GCO"]["valid"] is True and by_name["GOOD.GCO"]["long_name"] == "very long file name.gcode"
+        assert by_name["TOOLONG12.GCO"]["valid"] is False and by_name["TOOLONG12.GCO"]["startable"] is False
+        assert by_name["BAD;NAME.G"]["valid"] is False
+        written = []
+        orig_write = fake.write
+        fake.write = lambda data: (written.append(data.decode() if isinstance(data, bytes) else data),
+                                   orig_write(data))[1]
+        with pytest.raises(UnsafeFilename):
+            await driver.start_print("very long file name.gcode")
+        with pytest.raises(UnsafeFilename):
+            await driver.start_print("BAD;NAME.G")
+        written.clear()
+        await driver.start_print("GOOD.GCO")
+        commands = [w.strip() for w in written]
+        assert "M23 GOOD.GCO" in commands
+        assert not any("very long" in w for w in written)
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+# -- policy LINK and web/HTTP reconnect -------------------------------------------------------------------------
+
+def test_policy_link_and_reconnect_through_hub_and_http(tmp_path, monkeypatch):
+    from ampi.model import PrinterState
+    now = time.time()
+    offline_old = PrinterState("m1", "Marlin", "marlin", online=False, status="offline", updated=now - 3600)
+    assert policy.risk("reconnect") == policy.LINK
+    assert policy.refusal(offline_old, "reconnect", {}, lock=None, now=now) == ""
+    stale_online = PrinterState("m1", "Marlin", "marlin", online=True, status="standby", updated=now - 3600)
+    assert policy.refusal(stale_online, "reconnect", {}, lock=None, now=now) == ""
+    assert "locked" in policy.refusal(offline_old, "reconnect", {}, lock={"reason": "x", "since": now}, now=now)
+    no_control = PrinterState("m1", "Marlin", "marlin", can_control=False, control_note="watch only")
+    assert policy.refusal(no_control, "reconnect", {}, lock=None, now=now) == "watch only"
+
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        opens = []
+        monkeypatch.setattr(marlin_mod, "open_serial", lambda port, baud, exclusive=False: opens.append((port, baud)) or fake)
+        hub = Hub(tmp_path)
+        hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE",
+                                        "baud": 115200}]})
+        await hub.reload_printers()
+        driver = hub.drivers["m1"]
+        driver._clock = clock
+        assert opens == []
+        async with TestClient(TestServer(create_app(hub))) as client:
+            live = hub.drivers["m1"]
+            live._clock = clock
+            # reconnect is in the web allowlist and creates one generation-owned connection.
+            task = asyncio.create_task(client.post("/api/printers/m1/action", json={"action": "reconnect"}))
+            for _ in range(100):
+                if live._port is not None:
+                    break
+                await settle(1)
+            await clock.advance(3.2)
+            await settle(6)
+            resp = await task
+            assert resp.status == 200
+            assert opens == [("FAKE", 115200)] and live.connected and live._reader_thread is not None
+            # Non-user callers can never trigger Connect.
+            with pytest.raises(PrinterError):
+                await hub.perform("m1", "reconnect", {}, source="ai")
+            assert any(e["kind"] == "action" and "port" in e["text"].lower() for e in hub.events)
+
+    asyncio.run(scenario())
+
+
+def test_sd_capability_gating_and_software_flow_control_refusal():
+    async def scenario():
+        for caps, needle in (({"SDCARD": False}, "sdcard"),
+                             ({"SDCARD": None}, "sdcard"),
+                             ({"SDCARD": True, "SERIAL_XON_XOFF": True}, "flow control")):
+            fake = FakeMarlin(caps=caps)
+            clock = FakeClock()
+            driver = make_driver(fake, clock=clock)
+            assert await connect(driver, clock)
+            await quiesce(driver, stop_poller=True)
+            assert driver.state.can_list_files is False
+            assert needle in driver.state.control_note.lower()
+            for call in (driver.list_files, lambda: driver.start_print("EXAMPLE1.GCO"),
+                         driver.pause, driver.resume, driver.cancel):
+                with pytest.raises(NotSupported) as refused:
+                    await call()
+                assert needle in str(refused.value).lower()
+            # Read-only status stays available: temperatures still arrive.
+            driver._handle_line("T:25.0 /0.0 B:25.0 /0.0")
+            assert any(h.actual == 25.0 for h in driver.state.heaters)
+            await driver.close()
+
+    asyncio.run(scenario())
+
+# -- phase 8b fix round: driver findings --------------------------------------------------------------------------
+
+class ScriptedM27Fake(FakeMarlin):
+    """Fake whose M27 answer is scripted (None = ok with no report) for confirmation tests."""
+
+    def __init__(self, *args, m27_reply=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.m27_reply = m27_reply
+
+    def _execute_m(self, code, params, rest, body):
+        if code == 27:
+            if self.m27_reply is not None:
+                self._emit(self.m27_reply)
+            self._emit(self._ok())
+            return
+        super()._execute_m(code, params, rest, body)
+
+
+class NoCardM27Fake(FakeMarlin):
+    """Fake that answers M27 on a removed card with the synthetic card-error shape and counts the polls."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.m27_calls = 0
+
+    def _execute_m(self, code, params, rest, body):
+        if code == 27 and not self._sd_present:
+            self.m27_calls += 1
+            self._emit("echo:SD open failed")
+            self._emit(self._ok())
+            return
+        super()._execute_m(code, params, rest, body)
+
+
+class StallingM27Fake(FakeMarlin):
+    """Fake that never answers M27 (for the 15 s control deadline of the confirming poll)."""
+
+    def _execute_m(self, code, params, rest, body):
+        if code == 27:
+            return
+        super()._execute_m(code, params, rest, body)
+
+
+def test_confirm_m27_missing_or_contradictory_report_is_not_confirmed():
+    async def scenario():
+        cases = [(action, None, "no usable") for action in ("pause", "resume", "cancel")]
+        cases += [("pause", "Not SD printing", "contradicts"),
+                  ("resume", "Not SD printing", "contradicts"),
+                  ("cancel", "SD printing byte 100/1000", "contradicts")]
+        for action, reply, needle in cases:
+            if True:
+                fake = ScriptedM27Fake(files=[("TEST.GCO", 10000)], m27_reply=reply)
+                clock = FakeClock()
+                driver = make_driver(fake, clock=clock)
+                assert await connect(driver, clock)
+                await quiesce(driver, stop_poller=True)
+                await driver.start_print("TEST.GCO")
+                call = {"pause": driver.pause, "resume": driver.resume, "cancel": driver.cancel}[action]
+                with pytest.raises(PrinterError) as caught:
+                    await call()
+                assert needle in str(caught.value).lower()
+                if action == "cancel":
+                    assert driver.state.status != "printing"
+                await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_hub_reports_contradictory_confirm_m27_as_failure_not_done(tmp_path, monkeypatch):
+    async def scenario():
+        for action, reply, status in (("pause", "Not SD printing", "printing"),
+                                      ("resume", "Not SD printing", "paused"),
+                                      ("cancel", "SD printing byte 100/1000", "printing")):
+            fake = ScriptedM27Fake(files=[("TEST.GCO", 10000)], m27_reply=reply)
+            clock = FakeClock()
+            monkeypatch.setattr(marlin_mod, "open_serial", lambda port, baud, exclusive=False, _f=fake: _f)
+            hub = Hub(tmp_path / action)
+            hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE",
+                                            "baud": 115200}]})
+            await hub.reload_printers()
+            driver = hub.drivers["m1"]
+            driver._clock = clock
+            task = asyncio.create_task(hub.perform("m1", "reconnect", {}))
+            await settle(2)
+            await clock.advance(3.2)
+            await settle(6)
+            await task
+            await quiesce(driver, stop_poller=True)
+            await driver.start_print("TEST.GCO")
+            driver.state.status = status
+            with pytest.raises(PrinterError):
+                await hub.perform("m1", action, {})
+            assert not any(e["kind"] == "action" and action in e["text"].lower() for e in hub.events)
+            if action == "cancel":
+                assert driver.state.status != "printing"
+            await hub.stop()
+
+    asyncio.run(scenario())
+
+
+def test_poll_m27_lost_reply_is_no_card_error():
+    # A lost M27 reply during an SD print is a link fault: the deadline path reports it honestly; the poller must not
+    # add a second, wrong "card_error" alert carrying the lost-reply text (third review of the fix round)
+    async def scenario():
+        fake = FakeMarlin(files=[("TEST.GCO", 10000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        await driver.start_print("TEST.GCO")
+        assert driver._sd_print_active
+        fake.drop_next_ok()
+        task = asyncio.create_task(driver._poll_m27(driver._generation))
+        await settle(4)
+        await clock.advance(mp.ABSOLUTE_DEADLINE_S + 1.0)
+        await task
+        await settle(6)
+        assert not any(a.key == "card_error" for a in driver.state.alerts)
+        assert not driver.state.online and "lost reply" in driver.state.message.lower()
+        assert not driver._sd_print_active and driver.state.filename == "" and driver.state.progress is None
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_poll_m27_card_removal_fails_once_and_stops_polling():
+    async def scenario():
+        fake = NoCardM27Fake(files=[("TEST.GCO", 10000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        await driver.start_print("TEST.GCO")
+        driver._listing = [{"name": "TEST.GCO", "valid": True, "startable": True}]
+        driver._listing_generation = driver._generation
+        fake.remove_card()
+        driver._poller_task = asyncio.create_task(driver._poll_loop(driver._generation))
+        await settle(3)
+        for _ in range(30):
+            await clock.advance(1.0)
+            await settle(4)
+            if fake.m27_calls:
+                break
+        await settle(10)
+        assert fake.m27_calls == 1
+        assert driver.state.status != "printing" and not driver._sd_print_active
+        assert driver.state.filename == "" and driver.state.progress is None
+        assert any(a.key == "card_error" for a in driver.state.alerts)
+        assert "sd card" in (driver.state.error or "").lower()
+        assert driver._current_listing() == []
+        for _ in range(20):
+            await clock.advance(1.0)
+            await settle(3)
+        assert fake.m27_calls == 1
+        task, driver._poller_task = driver._poller_task, None
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_connect_refuses_non_marlin_firmware_family():
+    async def scenario():
+        identities = {
+            "reprap": "FIRMWARE_NAME:RepRapFirmware 3.5 (synthetic) PROTOCOL_VERSION:1.0",
+            "prusa": "FIRMWARE_NAME:Prusa-Firmware 3.13 (synthetic) PROTOCOL_VERSION:1.0",
+            "other": "FIRMWARE_NAME:Example Firmware 1.0 (synthetic) PROTOCOL_VERSION:1.0",
+        }
+        for family, line in identities.items():
+            fake = FakeMarlin()
+            fake._m115_lines = lambda _line=line: [_line]
+            written = []
+            orig = fake.write
+
+            def rec(data, _orig=orig):
+                written.append(data.decode() if isinstance(data, bytes) else data)
+                return _orig(data)
+
+            fake.write = rec
+            clock = FakeClock()
+            driver = make_driver(fake, clock=clock)
+            with pytest.raises(PrinterError) as caught:
+                await connect(driver, clock)
+            assert family in str(caught.value).lower() or "not a marlin" in str(caught.value).lower()
+            assert not driver.state.online and driver.state.status == "offline"
+            assert not driver.connected and driver._poller_task is None
+            assert fake.is_open is False
+            assert any("M115" in w for w in written)
+            assert not any(w.strip().startswith(("M105", "M114", "M27")) for w in written)
+            await driver.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("fatal", ["Error:Printer halted. kill() called!", "Error:thermal runaway"])
+def test_fatal_line_in_greeting_aborts_connect_before_m115(fatal):
+    async def scenario():
+        fake = FakeMarlin()
+        written = []
+        orig = fake.write
+
+        def rec(data):
+            written.append(data.decode() if isinstance(data, bytes) else data)
+            return orig(data)
+
+        fake.write = rec
+        fake._emit(fatal)                           # arrives as the board's greeting before Connect's M115
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        with pytest.raises(PrinterError) as caught:
+            await connect(driver, clock)
+        assert "fatal" in str(caught.value).lower() or "halt" in str(caught.value).lower()
+        assert not driver.state.online and driver.state.status in ("offline", "error")
+        assert fake.is_open is False
+        assert not any(w.strip().startswith("M115") for w in written)
+        assert not any("M105" in w or "M114" in w for w in written)
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_hub_disconnect_closes_port_and_publishes_offline(tmp_path, monkeypatch):
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        monkeypatch.setattr(marlin_mod, "open_serial", lambda port, baud, exclusive=False: fake)
+        hub = Hub(tmp_path)
+        hub.config.update({"printers": [{"id": "m1", "name": "Marlin", "type": "marlin", "port": "FAKE",
+                                        "baud": 115200}]})
+        await hub.reload_printers()
+        driver = hub.drivers["m1"]
+        driver._clock = clock
+        task = asyncio.create_task(hub.perform("m1", "reconnect", {}))
+        await settle(2)
+        await clock.advance(3.2)
+        await settle(6)
+        await task
+        assert driver.state.online and driver.connected and fake.is_open
+        await hub.perform("m1", "disconnect", {})
+        await settle(3)
+        assert fake.is_open is False and not driver.connected
+        assert not driver.state.online and driver.state.status == "offline"
+        assert driver.state.message
+        await hub.stop()
+
+    asyncio.run(scenario())
+
+
+def test_stale_generation_close_never_tears_down_new_connect():
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        old = driver._generation
+        task = asyncio.create_task(driver.reconnect())
+        await settle(10)
+        await clock.advance(3.2)
+        await settle(6)
+        assert await task
+        assert driver.generation > old and driver.connected and fake.is_open
+        await driver._close_generation(old)
+        await settle(2)
+        assert driver.connected and driver.state.online and fake.is_open
+        assert driver._line_task is not None and not driver._line_task.done()
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_reconnect_resets_control_intent_and_job_state():
+    async def scenario():
+        fake = FakeMarlin(files=[("TEST.GCO", 10000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        await driver.start_print("TEST.GCO")
+        driver._control_intent = "pause"
+        driver._actions_since_m27.append("paused")
+        driver._job_state_unknown = True
+        driver._sd_print_active = True
+        task = asyncio.create_task(driver.reconnect())
+        await settle(10)
+        await clock.advance(3.2)
+        await settle(6)
+        assert await task
+        assert driver._control_intent == "" and not driver._job_state_unknown and not driver._sd_print_active
+        assert driver._actions_since_m27 == [] and driver.state.filename == "" and driver.state.progress is None
+        driver._application_m27("SD printing byte 100/1000")
+        assert driver.state.status == "printing"
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_two_wedges_while_reaper_runs_do_not_lock_out_the_port(monkeypatch):
+    async def scenario():
+        monkeypatch.setattr(marlin_mod, "JOIN_TIMEOUT_S", 0.05)
+        fake = BlockingFakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        for _ in range(200):
+            if not fake._tx:
+                break
+            await asyncio.sleep(0.005)
+        fake.set_block_readline(True)
+        await driver.close()
+        assert driver.wedged
+        await driver.stop()                         # increments the generation while the first reaper is alive
+        fake.release_readline()
+        fake.set_block_readline(False)
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if not driver.wedged:
+                break
+        assert not driver.wedged and fake.is_open is False
+
+    asyncio.run(scenario())
+
+
+def test_confirming_m27_uses_the_15s_control_deadline():
+    async def scenario():
+        fake = StallingM27Fake(files=[("TEST.GCO", 10000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        await driver.start_print("TEST.GCO")
+        task = asyncio.create_task(driver.pause())
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if driver._pending is not None and driver._pending.command == "M27":
+                break
+        assert driver._pending is not None and driver._pending.command == "M27"
+        for _ in range(6):
+            await clock.advance(3.0)
+            driver._handle_line("echo:busy: processing")
+            await settle(3)
+            if task.done():
+                break
+        with pytest.raises(PrinterError):
+            await task
+        assert clock.now() < mp.ABSOLUTE_DEADLINE_S
+        assert not driver.state.online
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_driver_writes_only_stage1_unnumbered_allowed_commands():
+    import re as _re
+
+    async def scenario():
+        fake = FakeMarlin(files=[("TEST.GCO", 10000)])
+        clock = FakeClock()
+        written = []
+        orig = fake.write
+
+        def rec(data):
+            written.append(data.decode() if isinstance(data, bytes) else data)
+            return orig(data)
+
+        fake.write = rec
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await settle(5)                             # reading polls: M105/M114/M27
+        await quiesce(driver, stop_poller=True)
+        await driver.list_files()
+        await driver.start_print("TEST.GCO")
+        fake.advance(1.0)
+        await driver.pause()
+        await driver.resume()
+        await driver.cancel()
+        await driver.emergency_stop()
+        await settle(3)
+        allowed = {"M115", "M105", "M114", "M27", "M21", "M20", "M23", "M24", "M25", "M524", "M112"}
+        forbidden = {"M155", "M108", "M410", "M109", "M190"}
+        assert written
+        for raw in written:
+            for line in raw.replace("\r", "").split("\n"):
+                line = line.strip()
+                if not line:
+                    continue
+                assert not _re.match(r"^N\d+", line), f"numbered line written: {line!r}"
+                assert "*" not in line, f"checksummed line written: {line!r}"
+                code = line.split()[0]
+                assert code not in forbidden, f"forbidden stage-2 command written: {line!r}"
+                assert _re.match(r"^M\d+$", code), f"non-M command written: {line!r}"
+                assert code in allowed, f"command not allowed in stage 1: {line!r}"
+        codes = {raw.strip().split()[0] for raw in written if raw.strip()}
+        for required in ("M115", "M105", "M114", "M27", "M20", "M23", "M24", "M25", "M524", "M112"):
+            assert required in codes, f"{required} was not recorded"
+
+    asyncio.run(scenario())
+

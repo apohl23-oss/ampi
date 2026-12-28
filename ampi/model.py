@@ -20,6 +20,7 @@ STATUS_LABEL = {
     "complete": N_("finished"),
     "cancelled": N_("cancelled"),
     "error": N_("error"),
+    "unknown": N_("unknown"),
 }
 
 

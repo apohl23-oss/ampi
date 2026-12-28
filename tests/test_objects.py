@@ -206,7 +206,7 @@ def test_demo_printers_show_both_cases(tmp_path):
     async def scenario():
         hub = Hub(tmp_path)
         for cfg in json.loads(json.dumps(DEMO_PRINTERS)):
-            if cfg["model"] in ("u1", "voron", "x1"):
+            if cfg.get("model") in ("u1", "voron", "x1"):
                 driver = create_driver(cfg, hub._on_state)
                 driver.refresh()
                 hub.drivers[cfg["id"]], hub.states[cfg["id"]] = driver, driver.state

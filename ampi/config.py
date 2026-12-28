@@ -296,6 +296,17 @@ def normalize_printer(p: dict, existing: set[str]) -> dict:
     elif out["type"] == "reprap":       # Duet / RepRapFirmware, standalone or SBC mode
         out["port"] = int(p.get("port") or 80)
         out["password"] = p.get("password", "")
+    elif out["type"] == "marlin":      # Marlin over USB serial (ADR 0007); explicit Connect only
+        out["port"] = str(p.get("port") or "").strip()
+        try:
+            baud = int(p.get("baud") or 115200)
+        except (TypeError, ValueError):
+            baud = 115200
+        out["baud"] = baud if baud in (115200, 250000) else 115200
+        out["allow_unverified_port"] = bool(p.get("allow_unverified_port", False))
+        out["thermal_risk_accepted"] = bool(p.get("thermal_risk_accepted", False))
+        if p.get("demo"):       # only the seeded demo printer (ampi serve --demo): simulated, no port is opened
+            out["demo"] = True
     elif out["type"] == "flashforge":   # Creator 5 / 5 Pro over the LAN API; access_code holds the check code
         out["serial"] = (p.get("serial") or "").strip()
         out["access_code"] = p.get("access_code", "")

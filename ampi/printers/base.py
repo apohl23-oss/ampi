@@ -7,6 +7,7 @@ import logging
 import math
 import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import AsyncIterator, Callable
 
 import aiohttp
@@ -26,6 +27,28 @@ GCODE_ONLY = N_("This printer prints G-code files: export the plate as .gcode in
 
 class NotSupported(PrinterError):
     pass
+
+
+class UnsafeFilename(PrinterError):
+    """A file name is not in the form this printer accepts (ADR 0007: exact 8.3 short name)."""
+
+
+@dataclass
+class EmergencyStopResult:
+    """The contract of PrinterDriver.emergency_stop(): M112 has no acknowledgement.
+
+    outcome: "sent" (written, halt unconfirmed) or "failed" (nothing was written; the port is offline).
+    ok is always None: a write is never proof that the printer stopped.
+    """
+
+    outcome: str
+    error: str = ""
+    ok: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.outcome not in ("sent", "failed"):
+            raise ValueError("outcome must be 'sent' or 'failed'")
+        self.ok = None
 
 
 class PrinterDriver(ABC):
@@ -105,7 +128,7 @@ class PrinterDriver(ABC):
     async def pause(self) -> None: ...
 
     @abstractmethod
-    async def resume(self) -> None: ...
+    async def resume(self, guard=None) -> None: ...
 
     @abstractmethod
     async def cancel(self) -> None: ...
@@ -119,9 +142,10 @@ class PrinterDriver(ABC):
     @abstractmethod
     async def heaters_off(self) -> None: ...
 
-    async def emergency_stop(self) -> None:
+    async def emergency_stop(self) -> EmergencyStopResult:
         """Stops motors and heaters at once (M112), without parking; the firmware needs a restart afterwards.
-        Only drivers with state.can_emergency_stop; the others are cancelled instead."""
+        Only drivers with state.can_emergency_stop; the others are cancelled instead. Returns the
+        EmergencyStopResult contract (never raises for a failed write)."""
         raise NotSupported(tr("This printer has no emergency stop AMPI can send."))
 
     async def firmware_restart(self) -> None:
@@ -151,8 +175,21 @@ class PrinterDriver(ABC):
     async def list_files(self) -> list[dict]:
         raise NotSupported(tr("This printer does not support listing files."))
 
-    async def start_print(self, filename: str) -> None:
+    async def start_print(self, filename: str, guard=None) -> None:
         raise NotSupported(tr("This printer does not support starting prints remotely."))
+
+    async def reconnect(self) -> bool:
+        """Explicit Connect for a driver with a manual connection (Marlin over USB, ADR 0007)."""
+        raise NotSupported(tr("This printer has no connection AMPI opens manually."))
+
+    def validate_upload_name(self, name: str) -> str:
+        """Checks a raw file name against this printer's naming rule and returns it (ADR 0007: the one 8.3
+        short-name validator; raises UnsafeFilename before any normalisation)."""
+        return name
+
+    def start_check_mode(self, filename: str = "") -> str:
+        """"contents" (default: read the file and check it) or "unchecked" (the printer cannot read a file back)."""
+        return "contents"
 
     async def upload(self, filename: str, data: bytes) -> None:
         """Stores a file on the printer without starting it (drivers with state.can_upload; their start_print then

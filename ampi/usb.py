@@ -376,16 +376,40 @@ def missing_drivers(run=_run, platform: str = sys.platform) -> list[str]:
 # -- the check on request -------------------------------------------------------------------------------------------
 
 
+def _parse_area(line: str) -> dict | None:
+    """M115 geometry ``area:{full:{min:{x:..,y:..,z:..},max:{...}}}`` (or area:{min:..,max:..}): numeric x/y/z
+    only, unknown keys dropped. None when no complete numeric min/max pair was read."""
+    blocks: dict[str, dict[str, float]] = {}
+    for axis in ("min", "max"):
+        m = re.search(axis + r":\{([^}]*)\}", line)
+        if not m:
+            return None
+        values = {k: float(v) for k, v in re.findall(r"\b([xyz]):(-?\d+(?:\.\d+)?)", m.group(1))}
+        if set(values) != {"x", "y", "z"}:
+            return None
+        blocks[axis] = values
+    return blocks
+
+
 def parse_m115(lines: list[str]) -> dict | None:
-    """The firmware's answer to M115: {"name", "version", "machine", "family", "capabilities"}, or None without a
-    FIRMWARE_NAME. The UUID some boards send is left out: it would identify the printer."""
+    """The firmware's answer to M115: {"name", "version", "machine", "family", "capabilities", "caps", "area"}, or
+    None without a FIRMWARE_NAME. ``caps`` keeps every valid Cap:<NAME>:0|1 as a bool (explicit :0 retained;
+    a missing cap means off); ``capabilities`` stays for current callers (the :1 names). ``area`` holds numeric
+    min/max only. The UUID some boards send is left out: it would identify the printer."""
     fields: dict[str, str] = {}
-    caps = []
+    caps_list: list[str] = []
+    caps: dict[str, bool] = {}
+    area: dict | None = None
     for line in lines:
         if line.startswith("Cap:"):
             name, _, value = line[4:].partition(":")
-            if value.strip() == "1" and re.fullmatch(r"[A-Z0-9_]{2,40}", name):
-                caps.append(name)
+            if value.strip() in ("0", "1") and re.fullmatch(r"[A-Z0-9_]{2,40}", name):
+                caps[name] = value.strip() == "1"
+                if caps[name]:
+                    caps_list.append(name)
+            continue
+        if line.startswith("area:"):
+            area = _parse_area(line) or area
             continue
         if "FIRMWARE_NAME" not in line or fields:
             continue
@@ -400,7 +424,7 @@ def parse_m115(lines: list[str]) -> dict | None:
               "repetier" if "repetier" in low else "marlin" if "marlin" in low else "other")
     return {"name": clean(re.sub(r"\s*\([^)]*\)\s*$", "", name), 80), "version": clean(fields.get("FIRMWARE_VERSION")),
             "machine": clean(fields.get("MACHINE_TYPE") or fields.get("ELECTRONICS")),     # RRF: its electronics
-            "family": family, "capabilities": sorted(set(caps))[:60]}
+            "family": family, "capabilities": sorted(set(caps_list))[:60], "caps": caps, "area": area}
 
 
 def _lines(port, seconds: float, quiet: float | None = None, until=None) -> list[str]:
@@ -453,29 +477,40 @@ def _ask(port) -> list[str]:
 
 
 def _held_elsewhere(port: str, platform: str = sys.platform, proc: str = "/proc", readlink=os.readlink,
-                    run=_run) -> bool:
-    """Linux and macOS: a program has the port open. pyserial's lock (flock) is only a request: a program that does
-    not take it (Cura's USB printing, Printrun) would lose its answers to AMPI's M115, and the port its speed.
-    Without root only the programs of this user can be seen; Windows opens a port only once anyway."""
+                    run=_run) -> str:
+    """"free"/"held"/"unknown": does another program have the port open? (fail closed on "unknown"). pyserial's
+    lock (flock) is only a request: a program that does not take it (Cura's USB printing, Printrun) would lose
+    its answers to AMPI's M115, and the port its speed. Linux: "held" when a readable /proc/<pid>/fd link matches,
+    "unknown" when /proc is unavailable or another process's fd directory could not be read. macOS: "held" when
+    lsof lists the port or its /dev/cu./tty. twin, "unknown" when lsof is missing, fails or times out. Windows
+    returns "free" and relies on the exclusive open."""
     if platform.startswith("linux"):
+        if not Path(proc).is_dir():
+            return "unknown"
         target = os.path.realpath(port)              # the stable name is a link to /dev/ttyUSB0
+        unreadable = False
         for fd_dir in Path(proc).glob("[0-9]*/fd"):
             try:
                 entries = list(os.scandir(fd_dir))
-            except OSError:              # a process of another user, or one that just ended
+            except OSError:              # another process's fd directory could not be read: fail closed
+                unreadable = True
                 continue
             for entry in entries:
                 with contextlib.suppress(OSError):
                     if readlink(entry.path) == target:
-                        return True
-        return False
+                        return "held"
+        return "unknown" if unreadable else "free"
     if platform == "darwin":
         tool = shutil.which("lsof")
         if not tool:
-            return False
+            return "unknown"
         twins = {port, port.replace("/dev/cu.", "/dev/tty."), port.replace("/dev/tty.", "/dev/cu.")}
-        return any(w.isdigit() for w in run([tool, "-t", *sorted(twins)], timeout=5).split())
-    return False
+        try:
+            out = run([tool, "-t", *sorted(twins)], timeout=5)
+        except Exception:                # lsof failed or timed out: fail closed
+            return "unknown"
+        return "held" if any(w.isdigit() for w in out.split()) else "free"
+    return "free"
 
 
 def _open(port: str, baud: int):
@@ -488,6 +523,10 @@ def _open(port: str, baud: int):
 def _busy_text(port: str) -> str:
     return tr("{port} is in use by another program (for example OctoPrint, Cura or a slicer). AMPI leaves it "
               "alone: close that program first.", port=port)
+
+
+def _unverified_text(port: str) -> str:
+    return tr("AMPI cannot tell whether another program has {port} open, so it leaves the port alone.", port=port)
 
 
 def _gone_text(port: str) -> str:
@@ -530,7 +569,7 @@ def check_port(device: str, ports: list[dict] | None = None, opener=_open) -> di
     its stable name or the port; only a port of that list: AMPI never opens a path it was merely given. Opening
     restarts many boards: the page asks first. A port another program has open stays alone, and a computer's login
     console behind a USB serial adapter gets nothing more once it shows itself.
-    {"ok", "message", "family", "firmware", "version", "machine", "baud", "capabilities"}."""
+    {"ok", "message", "family", "firmware", "version", "machine", "baud", "capabilities", "caps", "area"}."""
     ports = serial_ports() if ports is None else ports
     found = next((p for p in ports if device and device in (p.get("key"), p["device"], p["port"])), None)
     if found is None:
@@ -542,8 +581,11 @@ def check_port(device: str, ports: list[dict] | None = None, opener=_open) -> di
     if not _checking.acquire(blocking=False):
         return {"ok": False, "message": tr("A check is running already. Wait a moment.")}
     try:
-        if _held_elsewhere(found["port"]):
+        held = _held_elsewhere(found["port"])
+        if held == "held":
             return {"ok": False, "message": _busy_text(found["port"])}
+        if held == "unknown":          # fail closed: a port AMPI cannot verify stays alone
+            return {"ok": False, "message": _unverified_text(found["port"])}
         for i, baud in enumerate(BAUD_RATES):
             try:
                 port = opener(found["port"], baud)
@@ -569,7 +611,8 @@ def check_port(device: str, ports: list[dict] | None = None, opener=_open) -> di
             if answer:
                 return {"ok": True, "baud": baud, "family": answer["family"], "firmware": answer["name"],
                         "version": answer["version"], "machine": answer["machine"],
-                        "capabilities": answer["capabilities"], "message": answer_text(answer, found["port"])}
+                        "capabilities": answer["capabilities"], "caps": answer.get("caps", {}),
+                        "area": answer.get("area"), "message": answer_text(answer, found["port"])}
     finally:
         _checking.release()
     return {"ok": False, "message": tr("No printer answered on {port}. It may be another kind of device, or its "
@@ -583,4 +626,6 @@ def answer_text(answer: dict, port: str) -> str:
     if answer["family"] == "reprap":
         return tr("{what} answers on {port}. AMPI drives Duet boards over the network: set it up by its network "
                   "address.", what=what, port=port)
+    if answer["family"] == "marlin":
+        return tr("{what} answers on {port}. AMPI can add it as a Marlin printer over USB.", what=what, port=port)
     return tr("{what} answers on {port}. AMPI cannot control printers over USB yet.", what=what, port=port)

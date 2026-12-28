@@ -248,6 +248,12 @@ class Preheater:
                 try:
                     await self.hub.driver(printer_id).heaters_off()
                 except Exception as exc:
+                    from .printers.base import NotSupported
+                    if isinstance(exc, NotSupported):
+                        await self.stop(printer_id)
+                        await self._event(state, "preheat_end", tr("{name}: {error}", name=state.name, error=exc),
+                                          "warn")
+                        continue
                     log.info("%s: heaters not switched off after preheating: %s", state.name, exc)
                     if not entry.get("off_failed"):
                         entry["off_failed"] = True

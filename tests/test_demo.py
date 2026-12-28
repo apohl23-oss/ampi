@@ -18,8 +18,8 @@ from ampi.printers.demo import DEMO_FILES, DEMO_PRINTERS, SENT_JOB_S, SWAP_EMPTY
 def test_seed_writes_printers_and_events(tmp_path):
     seed(tmp_path)
     printers = Config(tmp_path / "config.json").data["printers"]
-    assert [p["type"] for p in printers] == ["demo"] * len(DEMO_PRINTERS)
-    assert {p["scenario"] for p in printers} == {"printing", "alert", "idle"}
+    assert [p["type"] for p in printers] == [p["type"] for p in DEMO_PRINTERS]
+    assert {p.get("scenario") for p in printers} == {"printing", "alert", "idle", None}
     events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert any(e["kind"] == "printer_alert" for e in events)
 
@@ -54,7 +54,11 @@ def test_demo_printer_without_camera():
     assert drivers["demo-a1mini-2"].state.camera is False
     assert asyncio.run(drivers["demo-a1mini-2"].snapshot()) is None
     for pid, driver in drivers.items():
-        if pid != "demo-a1mini-2":
+        if pid == "demo-a1mini-2":
+            continue
+        if pid == "demo-marlin":       # a Marlin board has no camera of its own in the demo either
+            assert driver.state.camera is False, pid
+        else:
             assert driver.state.camera is True, pid
 
 

@@ -1,0 +1,375 @@
+"""Pure Marlin host protocol (stage 1, ADR 0007): line classification, the reply-matching state machine, error
+classification and the M20/M27/M114/M105 parsers. No serial port, thread or event loop lives here: the driver feeds
+lines in and acts on the results. Everything here is deterministic and testable without hardware.
+
+Marlin acknowledgements are untagged, so at most one ordinary command is outstanding and every state has exactly
+one owner for the next ``ok`` (or none). The state machine below is the only place a pending command is resolved.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+INACTIVITY_TIMEOUT_S = 10.0     # only echo:busy: resets this
+ABSOLUTE_DEADLINE_S = 60.0      # busy: never extends it
+CONTROL_DEADLINE_S = 15.0       # absolute delivery deadline for pause/resume/cancel
+
+# Line kinds returned by classify_line().
+OK = "ok"
+BUSY = "busy"
+ECHO = "echo"
+ERROR = "error"
+ACTION = "action"
+PROMPT = "prompt"
+TEMPERATURE = "temperature"
+HALT = "halt"
+OTHER = "other"
+
+# Error kinds returned by classify_error().
+ERR_UNKNOWN_COMMAND = "unknown_command"
+ERR_THERMAL = "thermal"
+ERR_HALT = "halt"
+ERR_FATAL = "fatal"
+
+_THERMAL_WORDS = ("heating failed", "thermal runaway", "maxtemp", "mintemp")
+_HALT_PHRASE = "printer halted. kill() called!"
+
+_TEMP_TOKEN = re.compile(r"\b(T\d*|B):\s*(-?\d+(?:\.\d+)?)\s*(?:/\s*(-?\d+(?:\.\d+)?))?")
+_OK_COUNTS = re.compile(r"\bP(\d+)\b.*\bB(\d+)\b")
+_M27_BYTES = re.compile(r"SD printing byte\s+(\d+)\s*/\s*(\d+)")
+_M114_TOKEN = re.compile(r"\b([XYZE]):\s*(-?\d+(?:\.\d+)?)")
+_M114_TOKEN_LOOSE = re.compile(r"\b([XYZE]):\s*(\S*)")
+_SHORT_NAME = re.compile(r"^([^\s;*/\\.]{1,8})\.([^\s;*/\\.]{1,3})$")
+
+
+@dataclass(frozen=True)
+class Temperatures:
+    """One M105 report. A missing target stays None; only the first hotend (T/T0) is stage 1's hotend."""
+
+    hotend: float | None = None
+    hotend_target: float | None = None
+    bed: float | None = None
+    bed_target: float | None = None
+
+
+@dataclass(frozen=True)
+class ErrorInfo:
+    """Classification of one error-shaped line. ``fatal`` lines halt (ADR: thermal/halt/unmatched Error:)."""
+
+    kind: str
+    message: str
+    fatal: bool
+
+
+@dataclass(frozen=True)
+class ParsedLine:
+    """One received line, classified. Fields that do not apply stay None/empty."""
+
+    kind: str
+    raw: str
+    temps: Temperatures | None = None
+    planner: int | None = None        # ok P15 B3: parsed for display only, never enlarges a window
+    buffer: int | None = None
+    action: str | None = None         # verb after //action:
+    prompt: str | None = None         # prompt line text (without any //action: prefix)
+    busy_kind: str | None = None      # "processing" / "paused" / "" after echo:busy:
+    echo_text: str | None = None
+    error: ErrorInfo | None = None
+
+
+def parse_temperatures(text: str) -> Temperatures | None:
+    """``T:210.0 /200.0 B:60.0 /60.0`` (also inside an ``ok T:...`` line); None without any T/B token."""
+    hotend = hotend_target = bed = bed_target = None
+    seen = False
+    for axis, cur, target in _TEMP_TOKEN.findall(text or ""):
+        seen = True
+        if axis == "B":
+            if bed is None:
+                bed, bed_target = float(cur), (float(target) if target else None)
+        elif axis in ("T", "T0") and hotend is None:
+            hotend, hotend_target = float(cur), (float(target) if target else None)
+    return Temperatures(hotend, hotend_target, bed, bed_target) if seen else None
+
+
+def parse_m105(line: str) -> Temperatures | None:
+    """Alias-free M105 entry point: parse a (possibly ok-prefixed) temperature report line."""
+    return parse_temperatures(line)
+
+
+def classify_error(line: str) -> ErrorInfo | None:
+    """Classify an error-shaped line, or None for a line that is no error.
+
+    Benign per-line: ``Unknown command`` (as ``Error:`` or ``echo:``). Fatal: the halt line, the thermal lines
+    (heating failed / thermal runaway / MAXTEMP / MINTEMP) and every other unmatched ``Error:``.
+    """
+    text = (line or "").strip()
+    low = text.lower()
+    if _HALT_PHRASE in low:
+        return ErrorInfo(ERR_HALT, text, True)
+    if "unknown command" in low and (low.startswith("error:") or low.startswith("echo:")):
+        return ErrorInfo(ERR_UNKNOWN_COMMAND, text, False)
+    if any(word in low for word in _THERMAL_WORDS):
+        return ErrorInfo(ERR_THERMAL, text, True)
+    if low.startswith("error:"):
+        return ErrorInfo(ERR_FATAL, text, True)
+    return None
+
+
+def classify_line(line: str) -> ParsedLine:
+    """Classify one received line (ADR bullet 'Reply matching state machine'). Never raises."""
+    raw = (line or "").strip()
+    low = raw.lower()
+    # Action and prompt lines are display-only data: their text is never an error or a halt.
+    if low.startswith("//action:"):
+        verb = raw[len("//action:"):].strip()
+        if verb.lower().startswith("prompt"):
+            return ParsedLine(PROMPT, raw, action=verb, prompt=verb)
+        return ParsedLine(ACTION, raw, action=verb)
+    if low.startswith("prompt_") or low.startswith("prompt:") or low.startswith("echo:prompt"):
+        return ParsedLine(PROMPT, raw, prompt=raw)
+    error = classify_error(raw)
+    if _HALT_PHRASE in low:
+        return ParsedLine(HALT, raw, error=error)
+    if low == "ok" or low.startswith("ok "):
+        counts = _OK_COUNTS.search(raw)
+        return ParsedLine(OK, raw, temps=parse_temperatures(raw),
+                          planner=int(counts.group(1)) if counts else None,
+                          buffer=int(counts.group(2)) if counts else None, error=error)
+    if low.startswith("echo:busy:"):
+        return ParsedLine(BUSY, raw, busy_kind=raw[len("echo:busy:"):].strip(), echo_text=raw[5:])
+    if low.startswith("error:"):
+        return ParsedLine(ERROR, raw, error=error)
+    if low.startswith("echo:"):
+        return ParsedLine(ECHO, raw, echo_text=raw[5:], error=error)
+    temps = parse_temperatures(raw) if (raw.startswith("T") or " T:" in raw or " B:" in raw) else None
+    if temps is not None and _TEMP_TOKEN.search(raw):
+        return ParsedLine(TEMPERATURE, raw, temps=temps)
+    return ParsedLine(OTHER, raw, error=error)
+
+
+# -- reply-matching state machine ------------------------------------------------------------------------------------
+
+IDLE = "IDLE"
+WAIT_OK = "WAIT_OK"
+ERROR_SEEN = "ERROR_SEEN"
+HALTED = "HALTED"
+
+
+@dataclass(frozen=True)
+class FeedResult:
+    """Outcome of feeding one line (or checking a deadline). A pending command is resolved at most once: only a
+    result with ``completed_command`` set carries its resolution."""
+
+    outcome: str                     # completed/error_seen/halted/deadline/aborted/noise_ok/ignored/drained
+    state: str
+    completed_command: str | None = None
+    error: str | None = None         # recorded per-line error, fatal error, or deadline reason
+    resets_inactivity: bool = False
+    line: ParsedLine | None = None
+
+
+class ReplyStateMachine:
+    """Who owns the next ``ok`` (ADR table). IDLE: nobody. WAIT_OK: the pending command. ERROR_SEEN: the command
+    that raised the per-line error (its closing ok completes it once with that error). HALTED: nobody, every line
+    is drained until reconnect. busy:/T:/echo://action:/prompt lines never complete a command in any state; only
+    ``echo:busy:`` resets the inactivity timer, and nothing extends the absolute (or control) deadline."""
+
+    def __init__(self, inactivity_timeout_s: float = INACTIVITY_TIMEOUT_S, absolute_deadline_s: float = ABSOLUTE_DEADLINE_S,
+                 control_deadline_s: float = CONTROL_DEADLINE_S):
+        self.inactivity_timeout_s = inactivity_timeout_s
+        self.absolute_deadline_s = absolute_deadline_s
+        self.control_deadline_s = control_deadline_s
+        self._state = IDLE
+        self._pending: str | None = None
+        self._error: str | None = None
+        self._started: float | None = None
+        self._last_activity: float | None = None
+        self._control: bool = False
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @property
+    def pending(self) -> str | None:
+        return self._pending
+
+    @property
+    def error(self) -> str | None:
+        return self._error
+
+    def begin(self, command: str, now: float = 0.0, control: bool = False) -> None:
+        """Take the single ordinary slot. Raises RuntimeError unless IDLE: one command at a time, no pipelining."""
+        if self._state != IDLE or self._pending is not None:
+            raise RuntimeError(f"ordinary slot is busy in state {self._state}")
+        self._state, self._pending, self._error = WAIT_OK, command, None
+        self._started = self._last_activity = now
+        self._control = control
+
+    def _resolve(self, outcome: str, error: str | None, state: str, line: ParsedLine | None = None,
+                 resets: bool = False) -> FeedResult:
+        done, self._pending, self._error = self._pending, None, None
+        self._started = self._last_activity = None
+        self._state = state
+        return FeedResult(outcome, state, done, error, resets, line)
+
+    def feed(self, line: str, now: float = 0.0) -> FeedResult:
+        parsed = classify_line(line)
+        if self._state == HALTED:
+            return FeedResult("drained", HALTED, line=parsed)
+        if parsed.kind == HALT or (parsed.error is not None and parsed.error.fatal):
+            return self._resolve("halted", parsed.error.message if parsed.error else parsed.raw, HALTED, parsed)
+        if parsed.kind == BUSY:
+            # ADR 0007: only the exact "processing" and "paused for user" keep-alives reset inactivity.
+            resets = parsed.busy_kind in ("processing", "paused for user")
+            if self._pending is not None and resets:
+                self._last_activity = now
+            return FeedResult("ignored", self._state, None, None, resets and self._pending is not None, parsed)
+        if parsed.kind == OK:
+            if self._state == IDLE:
+                return FeedResult("noise_ok", IDLE, line=parsed)
+            error, state = (self._error, IDLE) if self._state == ERROR_SEEN else (None, IDLE)
+            return self._resolve("completed", error, state, parsed)
+        if parsed.error is not None:                       # benign per-line error (Unknown command)
+            if self._pending is not None:
+                self._state, self._error = ERROR_SEEN, parsed.error.message
+                return FeedResult("error_seen", ERROR_SEEN, None, parsed.error.message, False, parsed)
+            return FeedResult("ignored", self._state, None, parsed.error.message, False, parsed)
+        return FeedResult("ignored", self._state, line=parsed)
+
+    def feed_lines(self, lines, now: float = 0.0) -> list[FeedResult]:
+        return [self.feed(line, now) for line in lines]
+
+    def check_deadline(self, now: float) -> FeedResult | None:
+        """None while in time. On expiry the pending command resolves once as not confirmed and the machine halts
+        (the driver closes the port and marks offline; a late ok then owns nothing)."""
+        if self._pending is None or self._started is None:
+            return None
+        reasons = []
+        if self._last_activity is not None and now - self._last_activity > self.inactivity_timeout_s:
+            reasons.append("inactivity timeout (lost reply)")
+        deadline = self._started + self.absolute_deadline_s
+        if self._control:
+            deadline = min(deadline, self._started + self.control_deadline_s)
+        if now > deadline:
+            reasons.append("deadline exceeded (lost reply)")
+        if not reasons:
+            return None
+        return self._resolve("deadline", reasons[0], HALTED)
+
+    def emergency_halt(self) -> FeedResult:
+        """M112 was written: atomically halt, aborting any pending command (never 'confirmed')."""
+        return self._resolve("aborted", "aborted by emergency stop", HALTED)
+
+    def halt(self, reason: str) -> FeedResult:
+        return self._resolve("halted", reason, HALTED)
+
+    def reset(self) -> None:
+        """Back to IDLE after an explicit Connect (new connection generation)."""
+        self.__init__(self.inactivity_timeout_s, self.absolute_deadline_s, self.control_deadline_s)
+
+
+# -- M27 / M114 ------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class M27Report:
+    printing: bool                   # False for 'Not SD printing'
+    current_bytes: int | None = None
+    total_bytes: int | None = None
+    percent: float | None = None
+
+
+def parse_m27(line: str) -> M27Report | None:
+    """``SD printing byte <a>/<b>`` (percent from a/b; active or paused, M27 cannot tell) or
+    ``Not SD printing`` (clears the job). None for any other line."""
+    text = (line or "").strip()
+    m = _M27_BYTES.search(text)
+    if m:
+        cur, total = int(m.group(1)), int(m.group(2))
+        return M27Report(True, cur, total, (100.0 * cur / total) if total else None)
+    if text == "Not SD printing":
+        return M27Report(False)
+    return None
+
+
+@dataclass(frozen=True)
+class Position:
+    """M114, XYZ only. A present E: is validated and discarded (no extruder value is kept);
+    ``extruder_valid`` is False when an E: token was present but malformed, so the driver can log it."""
+
+    x: float | None = None
+    y: float | None = None
+    z: float | None = None
+    extruder_valid: bool = True
+
+
+def parse_m114(line: str) -> Position | None:
+    """Parse ``X:.. Y:.. Z:.. E:..`` (also after an ok prefix). Missing fields stay None; None when no
+    X/Y/Z/E token is present at all."""
+    text = line or ""
+    loose: dict[str, str] = {}
+    for axis, value in _M114_TOKEN_LOOSE.findall(text):
+        loose.setdefault(axis, value)
+    if not loose or not any(k in loose for k in "XYZE"):
+        return None
+    values: dict[str, float] = {}
+    for axis, value in _M114_TOKEN.findall(text):
+        values.setdefault(axis.lower(), float(value))
+    extruder_valid = "E" not in loose or "e" in values
+    return Position(values.get("x"), values.get("y"), values.get("z"), extruder_valid)
+
+
+# -- M20 and the one short-name validator ---------------------------------------------------------------------------
+
+
+def is_valid_short_name(name: str) -> bool:
+    """The one 8.3 short-name validator: exactly NAME.EXT, 1-8 chars before one dot and 1-3 after it,
+    printable ASCII 0x20-0x7E, no control char (CR/LF/TAB/DEL), no ';', '*', '/' or '\\', no space.
+    Applied to the raw name before any normalisation; an invalid name is never sanitised into a valid one."""
+    if not isinstance(name, str) or not _SHORT_NAME.fullmatch(name):
+        return False
+    return all(0x20 <= ord(c) <= 0x7E and c not in " ;*/\\" for c in name)
+
+
+# The stage-1 name for the same single validator (PrinterDriver.validate_upload_name delegates here later).
+validate_short_name = is_valid_short_name
+
+
+@dataclass(frozen=True)
+class FileEntry:
+    short_name: str
+    size: int
+    long_name: str | None = None
+    valid: bool = True               # False: shown as not startable, never sent to M23
+
+
+_ENTRY = re.compile(r"^(\S+)\s+(\d+)(?:\s*/(.*))?$")
+
+
+def parse_m20(lines) -> list[FileEntry]:
+    """Plain M20: lines between ``Begin file list`` and ``End file list``, each ``<short> <size>[ /<long>]``.
+    The long name (may contain spaces) is display only. Directory entries (a name ending '/' without a size)
+    and malformed lines are ignored. Every short name is checked with is_valid_short_name on its raw form."""
+    if isinstance(lines, str):
+        lines = lines.splitlines()
+    entries: list[FileEntry] = []
+    inside = False
+    for raw in lines or []:
+        line = (raw or "").strip()
+        if line == "Begin file list":
+            inside = True
+            continue
+        if line == "End file list":
+            inside = False
+            continue
+        if not inside:
+            continue
+        m = _ENTRY.match(line)
+        if not m:
+            continue                     # directory or malformed: ignored, never guessed
+        short = m.group(1)
+        long_name = m.group(3).strip() if m.group(3) is not None else None
+        entries.append(FileEntry(short, int(m.group(2)), long_name or None, is_valid_short_name(short)))
+    return entries

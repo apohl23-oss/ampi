@@ -19,11 +19,11 @@ from pathlib import Path
 
 from ..gcode_check import model_info
 from ..i18n import tr, tr_marked
-from ..model import ACTIVE, SPEED_MODES, Calibration, PrintObject
+from ..model import ACTIVE, SPEED_MODES, Calibration, Heater, PrintObject
 from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report, start_trays
 from .bambu_files import PlateObjects, read_plate
-from .base import (NotSupported, PrinterDriver, PrinterError, build_plates, calibration_label, calibration_rows_value,
-                   check_speed, check_target, plate_label)
+from .base import (EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, build_plates, calibration_label,
+                   calibration_rows_value, check_speed, check_target, plate_label)
 from .moonraker import (GATE_SLOT, build_state, check_mmu_slot, mmu_slot_options, mmu_slot_script,
                         mmu_slot_suggestion, mmu_slots, mmu_tools, skip_lock)
 
@@ -54,6 +54,8 @@ DEMO_PRINTERS = [
      "camera": False},
     {"id": "demo-voron", "name": "Voron 2.4", "type": "demo", "model": "voron", "scenario": "printing"},
     {"id": "demo-mmu", "name": "Voron 2.4 (Happy Hare)", "type": "demo", "model": "hh", "scenario": "printing"},
+    {"id": "demo-marlin", "name": "Marlin USB (Demo)", "type": "marlin", "port": "/dev/ttyUSB0", "baud": 115200,
+     "demo": True},
 ]
 KLIPPER_MODELS = ("u1", "voron", "hh")     # simulated through Moonraker's status objects, the others through Bambu's
 KLIPPER_WITH_MMU = ("hh",)                 # a Klipper printer with a four-gate Happy Hare multi-material unit
@@ -796,3 +798,111 @@ class DemoPrinter(PrinterDriver):
                 plate = None
             self._plate = (self.filename, plate)
         return self._plate[1]
+
+
+class DemoMarlinPrinter(PrinterDriver):
+    """The demo Marlin printer over USB (ADR 0007 stage 1): offline until Connect, then an SD list and a print
+    that runs. No serial port is ever opened; Connect and Disconnect only change the simulated state."""
+
+    kind = "marlin"
+    SD_FILES = ("BENCHY~1.GCO", "GEARBO~1.GCO")
+
+    def __init__(self, cfg: dict, on_update):
+        super().__init__(cfg, on_update)
+        self.state.kind = "marlin"
+        self.state.can_list_files = True
+        self.state.can_emergency_stop = True
+        self.state.heaters = [Heater("hotend", tr("Nozzle"), "nozzle"), Heater("bed", tr("Bed"), "bed")]
+        self.state.message = tr("Not connected. Use Connect to open the port.")
+        self._printing = False
+        self._paused = False
+        self._started = 0.0
+
+    def start_check_mode(self, filename: str = "") -> str:
+        return "unchecked"       # like a real Marlin SD card: AMPI cannot read the file back to check it
+
+    async def start(self) -> None:
+        self._stopping = False
+        self.state.online, self.state.status = False, "offline"
+        self.publish()
+
+    async def run(self) -> None:
+        while not self._stopping:
+            if self._printing and not self._paused:
+                self.state.progress = min(0.99, (time.time() - self._started) / 600.0)
+                self.state.elapsed_s = time.time() - self._started
+            self.publish()
+            await asyncio.sleep(2)
+
+    async def reconnect(self) -> bool:
+        self.state.online, self.state.status = True, "standby" if not self._printing else "printing"
+        self.state.message, self.state.error = "", ""
+        self.publish()
+        return True
+
+    async def close(self) -> None:
+        self.state.online, self.state.status, self.state.progress = False, "offline", None
+        self.state.filename = ""
+        self._printing = self._paused = False
+        self.state.message = tr("Not connected. Use Connect to open the port.")
+        self.publish()
+
+    async def list_files(self) -> list[dict]:
+        if not self.state.online:
+            raise PrinterError(tr("The printer is not connected."))
+        now = time.time()
+        return [{"name": name, "size": 100000 + i * 50000, "modified": now - i * 86400}
+                for i, name in enumerate(self.SD_FILES)]
+
+    async def start_print(self, filename: str, guard=None) -> None:
+        if not self.state.online:
+            raise PrinterError(tr("The printer is not connected."))
+        if filename not in self.SD_FILES:
+            raise PrinterError(tr("File “{file}” does not exist on the printer.", file=filename))
+        if guard is not None:
+            guard()
+        self._printing, self._paused = True, False
+        self._started = time.time()
+        self.state.status, self.state.filename, self.state.progress = "printing", filename, 0.0
+        self.publish()
+
+    async def pause(self) -> None:
+        if self._printing:
+            self._paused, self.state.status = True, "paused"
+            self.publish()
+
+    async def resume(self, guard=None) -> None:
+        if guard is not None:
+            guard()
+        if self._printing:
+            self._paused, self.state.status = False, "printing"
+            self.publish()
+
+    async def cancel(self) -> None:
+        self._printing = self._paused = False
+        self.state.status, self.state.filename, self.state.progress = "standby", "", None
+        self.publish()
+
+    async def emergency_stop(self) -> EmergencyStopResult:
+        # Like the real Marlin driver (ADR 0007): M112 is only written, the halt is unconfirmed, and the printer
+        # goes offline; the user power-cycles it and Connects again. No confirmed stop or job state is published.
+        if not self.state.online:
+            return EmergencyStopResult("failed", tr("The port is not open: switch the printer off at the power switch."))
+        self._printing = self._paused = False
+        self.state.online, self.state.status, self.state.progress = False, "offline", None
+        self.state.message = tr("Emergency stop (M112) was written; the halt is unconfirmed. Check the printer and "
+                                "switch it off at the power switch if it is still moving or heating. Then switch the "
+                                "printer off and on again and Connect.")
+        self.publish()
+        return EmergencyStopResult("sent")
+
+    async def heaters_off(self) -> None:
+        raise NotSupported(tr("AMPI cannot switch off the heaters of a Marlin printer over USB in stage 1: "
+                              "switch the heaters off at the printer's display or at the power switch."))
+
+    async def set_temperature(self, heater_id: str, target: float) -> None:
+        raise NotSupported(tr("AMPI cannot switch off the heaters of a Marlin printer over USB in stage 1: "
+                              "switch the heaters off at the printer's display or at the power switch."))
+
+    async def set_fan(self, fan_id: str, speed: float) -> None:
+        raise NotSupported(tr("This printer has no fans AMPI can switch."))

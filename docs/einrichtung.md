@@ -129,6 +129,24 @@ Kamera ist, falls vorhanden, nur als Einzelbild verfügbar (kein Stream in v1). 
 sonst 5 s; bei Druckern mit mehreren Werkzeugen (XL) wird nur eine Düse gemeldet, weil v1 keine Werte je
 Werkzeug hat. Neu, noch nicht bestätigt.
 
+### Marlin über USB
+
+Ein Drucker-Board mit Marlin-Firmware, per USB an dem Computer angeschlossen, auf dem AMPI läuft, findest du
+im Einrichtungsassistenten unter **Per USB angeschlossen**: Drücke dort *Prüfen* (das Öffnen des Ports startet
+viele Boards neu – prüfe keinen Drucker, der von seiner SD-Karte druckt) und, wenn das Board als Marlin
+antwortet, speichert *Als Marlin-Drucker hinzufügen* den seriellen Port und die von der Prüfung gefundene
+Baudrate. Unter **Einstellungen → Drucker → Marlin-Drucker hinzufügen** kannst du Port (z. B. `COM3` oder
+`/dev/ttyUSB0`) und Baudrate (115200 oder 250000) auch selbst eintragen. AMPI öffnet den Port nur, wenn du
+**Verbinden** drückst – nie beim Start, nie durch die KI, die Druckwarteschlange oder einen MCP-Client –, weil
+Boards, die beim Öffnen zurückgesetzt werden, einen am Display gestarteten Druck beenden können. **Trennen**
+schließt ihn wieder. Stufe 1 (ADR 0007) umfasst Status und Temperaturen, die Dateiliste der SD-Karte, Starten,
+Anhalten, Fortsetzen und Abbrechen eines SD-Drucks sowie einen Not-Stopp (M112), der als unbestätigt angezeigt
+wird. AMPI kann eine SD-Datei nicht zurücklesen, ein Start ist daher *ungeprüft*: Nach einem eigenen Dialog
+darfst du sie trotzdem starten. Meldet die Firmware keinen Schutz vor thermischem Durchgehen, bittet
+AMPI dich in der Bestätigung von Start oder Fortsetzen, dieses Risiko anzuerkennen; in den Einstellungen lässt es
+sich nicht vorab bestätigen. Dateien senden, Heizen, Bewegen und das Ausschalten der Heizungen gibt es in Stufe 1 nicht.
+Neu, noch nicht an einem echten Board bestätigt.
+
 ### Eine USB-Kamera am Computer, auf dem AMPI läuft
 
 Ein Drucker ohne Kamera (oder mit einer schwachen) kann eine Webcam nutzen, die am Computer mit AMPI steckt, oder das

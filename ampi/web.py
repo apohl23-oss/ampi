@@ -58,9 +58,9 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()",
 }
 ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
-           "jog", "home", "extrude", "set_speed", "set_light", "preheat", "set_z_offset", "set_auto_off", "set_slot",
-           "skip_objects", "firmware_restart", "calibrate", "apply_calibration", "answer_prompt",
-           "run_macro")   # of the device-panel actions the AI only gets the light (at once) and homing (to confirm)
+           "reconnect", "disconnect", "emergency_stop", "jog", "home", "extrude", "set_speed", "set_light", "preheat", "set_z_offset",
+           "set_auto_off", "set_slot", "skip_objects", "firmware_restart", "calibrate", "apply_calibration",
+           "answer_prompt", "run_macro")   # of the device-panel actions the AI only gets the light (at once) and homing (to confirm)
 
 HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
@@ -452,6 +452,12 @@ async def put_config(request: web.Request) -> web.Response:
             "Load them again before saving, so nothing is overwritten."), "code": "config_changed"}, status=409)
     for section in OWN_ROUTE_SECTIONS:  # storage and building blocks change only through their own routes
         data.pop(section, None)
+    # The thermal risk is never accepted through general settings (ADR 0007): such a save keeps the value already
+    # saved, so only a user Start/Resume confirmation (Hub.perform) can change it.
+    for printer in data.get("printers") or []:
+        if isinstance(printer, dict):
+            saved = hub.config.printer(str(printer.get("id") or "")) or {}
+            printer["thermal_risk_accepted"] = bool(saved.get("thermal_risk_accepted", False))
     server = data.get("server") if isinstance(data.get("server"), dict) else None
     if server is not None:
         token, read = server.get("access_token", ""), server.get("read_token", "")
@@ -495,7 +501,11 @@ async def printer_action(request: web.Request) -> web.Response:
     action = data.get("action")
     if action not in ACTIONS:
         raise ValueError(tr("Unknown action: {action}", action=action))
-    result = await hub.perform(request.match_info["pid"], action, data.get("params") or {})
+    accept = data.get("accept_thermal_risk", False)
+    if not isinstance(accept, bool):
+        raise ValueError(tr("accept_thermal_risk must be true or false."))
+    result = await hub.perform(request.match_info["pid"], action, data.get("params") or {}, source="user",
+                               accept_thermal_risk=accept)
     return web.json_response({"ok": True, "message": result})
 
 

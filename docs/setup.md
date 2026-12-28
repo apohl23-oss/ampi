@@ -125,6 +125,22 @@ capability gets no upload. The camera, if any, is snapshot-only (no stream in v1
 5 s otherwise; on multi-tool printers (XL) only one nozzle is reported, as v1 has no per-tool telemetry.
 New, not yet confirmed.
 
+### Marlin over USB
+
+A printer board with Marlin firmware, plugged by USB into the computer AMPI runs on, is found in the setup
+assistant under **Plugged by USB**: press *Check* there (opening the port restarts many boards – do not check a
+printer that is printing from its SD card) and, if the board answers as Marlin, *Add as Marlin printer* stores
+the serial port and the baud rate the check found. In **Settings → Printers → Add Marlin printer** you can also
+enter the port (e.g. `COM3` or `/dev/ttyUSB0`) and the baud rate (115200 or 250000) yourself. AMPI opens the port
+only when you press **Connect** – never at startup, never by the AI, the print queue or an MCP client – because
+boards that reset when the port opens can end a print started from their display. **Disconnect** closes it again.
+Stage 1 (ADR 0007) covers status and temperatures, the SD card file list, starting, pausing, resuming and
+cancelling an SD print, and an emergency stop (M112) that is shown as unconfirmed. AMPI cannot read an SD file
+back, so starting one is *unchecked*: after a distinct dialog you may start it anyway. If the firmware reports
+no thermal runaway protection, AMPI asks you to acknowledge that risk in the start or resume confirmation;
+it cannot be accepted in the settings. Uploading files, heating, moving and switching the heaters off are not in
+stage 1. New, not yet confirmed on a real board.
+
 ### A USB camera on the computer AMPI runs on
 
 A printer without a camera (or with a poor one) can use a webcam plugged into the computer AMPI runs on, or the

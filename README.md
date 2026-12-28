@@ -293,7 +293,7 @@ Moonraker and mDNS service types (OctoPrint, PrusaLink, Creality's own type, `_h
 AMPI has no driver for (Creality outside Klipper/Moonraker, Elegoo, Snapmaker 2 and FlashForge
 models its driver does not know) are listed as *not supported yet*, so you can see they were found; nothing is
 stored until you add a printer. OctoPrint printers have a driver (pairing via Application Keys in the setup
-card, or a pasted API key in the settings) and PrusaLink printers have a driver (modern v1 API with Digest sign-in, user name and the password shown on the printer) – new, not yet confirmed (see the compatibility list). The assistant can run the same search in the chat (see *AI chat* above). New, not
+card, or a pasted API key in the settings) and PrusaLink printers have a driver (modern v1 API with Digest sign-in, user name and the password shown on the printer) – new, not yet confirmed (see the compatibility list). Marlin printers over USB have a driver too (stage 1: explicit Connect only, SD file list and start/pause/resume/cancel, unchecked starts) – new, not yet confirmed. The assistant can run the same search in the chat (see *AI chat* above). New, not
 yet confirmed – reports welcome ([compatibility](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).
 
 **USB devices on the computer AMPI runs on:** the printer step of the setup assistant (*Settings → Setup assistant*)
@@ -592,8 +592,9 @@ happen to each printer, then:
   FlashForge; the printers are ready again right away.
 - **Stop hard at once (M112)** – offered when a Klipper or RepRapFirmware printer is set up – stops those printers
   with M112: motors and heaters off at once, without parking. Restart the firmware afterwards (*Restart firmware*
-  under Control; RepRapFirmware: M999). Bambu Lab and FlashForge have no such command over the network and are
-  cancelled instead.
+  under Control; RepRapFirmware: M999). A Marlin printer over USB is also offered M112, but there it is only
+  written and the halt is unconfirmed: switch the printer off and on again and choose *Connect* afterwards.
+  Bambu Lab and FlashForge have no such command over the network and are cancelled instead.
 
 All printers are stopped at the same time; the answer lists each printer's result after at most 20 seconds, and a
 printer that needs longer (RepRapFirmware pauses before it cancels) carries on. A monitoring token cannot trigger

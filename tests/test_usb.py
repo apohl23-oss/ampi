@@ -278,7 +278,10 @@ def test_nothing_plugged_in_adds_no_line_to_the_check(monkeypatch):
 def test_m115_answers_are_read_and_the_uuid_is_left_out():
     marlin = usb.parse_m115(MARLIN)
     assert marlin == {"name": "Marlin 2.1.2.5", "version": "", "machine": "Ender-3 V2", "family": "marlin",
-                      "capabilities": ["AUTOREPORT_TEMP", "EMERGENCY_PARSER", "HOST_ACTION_COMMANDS"]}
+                      "capabilities": ["AUTOREPORT_TEMP", "EMERGENCY_PARSER", "HOST_ACTION_COMMANDS"],
+                      "caps": {"SERIAL_XON_XOFF": False, "AUTOREPORT_TEMP": True, "EMERGENCY_PARSER": True,
+                               "HOST_ACTION_COMMANDS": True},
+                      "area": {"min": {"x": 0.0, "y": 0.0, "z": 0.0}, "max": {"x": 200.0, "y": 200.0, "z": 200.0}}}
     assert "cede2a2f" not in json.dumps(marlin)
     rrf = usb.parse_m115(["FIRMWARE_NAME: RepRapFirmware for Duet 3 MB6HC FIRMWARE_VERSION: 3.5.1 ELECTRONICS: "
                           "Duet 3 MB6HC v1.01 FIRMWARE_DATE: 2024-04-19 14:41:25", "ok"])
@@ -332,7 +335,7 @@ def quick(monkeypatch):
     monkeypatch.setattr(usb, "BOOT_S", 0.2)
     monkeypatch.setattr(usb, "QUIET_S", 0.05)
     monkeypatch.setattr(usb, "ANSWER_S", 0.2)
-    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: False)
+    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "free")
 
 
 PORTS = [{"device": "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0", "key": "key0000000000001", "port": "/dev/ttyUSB0",
@@ -348,8 +351,8 @@ def test_a_board_is_asked_after_its_greeting_and_the_port_is_closed(quick):
         return opened[-1][1]
     result = usb.check_port("key0000000000001", PORTS, opener)            # the page names it by its key
     assert result["ok"] and result["baud"] == 250000 and result["family"] == "marlin"
-    assert result["message"] == ("Marlin 2.1.2.5 (Ender-3 V2) answers on /dev/ttyUSB0. AMPI cannot control printers "
-                                 "over USB yet.")
+    assert result["message"] == ("Marlin 2.1.2.5 (Ender-3 V2) answers on /dev/ttyUSB0. AMPI can add it as a Marlin "
+                                 "printer over USB.")
     assert [p for p, _ in opened] == ["/dev/ttyUSB0", "/dev/ttyUSB0"]    # 115200 stayed silent, then 250000
     assert all(port.closed for _, port in opened)
     assert opened[0][1].written == [b"\nM115\n", b"\nM115\n"]           # asked twice: a bootloader may eat one
@@ -379,7 +382,7 @@ def test_a_port_in_use_is_left_alone(quick):
 
 
 def test_a_port_another_program_has_open_is_not_opened(quick, monkeypatch):
-    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: True)
+    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "held")
 
     def opener(port, baud):
         raise AssertionError("must not open")
@@ -399,18 +402,18 @@ def test_linux_and_macos_see_which_program_holds_a_port(tmp_path, monkeypatch):
         if p not in links:
             raise OSError("not a link")
         return links[p]
-    assert usb._held_elsewhere("/dev/ttyUSB0", "linux", str(tmp_path), readlink)
-    assert not usb._held_elsewhere("/dev/ttyACM0", "linux", str(tmp_path), readlink)
+    assert usb._held_elsewhere("/dev/ttyUSB0", "linux", str(tmp_path), readlink) == "held"
+    assert usb._held_elsewhere("/dev/ttyACM0", "linux", str(tmp_path), readlink) == "free"
     monkeypatch.setattr(usb.shutil, "which", lambda name: "/usr/sbin/lsof")
     asked = []
 
     def run(cmd, timeout=8.0):
         asked.append(cmd)
         return "4242\n" if "/dev/cu.usbserial-110" in cmd else ""
-    assert usb._held_elsewhere("/dev/tty.usbserial-110", "darwin", run=run)     # its cu. twin is open
-    assert not usb._held_elsewhere("/dev/cu.usbmodem1101", "darwin", run=run)
+    assert usb._held_elsewhere("/dev/tty.usbserial-110", "darwin", run=run) == "held"     # its cu. twin is open
+    assert usb._held_elsewhere("/dev/cu.usbmodem1101", "darwin", run=run) == "free"
     assert asked[0][:2] == ["/usr/sbin/lsof", "-t"]
-    assert not usb._held_elsewhere("COM3", "win32")                       # Windows opens a port only once anyway
+    assert usb._held_elsewhere("COM3", "win32") == "free"                       # Windows opens a port only once anyway
 
 
 def test_a_speed_the_driver_refuses_after_the_first_is_no_answer_either(quick):

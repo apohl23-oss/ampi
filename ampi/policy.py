@@ -21,6 +21,7 @@ STALE_S = 300.0     # data older than this does not clear a printer for heating,
 
 SAFE = "safe"       # lowers the risk: never refused here
 HEAT, MOVE, START = "heat", "move", "start"
+LINK = "link"       # opens a manual connection (Marlin USB): needs no online/fresh printer, still a risk (reset)
 MOTION = ("jog", "home", "extrude", "set_z_offset")
 
 
@@ -36,6 +37,8 @@ def risk(action: str, params: dict | None = None) -> str:
     params = params or {}
     if action in ("pause", "cancel", "heaters_off", "emergency_stop"):
         return SAFE
+    if action == "reconnect":
+        return LINK
     if action == "set_temperature":
         return SAFE if _target(params) == 0 else HEAT
     if action in ("preheat", "calibrate", "run_macro"):    # a calibration heats and moves; a macro may do anything
@@ -56,6 +59,16 @@ def refusal(state: PrinterState, action: str, params: dict | None = None, *, loc
     if kind in ("", SAFE):
         return ""
     name = state.name
+    if kind == LINK:
+        if not state.can_control:
+            return state.control_note or tr("{name}: AMPI cannot control this printer.", name=name)
+        if lock is not None:
+            reason = str(lock.get("reason") or "").strip()
+            if reason:
+                return tr("{name} is locked ({reason}): AMPI does not connect it until it is unlocked.",
+                          name=name, reason=reason)
+            return tr("{name} is locked: AMPI does not connect it until it is unlocked.", name=name)
+        return ""
     if lock is not None:
         reason = str(lock.get("reason") or "").strip()
         if reason:

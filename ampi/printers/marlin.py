@@ -1,0 +1,1409 @@
+"""Driver for Marlin printers over USB serial (ADR 0007, stage 1: reading and connection).
+
+The pure protocol layer lives in :mod:`ampi.marlin_protocol`. This module owns the serial port, the one reader
+thread, the single write lock, the one ordinary command slot, the explicit Connect lifecycle and the reading polls
+(``M115``, ``M105``, ``M114``, ``M27``). SD listing and SD control belong to the next part; their methods are clean
+``NotSupported`` stubs here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import contextlib
+import inspect
+import logging
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+
+from .. import marlin_protocol as mp
+from .. import usb
+from ..i18n import N_, tr
+from ..model import Alert, Heater, PrinterState
+from .base import (EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, UnsafeFilename)
+
+log = logging.getLogger(__name__)
+
+BAUD_RATES = (115200, 250000)
+BOOT_S = usb.BOOT_S                 # 2.5 s for a board that restarts when the port opens
+QUIET_S = usb.QUIET_S               # 0.6 s without a line ends the greeting
+READ_TIMEOUT_S = 0.2                # port.readline() timeout
+JOIN_TIMEOUT_S = 1.0                # close() joins the reader at most this long
+QUEUE_MAX = 256                     # bounded line queue
+QUEUE_PUT_S = 1.0                   # reader waits at most this long for the loop to take a line
+EMERGENCY_LOCK_S = 0.2              # the only bound of M112
+TEMP_POLL_S = 2.0
+POS_POLL_S = 5.0
+POS_POLL_PRINTING_S = 10.0
+M27_POLL_S = 5.0
+LOCK_CHUNK_S = 0.05
+
+FAMILY = "marlin"
+
+
+def _clean(text: object, limit: int = 200) -> str:
+    value = " ".join(str(text or "").replace("\r", " ").replace("\n", " ").split())
+    return value[:limit]
+
+
+class _SystemClock:
+    def now(self) -> float:
+        return time.monotonic()
+
+    async def sleep(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
+
+class _Clock:
+    """The monotonic clock the driver uses for deadlines and poll intervals (injectable for tests)."""
+
+    def __init__(self, clock=None):
+        self._clock = clock
+
+    def now(self) -> float:
+        c = self._clock
+        if c is None:
+            return time.monotonic()
+        if callable(c) and not hasattr(c, "now") and not hasattr(c, "monotonic"):
+            return float(c())
+        for name in ("now", "monotonic", "time"):
+            fn = getattr(c, name, None)
+            if callable(fn):
+                return float(fn())
+        return time.monotonic()
+
+    async def sleep(self, seconds: float) -> None:
+        c = self._clock
+        if c is None:
+            await asyncio.sleep(seconds)
+            return
+        sleeper = getattr(c, "sleep", None)
+        if sleeper is None:
+            sleeper = getattr(c, "async_sleep", None)
+        if sleeper is None:
+            await asyncio.sleep(seconds)
+            return
+        try:
+            result = sleeper(seconds)
+        except TypeError:
+            result = sleeper()
+        if inspect.isawaitable(result):
+            await result
+
+
+def open_serial(port: str, baud: int, exclusive: bool = False):
+    """Open one serial port with the stored baud rate (pyserial import is lazy)."""
+    import serial
+
+    kwargs = {"timeout": READ_TIMEOUT_S, "write_timeout": 1.0}
+    if exclusive and os.name != "nt":
+        kwargs["exclusive"] = True
+    elif os.name != "nt":
+        kwargs["exclusive"] = True
+    return serial.Serial(port, baud, **kwargs)
+
+
+@dataclass
+class CommandOutcome:
+    """The single resolution of one ordinary command (never resolved twice)."""
+
+    outcome: str                    # ok | error | not_confirmed | aborted | halted | disconnected
+    command: str = ""
+    lines: list[str] = field(default_factory=list)
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.outcome == "ok" and not self.error
+
+
+@dataclass
+class _Pending:
+    command: str
+    future: asyncio.Future
+    lines: list[str] = field(default_factory=list)
+    control: bool = False
+    timeout_reason: str = ""
+
+
+def geometry_area(area) -> list[float] | None:
+    """Complete min/max area -> [dx, dy, dz]; anything incomplete or invalid -> None."""
+    if not isinstance(area, dict):
+        return None
+    lo, hi = area.get("min"), area.get("max")
+    if not isinstance(lo, dict) or not isinstance(hi, dict):
+        return None
+    try:
+        span = [float(hi[k]) - float(lo[k]) for k in ("x", "y", "z")]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if any(v <= 0 for v in span):
+        return None
+    return span
+
+
+def thermal_warning_text(caps: dict) -> str:
+    """The warning for missing or explicitly disabled firmware thermal protection ("" when it is on)."""
+    thermal = caps.get("THERMAL_PROTECTION") if isinstance(caps, dict) else None
+    if thermal is True:
+        return ""
+    if thermal is False:
+        return tr("Thermal protection is switched off in the printer firmware (THERMAL_PROTECTION:0). AMPI does not "
+                  "start or resume an SD print until you acknowledge this risk.")
+    return tr("The printer firmware does not report thermal runaway protection. AMPI does not start or resume an SD "
+              "print until you acknowledge this risk.")
+
+
+class MarlinPrinter(PrinterDriver):
+    """Marlin over USB serial, stage 1 (ADR 0007)."""
+
+    kind = "marlin"
+
+    def __init__(self, cfg: dict, on_update, *, port=None, clock=None, opener=None):
+        super().__init__(cfg, on_update)
+        self.port_name = str(cfg.get("port") or "").strip()
+        try:
+            self.baud = int(cfg.get("baud") or BAUD_RATES[0])
+        except (TypeError, ValueError):
+            self.baud = BAUD_RATES[0]
+        self.allow_unverified_port = bool(cfg.get("allow_unverified_port", False))
+        self.thermal_risk_accepted = bool(cfg.get("thermal_risk_accepted", False))
+        self.caps: dict[str, bool] = {}
+        self.firmware: dict = {}
+        self.area: dict | None = None
+        self.action_evidence: list[str] = []
+        self.lifecycle_error = ""
+        self._clock = _Clock(clock)
+        self._injected_port = port
+        self._injected_opener = opener
+        self._sm = mp.ReplyStateMachine(
+            inactivity_timeout_s=mp.INACTIVITY_TIMEOUT_S,
+            absolute_deadline_s=mp.ABSOLUTE_DEADLINE_S,
+            control_deadline_s=mp.CONTROL_DEADLINE_S,
+        )
+        self._write_lock = threading.Lock()
+        self._ordinary_lock = asyncio.Lock()
+        self._close_lock = asyncio.Lock()
+        self._generation = 0
+        self._closed_generation = 0
+        self._port = None
+        self._reader_thread: threading.Thread | None = None
+        self._reaper_thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._queue: asyncio.Queue | None = None
+        self._line_task: asyncio.Task | None = None
+        self._poller_task: asyncio.Task | None = None
+        self._pending: _Pending | None = None
+        self._connected = False
+        self._closing = False
+        self._accept_writes = False
+        self._faulted = False
+        self._wedged = False
+        self._wedged_port = ""
+        self._wedge_token = None
+        self._sd_print_active = False
+        self._job_state_unknown = False
+        self._control_intent = ""
+        self._actions_since_m27: list[str] = []
+        self._listing: list[dict] = []
+        self._listing_generation = 0
+        self._last_pos_poll = 0.0
+        self._thermal_alert_text = ""
+        self._init_heaters()
+        message = thermal_warning_text({})
+        self._thermal_alert_text = message
+        self.state.message = tr("Not connected. Use Connect to open the port.")
+
+    # --- public properties / reading helpers ---------------------------------------------------------
+
+    @property
+    def thermal_warning(self) -> str:
+        """The current thermal-protection warning ("" when protection is reported on)."""
+        return thermal_warning_text(self.caps) if self.caps else self._thermal_alert_text
+
+    @property
+    def wedged(self) -> bool:
+        return self._wedged
+
+    @property
+    def connected(self) -> bool:
+        return self._connected
+
+    @property
+    def reader_alive(self) -> bool:
+        return bool(self._reader_thread and self._reader_thread.is_alive())
+
+    @property
+    def generation(self) -> int:
+        """The connection generation (incremented by every explicit Connect / close)."""
+        return self._generation
+
+    def _drop_listing(self) -> None:
+        self._listing = []
+        self._listing_generation = 0
+
+    def _reset_connection_state(self) -> None:
+        """Clear everything that belonged to the previous connection (never carried into a new one)."""
+        self._sd_print_active = False
+        self._job_state_unknown = False
+        self._control_intent = ""
+        self._actions_since_m27.clear()
+        self.action_evidence = []
+        self._drop_listing()
+        self.state.filename = ""
+        self.state.progress = None
+
+    def _clear_control_state(self) -> None:
+        self._job_state_unknown = False
+        self._control_intent = ""
+        self._actions_since_m27.clear()
+
+    def _current_listing(self) -> list[dict]:
+        if self._listing_generation != self._generation:
+            self._drop_listing()
+            return []
+        return list(self._listing)
+
+    def _sd_refusal(self) -> str:
+        if self.caps.get("SERIAL_XON_XOFF") is True:
+            return tr("The printer asks for software flow control, which AMPI does not support.")
+        if self.caps.get("SDCARD") is not True:
+            return tr("This printer does not report an SD card (Cap:SDCARD is not on).")
+        return ""
+
+    def _require_sd(self) -> None:
+        reason = self._sd_refusal()
+        if reason:
+            raise NotSupported(reason)
+
+    def _require_connected(self) -> None:
+        if not self._connected or self._faulted or self._closing or not self._accept_writes:
+            raise PrinterError(tr("The printer is not connected."))
+
+    def set_thermal_risk_accepted(self, accepted: bool) -> None:
+        self.thermal_risk_accepted = bool(accepted)
+        if self.thermal_risk_accepted:
+            self.state.alerts = [a for a in self.state.alerts if a.key != "thermal_warning"]
+        elif self.thermal_warning:
+            self._add_alert("thermal_warning", "critical", self.thermal_warning)
+        self.publish()
+
+    def _init_heaters(self) -> None:
+        if not self.state.heaters:
+            self.state.heaters = [
+                Heater("hotend", tr("Nozzle"), "nozzle", settable=False),
+                Heater("bed", tr("Bed"), "bed", settable=False),
+            ]
+
+    # --- base hooks ----------------------------------------------------------------------------------
+
+    def validate_upload_name(self, name: str) -> str:
+        if not mp.is_valid_short_name(name):
+            raise UnsafeFilename(tr("This file name is not an 8.3 short name and cannot be used on the SD card: "
+                                    "{name}", name=_clean(name, 60)))
+        return name
+
+    def start_check_mode(self, filename: str = "") -> str:
+        return "unchecked"
+
+    # --- lifecycle: no task and no port before explicit Connect --------------------------------------
+
+    async def start(self) -> None:
+        """At AMPI startup no task runs and no port is opened; the printer is listed offline."""
+        self._stopping = False
+        self._accept_writes = False
+        self._connected = False
+        self.state.online = False
+        self.state.status = "offline"
+        warning = thermal_warning_text({})
+        self._thermal_alert_text = warning
+        if warning and not self.thermal_risk_accepted:
+            self._add_alert("thermal_warning", "critical", warning)
+        message = warning or tr("Not connected. Use Connect to open the port.")
+        if self.state.message != message:
+            self.state.message = message
+        self.publish()
+
+    async def stop(self) -> None:
+        self._stopping = True
+        self._generation += 1                     # invalidate the current generation
+        await self.close()
+
+    async def run(self) -> None:
+        """Marlin never opens the port in a background loop: only an explicit Connect opens it."""
+        await asyncio.sleep(0)
+
+    async def close(self) -> None:
+        async with self._close_lock:
+            gen = self._generation
+            if self._closing:
+                return
+            self._closing = True
+            self._accept_writes = False
+            self._connected = False
+            self._faulted = True
+            tasks = [t for t in (self._poller_task, self._line_task) if t is not None and not t.done()]
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            self._poller_task = None
+            self._line_task = None
+            self._fail_pending("disconnected", tr("The connection to the printer was closed."))
+            self._stop_event.set()
+            if self._queue is not None:
+                while True:                     # free a slot in case the reader waits on queue.put()
+                    try:
+                        self._queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+            reader, port = self._reader_thread, self._port
+            if reader is not None and reader.is_alive():
+                await asyncio.to_thread(reader.join, JOIN_TIMEOUT_S)
+            if reader is not None and reader.is_alive():
+                # Join-timeout branch: never close the port underneath a live reader.
+                token = object()
+                self._wedge_token = token
+                self._wedged = True
+                self._wedged_port = self.port_name
+                self.lifecycle_error = "ReaderStuck"
+                self.state.online = False
+                self.state.status = "offline"
+                self.state.message = tr("The system still holds the port – unplug the printer's USB cable or "
+                                        "restart AMPI.")
+                self._add_alert("reader_stuck", "critical", self.state.message)
+                self.publish()
+                self._start_reaper(reader, port, token)
+            else:
+                if port is not None:
+                    with contextlib.suppress(Exception):
+                        port.close()
+                self._port = None
+                self._reader_thread = None
+            self._reset_connection_state()
+            if self.state.online:
+                self.set_offline(tr("Not connected. Use Connect to open the port."))
+            self._closed_generation = gen
+            self._closing = False
+
+    def _schedule_close(self) -> None:
+        """Close the generation the caller belongs to; a stale scheduled close never tears down a newer Connect."""
+        generation = self._generation
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop().create_task(self._close_generation(generation))
+
+    async def _close_generation(self, generation: int) -> None:
+        if generation != self._generation:
+            return
+        await self.close()
+
+    def _start_reaper(self, reader: threading.Thread, port, token: object) -> None:
+        def reap():
+            with contextlib.suppress(Exception):
+                reader.join()
+            if port is not None:
+                with contextlib.suppress(Exception):
+                    port.close()
+            if self._wedge_token is token:
+                self._wedged = False
+                self._wedged_port = ""
+                self._wedge_token = None
+
+        self._reaper_thread = threading.Thread(target=reap, name=f"marlin-reaper-{self.cfg.get('id')}",
+                                               daemon=True)
+        self._reaper_thread.start()
+
+    def _add_alert(self, key: str, level: str, text: str, code: str = "") -> None:
+        for alert in self.state.alerts:
+            if alert.key == key:
+                alert.level, alert.text, alert.code = level, text, code
+                return
+        self.state.alerts.append(Alert(key, level, text, code))
+
+    # --- explicit Connect ----------------------------------------------------------------------------
+
+    async def reconnect(self) -> bool:
+        """The explicit user Connect: port-free check, open at the stored baud, greeting, one M115."""
+        if not self.port_name:
+            text = tr("No serial port is set for this printer. Choose the port in the printer settings.")
+            self.set_offline(text)
+            raise PrinterError(text)
+        if self._wedged and self._wedged_port == self.port_name:
+            text = tr("The system still holds the port – unplug the printer's USB cable or restart AMPI.")
+            self.set_offline(text)
+            raise PrinterError(text)
+        self._generation += 1                 # invalidate any deferred close from the previous connection
+        if self._connected or self._reader_thread is not None:
+            await self.close()
+        self.lifecycle_error = ""
+        held = usb._held_elsewhere(self.port_name)
+        if held == "held":
+            text = usb._busy_text(self.port_name)
+            self.set_offline(text)
+            raise PrinterError(text)
+        if held == "unknown" and not self.allow_unverified_port:
+            text = usb._unverified_text(self.port_name)
+            self.set_offline(text)
+            raise PrinterError(text)
+        exclusive = held == "unknown" and self.allow_unverified_port
+        try:
+            port = self._obtain_port(exclusive)
+        except Exception as exc:
+            text = usb._open_error(exc, self.port_name)
+            self.set_offline(text)
+            raise PrinterError(text) from None
+        generation = self._generation
+        self._reset_connection_state()
+        self._faulted = False
+        self._closing = False
+        self._accept_writes = True
+        self._port = port
+        self._stop_event = threading.Event()
+        self._queue = asyncio.Queue(maxsize=QUEUE_MAX)
+        self._sm.reset()
+        self._pending = None
+        self.action_evidence = []
+        loop = asyncio.get_running_loop()
+        reader = threading.Thread(target=self._reader_main,
+                                  args=(port, loop, self._queue, self._stop_event, generation),
+                                  name=f"marlin-reader-{self.cfg.get('id')}-{generation}", daemon=True)
+        self._reader_thread = reader
+        reader.start()
+        self._line_task = None
+        connected = False
+        try:
+            # The greeting is drained by _wait_greeting itself; the line loop starts once the board is quiet.
+            await self._wait_greeting(self._queue, generation)
+            if generation != self._generation:
+                raise PrinterError(tr("The connection to the printer broke off while connecting."))
+            if self._faulted:
+                raise PrinterError(self.state.message or self.state.error
+                                   or tr("The connection to the printer broke off while connecting."))
+            self._line_task = asyncio.create_task(self._line_loop(self._queue, generation),
+                                                  name=f"marlin-lines-{self.cfg.get('id')}-{generation}")
+            outcome = await self._send_ordinary("M115", timeout_reason=self._no_answer_text(), generation=generation)
+            if outcome.outcome == "ok":
+                info = usb.parse_m115(outcome.lines)
+                if info is None:
+                    text = tr("The printer answered M115, but the answer held no firmware identity.")
+                    self.set_offline(text)
+                    raise PrinterError(text)
+                if info.get("family") != FAMILY:
+                    text = tr("This printer is not a Marlin printer: M115 reports firmware family “{family}”. "
+                              "AMPI only connects Marlin printers over USB.", family=_clean(info.get("family") or "other", 40))
+                    self.set_offline(text)
+                    raise PrinterError(text)
+                self._apply_m115(info)
+                self._connected = True
+                self.state.online = True
+                self.state.status = "standby"
+                self.state.error = ""
+                stale = {"fatal", "link_lost", "lost_reply", "reader_stuck", "emergency_stop",
+                         "emergency_stop_failed", "prompt"}
+                self.state.alerts = [a for a in self.state.alerts
+                                     if a.key not in stale and not a.key.startswith("action:")]
+                if self._thermal_alert_text:
+                    self.state.message = self._thermal_alert_text
+                    if self.thermal_risk_accepted:
+                        self.state.alerts = [a for a in self.state.alerts if a.key != "thermal_warning"]
+                    else:
+                        self._add_alert("thermal_warning", "critical", self._thermal_alert_text)
+                else:
+                    self.state.message = ""
+                    self.state.alerts = [a for a in self.state.alerts if a.key != "thermal_warning"]
+                self.publish()
+                log.info("%s: connected to %s %s", self.cfg.get("name") or self.cfg.get("id"),
+                         self.firmware.get("family") or FAMILY, self.firmware.get("version") or "")
+                self._poller_task = asyncio.create_task(self._poll_loop(generation),
+                                                        name=f"marlin-poller-{self.cfg.get('id')}-{generation}")
+                connected = True
+            else:
+                reason = outcome.error or self._no_answer_text()
+                if outcome.outcome == "not_confirmed" and outcome.error:
+                    reason = outcome.error
+                self.set_offline(reason)
+                if self._thermal_alert_text and not self.thermal_risk_accepted:
+                    self._add_alert("thermal_warning", "critical", self._thermal_alert_text)
+                await self.close()
+                raise PrinterError(reason)
+        except PrinterError:
+            if not self._connected:
+                await self.close()
+            raise
+        except Exception as exc:
+            if not self._connected:
+                text = tr("Connecting to the printer failed: {error}", error=_clean(exc, 160))
+                self.set_offline(text)
+                await self.close()
+                raise PrinterError(text) from None
+        return connected
+
+    # Alias used by callers and tests: the explicit Connect action is reconnect().
+    async def connect(self) -> bool:
+        return await self.reconnect()
+
+    def _obtain_port(self, exclusive: bool):
+        if self._injected_port is not None:
+            port = self._injected_port
+            if hasattr(port, "is_open") and not port.is_open and hasattr(port, "open"):
+                port.open()
+            return port
+        opener = self._injected_opener or open_serial
+        try:
+            port = opener(self.port_name, self.baud, exclusive=exclusive)
+        except TypeError:
+            port = opener(self.port_name, self.baud)
+        if port is not None and hasattr(port, "is_open") and not port.is_open and hasattr(port, "open"):
+            port.open()
+        return port
+
+    def _no_answer_text(self) -> str:
+        return tr("No answer at {rate} baud – check the cable or the baud rate in the printer settings.",
+                  rate=self.baud)
+
+    def _apply_m115(self, info: dict) -> None:
+        self.firmware = {k: info.get(k) for k in ("name", "version", "machine", "family")}
+        self.caps = dict(info.get("caps") or {})
+        self.area = info.get("area")
+        span = geometry_area(self.area)
+        self.state.build_volume = span
+        self.state.can_emergency_stop = self.caps.get("EMERGENCY_PARSER") is True
+        refusal = self._sd_refusal()
+        self.state.can_list_files = not refusal
+        self.state.control_note = refusal
+        self.state.kind = self.kind
+        self._thermal_alert_text = thermal_warning_text(self.caps)
+
+    async def _wait_greeting(self, queue: asyncio.Queue, generation: int) -> None:
+        start = self._clock.now()
+        last = None
+        heard = False
+        while generation == self._generation and not self._faulted:
+            now = self._clock.now()
+            while True:
+                try:
+                    line = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                heard = True
+                last = now
+                self._handle_line(line)
+                if self._faulted:
+                    break
+            if self._faulted:
+                break
+            if heard and last is not None and now - last >= QUIET_S:
+                break
+            if now - start >= BOOT_S:
+                break
+            await self._clock.sleep(LOCK_CHUNK_S)
+
+    # --- reader thread and line dispatch -------------------------------------------------------------
+
+    def _reader_main(self, port, loop: asyncio.AbstractEventLoop, queue: asyncio.Queue,
+                     stop: threading.Event, generation: int) -> None:
+        while not stop.is_set():
+            try:
+                data = port.readline()
+            except Exception as exc:
+                if stop.is_set():
+                    return
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(self._on_reader_fault, generation, "read_error", str(exc) or type(exc).__name__)
+                return
+            if not data:
+                stop.wait(0.01)
+                continue
+            if stop.is_set():
+                return
+            line = data.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            fut = None
+            try:
+                if loop.is_closed():
+                    return
+                fut = asyncio.run_coroutine_threadsafe(queue.put(line), loop)
+                fut.result(timeout=QUEUE_PUT_S)
+            except RuntimeError:
+                if fut is not None:
+                    with contextlib.suppress(Exception):
+                        fut.cancel()
+                return                      # loop closed: quiet end
+            except (concurrent.futures.TimeoutError, Exception):
+                if stop.is_set():
+                    return
+                if fut is not None:
+                    with contextlib.suppress(Exception):
+                        fut.cancel()
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(self._on_reader_fault, generation, "QueueOverflow", "QueueOverflow")
+                return
+
+    def _on_reader_fault(self, generation: int, kind: str, detail: str) -> None:
+        if generation != self._generation:
+            return
+        if self._closing:
+            return
+        self._faulted = True
+        self._connected = False
+        self._accept_writes = False
+        if kind == "QueueOverflow":
+            self.lifecycle_error = "QueueOverflow"
+            reason = tr("The printer sent lines faster than AMPI could read them (queue overflow); the connection "
+                        "was closed. Check the printer and connect again.")
+        else:
+            reason = tr("The connection to the printer broke off: check the cable, switch the printer off if it is "
+                        "still moving or heating, and connect again.")
+        self._fail_pending("disconnected", reason)
+        self._sm.halt(reason)
+        task = self._poller_task
+        if task is not None and not task.done():
+            task.cancel()
+        self.state.online = False
+        self.state.status = "offline"
+        self.state.message = reason
+        self._add_alert("link_lost", "critical", reason)
+        self.publish()
+        log.info("%s: Marlin connection lost (%s)", self.cfg.get("name") or self.cfg.get("id"),
+                 "queue overflow" if kind == "QueueOverflow" else "read error")
+        self._schedule_close()
+
+    async def _line_loop(self, queue: asyncio.Queue, generation: int) -> None:
+        try:
+            while generation == self._generation and not self._closing:
+                line = await queue.get()
+                if generation != self._generation:
+                    return
+                self._handle_line(line)
+        except asyncio.CancelledError:
+            raise
+
+    def _handle_line(self, line: str) -> None:
+        if self._sm.state == mp.HALTED:
+            return                           # drain only; never log raw lines
+        now = self._clock.now()
+        pending = self._pending
+        if pending is not None and len(pending.lines) < mp_max_lines():
+            pending.lines.append(line)
+        result = self._sm.feed(line, now)
+        parsed = result.line
+        if parsed is not None:
+            if parsed.temps is not None:
+                self._apply_temperatures(parsed.temps)
+            if parsed.kind == mp.ACTION:
+                self._handle_action(parsed)
+            elif parsed.kind == mp.PROMPT:
+                self._handle_prompt(parsed)
+        if result.outcome == "error_seen":
+            self.publish()
+            return
+        if result.outcome in ("completed", "halted"):
+            if result.outcome == "completed":
+                if result.error:
+                    self._resolve_pending(CommandOutcome("error", result.completed_command,
+                                                         list(pending.lines) if pending else [], result.error))
+                else:
+                    self._resolve_pending(CommandOutcome("ok", result.completed_command,
+                                                         list(pending.lines) if pending else [], ""))
+            else:
+                error = result.error or tr("The printer stopped with a fatal error.")
+                self._resolve_pending(CommandOutcome("halted", result.completed_command,
+                                                     list(pending.lines) if pending else [], error))
+                self._fatal_halt(error)
+            self.publish()
+
+    def _application_m27(self, line: str):
+        report = mp.parse_m27(line)
+        if report is None:
+            return None
+        actions = [str(a).lower() for a in self._actions_since_m27]
+        paused_ev = self._control_intent == "pause" or any(a.startswith("pause") for a in actions)
+        resumed_ev = self._control_intent == "resume" or any(a.startswith("resume") for a in actions)
+        stopped_ev = self._control_intent == "cancel" or any(
+            a.startswith("cancel") or a in ("stopped", "stop") for a in actions)
+        if report.printing:
+            self._sd_print_active = True
+            self.state.progress = report.percent / 100.0 if report.percent is not None else None
+            if stopped_ev:
+                # Contradictory confirmation after a cancel: never publish "printing" from it.
+                self.state.status = "unknown"
+            elif paused_ev:
+                self.state.status = "paused"
+            elif resumed_ev or self._job_state_unknown or self.state.status == "unknown":
+                self.state.status = "printing"
+            elif self.state.status not in ("paused",):
+                self.state.status = "printing"
+        else:
+            self._sd_print_active = False
+            self.state.progress = None
+            self.state.filename = ""
+            if stopped_ev:
+                self.state.status = "cancelled"
+            elif self.state.status in ("printing", "paused", "unknown"):
+                self.state.status = "standby"
+        self._job_state_unknown = False
+        self._control_intent = ""
+        self._actions_since_m27.clear()
+        return report
+
+    def _apply_temperatures(self, temps: mp.Temperatures) -> None:
+        self._init_heaters()
+        hotend = next((h for h in self.state.heaters if h.kind == "nozzle"), None)
+        bed = next((h for h in self.state.heaters if h.kind == "bed"), None)
+        if hotend is not None:
+            if temps.hotend is not None:
+                hotend.actual = temps.hotend
+            if temps.hotend_target is not None:
+                hotend.target = temps.hotend_target
+        if bed is not None:
+            if temps.bed is not None:
+                bed.actual = temps.bed
+            if temps.bed_target is not None:
+                bed.target = temps.bed_target
+        self.publish()
+
+    def _apply_position(self, line: str) -> None:
+        pos = mp.parse_m114(line)
+        if pos is None:
+            log.debug("%s: M114 answer could not be parsed", self.cfg.get("name") or self.cfg.get("id"))
+            return
+        if not pos.extruder_valid:
+            log.debug("%s: M114 reported a malformed E value (discarded)",
+                      self.cfg.get("name") or self.cfg.get("id"))
+        self.state.position = [pos.x, pos.y, pos.z]
+        self.publish()
+
+    def _handle_action(self, parsed: mp.ParsedLine) -> None:
+        if self.caps.get("HOST_ACTION_COMMANDS") is not True:
+            return
+        verb = _clean(parsed.action or "", 80)
+        if not verb:
+            return
+        self.action_evidence.append(verb)
+        del self.action_evidence[:-20]
+        self._actions_since_m27.append(verb)
+        del self._actions_since_m27[:-20]
+        text = tr("The printer sent an action: {action}", action=verb)
+        self._add_alert(f"action:{verb}", "warn", text)
+        log.info("%s: Marlin action %s", self.cfg.get("name") or self.cfg.get("id"), verb)
+
+    def _handle_prompt(self, parsed: mp.ParsedLine) -> None:
+        if self.caps.get("PROMPT_SUPPORT") is not True:
+            return
+        text = tr("The printer asks at its display: {prompt}. Act at the printer's display; AMPI does not answer.",
+                  prompt=_clean(parsed.prompt or "", 120))
+        self._add_alert("prompt", "warn", text)
+        self.state.prompt = None
+        log.info("%s: Marlin prompt shown as alert only", self.cfg.get("name") or self.cfg.get("id"))
+
+    def _fatal_halt(self, error: str) -> None:
+        self._accept_writes = False
+        self._faulted = True
+        self._connected = False
+        self.state.online = False
+        self.state.status = "error"
+        self.state.error = _clean(error, 200)
+        self.state.message = tr("The printer stopped with a fatal error. Switch it off at the power switch, then "
+                                "connect again.")
+        self._add_alert("fatal", "critical", self.state.message)
+        task = self._poller_task
+        if task is not None and not task.done():
+            task.cancel()
+        log.info("%s: Marlin %s halted: %s", self.cfg.get("name") or self.cfg.get("id"),
+                 self.firmware.get("family") or FAMILY, self.firmware.get("version") or "")
+
+    # --- command slot, deadlines and writes ----------------------------------------------------------
+
+    def _resolve_pending(self, outcome: CommandOutcome) -> None:
+        pending = self._pending
+        if pending is None:
+            return
+        self._pending = None
+        if not pending.future.done():
+            pending.future.set_result(outcome)
+
+    def _fail_pending(self, outcome_name: str, error: str) -> None:
+        pending = self._pending
+        if pending is None:
+            return
+        lines = list(pending.lines)
+        command = pending.command
+        self._pending = None
+        if not pending.future.done():
+            pending.future.set_result(CommandOutcome(outcome_name, command, lines, error))
+
+    async def _send_ordinary(self, command: str, *, control: bool = False, timeout_reason: str = "",
+                             generation: int | None = None, _lock_held: bool = False) -> CommandOutcome:
+        if not self._connected and self._port is None or self._faulted or self._closing or not self._accept_writes:
+            return CommandOutcome("disconnected", command, [], tr("The printer is not connected."))
+        if generation is None:
+            generation = self._generation
+        if not _lock_held:
+            await self._ordinary_lock.acquire()
+        try:
+            if self._sm.state != mp.IDLE or self._pending is not None:
+                return CommandOutcome("disconnected", command, [], tr("The command slot is not free."))
+            now = self._clock.now()
+            try:
+                self._sm.begin(command, now, control=control)
+            except RuntimeError:
+                return CommandOutcome("disconnected", command, [], tr("The command slot is not free."))
+            loop = asyncio.get_running_loop()
+            fut = loop.create_future()
+            pending = _Pending(command, fut, [], control, timeout_reason)
+            self._pending = pending
+            try:
+                self._write_ordinary(command)
+            except Exception as exc:
+                self._sm.halt("write failed")
+                self._resolve_pending(CommandOutcome("not_confirmed", command, [], str(exc)))
+                self._faulted = True
+                self._connected = False
+                self._accept_writes = False
+                text = tr("Writing to the printer failed: {error}", error=_clean(exc, 160))
+                self.set_offline(text)
+                self._schedule_close()
+                return CommandOutcome("not_confirmed", command, [], text)
+            while not fut.done():
+                now = self._clock.now()
+                expired = self._sm.check_deadline(now)
+                if expired is not None:
+                    reason = timeout_reason or tr("No reply in time (lost reply): the command {command} was not "
+                                                  "confirmed. The connection was closed; connect again explicitly.",
+                                                  command=command)
+                    if control:
+                        reason = tr("The control command {command} was not confirmed in time (lost reply); the "
+                                    "action did not happen. The connection was closed; connect again explicitly.",
+                                    command=command)
+                    lines = list(pending.lines)
+                    self._resolve_pending(CommandOutcome("not_confirmed", command, lines, reason))
+                    self._faulted = True
+                    self._connected = False
+                    self._accept_writes = False
+                    self.state.online = False
+                    self.state.status = "offline"
+                    self.state.message = reason
+                    self._add_alert("lost_reply", "critical", reason)
+                    self.publish()
+                    log.info("%s: Marlin command %s lost its reply; closing the port (%s %s)",
+                             self.cfg.get("name") or self.cfg.get("id"), command,
+                             self.firmware.get("family") or FAMILY, self.firmware.get("version") or "")
+                    self._schedule_close()
+                    break
+                sleeper = asyncio.create_task(self._clock.sleep(LOCK_CHUNK_S))
+                done, _ = await asyncio.wait({fut, sleeper}, return_when=asyncio.FIRST_COMPLETED)
+                if fut not in done and not sleeper.done():
+                    sleeper.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await sleeper
+            return fut.result() if fut.done() else CommandOutcome("disconnected", command, [], "")
+        finally:
+            if not _lock_held:
+                self._ordinary_lock.release()
+
+    def _write_ordinary(self, command: str) -> None:
+        if not self._accept_writes or self._port is None:
+            raise OSError(tr("The port is not open."))
+        payload = (command.rstrip("\r\n") + "\r\n").encode("ascii", "replace")
+        with self._write_lock:
+            if not self._accept_writes or self._port is None:
+                raise OSError(tr("The port is not open."))
+            self._port.write(payload)
+
+    # --- reading polls -------------------------------------------------------------------------------
+
+    async def _poll_loop(self, generation: int) -> None:
+        next_temp = self._clock.now()
+        next_pos = self._clock.now()
+        next_m27 = self._clock.now() + M27_POLL_S
+        try:
+            while generation == self._generation and not self._faulted and not self._closing:
+                now = self._clock.now()
+                if now >= next_temp:
+                    next_temp = now + TEMP_POLL_S
+                    await self._poll_temp(generation)
+                if now >= next_pos:
+                    interval = POS_POLL_PRINTING_S if self._sd_print_active else POS_POLL_S
+                    next_pos = now + interval
+                    await self._poll_position(generation)
+                if now >= next_m27:
+                    if self._sd_print_active or self._job_state_unknown:
+                        next_m27 = now + M27_POLL_S
+                        await self._poll_m27(generation)
+                    else:
+                        next_m27 = now + M27_POLL_S
+                await self._clock.sleep(LOCK_CHUNK_S)
+        except asyncio.CancelledError:
+            raise
+
+    # The pollers never wait for the ordinary lock: between the locked() check and acquire() there is no await, and
+    # asyncio.Lock.acquire() takes a free lock at once without yielding. It would only queue behind a waiter, and
+    # nothing waits on this lock while the pollers run: every caller checks locked() first and answers "busy", and
+    # the one blocking caller (M115 in connect) runs before the pollers start.
+    async def _poll_temp(self, generation: int) -> None:
+        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+            return
+        await self._ordinary_lock.acquire()
+        try:
+            if (self._faulted or not self._connected or self._pending is not None
+                    or self._sm.state != mp.IDLE):
+                return
+            outcome = await self._send_ordinary("M105", generation=generation, _lock_held=True)
+            if outcome.outcome == "ok" and outcome.lines:
+                temps = None
+                for line in outcome.lines:
+                    temps = mp.parse_m105(line) or temps
+                if temps is not None:
+                    self._apply_temperatures(temps)
+        finally:
+            self._ordinary_lock.release()
+
+    async def _poll_position(self, generation: int) -> None:
+        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+            return
+        await self._ordinary_lock.acquire()
+        try:
+            if (self._faulted or not self._connected or self._pending is not None
+                    or self._sm.state != mp.IDLE):
+                return
+            outcome = await self._send_ordinary("M114", generation=generation, _lock_held=True)
+            if outcome.outcome == "ok":
+                for line in outcome.lines:
+                    if mp.parse_m114(line) is not None:
+                        self._apply_position(line)
+                        break
+        finally:
+            self._ordinary_lock.release()
+
+    async def _poll_m27(self, generation: int) -> None:
+        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+            return
+        await self._ordinary_lock.acquire()
+        try:
+            if (self._faulted or not self._connected or self._pending is not None
+                    or self._sm.state != mp.IDLE):
+                return
+            outcome = await self._send_ordinary("M27", generation=generation, _lock_held=True)
+            card_error = self._card_error(outcome.lines)
+            if outcome.outcome not in ("ok", "error") and not card_error:
+                # A lost reply, a halt or a lost link: the path that resolved the command already set the state and
+                # published the honest reason. The SD state is unknown now, but this is no card error.
+                self._drop_listing()
+                self._sd_print_active = False
+                self._clear_control_state()
+                self.state.filename = ""
+                self.state.progress = None
+                self.publish()
+                return
+            if outcome.outcome != "ok" or card_error:
+                self._drop_listing()
+                self._sd_print_active = False
+                self._clear_control_state()
+                self.state.filename = ""
+                self.state.progress = None
+                if self.state.status in ("printing", "paused", "unknown"):
+                    self.state.status = "standby"
+                if card_error:
+                    text = tr("No SD card: the printer could not open the card.")
+                else:
+                    text = outcome.error or tr("The SD card could not be listed.")
+                self.state.error = _clean(text, 200)
+                self._add_alert("card_error", "critical", text)
+                self.publish()
+                return
+            found = False
+            for line in outcome.lines:
+                if self._application_m27(line) is not None:
+                    found = True
+                    break
+            if found:
+                self.publish()
+            else:
+                log.debug("%s: M27 answer had no SD state line",
+                          self.cfg.get("name") or self.cfg.get("id"))
+        finally:
+            self._ordinary_lock.release()
+
+    # --- emergency path (the only priority write) ----------------------------------------------------
+
+    async def emergency_stop(self) -> EmergencyStopResult:
+        name = self.cfg.get("name") or self.cfg.get("id")
+        if self.caps.get("EMERGENCY_PARSER") is not True:
+            return EmergencyStopResult("failed", tr("This printer firmware has no emergency parser (M112 is not "
+                                                     "offered). Switch the printer off at the power switch."))
+        port = self._port
+        if port is None or not self._accept_writes or self._faulted or self._closing:
+            result = self._emergency_failed(tr("The port is not open: switch the printer off at the power switch."))
+            return result
+        acquired = self._write_lock.acquire(timeout=EMERGENCY_LOCK_S)
+        if not acquired:
+            result = self._emergency_failed(tr("The emergency stop could not be written in time: switch the printer "
+                                                "off at the power switch."))
+            return result
+        try:
+            if self._port is None or not self._accept_writes:
+                return self._emergency_failed(tr("The port is not open: switch the printer off at the power "
+                                                  "switch."))
+            port.write(b"M112\r\n")
+        except Exception as exc:
+            return self._emergency_failed(tr("The emergency stop could not be written ({error}): switch the printer "
+                                              "off at the power switch.", error=_clean(exc, 120)))
+        finally:
+            self._write_lock.release()
+        # Written: atomically halt the state machine, abort any pending command, clear the queue.
+        result = self._sm.emergency_halt()
+        if self._pending is not None:
+            lines = list(self._pending.lines)
+            command = self._pending.command
+            self._resolve_pending(CommandOutcome("aborted", command, lines, tr("aborted by emergency stop")))
+        if self._queue is not None:
+            while True:
+                try:
+                    self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+        task = self._poller_task
+        if task is not None and not task.done():
+            task.cancel()
+        self._sd_print_active = False
+        self._job_state_unknown = False
+        self._faulted = True
+        self._connected = False
+        self._accept_writes = False
+        self.state.online = False
+        self.state.status = "offline"
+        self.state.message = tr("Emergency stop (M112) was written; the halt is unconfirmed. Check the printer and "
+                                "switch it off at the power switch if it is still moving or heating. Then switch the "
+                                "printer off and on again and Connect.")
+        self._add_alert("emergency_stop", "critical", self.state.message)
+        self.publish()
+        log.info("%s: Marlin M112 written (halt unconfirmed)", name)
+        return EmergencyStopResult("sent", "")
+
+    def _emergency_failed(self, error: str) -> EmergencyStopResult:
+        self._faulted = True
+        self._connected = False
+        self._accept_writes = False
+        self._sm.halt(error)
+        self._fail_pending("not_confirmed", error)
+        if self._queue is not None:
+            while True:
+                try:
+                    self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+        task = self._poller_task
+        if task is not None and not task.done():
+            task.cancel()
+        self.state.online = False
+        self.state.status = "offline"
+        self.state.message = tr("The emergency stop failed: {error} Cut the power at the power switch now.",
+                                error=error)
+        self._add_alert("emergency_stop_failed", "critical", self.state.message)
+        self.publish()
+        log.info("%s: Marlin M112 failed (%s)", self.cfg.get("name") or self.cfg.get("id"), _clean(error, 120))
+        self._schedule_close()
+        return EmergencyStopResult("failed", error)
+
+    # --- SD card: listing and control (stage 1, ADR 0007) --------------------------------------------
+
+    @staticmethod
+    def _card_error(lines) -> bool:
+        for raw in lines or []:
+            low = str(raw or "").strip().lower()
+            if ("sd open failed" in low or "no sd card" in low or "card failed" in low
+                    or "card not present" in low or "sdcard not" in low or "sd init fail" in low):
+                return True
+        return False
+
+    def _entries_from_m20(self, lines) -> list[dict]:
+        entries: list[dict] = []
+        for entry in mp.parse_m20(lines):
+            valid = entry.valid
+            try:
+                self.validate_upload_name(entry.short_name)
+            except UnsafeFilename:
+                valid = False
+            entries.append({"name": entry.short_name, "size": entry.size, "modified": None,
+                            "long_name": entry.long_name, "valid": valid, "startable": valid})
+        return entries
+
+    def _no_card_error(self) -> PrinterError:
+        self._drop_listing()
+        return PrinterError(tr("No SD card: the printer could not open the card."))
+
+    async def _mount_sd(self, generation: int) -> None:
+        self._drop_listing()
+        outcome = await self._send_ordinary("M21", generation=generation, _lock_held=True)
+        if outcome.outcome != "ok":
+            self._drop_listing()
+            raise PrinterError(outcome.error or tr("The SD card could not be mounted."))
+        if self._card_error(outcome.lines):
+            raise self._no_card_error()
+
+    async def _fresh_m20(self, generation: int) -> list[dict]:
+        outcome = await self._send_ordinary("M20", generation=generation, _lock_held=True)
+        if outcome.outcome != "ok" or self._card_error(outcome.lines):
+            if outcome.outcome == "ok" or self._card_error(outcome.lines):
+                raise self._no_card_error()
+            self._drop_listing()
+            raise PrinterError(outcome.error or tr("The SD card could not be listed."))
+        entries = self._entries_from_m20(outcome.lines)
+        self._listing = list(entries)
+        self._listing_generation = self._generation
+        return entries
+
+    async def list_files(self) -> list[dict]:
+        self._require_sd()
+        self._require_connected()
+        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+            raise PrinterError(tr("The printer is busy; the SD card list was not loaded."))
+        await self._ordinary_lock.acquire()
+        try:
+            if not self._connected or self._faulted:
+                raise PrinterError(tr("The printer is not connected."))
+            generation = self._generation
+            await self._mount_sd(generation)
+            if generation != self._generation:
+                raise PrinterError(tr("The connection changed; the SD card list was not loaded."))
+            entries = await self._fresh_m20(generation)
+            self.publish()
+            return entries
+        finally:
+            self._ordinary_lock.release()
+
+    async def _call_guard(self, guard, name: str) -> None:
+        if guard is None:
+            return
+        result = guard()
+        if inspect.isawaitable(result):
+            result = await result
+        if isinstance(result, str) and result:
+            raise PrinterError(result)
+        if result is False:
+            raise PrinterError(tr("{name}: the send guard refused the command.", name=name))
+
+    async def start_print(self, filename: str, guard=None) -> None:
+        self._require_sd()
+        self._require_connected()
+        selected = self.validate_upload_name(filename)
+        name = self.cfg.get("name") or self.cfg.get("id") or ""
+        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+            raise PrinterError(tr("{name}: {file} was not started – the printer is busy.", name=name, file=selected))
+        await self._ordinary_lock.acquire()
+        try:
+            if not self._connected or self._faulted:
+                raise PrinterError(tr("{name}: {file} was not started – the printer is not connected.",
+                                      name=name, file=selected))
+            generation = self._generation
+            # 1) mount, 2) fresh list, 3) exact short-name match, 4) guard, M23, guard, M24
+            try:
+                await self._mount_sd(generation)
+                if generation != self._generation:
+                    raise PrinterError(tr("the connection changed"))
+                entries = await self._fresh_m20(generation)
+            except PrinterError as exc:
+                raise PrinterError(tr("{name}: {file} was not started – {error}", name=name, file=selected,
+                                      error=exc)) from exc
+            match = next((e for e in entries if e["name"] == selected and e["valid"]), None)
+            if match is None:
+                self._drop_listing()
+                raise PrinterError(tr("{name}: {file} was not started – it is not in the fresh SD card list.",
+                                      name=name, file=selected))
+            try:
+                await self._call_guard(guard, name)
+            except Exception as exc:
+                raise PrinterError(tr("{name}: {file} was not started – {error}", name=name, file=selected,
+                                      error=exc)) from exc
+            outcome = await self._send_ordinary(f"M23 {match['name']}", generation=generation, _lock_held=True)
+            if outcome.outcome != "ok" or self._card_error(outcome.lines):
+                if self._card_error(outcome.lines):
+                    self._drop_listing()
+                    raise PrinterError(tr("{name}: {file} was not started – no SD card.", name=name, file=selected))
+                self._drop_listing()
+                raise PrinterError(tr("{name}: {file} was not started – {error}", name=name, file=selected,
+                                      error=outcome.error or tr("M23 was refused")))
+            if any("file not found" in str(line).lower() for line in outcome.lines):
+                self._drop_listing()
+                raise PrinterError(tr("{name}: {file} was not started – the file was not found on the card.",
+                                      name=name, file=selected))
+            try:
+                await self._call_guard(guard, name)
+            except Exception as exc:
+                raise PrinterError(tr("{name}: the file was selected but not started – {error}", name=name,
+                                      error=exc)) from exc
+            outcome = await self._send_ordinary("M24", generation=generation, _lock_held=True)
+            if outcome.outcome != "ok" or self._card_error(outcome.lines):
+                if self._card_error(outcome.lines):
+                    self._drop_listing()
+                raise PrinterError(tr("{name}: the file was selected but not started – {error}", name=name,
+                                      error=outcome.error or tr("M24 was refused")))
+            if any("no sd file selected" in str(line).lower() for line in outcome.lines):
+                raise PrinterError(tr("{name}: the file was selected but not started – the printer lost the selection.",
+                                      name=name))
+            self._sd_print_active = True
+            self._job_state_unknown = False
+            self._control_intent = ""
+            self.state.filename = match["name"]
+            self.state.progress = 0.0
+            self.state.status = "printing"
+            self.publish()
+        finally:
+            self._ordinary_lock.release()
+
+    async def _confirm_m27(self, generation: int) -> None:
+        intent = self._control_intent
+        outcome = await self._send_ordinary("M27", control=True, generation=generation, _lock_held=True)
+        if outcome.outcome != "ok":
+            self._clear_control_state()
+            raise PrinterError(outcome.error or tr("The confirming M27 got no answer."))
+        report = None
+        report_line = None
+        for line in outcome.lines:
+            parsed = mp.parse_m27(line)
+            if parsed is not None:
+                report, report_line = parsed, line
+                break
+        if report is None:
+            self._clear_control_state()
+            self.state.status = "unknown"
+            self.publish()
+            raise PrinterError(tr("The printer did not confirm the requested state: its M27 answer had no usable "
+                                  "SD state."))
+        matches = report.printing if intent in ("pause", "resume") else not report.printing
+        if not matches:
+            self._clear_control_state()
+            self.state.status = "unknown"
+            self.publish()
+            raise PrinterError(tr("The printer did not confirm the requested state: the M27 answer contradicts "
+                                  "the control command."))
+        self._application_m27(report_line)
+        self.publish()
+
+    async def pause(self) -> None:
+        self._require_sd()
+        self._require_connected()
+        name = self.cfg.get("name") or self.cfg.get("id") or ""
+        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+            raise PrinterError(tr("{name}: the print was not paused – the printer is busy.", name=name))
+        await self._ordinary_lock.acquire()
+        try:
+            if not self._connected or self._faulted:
+                raise PrinterError(tr("The printer is not connected."))
+            generation = self._generation
+            previous = self.state.status
+            self._control_intent = "pause"
+            self._actions_since_m27.clear()
+            self._job_state_unknown = True
+            self.state.status = "unknown"
+            outcome = await self._send_ordinary("M25", control=True, generation=generation, _lock_held=True)
+            if outcome.outcome != "ok" or self._card_error(outcome.lines):
+                if self._card_error(outcome.lines):
+                    self._drop_listing()
+                    raise self._no_card_error()
+                self._job_state_unknown = False
+                self._control_intent = ""
+                self.state.status = previous
+                self.publish()
+                raise PrinterError(outcome.error or tr("The printer did not accept M25."))
+            self.publish()
+            await self._confirm_m27(generation)
+        finally:
+            self._ordinary_lock.release()
+
+    async def resume(self, guard=None) -> None:
+        self._require_sd()
+        self._require_connected()
+        name = self.cfg.get("name") or self.cfg.get("id") or ""
+        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+            raise PrinterError(tr("{name}: the print was not resumed – the printer is busy.", name=name))
+        await self._ordinary_lock.acquire()
+        try:
+            if not self._connected or self._faulted:
+                raise PrinterError(tr("The printer is not connected."))
+            generation = self._generation
+            previous = self.state.status
+            try:
+                await self._call_guard(guard, name)
+            except Exception as exc:
+                raise PrinterError(tr("{name}: the print was not resumed – {error}", name=name, error=exc)) from exc
+            self._control_intent = "resume"
+            self._actions_since_m27.clear()
+            self._job_state_unknown = True
+            self.state.status = "unknown"
+            outcome = await self._send_ordinary("M24", control=True, generation=generation, _lock_held=True)
+            if outcome.outcome != "ok" or self._card_error(outcome.lines):
+                if self._card_error(outcome.lines):
+                    self._drop_listing()
+                    raise self._no_card_error()
+                self._job_state_unknown = False
+                self._control_intent = ""
+                self.state.status = previous
+                self.publish()
+                raise PrinterError(outcome.error or tr("The printer did not accept M24."))
+            self.publish()
+            await self._confirm_m27(generation)
+        finally:
+            self._ordinary_lock.release()
+
+    async def cancel(self) -> None:
+        self._require_sd()
+        self._require_connected()
+        name = self.cfg.get("name") or self.cfg.get("id") or ""
+        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+            raise PrinterError(tr("{name}: the print was not cancelled – the printer is busy.", name=name))
+        await self._ordinary_lock.acquire()
+        try:
+            if not self._connected or self._faulted:
+                raise PrinterError(tr("The printer is not connected."))
+            generation = self._generation
+            previous = self.state.status
+            self._control_intent = "cancel"
+            self._actions_since_m27.clear()
+            self._job_state_unknown = True
+            self.state.status = "unknown"
+            outcome = await self._send_ordinary("M524", control=True, generation=generation, _lock_held=True)
+            if outcome.outcome == "error" and "unknown command" in (outcome.error or "").lower():
+                self._job_state_unknown = False
+                self._control_intent = ""
+                self.state.status = previous
+                self.publish()
+                raise PrinterError(tr("{name}: the firmware does not know M524 (older firmware): the print was not "
+                                      "stopped. Pause it with M25 and stop it at the printer's display or power switch.",
+                                      name=name))
+            if outcome.outcome != "ok" or self._card_error(outcome.lines):
+                if self._card_error(outcome.lines):
+                    self._drop_listing()
+                    raise self._no_card_error()
+                self._job_state_unknown = False
+                self._control_intent = ""
+                self.state.status = previous
+                self.publish()
+                raise PrinterError(outcome.error or tr("The printer did not accept M524."))
+            self.publish()
+            await self._confirm_m27(generation)
+        finally:
+            self._ordinary_lock.release()
+
+    async def set_temperature(self, heater_id: str, target: float) -> None:
+        raise NotSupported(tr("Setting temperatures over USB is not available for this printer yet."))
+
+    async def set_fan(self, fan_id: str, speed: float) -> None:
+        raise NotSupported(tr("Setting fans over USB is not available for this printer yet."))
+
+    async def heaters_off(self) -> None:
+        raise NotSupported(tr("AMPI cannot switch off the heaters of a Marlin printer over USB in stage 1: switch "
+                              "the heaters off at the printer's display or at the power switch."))
+
+    async def upload(self, filename: str, data: bytes, *args, **kwargs) -> None:
+        raise NotSupported(tr("Send files to this printer is not available for this printer yet."))
+
+    def refresh(self) -> None:
+        self.publish()
+
+
+def mp_max_lines() -> int:
+    return usb.MAX_LINES

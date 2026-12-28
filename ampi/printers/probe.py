@@ -76,6 +76,10 @@ async def family_hint(cfg: dict) -> str:
 
 async def check_connection(cfg: dict, timeout: float = TIMEOUT_S) -> dict:
     """Connects once with a normalized printer entry: {"ok", "message", "hint"}."""
+    if cfg.get("type") == "marlin" and not cfg.get("demo"):
+        # Never probed: opening the port would reset the board, and only an explicit Connect may do that (ADR 0007)
+        return {"ok": False, "message": tr("A Marlin printer over USB is not probed here. Save it, then press "
+                                             "Connect on its card or in Control."), "hint": ""}
     driver = create_driver(cfg, lambda state: None)
     if driver.kind == "unavailable":     # building block off, missing or broken: no connection, no port guessing
         return {"ok": False, "message": driver.reason, "hint": ""}

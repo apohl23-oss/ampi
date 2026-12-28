@@ -25,6 +25,7 @@ BUILT_IN = (
     ("printer.reprap", "reprap", N_("RepRapFirmware (Duet)"), "reprap", "RepRapPrinter"),
     ("printer.octoprint", "octoprint", N_("OctoPrint"), "octoprint", "OctoPrintPrinter"),
     ("printer.prusalink", "prusalink", N_("PrusaLink (Prusa)"), "prusalink", "PrusaLinkPrinter"),
+    ("printer.marlin", "marlin", N_("Marlin (USB)"), "marlin", "MarlinPrinter"),
     ("printer.demo", "demo", N_("Demo (simulated)"), "demo", "DemoPrinter"),
 )
 BUILT_IN_API = ">=1.0,<2"
@@ -50,6 +51,11 @@ def _driver_type(cfg: dict) -> tuple[type | None, str]:
     """The driver class for a printer type, or None plus the reason why there is none. Asking a building block
     loads its module, so this is where the code of a building block runs for the first time – and only here."""
     printer_type = str(cfg.get("type") or "moonraker")      # no type at all still means Moonraker
+    if printer_type == "marlin" and cfg.get("demo"):
+        # The seeded demo Marlin printer: simulated in demo.py, never a real serial port (ampi serve --demo)
+        from .demo import DemoMarlinPrinter
+
+        return DemoMarlinPrinter, ""
     plugin = plugins.REGISTRY.find("printer", printer_type)
     if plugin is None:
         return None, tr("No building block for the printer type “{type}”.", type=printer_type)

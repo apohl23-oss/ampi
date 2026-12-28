@@ -26,7 +26,7 @@ from .printers.probe import check_connection
 
 log = logging.getLogger(__name__)
 
-SETUP_TYPES = ("moonraker", "bambu", "flashforge", "reprap", "octoprint", "prusalink")
+SETUP_TYPES = ("moonraker", "bambu", "flashforge", "reprap", "octoprint", "prusalink", "marlin")
 # OctoPrint pairing stashes, keyed by an opaque token: the granted API key stays server-side here and is
 # consumed by add_printer (never sent to the browser). Entries die after 180 s or on any terminal state.
 _OCTOPRINT_PAIRING: dict = {}
@@ -74,7 +74,8 @@ DEMO_STREAMS = [
 
 def demo(hub) -> bool:
     printers = hub.config.get("printers") or []
-    return bool(printers) and all(p.get("type") == "demo" for p in printers)
+    # The seeded demo Marlin printer counts as a demo printer too (its flag, never a real port)
+    return bool(printers) and all(p.get("type") == "demo" or p.get("demo") for p in printers)
 
 
 def disabled_device_blocks() -> list[dict]:
@@ -453,7 +454,12 @@ def add_routes(app: web.Application, hub_key) -> None:
         if any(same_printer(entry, p) for p in hub.config.get("printers") or []):
             # e.g. a setup card in the chat shown again after a reload: the printer is there already
             return web.json_response({"ok": False, "added": False, "message": tr("This printer is set up already.")})
-        if demo(hub) and entry.get("type") in ("octoprint", "prusalink"):
+        if entry.get("type") == "marlin":
+            # The USB check already asked the board (M115) and found the port and baud rate; opening the port
+            # again here would reset the board a second time, so nothing is probed over a network address.
+            result = {"ok": True, "message": tr("{name}: the board answered the USB check as a Marlin printer.",
+                                                  name=entry.get("name") or tr("Marlin (USB)")), "hint": ""}
+        elif demo(hub) and entry.get("type") in ("octoprint", "prusalink"):
             result = {"ok": True, "message": "", "hint": ""}   # demo: the pairing already answered canned
         else:
             result = await check_connection(entry)
@@ -526,6 +532,25 @@ def printer_entry(data: dict, demo_mode: bool = False) -> dict:
     kind = str(data.get("type") or "")
     if kind not in SETUP_TYPES:
         raise ValueError(tr("Unknown printer type."))
+    if kind == "marlin":
+        # A Marlin board behind a USB serial port: the port and baud rate come from the setup USB check
+        # (or the settings), never from a network address.
+        port = str(data.get("port") or "").strip()
+        if not port or len(port) > 120 or any(c in port for c in "\r\n"):
+            raise ValueError(tr("Please enter the serial port of the printer, e.g. COM3."))
+        try:
+            baud = int(data.get("baud") or 115200)
+        except (TypeError, ValueError):
+            baud = 115200
+        name = str(data.get("name") or "").strip()[:60]
+        entry = {"type": "marlin", "port": port, "baud": baud if baud in (115200, 250000) else 115200,
+                 "name": name or tr("Marlin (USB)"), "enabled": True,
+                 "allow_unverified_port": bool(data.get("allow_unverified_port", False)),
+                 # The thermal risk is never accepted at setup (ADR 0007): only a user Start/Resume confirmation does.
+                 "thermal_risk_accepted": False}
+        if demo_mode:       # in the demo every added Marlin printer is the simulated one; no port is opened
+            entry["demo"] = True
+        return entry
     host = str(data.get("host") or "").strip()
     if not HOST_RE.fullmatch(host):
         raise ValueError(tr("Please enter the address of the printer, e.g. 192.168.1.50."))
@@ -592,6 +617,8 @@ def same_printer(a: dict, b: dict) -> bool:
     router gave the old address of one to the other)."""
     if a.get("serial") and b.get("serial"):
         return a["serial"] == b["serial"]
+    if a.get("type") == "marlin" and b.get("type") == "marlin":
+        return bool(a.get("port")) and a.get("port") == b.get("port")
     return bool(a.get("host")) and (a.get("type"), a.get("host"), a.get("port")) == (b.get("type"), b.get("host"),
                                                                                     b.get("port"))
 

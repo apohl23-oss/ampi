@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import inspect
 import json
 import logging
 import re
@@ -36,9 +37,9 @@ from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, 
                             same_print, size_text)
 from .printqueue import PrintQueue, check_copies, clean_reference
 from .setup_jobs import Installer
-from .printers.base import (CALIBRATION_READY, calibration_label, calibration_plate, check_auto_off,
-                            check_calibration, check_extrude, check_jog, check_level, check_prompt_answer,
-                            check_z_offset, plate_label)
+from .printers.base import (CALIBRATION_READY, EmergencyStopResult, calibration_label, calibration_plate,
+                            check_auto_off, check_calibration, check_extrude, check_jog, check_level,
+                            check_prompt_answer, check_z_offset, plate_label)
 
 MOTION_ACTIONS = ("jog", "home", "extrude")
 # An object id goes into a G-code line (Klipper: EXCLUDE_OBJECT NAME=…): nothing in it may end the name or add a command
@@ -707,12 +708,17 @@ class Hub:
             elif "pause" in event.action and driver.state.status == "printing":
                 await driver.pause()
                 done.append(tr("I paused the print."))
-            if "heaters_off" in event.action:
+        except Exception as exc:
+            done.append(tr("The automatic reaction failed: {error}", error=exc))
+        if "heaters_off" in event.action:
+            try:
                 await driver.heaters_off()
                 await self.preheater.stop(event.printer_id)
                 done.append(tr("The heaters are switched off."))
-        except Exception as exc:
-            done.append(tr("The automatic reaction failed: {error}", error=exc))
+            except NotSupported as exc:
+                done.append(str(exc))
+            except Exception as exc:
+                done.append(tr("The automatic reaction failed: {error}", error=exc))
         return " ".join(done)
 
     def should_announce(self, event: Event) -> bool:
@@ -861,6 +867,18 @@ class Hub:
             return tr("{name}: cancel print", name=name)
         if action == "heaters_off":
             return tr("{name}: switch off all heaters", name=name)
+        if action == "reconnect":
+            return tr("{name}: opening the port may reset the printer and end a running print. Connect?", name=name)
+        if action == "disconnect":
+            if state.kind != "marlin":
+                raise PrinterError(tr("Only a Marlin printer over USB is disconnected by hand; the others keep their connection."))
+            return tr("{name}: close the USB port (Disconnect)", name=name)
+        if action == "emergency_stop":
+            if not state.can_emergency_stop:
+                raise PrinterError(tr("AMPI cannot send an emergency stop (M112) to this printer. Switch it off at the power switch."))
+            if state.kind == "marlin":    # ADR 0007: M112 has no acknowledgement; the halt stays unconfirmed
+                return tr("{name}: emergency stop (M112) was written; the halt is unconfirmed. Check the printer and switch it off at the power switch if it is still moving or heating. Then switch the printer off and on again and Connect.", name=name)
+            return tr("{name}: emergency stop (M112) – motors and heaters off at once", name=name)
         if action == "firmware_restart":
             if not state.can_emergency_stop:
                 raise PrinterError(tr("AMPI cannot restart the firmware of this printer."))
@@ -990,16 +1008,91 @@ class Hub:
             raise PrinterError(tr("{name}: that would skip every object left. Cancel the print instead.", name=name))
         return chosen
 
-    async def perform(self, printer_id: str, action: str, params: dict, source: str = "user") -> str:
+    def _accepts_guard(self, driver: PrinterDriver, method: str) -> bool:
+        try:
+            params = inspect.signature(getattr(type(driver), method)).parameters
+        except (TypeError, ValueError):
+            return False
+        return "guard" in params
+
+    def _thermal_warning(self, driver: PrinterDriver, printer_id: str) -> str:
+        warning = getattr(driver, "thermal_warning", "")
+        if not isinstance(warning, str) or not warning:
+            return ""
+        cfg = self.config.printer(printer_id) or {}
+        accepted = bool(cfg.get("thermal_risk_accepted", False)) or bool(getattr(driver, "thermal_risk_accepted", False))
+        return "" if accepted else warning
+
+    def _guard_for(self, printer_id: str, driver: PrinterDriver, action: str, source: str, params: dict):
+        epoch = self._stop_epoch
+        generation = getattr(driver, "generation", None)
+        name = driver.state.name
+
+        def guard():
+            if getattr(driver, "generation", None) != generation:
+                raise PrinterError(tr("{name}: the connection changed; the file was not started.", name=name))
+            if self._stop_epoch != epoch:
+                raise PrinterError(tr("{name}: emergency stop; the file was not started.", name=name))
+            if params.get("force") and source != "user":
+                raise PrinterError(tr("{name}: only the user may skip the check; the file was not started.", name=name))
+            state = driver.state
+            policy.check(state, "start_print" if action == "start_print" else "resume",
+                         lock=self.lock_of(printer_id), now=time.time())
+            if action == "start_print" and (state.status in ACTIVE or state.status == "busy"):
+                raise PrinterError(tr("{name}: a print is running or the printer is busy; nothing was started.",
+                                      name=name))
+            return True
+        return guard
+
+    async def perform(self, printer_id: str, action: str, params: dict, source: str = "user",
+                      accept_thermal_risk: bool = False) -> str:
         driver = self.driver(printer_id)
+        if accept_thermal_risk and (source != "user" or action not in ("start_print", "resume")):
+            raise PrinterError(tr("The thermal risk can only be accepted by the user when starting or resuming a print."))
+        if action in ("reconnect", "disconnect") and source != "user":
+            raise PrinterError(tr("Only the user can connect to the printer."))
         description = await self.describe(printer_id, action, params)
         if action == "printer_setting":
             return await self._apply_setting(printer_id, params, description, source)
         forced = action == "start_print" and bool(params.get("force")) and source == "user"
+        if action in ("start_print", "resume"):
+            warning = self._thermal_warning(driver, printer_id)
+            if warning:
+                if accept_thermal_risk:
+                    printers = [dict(p, thermal_risk_accepted=True) if p["id"] == printer_id else p
+                                for p in self.config.data["printers"]]
+                    self.config.update({"printers": printers})
+                    setter = getattr(driver, "set_thermal_risk_accepted", None)
+                    if callable(setter):
+                        setter(True)
+                else:
+                    raise CheckBlocked(tr("{name}: {warning}", name=driver.state.name, warning=warning),
+                                       "thermal_warning")
+        if action == "reconnect":
+            await driver.reconnect()
+            await self._action_event(printer_id, driver.state.name, description, source, False)
+            return tr("Done: {action}.", action=description)
+        if action == "disconnect":
+            await driver.close()
+            await self._action_event(printer_id, driver.state.name, description, source, False)
+            return tr("Done: {action}.", action=description)
+        if action == "emergency_stop":
+            await self.preheater.stop(printer_id)
+            result = await driver.emergency_stop()
+            await self._action_event(printer_id, driver.state.name, description, source, False)
+            if isinstance(result, EmergencyStopResult) and result.outcome == "sent":
+                return tr("{name}: emergency stop (M112) was written; the halt is unconfirmed. Check the printer and switch it off at the power switch if it is still moving or heating. Then switch the printer off and on again and Connect.", name=driver.state.name)
+            if isinstance(result, EmergencyStopResult) and result.outcome == "failed":
+                return tr("{name}: the emergency stop failed: {error} Cut the power at the power switch now.", name=driver.state.name, error=result.error)
+            return tr("Done: {action}.", action=description)
         if action == "pause":
             await driver.pause()
         elif action == "resume":
-            await driver.resume()
+            guard = self._guard_for(printer_id, driver, "resume", source, params)
+            if self._accepts_guard(driver, "resume"):
+                await driver.resume(guard=guard)
+            else:
+                await driver.resume()
         elif action == "cancel":
             await driver.cancel()
         elif action == "heaters_off":
@@ -1024,7 +1117,11 @@ class Hub:
                 # Binding check before every print start, whoever asks for it; only a user may skip it.
                 if not forced and driver.provides("start_print"):
                     await self._check_before_print(driver, printer_id, params["file"])
-                await driver.start_print(params["file"])
+                guard = self._guard_for(printer_id, driver, "start_print", source, params)
+                if self._accepts_guard(driver, "start_print"):
+                    await driver.start_print(params["file"], guard=guard)
+                else:
+                    await driver.start_print(params["file"])
         elif action == "jog":
             await driver.jog(*check_jog(params["axis"], params["distance"]))
         elif action == "home":
@@ -1137,7 +1234,9 @@ class Hub:
         """Stops every printer: cancels what prints, switches off every heater and preheat, holds the print queues
         (every plate counts as used until somebody confirms it clear) and drops what the AI proposed. A file on its way
         to a printer is not started. hard: printers with an emergency stop (Klipper, RepRapFirmware) get M112 –
-        motors and heaters off at once, no parking, a firmware restart afterwards; the others are cancelled.
+        motors and heaters off at once, no parking, a firmware restart afterwards; a Marlin printer over USB also
+        gets M112, but the halt is unconfirmed there and needs a power cycle and Connect (no firmware restart);
+        the others are cancelled.
 
         All printers at the same time, so a slow one holds up nobody; the answer comes after EMERGENCY_WAIT_S at the
         latest, printers still busy stopping carry on. Not a replacement for the printer's own emergency switch."""
@@ -1156,20 +1255,28 @@ class Hub:
         for pid, task in tasks.items():
             name = self.drivers[pid].state.name if pid in self.drivers else pid
             if task.done():
-                ok, text = task.result()
+                ok, text, outcome = task.result()
             else:
-                ok, text = None, tr("{name}: still stopping – the printer finishes its current move first.",
-                                    name=name)
-            results.append({"printer_id": pid, "name": name, "ok": ok, "text": text})
+                ok, text, outcome = None, tr("{name}: still stopping – the printer finishes its current move first.",
+                                             name=name), "pending"
+            results.append({"printer_id": pid, "name": name, "ok": ok, "outcome": outcome, "text": text})
         lines = " ".join(r["text"] for r in results) or tr("No printer is set up.")
         title = tr("Emergency stop (hard, M112)") if hard else tr("Emergency stop")
         text = tr("{title} by {source}: {results}", title=title,
                   source=tr("the user") if source == "user" else source, results=lines)
         await self.handle_event(Event("", "AMPI", "emergency_stop", "critical", text))
-        return {"ok": all(r["ok"] for r in results), "hard": hard, "printers": results, "text": text}
+        failed = any(r["outcome"] == "failed" or r["ok"] is False for r in results)
+        sent = any(r["outcome"] == "sent" for r in results)
+        if failed:
+            top_ok, top_outcome = False, "failed"
+        elif sent:
+            top_ok, top_outcome = None, "sent"
+        else:
+            top_ok, top_outcome = all(bool(r["ok"]) for r in results), "done"
+        return {"ok": top_ok, "outcome": top_outcome, "hard": hard, "printers": results, "text": text}
 
-    async def _stop_printer(self, driver: PrinterDriver, hard: bool) -> tuple[bool, str]:
-        """One printer of the emergency stop: (stopped, what happened). Never raises."""
+    async def _stop_printer(self, driver: PrinterDriver, hard: bool) -> tuple[bool | None, str, str]:
+        """One printer of the emergency stop: (stopped, what happened, outcome). Never raises."""
         state = driver.state
         name = state.name
         try:
@@ -1177,16 +1284,28 @@ class Hub:
         except Exception as exc:
             log.warning("%s: preheat not ended: %s", name, exc)
         if not state.online or state.status == "offline":
-            return False, tr("{name}: not reachable – stop it on the printer.", name=name)
+            return False, tr("{name}: not reachable – stop it on the printer.", name=name), "failed"
         if not state.can_control:
-            return False, tr("{name}: AMPI may only watch this printer – stop it on the printer.", name=name)
+            return False, tr("{name}: AMPI may only watch this printer – stop it on the printer.", name=name), "failed"
         if hard and state.can_emergency_stop:
             try:
-                await driver.emergency_stop()
-                return True, tr("{name}: emergency stop (M112), motors and heaters off. Restart the firmware before "
-                                "the next print.", name=name)
+                result = await driver.emergency_stop()
             except Exception as exc:           # then at least cancel and switch the heaters off
                 log.warning("%s: emergency stop failed: %s", name, exc)
+            else:
+                if isinstance(result, EmergencyStopResult):
+                    if result.outcome == "sent":
+                        return None, tr("{name}: emergency stop (M112) was written; the halt is unconfirmed. Check the "
+                                        "printer and switch it off at the power switch if it is still moving or heating. "
+                                        "Then switch the printer off and on again and Connect.", name=name), "sent"
+                    return False, tr("{name}: the emergency stop failed: {error} Cut the power at the power switch now.",
+                                     name=name, error=result.error), "failed"
+                if state.kind == "marlin":    # a Marlin driver without an EmergencyStopResult still gets no confirmed-halt text
+                    return None, tr("{name}: emergency stop (M112) was written; the halt is unconfirmed. Check the "
+                                    "printer and switch it off at the power switch if it is still moving or heating. "
+                                    "Then switch the printer off and on again and Connect.", name=name), "sent"
+                return True, tr("{name}: emergency stop (M112), motors and heaters off. Restart the firmware before "
+                                "the next print.", name=name), "done"
         done, ok = [], True
         if state.status in ACTIVE:
             try:
@@ -1198,10 +1317,13 @@ class Hub:
         try:
             await driver.heaters_off()
             done.append(tr("heaters off"))
+        except NotSupported as exc:
+            ok = False
+            done.append(str(exc))
         except Exception as exc:
             ok = False
             done.append(tr("switching off the heaters failed ({error})", error=exc))
-        return ok, tr("{name}: {done}.", name=name, done=", ".join(done))
+        return ok, tr("{name}: {done}.", name=name, done=", ".join(done)), "done" if ok else "failed"
 
     async def send_file(self, printer_id: str, filename: str, data: bytes, *, start: bool = True,
                         mapping: dict | None = None, leveling: bool = False, force: bool = False,
@@ -1998,6 +2120,9 @@ class Hub:
     async def _check_before_print(self, driver: PrinterDriver, printer_id: str, filename: str) -> None:
         """Refuses a print start when the G-code check finds errors or cannot read the file."""
         name = driver.state.name
+        if driver.start_check_mode(filename) == "unchecked":
+            raise CheckBlocked(tr("{name}: AMPI could not check this file: the printer cannot read it back, so the "
+                                  "G-code check did not run. Print it anyway?", name=name), "unchecked")
         try:
             data = await driver.download(filename)
         except NotSupported:

@@ -310,7 +310,7 @@ mDNS-Diensttypen (OctoPrint, PrusaLink, Crealitys eigener Typ, `_http._tcp` für
 (Creality außerhalb von Klipper/Moonraker, Elegoo, Snapmaker 2 und FlashForge-Modelle, die sein
 Treiber nicht kennt) werden als *noch nicht unterstützt* aufgelistet, damit du siehst, dass sie gefunden wurden.
 OctoPrint-Drucker haben einen Treiber (Kopplung über Application Keys in der Einrichtungs-Karte oder ein
-Schlüssel in den Einstellungen) und PrusaLink-Drucker haben einen Treiber (moderne v1-API mit Digest-Anmeldung, Benutzername und dem auf dem Drucker angezeigten Passwort) – neu, noch unbestätigt (siehe Kompatibilitätsliste);
+Schlüssel in den Einstellungen) und PrusaLink-Drucker haben einen Treiber (moderne v1-API mit Digest-Anmeldung, Benutzername und dem auf dem Drucker angezeigten Passwort) – neu, noch unbestätigt (siehe Kompatibilitätsliste). Auch Marlin-Drucker über USB haben einen Treiber (Stufe 1: nur per „Verbinden“, SD-Dateiliste und Start/Anhalten/Fortsetzen/Abbrechen, ungeprüfte Starts) – neu, noch unbestätigt;
 gespeichert wird nichts, bis du einen Drucker hinzufügst. Dieselbe Suche kann der Assistent im Chat ausführen (siehe
 *KI-Chat* oben). Neu, noch unbestätigt – Berichte willkommen
 ([Kompatibilität](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).

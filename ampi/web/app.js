@@ -924,8 +924,13 @@ function openEmergency() {
   const d = $("#estop-dialog");
   const list = Object.values(S.states);
   const hard = list.filter((s) => s.can_emergency_stop && s.online && s.can_control !== false);
+  const hardMarlin = hard.filter((s) => s.kind === "marlin");
+  const hardOther = hard.filter((s) => s.kind !== "marlin");
   const plan = (s) => (!s.online ? t("not reachable – stop it on the printer")
     : s.can_control === false ? t("AMPI may only watch it – stop it on the printer")
+      : s.kind === "marlin" ? (ACTIVE.includes(s.status)
+        ? t("cancel the print; switch heaters off at the printer's display or power switch")
+        : t("switch heaters off at the printer's display or power switch"))
       : ACTIVE.includes(s.status) ? t("cancel the print, heaters off") : t("heaters off"));
   const result = h("div", { class: "estop-result", hidden: true, "aria-live": "assertive" });
   const back = h("button", { class: "ghost", type: "button", onclick: () => d.close() }, t("Back"));
@@ -953,8 +958,10 @@ function openEmergency() {
     h("menu", { class: "estop-menu" }, back,
       hard.length ? h("button", { class: "danger outline", type: "button", "data-run": "1", onclick: () => run(true) }, t("Stop hard at once (M112)")) : null,
       h("button", { class: "danger estop-go", type: "button", "data-run": "1", onclick: () => run(false) }, t("Stop all"))),
-    hard.length ? h("p", { class: "muted small" }, t("Hard stop: {printers} switch off motors and heaters at once, without parking, and need a firmware restart afterwards. The others are cancelled.",
-      { printers: hard.map((s) => s.name).join(", ") })) : null);
+    hardOther.length ? h("p", { class: "muted small" }, t("Hard stop: {printers} switch off motors and heaters at once, without parking, and need a firmware restart afterwards. The others are cancelled.",
+      { printers: hardOther.map((s) => s.name).join(", ") })) : null,
+    hardMarlin.length ? h("p", { class: "muted small" }, t("Marlin over USB: {printers} also get the emergency stop (M112), but only written – the halt is unconfirmed. Afterwards switch the printer off and on again and Connect; if it is still moving or heating, switch it off at the power switch.",
+      { printers: hardMarlin.map((s) => s.name).join(", ") })) : null);
   d.showModal();
 }
 $("#estop").addEventListener("click", openEmergency);
@@ -1018,28 +1025,53 @@ function renderControl() {
     return;
   }
   // quiet: no toast on success (jogging, light) – errors are always shown
+  const thermalAlert = (action) => {
+    if (action !== "start_print" && action !== "resume") return null;
+    const live = S.states[id] || s;
+    return (live.alerts || []).find((a) => a.key === "thermal_warning") || null;
+  };
   const act = (action, params = {}, ask = "", quiet = false) => async () => {
-    if (ask && !(await confirmBox(ask))) return;
+    const thermal = thermalAlert(action);
+    const question = thermal && ask ? `${thermal.text} ${ask}` : ask;
+    if (question && !(await confirmBox(question))) return;
     if (action === "start_print" && !params.force) toast(t("Checking the file before printing …"));
-    try {
-      const r = await api(`/api/printers/${encodeURIComponent(id)}/action`, { method: "POST", body: { action, params } });
-      if (!quiet) toast(r.message);
-    } catch (e) {
-      // The check before every print start refused it: only a person can decide to print anyway
-      if (action === "start_print" && (e.code === "gcode_check" || e.code === "unchecked")
-          && await confirmBox(`${e.message} ${t("Print anyway, without the check?")}`, t("Print anyway"))) {
-        return act(action, { ...params, force: true }, "", quiet)();
+    const send = async (p, extra = {}) => {
+      try {
+        const r = await api(`/api/printers/${encodeURIComponent(id)}/action`, {
+          method: "POST", body: { action, params: p, ...extra } });
+        if (!quiet) toast(r.message);
+        return true;
+      } catch (e) {
+        if (e.code === "thermal_warning" && !extra.accept_thermal_risk) {
+          if (await confirmBox(`${e.message} ${t("Accept the thermal risk and continue?")}`, t("Accept and continue")))
+            return send(p, { ...extra, accept_thermal_risk: true });
+        } else if (action === "start_print" && e.code === "unchecked" && !p.force) {
+          // Distinct dialog: AMPI could not read the file from the card, so no G-code check ran
+          if (await confirmBox(t("AMPI could not check this file. Print it anyway?"), t("Print anyway")))
+            return send({ ...p, force: true }, extra);
+        } else if (action === "start_print" && e.code === "gcode_check" && !p.force) {
+          if (await confirmBox(`${e.message} ${t("Print anyway, without the check?")}`, t("Print anyway")))
+            return send({ ...p, force: true }, extra);
+        }
+        toast(e.message, "warn");
+        return false;
       }
-      toast(e.message, "warn");
-    }
+    };
+    return send(params, thermal && !params.force ? { accept_thermal_risk: true } : {});
   };
   const job = h("div", { class: "card" }, h("h3", {}, t("Print job")), h("div", { class: "facts", id: "ctl-status" }),
     h("div", { class: "row" },
+      s.kind === "marlin" && !s.online ? h("button", { class: "plain", id: "ctl-connect",
+        onclick: act("reconnect", {}, t("Opening the port may reset the printer and end a running print. Connect?")) }, t("Connect")) : null,
+      s.kind === "marlin" && s.online ? h("button", { class: "plain", id: "ctl-disconnect",
+        onclick: act("disconnect", {}, t("{name}: close the USB port? A running print keeps going on the printer, but AMPI can no longer pause or stop it.", { name: s.name })) }, t("Disconnect")) : null,
+      s.kind === "marlin" && s.can_emergency_stop ? h("button", { class: "danger", id: "ctl-emergency",
+        onclick: act("emergency_stop", {}, t("{name}: emergency stop (M112) now? It is only written; the halt is unconfirmed. Afterwards switch the printer off and on again and Connect, and switch it off at the power switch if it is still moving or heating.", { name: s.name })) }, t("Emergency stop")) : null,
       h("button", { class: "plain", id: "ctl-pause", onclick: act("pause") }, t("Pause")),
-      h("button", { class: "plain", id: "ctl-resume", onclick: act("resume") }, t("Resume")),
+      h("button", { class: "plain", id: "ctl-resume", onclick: act("resume", {}, t("{name}: resume the print?", { name: s.name })) }, t("Resume")),
       h("button", { class: "danger", id: "ctl-cancel", onclick: act("cancel", {}, t("{name}: cancel the print? This cannot be undone.", { name: s.name })) }, t("Cancel print")),
       h("button", { class: "ghost", onclick: act("heaters_off", {}, t("{name}: turn off all heaters?", { name: s.name })) }, t("Heaters off")),
-      s.can_emergency_stop ? h("button", { class: "plain", id: "ctl-restart", hidden: s.status !== "error",
+      s.can_emergency_stop && s.kind !== "marlin" ? h("button", { class: "plain", id: "ctl-restart", hidden: s.status !== "error",
         onclick: act("firmware_restart", {}, t("{name}: restart the firmware? Do it only when the cause of the stop is cleared.", { name: s.name })) },
         t("Restart firmware")) : null));
 
@@ -1061,7 +1093,8 @@ function renderControl() {
         h("div", { class: "row" },
           s.kind === "flashforge" ? null : h("button", { class: "ghost", "data-keep": "1", onclick: () => checkRemote(id, f.name) }, t("Check")),
           f.path && S.access !== "read" ? h("button", { class: "ghost", "data-keep": "1", onclick: () => downloadStored(id, f.path) }, t("Download")) : null,
-          !(bambu || u1) ? h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print"))
+          f.startable === false || f.valid === false ? h("span", { class: "chip off" }, t("Not startable"))
+          : !(bambu || u1) ? h("button", { class: "plain", onclick: act("start_print", { file: f.name }, t("{name}: print “{file}” now?", { name: s.name, file: f.name })) }, t("Print"))
             : s.can_upload ? h("button", { class: "plain", onclick: () => checkRemote(id, f.name) }, t("Print …")) : null)))
         : [h("p", { class: "muted" }, t("No files found."))]));
       // The Creator 5's LAN interface only lists the most recent files (10 seen) and has no other file listing
@@ -1112,6 +1145,7 @@ function renderControl() {
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))
       : s.can_control === false ? h("div", { class: "notice control-note" }, s.control_note) : null,
     s.online && !s.camera && s.camera_note ? h("div", { class: "notice" }, s.camera_note) : null,
+    s.kind === "marlin" && !s.online ? cardNotice(s) : null,
     buildPrompt(),
     job,
     buildLock(s),
@@ -3729,6 +3763,20 @@ function sendCard(r, file) {
         : await api(`/api/printers/${pid}/send?${q}`, { method: "POST", body: file });
       toast(res.message);
     } catch (e) {
+      if (e.code === "unchecked" && startBox.checked && !force
+          && await confirmBox(t("AMPI could not check this file. Print it anyway?"), t("Print anyway"))) {
+        return send(true);
+      }
+      if (e.code === "thermal_warning" && stored && !force
+          && await confirmBox(`${e.message} ${t("Accept the thermal risk and continue?")}`, t("Accept and continue"))) {
+        try {
+          const res = await api(`/api/printers/${pid}/action`, { method: "POST", body: { action: "start_print",
+            params: { file: file.name, mapping: choice, leveling: levelBox.checked, flow_cali: flow() === "1" },
+            accept_thermal_risk: true } });
+          toast(res.message);
+          return;
+        } catch (err) { toast(err.message, "warn"); }
+      }
       // The check found errors: only a person can decide to print anyway
       if (e.code === "gcode_check" && (stored || startBox.checked) && !force
           && await confirmBox(`${e.message} ${t("Print anyway, without the check?")}`, t("Print anyway"))) {
@@ -5281,7 +5329,7 @@ async function renderSettings(reload = true) {
     : source === "folder" ? t("plugin folder") : t("Python package"));
   const typeOptions = (current) => kindOptions("printer", [["moonraker", "Klipper / Moonraker"],
     ["bambu", "Bambu Lab (LAN)"], ["flashforge", "FlashForge Creator 5 (LAN)"], ["reprap", "RepRapFirmware (Duet)"],
-    ["octoprint", "OctoPrint"], ["prusalink", "PrusaLink (Prusa)"], ...(current === "demo" ? [["demo", t("Demo (simulated)")]] : [])], current);
+    ["octoprint", "OctoPrint"], ["prusalink", "PrusaLink (Prusa)"], ["marlin", "Marlin (USB)"], ...(current === "demo" ? [["demo", t("Demo (simulated)")]] : [])], current);
   const newPluginPrinter = (p) => ({ name: p.name, type: p.key, host: "", enabled: true, ...pluginDefaults(p) });
   // Stage 2 (docs/adr/0003): level B = Landlock holds a block in its own process away from the data folder
   const isolation = (S.plugins && S.plugins.isolation) || { level: "A" };
@@ -5381,7 +5429,7 @@ async function renderSettings(reload = true) {
       h("div", { class: "fields" },
         field(t("Name"), `printers.${i}.name`),
         field(t("Type"), `printers.${i}.type`, "select", { options: typeOptions(p.type), onchange: rerender }),
-        field(t("Address (IP or host name)"), `printers.${i}.host`, "text", { placeholder: "192.168.1.50" }),
+        p.type !== "marlin" ? field(t("Address (IP or host name)"), `printers.${i}.host`, "text", { placeholder: "192.168.1.50" }) : null,
         ...(p.type === "bambu" ? [
           field(t("Serial number"), `printers.${i}.serial`),
           field(t("Access code (LAN)"), `printers.${i}.access_code`, "secret", { hint: t("Shown on the printer in the network or LAN Only settings.") }),
@@ -5408,6 +5456,10 @@ async function renderSettings(reload = true) {
         ] : p.type === "moonraker" ? [
           field(t("Port"), `printers.${i}.port`, "num", { hint: t("80 via the web interface, 7125 directly to Moonraker.") }),
           field(t("API key (optional)"), `printers.${i}.api_key`, "secret"),
+        ] : p.type === "marlin" ? [
+          field(t("Serial port"), `printers.${i}.port`, "text", { placeholder: "COM3", hint: t("The USB serial port of the board on the computer AMPI runs on, e.g. COM3 or /dev/ttyUSB0. AMPI opens it only when you press Connect.") }),
+          field(t("Baud rate"), `printers.${i}.baud`, "select", { options: [[115200, "115200"], [250000, "250000"]], hint: t("Connect uses only this rate. The setup check tries 115200 first, then 250000.") }),
+          field(t("Allow an unverified port"), `printers.${i}.allow_unverified_port`, "bool", { wide: true, hint: t("Only switch this on if you are sure no other program has the port open: AMPI then opens a port it could not verify, after this warning.") }),
         ] : pluginFieldsFor("printer", p.type, `printers.${i}`)),
         field(t("Camera URL (optional)"), `printers.${i}.camera_url`, "text", { placeholder: t("empty = detect automatically") }),
         // a closed group keeps its inputs, so collectConfig() reads them; open when a sign-in is set
@@ -5435,6 +5487,7 @@ async function renderSettings(reload = true) {
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Duet", type: "reprap", host: "", port: 80, password: "", enabled: true }) }, t("Add RepRapFirmware printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "OctoPrint", type: "octoprint", host: "", port: 80, path: "", api_key: "", enabled: true }) }, t("Add OctoPrint printer")),
       h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "PrusaLink", type: "prusalink", host: "", port: 80, username: "maker", password: "", enabled: true }) }, t("Add PrusaLink printer")),
+      h("button", { class: "plain", type: "button", onclick: addPrinter({ name: "Marlin (USB)", type: "marlin", port: "", baud: 115200, allow_unverified_port: false, enabled: true }) }, t("Add Marlin printer")),
       ...usablePlugins("printer").map((p) => h("button", { class: "plain", type: "button",
         onclick: addPrinter(newPluginPrinter(p)) }, t("Add {name}", { name: p.name })))),
     h("p", { class: "hint" }, t("Bambu Lab: monitoring works in cloud mode; control from AMPI needs LAN Only mode with developer mode.")),
@@ -7098,6 +7151,21 @@ function setupOtherCard(f) {
 }
 
 // Plugged in by USB: a serial port is only a hint until the user presses "Check" (opening it restarts many boards)
+async function setupUsbAddMarlin(p, result) {
+  const st = SETUP.usbChecks[p.key] || {};
+  st.busy = true;
+  renderSetup();
+  try {
+    const r = await api("/api/setup/printer", { method: "POST", body: { type: "marlin", port: p.port,
+      baud: result.baud || 115200, name: result.machine || result.firmware || "Marlin (USB)" } });
+    st.busy = false;
+    st.result = { ...result, added: !!r.added, message: r.added ? r.message : (r.message || result.message) };
+  } catch (e) {
+    st.busy = false;
+    st.result = { ...result, added: false, message: e.message };
+  }
+  renderSetup();
+}
 function setupUsbCard(p) {
   const state = SETUP.usbChecks[p.key] || {};
   const hint = { adapter: t("USB serial adapter, maybe a printer board"), board: t("Probably a printer board"),
@@ -7111,6 +7179,16 @@ function setupUsbCard(p) {
   const note = p.kind === "klipper" ? t("AMPI talks to the computer that runs Klipper: set that up from the network list or by its address.")
     : state.result ? state.result.message : "";
   if (note) parts.push(h("p", { class: `${state.result && !state.result.ok ? "setup-error" : "setup-small"} setup-wide` }, note));
+  if (state.result && state.result.ok && state.result.family === "marlin") {
+    const baud = state.result.baud || 115200;
+    parts.push(h("p", { class: "setup-small setup-wide" },
+      t("Add it as a Marlin printer on {port} at {baud} baud. Boards that reset when the port opens can end a print started from their display.",
+        { port: p.port, baud })));
+    parts.push(state.result.added
+      ? h("span", { class: "setup-connected setup-wide" }, setupIcon("check", 20), t("Connected"))
+      : h("button", { type: "button", class: "primary setup-wide", disabled: state.busy,
+          onclick: () => setupUsbAddMarlin(p, state.result) }, t("Add as Marlin printer")));
+  }
   return h("div", { class: "setup-card" }, ...parts);
 }
 async function setupUsbCheck(p) {

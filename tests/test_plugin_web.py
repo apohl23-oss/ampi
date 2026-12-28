@@ -13,7 +13,7 @@ from ampi.hub import Hub
 from ampi.printers.unavailable import UnavailablePrinter
 from ampi.web import create_app
 
-BUILT_INS = ("moonraker", "bambu", "flashforge", "reprap", "octoprint", "prusalink", "demo")
+BUILT_INS = ("moonraker", "bambu", "flashforge", "reprap", "octoprint", "prusalink", "marlin", "demo")
 
 
 @pytest.fixture
@@ -68,7 +68,7 @@ def auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_get_plugins_lists_the_six_built_ins(tmp_path, registry):
+def test_get_plugins_lists_the_eight_built_ins(tmp_path, registry):
     async def scenario():
         hub = Hub(tmp_path)
         async with TestClient(TestServer(create_app(hub))) as client:
