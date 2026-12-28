@@ -470,12 +470,15 @@ def test_one_check_at_a_time(quick):
 def test_the_page_gets_no_usb_serial_numbers(monkeypatch):
     monkeypatch.setattr(usb, "scan", lambda: {
         "serial": [{"device": "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_TEST0001-if00-port0", "key": "k1",
-                    "port": "/dev/ttyUSB0", "serial": "TEST0001"}],
+                    "port": "/dev/ttyUSB0", "serial": "TEST0001"},
+                   # macOS names the port after the device's serial number: the page gets it cut off, as the AI does
+                   {"device": "/dev/cu.usbserial-TEST0003", "key": "k2", "port": "/dev/cu.usbserial-TEST0003",
+                    "serial": "TEST0003"}],
         "cameras": [{"device": "/dev/v4l/by-id/usb-Generic_USB_Camera_TEST0002-video-index0", "path": "/dev/video0",
                      "name": "USB Camera", "vid": "0a10", "pid": "f183", "backend": "v4l2"}],
         "cameras_listed": True})
     found = setup_api.usb_scan()
-    assert found["serial"] == [{"key": "k1", "port": "/dev/ttyUSB0"}]
+    assert found["serial"] == [{"key": "k1", "port": "/dev/ttyUSB0"}, {"key": "k2", "port": "/dev/cu.usbserial…"}]
     assert found["cameras"] == [{"name": "USB Camera", "vid": "0a10", "pid": "f183", "backend": "v4l2"}]
     assert "TEST000" not in json.dumps(found)
 

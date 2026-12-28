@@ -92,7 +92,10 @@ def usb_scan() -> dict:
     except Exception as e:                    # a broken device query costs only the USB list
         log.warning("USB scan failed: %s", e)
         return {"serial": [], "cameras": [], "cameras_listed": False}
-    found["serial"] = [{k: v for k, v in p.items() if k not in ("serial", "device")} for p in found["serial"]]
+    # macOS names many ports after the serial number (/dev/cu.usbserial-…): the page shows them cut off, like the AI;
+    # a check names the port by its key, so the full name is not needed here
+    found["serial"] = [{**{k: v for k, v in p.items() if k not in ("serial", "device")},
+                        "port": usb.public_port(p.get("port") or "")} for p in found["serial"]]
     # of a camera only what the page shows: its device names (devices, ports, Windows' PnP name) can hold serials
     found["cameras"] = [{k: c.get(k, "") for k in ("name", "vid", "pid", "backend")} for c in found["cameras"]]
     return found
