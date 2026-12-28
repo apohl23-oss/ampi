@@ -13,7 +13,8 @@ and can be installed as an app on iPhone, iPad and Android. English and German, 
 **Website:** [apohl23-oss.github.io/ampi](https://apohl23-oss.github.io/ampi/?lang=en) · *Deutsch: [README.de.md](README.de.md)*
 
 <p align="center">
-  <a href="https://youtu.be/KBVh2iVfN08"><img src="docs/images/video-install-en.jpg" alt="Watch how to install and set up AMPI on YouTube" width="720"></a><br>
+  <a href="https://youtu.be/oLNlVH4oe10"><img src="docs/images/video-014-en.jpg" alt="Watch what is new in AMPI 0.14 and how to set it up on YouTube" width="720"></a><br>
+  <sub><b><a href="https://youtu.be/oLNlVH4oe10">▶ AMPI 0.14: what's new &amp; setup – Marlin over USB, OctoPrint, PrusaLink, cameras, touch kiosk (7 min)</a></b> · <a href="https://youtu.be/AeyfjxqMCLA">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/KBVh2iVfN08">▶ Install &amp; set up AMPI 0.7.3 (9 min)</a></b> · <a href="https://youtu.be/EmdoMfAEJuw">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/UW2Cul22lc8">▶ Filament library: add spools, weigh the rest, know your print costs (3 min)</a></b> · <a href="https://youtu.be/MsozBH2BYew">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/X2BAPu5THcc">▶ AMPI watches over your printers: camera, spools, spaghetti alarm (1 min)</a></b> · <a href="https://youtu.be/yNwjJXP6W90">German version</a></sub><br>

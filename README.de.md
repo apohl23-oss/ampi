@@ -13,7 +13,8 @@ PC, auf dem Tablet und auf dem Handy und lässt sich auf iPhone, iPad und Androi
 **Website:** [apohl23-oss.github.io/ampi](https://apohl23-oss.github.io/ampi/?lang=de) · *English: [README.md](README.md)*
 
 <p align="center">
-  <a href="https://youtu.be/EmdoMfAEJuw"><img src="docs/images/video-install-de.jpg" alt="AMPI installieren und einrichten – Video auf YouTube ansehen" width="720"></a><br>
+  <a href="https://youtu.be/AeyfjxqMCLA"><img src="docs/images/video-014-de.jpg" alt="Was ist neu in AMPI 0.14 und wie richtest du es ein – Video auf YouTube ansehen" width="720"></a><br>
+  <sub><b><a href="https://youtu.be/AeyfjxqMCLA">▶ AMPI 0.14: Was ist neu &amp; Einrichtung – Marlin über USB, OctoPrint, PrusaLink, Kameras, Touch-Kiosk (7 Min.)</a></b> · <a href="https://youtu.be/oLNlVH4oe10">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/EmdoMfAEJuw">▶ AMPI 0.7.3 installieren &amp; einrichten (10 Min.)</a></b> · <a href="https://youtu.be/KBVh2iVfN08">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/MsozBH2BYew">▶ Filament-Bibliothek: Spulen anlegen, Rest wiegen, Druckkosten kennen (3 Min.)</a></b> · <a href="https://youtu.be/UW2Cul22lc8">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/yNwjJXP6W90">▶ AMPI wacht über deine Drucker: Kamera, Spulen, Spaghetti-Alarm (1 Min.)</a></b> · <a href="https://youtu.be/X2BAPu5THcc">englische Fassung</a></sub><br>
