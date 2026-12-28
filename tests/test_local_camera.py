@@ -446,16 +446,26 @@ def test_a_camera_that_stalls_or_never_sends_says_so_in_plain_words(quick, ways,
                          "    sys.stdout.buffer.flush(); time.sleep(0.05)\ntime.sleep(30)"]
     quiet = [sys.executable, "-c", "import time; time.sleep(30)"]
 
+    async def ended(cam):
+        # The capture names the reason once it has let its program go, which a busy machine may take a moment for;
+        # the viewer's own wait can run out first, and that only costs the log line its reason (camera.py)
+        deadline = time.monotonic() + 10
+        while cam.capturing and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        assert not cam.capturing
+
     async def scenario():
         ways([("copy", frames_then_quiet)])
         cam = webcam()
         with pytest.raises(PrinterError):
             async for _ in cam.frames(15):
                 pass
+        await ended(cam)
         assert cam.error == "The camera stopped sending images."          # not AMPI's own marker
         ways([("copy", quiet)])
         cam = webcam()
         assert await cam.snapshot() is None
+        await ended(cam)
         # macOS gives a program without camera access no error, only no images: there that is what it says
         assert cam.error == (local_camera.explain([local_camera.NO_IMAGE])
                              or "The camera on this computer sent no image in time.")
