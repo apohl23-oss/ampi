@@ -47,6 +47,12 @@ def found_for_ai(found: list[dict]) -> list[dict]:
             item["model"] = clean(f["model"], 20)
         if f.get("serial"):
             item["serial"] = HIDDEN
+        if not item["supported"] and isinstance(f.get("suggestion"), dict):
+            # A switched-off local block could drive it: the model may point the user at it (Settings >
+            # Building blocks), but never switch it on itself - there is no tool for that.
+            suggestion = {"id": clean(f["suggestion"].get("id"), 100), "name": clean(f["suggestion"].get("name"))}
+            if suggestion["id"]:
+                item["suggestion"] = suggestion
         if item["supported"] and not item["already_set_up"]:
             item["setup_needs"] = (tr("the access code from the printer's screen") if f.get("type") in CODED
                                    else tr("the password of the Duet") if f.get("password") is True

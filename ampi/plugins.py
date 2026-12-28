@@ -31,6 +31,10 @@ API_VERSION = (1, 1)
 API_VERSION_TEXT = "1.1"
 KINDS = ("printer", "ai", "notify", "tts", "stt", "vision")
 RUNTIMES = ("inprocess", "process")
+# The families ampi/discovery.py names a found device by (its PRIORITY order). A printer block lists the ones it
+# can drive in its manifest's "devices" so the printer search can point at it while it is still switched off.
+DEVICE_FAMILIES = ("moonraker", "bambu", "flashforge", "reprap", "prusalink", "octoprint", "creality", "elegoo",
+                   "snapmaker2")
 PLUGIN_FILE = "plugin.json"
 ENTRY_POINT_GROUP = "ampi.plugins"
 ID_PATTERN = r"^[a-z0-9][a-z0-9._-]{1,63}$"
@@ -206,6 +210,7 @@ class Manifest:
     homepage: str = ""
     permissions: tuple[str, ...] = ()
     fields: tuple[Field, ...] = ()
+    devices: tuple[str, ...] = ()
     builtin: bool = False
     runtime: tuple[str, ...] = ("inprocess",)
 
@@ -270,6 +275,16 @@ class Manifest:
                 raise PluginError(f"field 'fields' lists the key {current.key!r} twice")
             seen.add(current.key)
             fields.append(current)
+        raw_devices = data.get("devices", ())
+        if raw_devices is None:
+            raw_devices = ()
+        if not isinstance(raw_devices, (list, tuple)) or not all(
+                isinstance(item, str) and item in DEVICE_FAMILIES for item in raw_devices):
+            raise PluginError(f"field 'devices' must list discovery families: {', '.join(DEVICE_FAMILIES)}")
+        if len(set(raw_devices)) != len(raw_devices):
+            raise PluginError("field 'devices' must list each family once")
+        if raw_devices and kind != "printer":
+            raise PluginError("field 'devices' is only for printer building blocks")
         raw_runtime = data.get("runtime", ["inprocess"])
         if raw_runtime is None:
             raw_runtime = ["inprocess"]
@@ -280,7 +295,7 @@ class Manifest:
         return cls(id=plugin_id, kind=kind, key=key, name=name, version=version, api=api, entry=entry,
                    description=description, author=author, homepage=homepage,
                    permissions=tuple(permissions), fields=tuple(fields), builtin=builtin,
-                   runtime=tuple(raw_runtime))
+                   runtime=tuple(raw_runtime), devices=tuple(raw_devices))
 
     def to_dict(self) -> dict[str, Any]:
         """Plain JSON types, the same keys as plugin.json."""
@@ -297,6 +312,7 @@ class Manifest:
             "homepage": self.homepage,
             "permissions": list(self.permissions),
             "fields": [item.to_dict() for item in self.fields],
+            "devices": list(self.devices),
             "builtin": self.builtin,
             "runtime": list(self.runtime),
         }
@@ -510,6 +526,14 @@ class Registry:
                 entry["name"] = tr_marked(plugin.manifest.name)
             described.append(entry)
         return described
+
+    def disabled_device_blocks(self) -> list[dict]:
+        """Switched-off printer blocks that could drive a found device, as {"id", "name", "devices"} from their
+        manifests alone. No block's code is loaded here: a suggestion must never import a block the user has not
+        switched on. A block that cannot be used anyway (broken manifest, wrong API) is not suggested."""
+        return [{"id": plugin.manifest.id, "name": _display_name(plugin), "devices": list(plugin.manifest.devices)}
+                for plugin in self.plugins("printer")
+                if not plugin.enabled and not plugin.problem and plugin.manifest.devices]
 
     def discover(self, folder: Path | None, packages: bool = True) -> None:
         """Read <folder>/*/plugin.json and the manifests of installed packages. Never imports plugin code."""

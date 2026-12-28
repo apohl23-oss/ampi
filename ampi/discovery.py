@@ -496,9 +496,24 @@ async def find_broadcast(networks: list[ipaddress.IPv4Network], interfaces: list
     return [f for f in found if f]
 
 
-def merge(found: list[dict]) -> list[dict]:
+def attach_suggestions(found: list[dict], blocks: list[dict] | None = None) -> list[dict]:
+    """Points each unsupported entry at an installed but switched-off building block that lists its family in the
+    block's manifest "devices": the entry gets "suggestion" {"id", "name"}. The blocks are manifest data only
+    (plugins.Registry.disabled_device_blocks); their code is never loaded for a suggestion."""
+    blocks = blocks or []
+    for f in found:
+        f.pop("suggestion", None)
+        if f.get("supported") is False:
+            match = next((b for b in blocks if f.get("type") in (b.get("devices") or ())), None)
+            if match:
+                f["suggestion"] = {"id": match.get("id", ""), "name": match.get("name", "")}
+    return found
+
+
+def merge(found: list[dict], blocks: list[dict] | None = None) -> list[dict]:
     """One entry per address: a printer AMPI has a driver for beats one it has not, then the more specific
-    answer (PRIORITY) wins. Every entry gets "supported"."""
+    answer (PRIORITY) wins. Every entry gets "supported"; an unsupported one also gets a "suggestion" when a
+    switched-off block from `blocks` ({id, name, devices}) lists its family."""
     order = {kind: i for i, kind in enumerate(PRIORITY)}
 
     def rank(f: dict) -> tuple[bool, int]:
@@ -510,7 +525,7 @@ def merge(found: list[dict]) -> list[dict]:
         key = f.get("host") or f.get("serial") or str(id(f))
         if key not in best or rank(f) < rank(best[key]):
             best[key] = f
-    return list(best.values())
+    return attach_suggestions(list(best.values()), blocks)
 
 
 def mark_known(found: list[dict], printers: list[dict]) -> list[dict]:

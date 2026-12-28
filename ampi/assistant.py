@@ -155,7 +155,9 @@ TOOLS = [
     _tool("find_printers", "Searches the home network for 3D printers (takes a few seconds) and lists what it "
           "found, numbered by ref: type, name, address, model, whether AMPI supports it, whether it is set up "
           "already and what setting it up needs; also the USB serial devices and cameras plugged into the "
-          "computer AMPI runs on. Serial numbers are hidden. Read only.", {}, []),
+          "computer AMPI runs on. Serial numbers are hidden. An unsupported printer may carry a suggestion: an "
+          "installed but switched-off building block that can drive it. Tell the user they can switch it on under "
+          "Settings > Building blocks; you cannot switch it on yourself. Read only.", {}, []),
     _tool("propose_printer_setup", "Shows the user a setup card in the chat for a printer that find_printers found "
           "(its ref), filled in with type, address and model. The user types the access code or the password into "
           "the card and connects there: you never see it and never ask for it. Only for supported printers that "
@@ -630,6 +632,11 @@ class Assistant:
             return {"error": tr("No printer with ref {ref} in the last search. Search with find_printers first.",
                                 ref=ref[:10])}
         if found.get("supported") is False:
+            suggestion = found.get("suggestion") if isinstance(found.get("suggestion"), dict) else {}
+            if suggestion.get("id"):
+                return {"error": tr("AMPI cannot drive this printer yet, but an installed building block can: {name} ({id}). Tell the user they can switch it on under Settings > Building blocks (or on its search card); do not switch it on yourself and do not offer a GitHub draft for it.",
+                                    name=assistant_tools.clean(suggestion.get("name")),
+                                    id=assistant_tools.clean(suggestion.get("id"), 100))}
             return {"error": tr("AMPI cannot drive this printer yet. Offer a GitHub draft with draft_issue.")}
         if found.get("known"):
             return {"error": tr("This printer is set up already.")}

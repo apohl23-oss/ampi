@@ -5159,11 +5159,6 @@ async function renderSettings(reload = true) {
   // Stage 2 (docs/adr/0003): level B = Landlock holds a block in its own process away from the data folder
   const isolation = (S.plugins && S.plugins.isolation) || { level: "A" };
   const contained = isolation.level === "B";
-  const switchOnQuestion = (p) => (p.mode !== "process"
-    ? t("Switch on “{name}”? Its code then runs inside AMPI, with AMPI's rights. Only switch on building blocks you trust.", { name: p.name })
-    : contained
-      ? t("Switch on “{name}”? It runs in its own process, and Landlock keeps it away from AMPI's data folder. Only switch on building blocks you trust.", { name: p.name })
-      : t("Switch on “{name}”? It runs in its own process, but this system cannot contain it: it can still read AMPI's settings and access codes. Only switch on building blocks you trust.", { name: p.name }));
   // Where a block runs and how far it is held in, as one line under its name
   const runtimeLine = (p) => {
     if (p.source === "builtin") return null;
@@ -6848,11 +6843,58 @@ function setupCodeFields(card, key, needModel, connect, needSerial = false) {
     h("p", { class: "setup-small" }, t("The printer shows the code on its screen in the network settings. It stays on this computer.")));
 }
 
+// The one trust question for switching a building block on (ADR 0003 stage 2), shared by the settings toggle
+// and the search card's enable button, so both entry points warn about exactly the same scope. `p` is the
+// block as /api/plugins describes it ({name, mode, source}); a missing mode counts as in-process, the stronger
+// warning. Level B containment comes from the same /api/plugins payload as in the settings page.
+function switchOnQuestion(p) {
+  const contained = ((S.plugins && S.plugins.isolation) || { level: "A" }).level === "B";
+  return p.mode !== "process"
+    ? t("Switch on “{name}”? Its code then runs inside AMPI, with AMPI's rights. Only switch on building blocks you trust.", { name: p.name })
+    : contained
+      ? t("Switch on “{name}”? It runs in its own process, and Landlock keeps it away from AMPI's data folder. Only switch on building blocks you trust.", { name: p.name })
+      : t("Switch on “{name}”? It runs in its own process, but this system cannot contain it: it can still read AMPI's settings and access codes. Only switch on building blocks you trust.", { name: p.name });
+}
+
 function setupOtherCard(f) {
-  // found in the network, but AMPI has no driver for it yet: shown so the user knows it was seen
+  // found in the network, but AMPI has no driver for it yet: shown so the user knows it was seen. When an
+  // installed but switched-off building block lists this device's family, offer to switch it on (the existing
+  // building-block route); the search only read its manifest, none of its code ran.
   const sub = [f.product && f.product !== f.name ? f.product : "", f.host, t("not supported yet")].filter(Boolean);
-  return h("div", { class: "setup-card unsupported" }, setupIcon("printer", 34), h("div", { class: "setup-card-text" },
-    h("div", { class: "setup-card-name" }, f.name || f.product), h("div", { class: "muted" }, sub.join(" · "))));
+  const parts = [setupIcon("printer", 34), h("div", { class: "setup-card-text" },
+    h("div", { class: "setup-card-name" }, f.name || f.product), h("div", { class: "muted" }, sub.join(" · ")))];
+  const suggestion = f.suggestion;
+  if (suggestion && suggestion.id) {
+    const enable = h("button", { type: "button", class: "plain setup-act", disabled: !!suggestion.enabled,
+      onclick: async (ev) => {
+        const btn = ev.currentTarget;
+        // The same runtime-aware trust question as the settings toggle: look the block up in /api/plugins
+        // (fetching it first if needed) so its mode/source decide the warning, not just its name.
+        let plugin = ((S.plugins && S.plugins.plugins) || []).find((p) => p.id === suggestion.id);
+        if (!plugin) {
+          try { S.plugins = await api("/api/plugins"); plugin = ((S.plugins && S.plugins.plugins) || []).find((p) => p.id === suggestion.id); } catch (e) { /* fall back to the in-process warning below */ }
+        }
+        const question = switchOnQuestion(plugin || suggestion);
+        if (!(await confirmBox(question, t("Switch on")))) return;
+        btn.disabled = true;
+        try {
+          await api(`/api/plugins/${encodeURIComponent(suggestion.id)}`, { method: "PUT", body: { enabled: true } });
+          try { S.plugins = await api("/api/plugins"); } catch (e) { /* the card still shows the switch worked */ }
+          suggestion.enabled = true;
+          renderSetup();                       // the card now says where the printer is added
+        } catch (e) {
+          btn.disabled = false;
+          toast(e.message, "warn");
+        }
+      } }, suggestion.enabled ? t("Building block enabled") : t("Enable “{name}”", { name: suggestion.name }));
+    parts.push(h("p", { class: "setup-small setup-wide" },
+      t("An installed building block can drive it: {name}", { name: suggestion.name }), " ", enable));
+    // Discovery only marks its built-in families as supported, and the manual form of the assistant lists only
+    // those: a printer of a building block is added in the settings, where the block's own fields are.
+    if (suggestion.enabled) parts.push(h("p", { class: "setup-small setup-wide" },
+      t("Now add the printer under Settings > Printers with “Add {name}” and the address {host}.", { name: suggestion.name, host: f.host || "" })));
+  }
+  return h("div", { class: "setup-card unsupported" }, ...parts);
 }
 
 // Plugged in by USB: a serial port is only a hint until the user presses "Check" (opening it restarts many boards)

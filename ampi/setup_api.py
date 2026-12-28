@@ -70,6 +70,14 @@ def demo(hub) -> bool:
     return bool(printers) and all(p.get("type") == "demo" for p in printers)
 
 
+def disabled_device_blocks() -> list[dict]:
+    """Installed but switched-off printer blocks with the discovery families of their manifests, for a suggestion
+    in the search result. Manifests are data only: no block's code is loaded before the user switches it on."""
+    from .plugins import REGISTRY
+
+    return REGISTRY.disabled_device_blocks()
+
+
 async def search(hub) -> dict:
     """The printer search of the setup assistant and of the AI assistant (find_printers): {"printers", "networks",
     "container"}. With only demo printers set up (ampi serve --demo) it finds the demo results instead."""
@@ -77,10 +85,13 @@ async def search(hub) -> dict:
     if demo(hub):
         await asyncio.sleep(1.5)                  # the search takes a moment in real life too
         found = discovery.mark_known(discovery.merge([dict(f) for f in DEMO_FOUND]), printers)
+        found = discovery.attach_suggestions(found, disabled_device_blocks())
         return {"printers": found, "networks": [str(ipaddress.IPv4Network("192.168.1.50/24", strict=False))],
                 "container": False, "usb": copy.deepcopy(DEMO_USB)}
     result, attached = await asyncio.gather(discovery.discover(printers, container=sysinfo.in_container()),
                                             asyncio.to_thread(usb_scan))
+    result = {**result, "printers": discovery.attach_suggestions(result.get("printers") or [],
+                                                                 disabled_device_blocks())}
     return {**result, "usb": attached}
 
 

@@ -61,6 +61,18 @@ Sekunde und verdoppelt die Pause bei jedem weiteren Absturz bis auf eine Minute.
 laden, bleibt er angehalten, bis du ihn aus- und wieder einschaltest oder **Erneut suchen** drückst – etwa nachdem
 du eine neue Fassung in den Ordner kopiert hast.
 
+## Wenn die Suche einen Treiber vor Ort findet
+
+Ein Drucker-Baustein kann in seinem Manifest unter `devices` die Familien nennen, die er steuern kann. Erlaubt
+sind genau die neun Familiennamen der Druckersuche: `moonraker`, `bambu`, `flashforge`, `reprap`, `prusalink`,
+`octoprint`, `creality`, `elegoo` und `snapmaker2` – jede höchstens einmal; ohne Angabe ist die Liste leer.
+`devices` gilt nur für Drucker-Bausteine; bei anderen Arten wird ein nicht leeres Feld abgelehnt.
+
+Findet die Druckersuche ein solches Gerät, für das AMPI noch keinen Treiber hat, und ein installierter, aber
+ausgeschalteter Baustein nennt diese Familie, zeigt die Suche den Baustein an und du kannst ihn dort einschalten.
+Dazu wird nur das Manifest gelesen: Bevor du den Baustein einschaltest, läuft keinerlei Code von ihm. Den Drucker
+trägst du danach unter **Einstellungen › Drucker** mit diesem Baustein ein.
+
 ## Wenn ein Drucker nicht verfügbar ist
 
 Fehlt der Baustein zu einem Drucker, ist er ausgeschaltet, passt seine API-Version nicht zu diesem AMPI oder ist

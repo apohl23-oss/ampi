@@ -145,6 +145,29 @@ def test_setup_cards_only_for_supported_printers_not_set_up(tmp_path, search):
     assert "error" in run(hub_with(tmp_path, "demo-x1c"), "propose_printer_setup", {"ref": "1"})
 
 
+def test_found_for_ai_passes_a_cleaned_suggestion_only_for_unsupported():
+    found = [{"type": "octoprint", "host": "192.0.2.52", "name": "OctoPi", "supported": False,
+              "suggestion": {"id": "printer.octodriver\x00\n", "name": "Octo\x00Driver  \n"}},
+             {"type": "moonraker", "host": "192.0.2.51", "name": "U1", "supported": True,
+              "suggestion": {"id": "printer.x", "name": "X"}},
+             {"type": "elegoo", "host": "192.0.2.53", "name": "Centauri", "supported": False,
+              "suggestion": {"id": "", "name": ""}}]
+    out = assistant_tools.found_for_ai(found)
+    assert out[0]["suggestion"] == {"id": "printer.octodriver", "name": "Octo Driver"}
+    assert "suggestion" not in out[1] and "suggestion" not in out[2]
+
+
+def test_propose_setup_for_a_suggested_printer_points_at_the_local_block(tmp_path):
+    hub = hub_with(tmp_path, "demo-x1c")
+    hub.assistant._found = [{"type": "octoprint", "host": "192.0.2.52", "name": "OctoPi", "supported": False,
+                             "suggestion": {"id": "printer.octodriver", "name": "OctoDriver"}}]
+    reply = hub.assistant._propose_setup({"ref": "1"})
+    assert "OctoDriver" in reply["error"] and "printer.octodriver" in reply["error"]
+    assert "Building blocks" in reply["error"] and "do not switch it on yourself" in reply["error"]
+    assert "draft_issue" not in reply["error"]
+    assert not hub.assistant._setups
+
+
 def test_no_access_code_or_serial_number_ever_reaches_the_model(tmp_path, search):
     """A whole setup over the chat: search, card, the user connects on the card (the printer lands in the settings
     with its code), then the model looks again. Nothing the provider is given holds the code or the serial."""

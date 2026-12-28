@@ -74,6 +74,7 @@ The manifest is the only thing AMPI reads before the user switches a building bl
 | `permissions` | no | A list of at most 10 short names matching `^[a-z][a-z0-9_-]{0,31}$` (e.g. `network`). |
 | `fields` | no | At most 20 extra settings for the form of the building block (see below). |
 | `runtime` | no | Where it may run: a non-empty list of `"process"` and `"inprocess"`, no value twice. Default `["inprocess"]`. Needs API 1.1 (see [A building block in its own process](#a-building-block-in-its-own-process)). |
+| `devices` | no | Printer blocks only: discovery families the block can drive, as `ampi/discovery.py` names them: `moonraker`, `bambu`, `flashforge`, `reprap`, `prusalink`, `octoprint`, `creality`, `elegoo` or `snapmaker2`, each once. Default none; a non-empty value on another kind is rejected. See [Finding a driver locally](#finding-a-driver-locally). |
 
 An invalid manifest stays listed when AMPI can read its id, with the reason, and is never loaded. A manifest whose
 `key` is already used by an earlier building block of the same kind (built-ins come first, then folders, then
@@ -82,6 +83,15 @@ packages) is listed with that reason and never loaded either.
 Inside AMPI `permissions` is a declaration shown to the user, not a sandbox: a switched-on building block can do
 more than it lists. In its own process under Landlock `network` is enforced: without it the block opens no TCP
 connections. Say honestly what your plugin needs, so the person switching it on can judge it.
+
+### Finding a driver locally
+
+A printer block may list in `devices` (printer blocks only; other kinds must leave it empty) the discovery families (the `type` names of `ampi/discovery.py`) of the
+devices it can drive. When the printer search finds a device AMPI has no driver for yet and an installed but
+switched-off block lists that family, the search result names the block and the setup page offers to switch it on.
+Only the manifest is read for this: no code of the block is loaded or imported before the user enables it. The
+search still lists the device as not supported afterwards: the user adds the printer under Settings > Printers
+with the block.
 
 ### Which setting chooses a building block
 
