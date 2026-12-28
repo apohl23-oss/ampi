@@ -32,12 +32,15 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
 
 - **Einrichtungs-Assistent** – beim ersten Start führt dich Ampi, ein kleiner Helfer, durch die Einrichtung: ein
   kurzer Systemcheck, der Fehlendes (etwa `ffmpeg`) unter Windows und macOS selbst installiert und unter Linux den
-  Befehl zeigt, die Suche nach deinen Druckern im Heimnetz (Bambu Lab und Klipper/Moonraker; FlashForge und Duet über
+  Befehl zeigt, die Suche nach deinen Druckern im Heimnetz (Bambu Lab, Klipper/Moonraker, FlashForge, Duet oder über
   die Adresse) und die Wahl der KI: auf diesem Rechner (Ollama, LM Studio oder llama.cpp; Ollama samt passendem Modell
   auf Wunsch installiert) oder dein ChatGPT-Abo. *Einstellungen → Einrichtung* öffnet ihn jederzeit wieder, und Ampi
   bleibt dir als Gesicht des Chats erhalten.
 - **Übersicht** – Status, Fortschritt, Restzeit, Schicht, Temperaturen (mehrere Köpfe und Kammer), Filament mit Farbe,
-  AMS-Plätze, Kamerabild. Jede Druckerkarte trägt eine Statuslampe: grün druckt, bernstein pausiert, rot Fehler. Ein
+  AMS-Plätze, Kamerabild – die eigene Kamera des Druckers, eine USB-Webcam oder ein Raspberry-Pi-Kameramodul am
+  Rechner, auf dem AMPI läuft, oder eine Netzwerkkamera über RTSP/RTSPS, gefunden mit ONVIF (siehe
+  [Drucker](#drucker) und die [Einrichtungsanleitung](docs/einrichtung.md#eine-usb-kamera-am-computer-auf-dem-ampi-läuft)).
+  Jede Druckerkarte trägt eine Statuslampe: grün druckt, bernstein pausiert, rot Fehler. Ein
   Tipp auf die Karte öffnet den Drucker in der Steuerung, ein Tipp auf das Kamerabild zeigt es groß und live: als
   flüssiger Stream (5 Bilder pro Sekunde, bis 15 unter *Einstellungen → Live-Kamera*) über eine einzige
   Kameraverbindung pro Drucker, egal wie viele Geräte zuschauen.
@@ -70,7 +73,12 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   das Licht eines Druckers oder aller Drucker sofort und schlägt eine Referenzfahrt zur Bestätigung vor (MCP-Clients
   schlagen beides vor). Braucht sie eine Entscheidung, fragt sie mit Antwortknöpfen – 🟢 empfohlen, 🟡 prüfen,
   🔴 ablehnen – oder du schreibst eine eigene Antwort; 💡-Vorschläge passend zu deinen Druckern starten ein Gespräch
-  mit einem Tipp.
+  mit einem Tipp. Der Assistent kann auch im Heimnetz nach Druckern suchen (und zeigt dabei auch solche, die AMPI noch
+  nicht steuern kann), eine Einrichtungskarte für einen unterstützten Drucker zeigen, den du dann selbst verbindest – du
+  gibst den Zugangscode ein, die KI sieht ihn nie –, den Kompatibilitätsbericht eines Druckers erklären, eine Korrektur
+  an einer von AMPIs eigenen Druckereinstellungen vorschlagen (vorher eine Sicherung, zehn Minuten lang rückgängig zu
+  machen) und einen GitHub-Issue-Entwurf zum Abschicken schreiben, wenn AMPI selbst etwas fehlt. Neu, noch unbestätigt
+  (siehe [Kompatibilität](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).
 - **Steuerung** – Pause, Fortsetzen, Abbrechen, Heizungen aus, Dateien starten (Klipper, FlashForge, RepRapFirmware);
   geprüfte Dateien senden und drucken (Klipper, RepRapFirmware), mit gewählten Köpfen bzw. AMS-Plätzen
   (Snapmaker U1, Bambu Lab; FlashForge vorerst abgeschaltet, siehe unten).
@@ -161,7 +169,9 @@ Ampi, der Einrichtungs-Assistent, deine Drucker hinzuzufügen und eine KI zu wä
 | Rechner | alles, was läuft, während du druckst: PC, Mac, Heimserver, NAS oder ein [Raspberry Pi 3B oder neuer](docs/raspberry-pi.de.md) |
 | Python | 3.11 oder neuer – nur für `pipx`; die Installer und das Docker-Image bringen ihr eigenes mit |
 | Arbeitsspeicher | etwa 50 MB mit vier Druckern; eine G-Code-Prüfung braucht kurz etwa die doppelte Dateigröße zusätzlich |
-| Kamera der Bambu X1/H2/P2/H3C/P3C | `ffmpeg` (im Docker-Image enthalten; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: das Paket `ffmpeg`), danach AMPI neu starten. Unter Windows und macOS installiert ihn der Einrichtungs-Assistent für dich. |
+| Kamera der Bambu X1/H2/P2/H3C/P3C, eine USB-Webcam oder eine Netzwerkkamera (RTSP/RTSPS) | `ffmpeg` (im Docker-Image enthalten; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: das Paket `ffmpeg`), danach AMPI neu starten. Unter Windows und macOS installiert ihn der Einrichtungs-Assistent für dich. |
+| Kameramodul eines Raspberry Pi | `rpicam-apps` auf dem Pi (AMPI nimmt damit über `rpicam-vid` auf); siehe die [Einrichtungsanleitung](docs/einrichtung.md#eine-usb-kamera-am-computer-auf-dem-ampi-läuft) |
+| USB-Seriell-Anschlüsse (Drucker-Boards) auflisten und prüfen | `pyserial` – es ist eine Abhängigkeit des Python-Pakets, der Installer und des Docker-Images, also meist nichts extra zu installieren. Das Auflisten öffnet keinen Anschluss; erst *Prüfen* fragt das Board nach seiner Firmware (M115) |
 | Anzeige | ein aktueller Browser – Handy, Tablet oder PC |
 
 Sprache und KI laufen nicht in AMPI selbst, sondern im Browser, auf deinem eigenen Server oder beim KI- oder
@@ -291,6 +301,30 @@ AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall m
 - **Sicherheitslücke gefunden?** Bitte privat melden, nicht als Issue: siehe [SECURITY.md](SECURITY.md).
 
 ## Drucker
+
+**Drucker finden:** Die Druckersuche fragt jetzt auch per mDNS und mit den Discovery-Anfragen von FlashForge, Elegoo
+(SDCP) und Snapmaker 2.0/J1/Artisan, neben Bambu Labs Ankündigung, einem Scan des eigenen /24-Netzes nach Moonraker und
+mDNS-Diensttypen (OctoPrint, PrusaLink, Crealitys eigener Typ, `_http._tcp` für ein Duet). Drucker ohne Treiber in AMPI
+(OctoPrint, PrusaLink, Creality außerhalb von Klipper/Moonraker, Elegoo, Snapmaker 2 und FlashForge-Modelle, die sein
+Treiber nicht kennt) werden als *noch nicht unterstützt* aufgelistet, damit du siehst, dass sie gefunden wurden;
+gespeichert wird nichts, bis du einen Drucker hinzufügst. Dieselbe Suche kann der Assistent im Chat ausführen (siehe
+*KI-Chat* oben). Neu, noch unbestätigt – Berichte willkommen
+([Kompatibilität](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).
+
+**USB-Geräte am Rechner, auf dem AMPI läuft:** Der Druckerschritt des Einrichtungs-Assistenten (*Einstellungen →
+Einrichtungs-Assistent*) listet unter den im Heimnetz gefundenen Druckern die USB-Seriell-Anschlüsse (Drucker-Boards und
+Adapter mit einem Hinweis aus dem Chip) und die Kameras an diesem Rechner. Das Auflisten öffnet keinen Seriell-Anschluss
+– das würde viele Boards neu starten –, und *Prüfen* neben einem Anschluss fragt das Board dahinter, nur wenn du es
+drückst, nach seiner Firmware (M115) und zeigt die Antwort. Eine USB-Kamera für einen Drucker wählst du unter
+*Einstellungen → Drucker → USB-Kamera verwenden*. Neu, noch unbestätigt.
+
+**Eine eigene Kamera für jeden Druckertyp:** eine USB-Webcam oder ein Raspberry-Pi-Kameramodul am Rechner, auf dem AMPI
+läuft, oder eine Netzwerkkamera über RTSP/RTSPS im Heimnetz, deren Videoströme AMPI über ONVIF ausliest (*Netzwerkkamera
+suchen*). Livebild, KI-Wächter und Ereignisbilder nutzen sie wie eine eigene Druckerkamera; aus einer Netzwerkkamera
+liest AMPI nur und ändert nie ihre Einstellungen, und ihre Anmeldung bleibt wie jeder Zugangscode verdeckt. Schritt für
+Schritt – unter anderem zu `ffmpeg`, `rpicam-apps` und der Gruppe `video` unter Linux – in der
+[Einrichtungsanleitung](docs/einrichtung.md#eine-usb-kamera-am-computer-auf-dem-ampi-läuft) und zur
+[Netzwerkkamera](docs/einrichtung.md#eine-netzwerkkamera-rtsp--onvif). Neu, noch unbestätigt.
 
 **Verbindung testen** unter jedem Drucker in den Einstellungen probiert die eingetragenen Werte schon vor dem Speichern
 aus und sagt in Worten, was nicht stimmt: keine Antwort, Verbindung verweigert, Anmeldung abgelehnt, ein Feld fehlt.

@@ -32,11 +32,14 @@ send, print queues and the filament of an AMS tray.
 
 - **Setup assistant** – on the first start Ampi, a small helper, walks you through the setup: a short system check
   that installs what is missing (such as `ffmpeg`) on Windows and macOS and shows the command on Linux, a search for
-  your printers in your home network (Bambu Lab and Klipper/Moonraker; FlashForge and Duet by address) and the choice
+  your printers in your home network (Bambu Lab, Klipper/Moonraker, FlashForge and Duet, or by address) and the choice
   of AI: on this computer (Ollama, LM Studio or llama.cpp; Ollama and a matching model installed on request) or your
   ChatGPT plan. *Settings → Setup* opens it again at any time, and Ampi stays with you as the face of the chat.
 - **Overview** – status, progress, time left, layer, temperatures (multiple heads and chamber), filament with colors,
-  AMS slots, camera image. Every printer card carries a status lamp: green printing, amber paused, red error. Tap a
+  AMS slots, camera image – a printer's own camera, a USB webcam or Raspberry Pi camera module on the computer AMPI
+  runs on, or a network camera over RTSP/RTSPS found with ONVIF (see [Printers](#printers) and the
+  [setup guide](docs/setup.md#a-usb-camera-on-the-computer-ampi-runs-on)). Every printer card carries a status lamp:
+  green printing, amber paused, red error. Tap a
   card to open that printer in Control, tap its camera image for a large live view: a smooth stream (5 frames a
   second by default, up to 15 under *Settings → Live camera*) over one camera connection per printer, however
   many devices watch.
@@ -66,7 +69,12 @@ send, print queues and the filament of an AMS tray.
   image when you ask how a print looks, and is one tap away on every tab. It switches the light of one printer or of
   all of them at once, and proposes homing a printer for your confirmation (MCP clients propose both). When it needs a
   decision it asks with answer buttons – 🟢 recommended, 🟡 to check, 🔴 decline – or you type your own answer; and
-  💡 suggestions that fit your printers start a conversation with one tap.
+  💡 suggestions that fit your printers start a conversation with one tap. The assistant can also search the home
+  network for printers (also listing ones AMPI cannot drive yet), show a setup card for a supported printer you
+  then connect yourself – you type its access code, the AI never sees it – explain a printer's compatibility
+  report, propose a fix for one of AMPI's own printer settings (with a backup first and undo for ten minutes), and
+  draft a GitHub issue for you to send when AMPI itself lacks something. New, not yet confirmed (see
+  [compatibility](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).
 - **Control** – pause, resume, cancel, heaters off, start files (Klipper, FlashForge, RepRapFirmware); send checked
   files and print them (Klipper, RepRapFirmware), with the chosen heads or AMS slots (Snapmaker U1,
   Bambu Lab; FlashForge switched off for now, see below).
@@ -149,7 +157,9 @@ assistant, helps you add your printers and choose an AI; printers can also be ad
 | Computer | anything that is on while you print: PC, Mac, home server, NAS or a [Raspberry Pi 3B or newer](docs/raspberry-pi.md) |
 | Python | 3.11 or newer – only for `pipx`; the installers and the Docker image bring their own |
 | Memory | about 50 MB with four printers; a G-code check briefly needs about twice the file size on top |
-| Camera of Bambu X1/H2/P2/H3C/P3C | `ffmpeg` (the Docker image includes it; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: the `ffmpeg` package), then restart AMPI. On Windows and macOS the setup assistant installs it for you. |
+| Camera of Bambu X1/H2/P2/H3C/P3C, a USB webcam or a network camera (RTSP/RTSPS) | `ffmpeg` (the Docker image includes it; Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, Linux: the `ffmpeg` package), then restart AMPI. On Windows and macOS the setup assistant installs it for you. |
+| Camera module of a Raspberry Pi | `rpicam-apps` on the Pi (AMPI captures it with `rpicam-vid`); see the [setup guide](docs/setup.md#a-usb-camera-on-the-computer-ampi-runs-on) |
+| Listing and checking USB serial ports (printer boards) | `pyserial` – it is a dependency of the Python package, the installers and the Docker image, so usually nothing extra to install. Listing a port never opens it; only *Check* asks the board for its firmware (M115) |
 | Display | any current browser – phone, tablet or PC |
 
 Speech and AI do not run in AMPI itself: they run in the browser, on your own server or with the AI or speech
@@ -274,6 +284,28 @@ AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailsca
 - **Found a security problem?** Please report it privately, not as an issue: see [SECURITY.md](SECURITY.md).
 
 ## Printers
+
+**Finding printers:** the printer search now also asks by mDNS and by the discovery broadcasts of FlashForge,
+Elegoo (SDCP) and Snapmaker 2.0/J1/Artisan, besides Bambu Lab's announcement, a scan of your own /24 network for
+Moonraker and mDNS service types (OctoPrint, PrusaLink, Creality's own type, `_http._tcp` for a Duet). Printers
+AMPI has no driver for (OctoPrint, PrusaLink, Creality outside Klipper/Moonraker, Elegoo, Snapmaker 2 and FlashForge
+models its driver does not know) are listed as *not supported yet*, so you can see they were found; nothing is
+stored until you add a printer. The assistant can run the same search in the chat (see *AI chat* above). New, not
+yet confirmed – reports welcome ([compatibility](docs/compatibility.md#finding-printers-cameras-of-your-own-and-the-assistant-helps)).
+
+**USB devices on the computer AMPI runs on:** the printer step of the setup assistant (*Settings → Setup assistant*)
+lists, below the printers found in the network, the USB serial ports (printer boards and adapters, with a hint from the
+chip) and the cameras plugged into that computer. Listing never opens a serial port – opening one restarts many boards –
+and *Check* next to a port, only when you press it, asks the board behind it for its firmware (M115) and shows what it
+answers. A USB camera for a printer is chosen under *Settings → Printers → Use a USB camera*. New, not yet confirmed.
+
+**A camera of your own, for any printer type:** a USB webcam or a Raspberry Pi camera module on the computer AMPI
+runs on, or a network (IP) camera over RTSP/RTSPS in the home network, whose streams AMPI reads over ONVIF
+(*Find a network camera*). The live view, the AI watcher and the event pictures use it like a printer's own
+camera; AMPI only reads from a network camera and never changes its settings, and its sign-in stays masked like
+every access code. Step by step – including `ffmpeg`, `rpicam-apps` and the `video` group on Linux – in the
+[setup guide](docs/setup.md#a-usb-camera-on-the-computer-ampi-runs-on) and
+[network camera](docs/setup.md#a-network-camera-rtsp--onvif). New, not yet confirmed.
 
 **Test connection** under each printer in the settings tries the values as entered, before saving, and says in plain
 words what is wrong: no answer, connection refused, login rejected, a field missing. If the address answers like a
