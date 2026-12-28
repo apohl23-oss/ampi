@@ -27,6 +27,7 @@ MASK = "********"
 SECRET_KEYS = {"access_code", "api_key", "access_token", "read_token", "mcp_token", "password", "secret",
                "obico_token", "camera_password"}
 MAX_CAMERA_LOGIN = 128      # characters of a network camera's user name and of its password
+THEME_NAMES = ("industrial", "classic", "light", "terminal", "neon", "ai", "lime", "cobalt", "studio")
 
 # The printer types that come with AMPI, as printers.BUILT_IN lists them; anything else that is a key stands for a
 # building block (plugins.py).
@@ -40,6 +41,7 @@ _PLUGIN_FIELD_RE = re.compile(FIELD_KEY_PATTERN)
 
 DEFAULTS: dict[str, Any] = {
     "general": {"language": "auto"},     # "de", "en" or "auto" (AMPI_LANG, the setup language, then the system locale)
+    "web": {"theme": ""},     # design for screens that have not chosen one ("" = built-in default)
     # The setup assistant: done = finished or skipped, so it no longer opens by itself (its own routes write this)
     "setup": {"done": False, "skipped": False},
     "printers": [],
@@ -568,10 +570,12 @@ OWN_ROUTE_SECTIONS = ("storage", "plugins", "locks", "setup")
 
 
 class Config:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, create: bool = True):
         self.path = path
         self.data = self._normalize(read_json(path, {}))
         self.listeners: list[Callable[[], None]] = []    # called after every update, e.g. to tell the open pages
+        if not create:                   # read-only use (ampi config get): never create or chmod the file
+            return
         if not path.exists():
             write_json(path, self.data, private=True)
         elif restrict(path):             # older AMPI versions saved it readable for everyone on the machine
@@ -623,6 +627,8 @@ class Config:
         data["costs"] = costs.normalize(data.get("costs"))
         setup = data.get("setup") if isinstance(data.get("setup"), dict) else {}
         data["setup"] = {"done": setup.get("done") is True, "skipped": setup.get("skipped") is True}
+        web_theme = data.get("web") if isinstance(data.get("web"), dict) else {}
+        data["web"] = {"theme": web_theme.get("theme") if web_theme.get("theme") in THEME_NAMES else ""}
         return data
 
     def get(self, *keys: str, default: Any = None) -> Any:
@@ -643,6 +649,14 @@ class Config:
         stays the same across restarts and does not change when nothing did."""
         page = {k: v for k, v in self.data.items() if k not in OWN_ROUTE_SECTIONS}
         text = json.dumps(page, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+    @property
+    def revision_full(self) -> str:
+        """Like ``revision`` but covering every section, own-route ones included. Only the local
+        ``ampi config`` CLI asks for it (through its header), so a save that targets an own-route
+        section (e.g. ``setup.done``) is refused as stale when that section changed in the meantime."""
+        text = json.dumps(self.data, sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
     def update(self, incoming: dict) -> dict:

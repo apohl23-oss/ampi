@@ -108,6 +108,51 @@ dessen Unterordner `backups/` an. Eine Sicherung zum Mitnehmen schreibt `ampi ba
 `ampi restore DATEI` (vorher `systemctl --user stop ampi`) oder in der Weboberfläche unter Einstellungen →
 Sicherung.
 
+## Kiosk ohne Desktop
+
+Für einen kleinen Touchscreen fest neben dem Drucker – den üblichen 5 Zoll mit 800x480 – kann AMPI als
+Kiosk laufen: cage (ein minimaler Wayland-Compositor) zeigt Chromium im Vollbild, ohne Desktop und
+ohne X-Server. AMPIs eigene Bildschirmtastatur (Einstellungen -> Aussehen oder `?kiosk=1` unten)
+ersetzt jede fremde Tastatur-Erweiterung.
+
+seatd ist nötig: mit logind allein wird die Kiosk-Sitzung nie aktiv, und cage gibt nach 10 Sekunden
+auf. Installieren und aktivieren:
+
+```
+sudo apt install cage seatd chromium
+sudo systemctl enable --now seatd
+```
+
+Starte cage aus deiner eigenen Sitzung oder deinem Autostart, wie es dir lieber ist (seatds Gruppe
+`seat` und die Pi-OS-Variante entscheiden den Rest, deshalb steht hier keine fertige
+Service-Datei – eine falsche ist schlechter als keine). Die Chromium-Zeile, mit AMPIs Adresse als
+Beispiel:
+
+```
+cage -- chromium --kiosk --ozone-platform=wayland --touch-events=enabled \
+  --autoplay-policy=no-user-gesture-required --disable-features=Translate,TranslateUi \
+  --lang=de-DE http://192.168.1.50:8770/?kiosk=1
+```
+
+Passe `--lang` an die Sprache der AMPI-Oberfläche an. Wer AMPI mit `?kiosk=1` öffnet, schaltet AMPIs
+Bildschirmtastatur für diesen Browser ein; `?kiosk=0` (oder Einstellungen -> Aussehen) schaltet sie
+wieder aus. Cage kennt kein wlr-layer-shell, deshalb laufen dort klassische Wayland-Tastaturen wie
+wvkbd nicht – AMPIs Tastatur ist der Weg.
+
+Anmelden ohne Tastatur: Auf dem Anmeldebildschirm „Von einem anderen Gerät anmelden“ wählen und den
+kurzen Code dann auf einem angemeldeten Handy oder einem Gerät mit vollem Zugriff freigeben (siehe
+[ADR 0008](adr/0008-signing-in-a-screen.md)). Tippe das Zugangstoken niemals auf dem Kiosk ein.
+
+SD-Karten fallen aus, meist ohne Vorwarnung. Halte eine Sicherung *außerhalb* der Karte – `ampi backup`
+als Zeitschaltuhr, zum Beispiel einmal täglich per crontab (wähle ein Ziel, das nicht auf derselben
+Karte liegt, sonst ist die Sicherung wertlos):
+
+```
+0 3 * * * /home/pi/.local/bin/ampi backup --out /mnt/backup-laufwerk/ampi
+```
+
+Oder nimm von Anfang an eine SSD statt der Karte.
+
 ## Alternative: Docker
 
 Nur auf einem **64-Bit**-System – das Image gibt es für `amd64` und `arm64`. Docker braucht selbst zusätzlichen

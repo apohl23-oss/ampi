@@ -23,7 +23,7 @@ import webbrowser
 from . import __version__
 
 COMMANDS = ("serve", "open", "install", "uninstall", "diagnose", "token", "mcp", "plugin-host", "auth",
-            "backup", "restore")
+            "backup", "restore", "config")
 
 
 def _is_loopback(host: str) -> bool:
@@ -83,6 +83,13 @@ def build_parser() -> argparse.ArgumentParser:
     token.add_argument("--data", help="data folder with config.json (default: user data folder or AMPI_DATA)")
     token.add_argument("--mcp", action="store_true",
                        help="show the token for AI clients at /mcp (creates one if none is set)")
+    token.add_argument("--qr", action="store_true",
+                       help="print a terminal QR code that pairs a phone (asks the running server for a code; "
+                            "never prints the token)")
+    token.add_argument("--url", default=f"http://127.0.0.1:{os.environ.get('AMPI_PORT', '8770')}",
+                       help="address of the running AMPI (default: %(default)s)")
+    token.add_argument("--address", default="",
+                       help="address the phone reaches AMPI at (default: --url)")
 
     mcp = sub.add_parser("mcp", help="MCP over stdio for Claude Desktop and other clients (needs a running AMPI)")
     mcp.add_argument("--url", default=f"http://127.0.0.1:{os.environ.get('AMPI_PORT', '8770')}/mcp",
@@ -99,6 +106,18 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("file", metavar="FILE", help="backup written by ampi backup or the web UI")
     restore.add_argument("--data", help="data folder (default: user data folder or AMPI_DATA)")
     restore.add_argument("--yes", action="store_true", help="do not ask before replacing the data")
+
+    conf = sub.add_parser("config", help="show or change one setting, also while AMPI runs")
+    conf_sub = conf.add_subparsers(dest="config_command", required=True)
+    g = conf_sub.add_parser("get", help="print one setting (secrets are masked unless --show-secrets)")
+    g.add_argument("key", help="dotted key, e.g. setup.done or web.theme")
+    s = conf_sub.add_parser("set", help="set one setting; the value is parsed as JSON, else taken as text")
+    s.add_argument("key"); s.add_argument("value")
+    for p in (g, s):
+        p.add_argument("--data", help="data folder with config.json (default: user data folder or AMPI_DATA)")
+        p.add_argument("--url", default=f"http://127.0.0.1:{os.environ.get('AMPI_PORT', '8770')}",
+                       help="address of the running AMPI (default: %(default)s)")
+        p.add_argument("--show-secrets", action="store_true", help="do not mask secret values")
 
     uninstall = sub.add_parser("uninstall", help="remove autostart and shortcuts (keeps your data)")
     uninstall.add_argument("--dry-run", action="store_true")
@@ -297,6 +316,85 @@ def show_mcp_token(args: argparse.Namespace) -> int:
         config.update({"server": {**server, "mcp_token": secrets.token_urlsafe(24)}})
         print("No MCP token was set, so AMPI created one.")
     print(f"MCP token:        {config.data['server']['mcp_token']}")
+    return 0
+
+
+def show_token_qr(args: argparse.Namespace, opener=None, printer=print) -> int:
+    """Asks the running server for a pairing code and prints it as a terminal QR code (ADR 0006/0008).
+
+    The token stays in the Authorization header: the QR code and the output hold only the short pairing code."""
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+
+    if args.data:
+        os.environ["AMPI_DATA"] = args.data
+    from . import pairing
+    from .config import Config
+    from .storage import data_dir
+
+    path = data_dir() / "config.json"
+    if not path.is_file():
+        printer(f"No AMPI configuration in {path.parent}. Use --data.")
+        return 1
+    server = Config(path).data.get("server") or {}
+    token = server.get("access_token") or ""
+    if not token:
+        printer("No access token is set. AMPI creates one when it listens on the network.")
+        return 1
+    url = str(getattr(args, "url", "") or "http://127.0.0.1:8770").rstrip("/")
+    address = str(getattr(args, "address", "") or url)
+    unreachable = f"AMPI is not reachable at {url} — start it first (ampi serve), then try again."
+    try:
+        address = pairing.clean_url(address)
+    except ValueError:
+        print(unreachable, file=sys.stderr)
+        return 1
+    fetch = opener or urllib.request.urlopen
+    # Never hand the token to whatever listens at the address: ask the public /api/auth first whether it is an AMPI.
+    probe = urllib.request.Request(f"{url}/api/auth", method="GET")
+    not_ampi = f"The server at {url} did not identify as AMPI (no version in /api/auth) — no token was sent."
+    try:
+        with fetch(probe, timeout=15) as resp:
+            probe_body = resp.read()
+    except urllib.error.HTTPError:
+        print(not_ampi, file=sys.stderr)
+        return 1
+    except (urllib.error.URLError, OSError, TimeoutError):
+        print(unreachable, file=sys.stderr)
+        return 1
+    try:
+        identity = json.loads(probe_body.decode("utf-8"))
+    except ValueError:
+        identity = None
+    if not isinstance(identity, dict) or not identity.get("version"):
+        print(not_ampi, file=sys.stderr)
+        return 1
+    body = json.dumps({"url": address, "level": "full"}).encode("utf-8")
+    request = urllib.request.Request(f"{url}/api/pair", data=body, method="POST",
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": f"Bearer {token}"})
+    try:
+        with fetch(request, timeout=15) as resp:
+            answer = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
+        print(unreachable, file=sys.stderr)
+        return 1
+    code = str(answer.get("code") or "") if isinstance(answer, dict) else ""
+    link = str(answer.get("link") or "") if isinstance(answer, dict) else ""
+    if not code or not link:
+        print(unreachable, file=sys.stderr)
+        return 1
+    printer(f"Pairing code: {code}")
+    printer(f"Address:      {link}")
+    if pairing.qr_available():
+        import segno
+        buf = io.StringIO()
+        segno.make(link, error="m").terminal(out=buf, border=1)
+        printer(buf.getvalue())
+    else:
+        printer("The QR code needs the Python package segno (pip install segno).")
     return 0
 
 
@@ -610,7 +708,10 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "diagnose":
         sys.exit(diagnose(args))
     if args.command == "token":
-        sys.exit(show_mcp_token(args) if args.mcp else show_token(args))
+        if args.qr and args.mcp:
+            print("Use only one of --qr and --mcp.", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(show_token_qr(args) if args.qr else show_mcp_token(args) if args.mcp else show_token(args))
     if args.command == "mcp":
         sys.exit(mcp_bridge(args))
     if args.command == "plugin-host":
@@ -622,6 +723,9 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(make_backup(args))
     if args.command == "restore":
         sys.exit(restore_backup(args))
+    if args.command == "config":
+        from . import config_cli
+        sys.exit(config_cli.main(args))
     from . import installer
 
     if args.command == "open":

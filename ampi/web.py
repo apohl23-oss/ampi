@@ -24,9 +24,9 @@ from . import __version__, camera_advisor, costs, i18n
 from . import colorimetry
 from . import label as spool_label
 from . import mcp as mcp_server
-from . import backup, metrics, openspool, pairing, plugins, setup_api, spool_io, webpush
+from . import backup, metrics, openspool, pairing, plugins, screen_signin, setup_api, spool_io, webpush
 from .assistant import AIError
-from .config import OWN_ROUTE_SECTIONS, normalize_printer, restore_secrets
+from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_secrets
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
@@ -45,7 +45,8 @@ from .voice import VoiceError, list_voices, synthesize, transcribe
 log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent / "web"
 COOKIE = "ampi_session"
-PUBLIC_PATHS = {"/", "/api/login", "/api/logout", "/api/auth", "/manifest.webmanifest", "/favicon.svg", "/sw.js"}
+PUBLIC_PATHS = {"/", "/api/login", "/api/logout", "/api/auth", "/manifest.webmanifest", "/favicon.svg", "/sw.js",
+                "/api/signin-request", "/api/signin-request/poll", "/api/signin-request/cancel"}
 PUBLIC_PREFIXES = ("/static/", "/vision/frame/")   # frames: random one-time addresses for the Obico ML API
 SESSION_DAYS = 30          # a browser stays signed in this long after its last visit; the page renews it on start
 # Sent with every answer. No foreign page may show AMPI in a frame and trick clicks on it, links to other sites do not
@@ -66,6 +67,7 @@ HUB = web.AppKey("hub", Hub)
 NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
 GUARD = web.AppKey("token_guard", TokenGuard)  # slows down guessing a token
 PAIRING = web.AppKey("pairing", pairing.Pairing)   # the code a phone signs in with (ADR 0006)
+SCREEN_SIGNIN = web.AppKey("screen_signin", screen_signin.ScreenSignIn)   # signing in a screen (ADR 0008)
 # GET requests a monitoring token must not make: the config holds keys, the account list shows e-mail addresses
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")   # what a web page may send to any server, and only reads
 READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
@@ -73,7 +75,8 @@ READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
                     "/api/backup", "/api/backups",     # all data of this AMPI, and what is kept of it
                     "/api/setup/check", "/api/setup/jobs",     # the setup assistant: for whoever sets AMPI up
                     "/api/cameras/local",     # the cameras on AMPI's computer: for whoever sets up a printer
-                    "/api/pair"}              # pairing a phone hands out sign-ins: full access only
+                    "/api/pair",             # pairing a phone hands out sign-ins: full access only
+                    "/api/signin-requests", "/api/signin-requests/approve", "/api/signin-requests/deny"}
 READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
 # A phone signed in for monitoring may still get notifications: it manages its own push subscription (ADR 0006)
 READ_ONLY_PUSH = "/api/push/devices"
@@ -304,6 +307,9 @@ async def index(request: web.Request) -> web.Response:
     """The page carries AMPI's language from the start, so a browser does not offer to translate it."""
     page = (WEB_DIR / "index.html").read_text(encoding="utf-8")
     page = page.replace('<html lang="en"', f'<html lang="{i18n.get_language()}"', 1)
+    theme = (request.app[HUB].config.get("web") or {}).get("theme") or ""
+    if theme in THEME_NAMES:                      # validated again: config data is not trusted here
+        page = page.replace('data-theme-default=""', f'data-theme-default="{theme}"', 1)
     return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
@@ -409,13 +415,19 @@ async def get_state(request: web.Request) -> web.Response:
     return web.json_response([s.to_dict() for s in request.app[HUB].states.values()])
 
 
-def config_answer(hub) -> dict:
-    """The settings as the page gets them: secrets masked, plus the revision it sends back when it saves."""
-    return {**hub.config.public(), "_revision": hub.config.revision}
+def config_answer(hub, full_revision: bool = False) -> dict:
+    """The settings as the page gets them: secrets masked, plus the revision it sends back when it saves.
+    The local ``ampi config`` CLI additionally gets ``_revision_full`` (own-route sections included),
+    so its save of such a section can be refused as stale; browsers never see or send it."""
+    answer = {**hub.config.public(), "_revision": hub.config.revision}
+    if full_revision:
+        answer["_revision_full"] = hub.config.revision_full
+    return answer
 
 
 async def get_config(request: web.Request) -> web.Response:
-    return web.json_response(config_answer(request.app[HUB]))
+    cli = request.headers.get("X-AMPI-Config-CLI") == "1"
+    return web.json_response(config_answer(request.app[HUB], full_revision=cli))
 
 
 async def get_plugins(request: web.Request) -> web.Response:
@@ -446,14 +458,24 @@ async def put_config(request: web.Request) -> web.Response:
     if not isinstance(data, dict):
         raise ValueError(tr("Invalid configuration"))
     revision = data.pop("_revision", None)          # a script that sends none saves as before
-    if revision is not None and revision != hub.config.revision:
+    revision_full = data.pop("_revision_full", None)
+    # Storage and building blocks change only through their own routes -- except for a local `ampi config`
+    # save (full access, ``X-AMPI-Config-CLI`` header), which must be able to set e.g. ``setup.done``.
+    # Browsers never send that header, and a foreign page cannot add a custom header without a CORS
+    # preflight the origin check above already refuses.
+    config_cli = request.headers.get("X-AMPI-Config-CLI") == "1" and request.get(LEVEL) == "full"
+    stale = (revision is not None and revision != hub.config.revision) or \
+        (config_cli and revision_full is not None and revision_full != hub.config.revision_full)
+    if stale:
         return web.json_response({"error": tr(
             "The settings were changed elsewhere in the meantime (another browser, a voice command or a script). "
             "Load them again before saving, so nothing is overwritten."), "code": "config_changed"}, status=409)
-    for section in OWN_ROUTE_SECTIONS:  # storage and building blocks change only through their own routes
-        data.pop(section, None)
-    # The thermal risk is never accepted through general settings (ADR 0007): such a save keeps the value already
-    # saved, so only a user Start/Resume confirmation (Hub.perform) can change it.
+    if not config_cli:                  # storage and building blocks change only through their own routes
+        for section in OWN_ROUTE_SECTIONS:
+            data.pop(section, None)
+    # The thermal risk is never accepted through general settings (ADR 0007), not even by a local `ampi config`
+    # save: such a save keeps the value already saved, so only a user Start/Resume confirmation (Hub.perform) can
+    # change it.
     for printer in data.get("printers") or []:
         if isinstance(printer, dict):
             saved = hub.config.printer(str(printer.get("id") or "")) or {}
@@ -471,7 +493,7 @@ async def put_config(request: web.Request) -> web.Response:
     await hub.reload_printers()
     await hub.broadcast({"type": "client", "client": hub.client_config()})
     asyncio.get_running_loop().create_task(hub.probe_ai())     # AI switched on or off: check it answers
-    return web.json_response(config_answer(hub))
+    return web.json_response(config_answer(hub, full_revision=config_cli))
 
 
 async def try_printer(request: web.Request) -> web.Response:
@@ -1553,6 +1575,153 @@ async def pair_cancel(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+# --- Signing in a screen (ADR 0008) --------------------------------------------------------------
+def _own_signin_host(request: web.Request, hostname: str) -> bool:
+    """Whether ``hostname`` is an address of this AMPI: the host the request came in on (behind a reverse proxy the
+    only address that works, and in no list of local addresses), a loopback name or address, or one of this
+    computer's own addresses. This keeps AMPI from drawing QR codes for other sites. It is no security boundary:
+    the Host header comes from the very screen that shows the QR, and a hostile screen can draw any QR code anyway.
+    The defence is the approval page (ADR 0008, threat model)."""
+    host = str(hostname or "").rstrip(".").lower()
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return True
+    except ValueError:
+        pass
+    own: set[str] = set()
+    try:
+        parsed = urlparse(f"//{request.host or ''}")
+        if parsed.hostname:
+            own.add(parsed.hostname.rstrip(".").lower())
+    except ValueError:
+        pass
+    sock = request.transport.get_extra_info("sockname") if request.transport else None
+    if sock:
+        own.add(str(sock[0]).strip("[]").rstrip(".").lower())
+    from . import discovery
+    own.update(str(address).rstrip(".").lower() for address in discovery.local_addresses())
+    return host in own
+
+
+def _full_only(request: web.Request) -> web.Response | None:
+    """Approving a screen hands out a sign-in: only full access may do it (the middleware also refuses read)."""
+    if request.get(LEVEL, "") != "full":
+        return web.json_response({"error": tr("Only full access can sign in a screen.")}, status=403)
+    return None
+
+
+async def signin_request_create(request: web.Request) -> web.Response:
+    """The unsigned screen asks for a sign-in: a long id for itself, a short code + QR for the approver."""
+    hub = request.app[HUB]
+    server = hub.config.get("server") or {}
+    if not server.get("access_token"):
+        return web.json_response({"error": tr(
+            "AMPI has no access token, so a screen cannot sign in from another device.")}, status=404)
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    raw_url = body.get("url") or f"{'https' if _https(request) else 'http'}://{request.host}"
+    try:
+        url = pairing.clean_url(raw_url)
+    except ValueError:
+        raise ValueError(tr("Enter the address at which the phone reaches AMPI, e.g. "
+                            "https://<computer>.<tailnet>.ts.net")) from None
+    if body.get("url") and not _own_signin_host(request, urlparse(url).hostname or ""):
+        raise ValueError(tr("The sign-in link must point to this AMPI, not to another address."))
+    try:
+        made = request.app[SCREEN_SIGNIN].create(_client(request))
+    except ValueError:
+        return web.json_response({"error": tr("Too many sign-in requests. Try again later.")}, status=409)
+    link = pairing.link(url, made["code"], "signin")
+    return web.json_response({"id": made["id"], "code": made["code"], "expires_in": made["expires_in"],
+                              "link": link, "qr": pairing.qr_svg(link)})
+
+
+async def signin_request_poll(request: web.Request) -> web.Response:
+    """The screen waits; once approved, the session cookie is set like after a login and the request is gone."""
+    body = await request.json()
+    request_id = str(body.get("id") or "") if isinstance(body, dict) else ""
+    found, _consumed = request.app[SCREEN_SIGNIN].poll(request_id)
+    if found is None:
+        return web.json_response({"status": "expired"})
+    if found.state == "pending":
+        return web.json_response({"status": "pending"})
+    if found.state == "denied":
+        return web.json_response({"status": "denied"})
+    server = request.app[HUB].config.get("server") or {}
+    token = (server.get("access_token") if found.level == "full" else server.get("read_token")) or ""
+    if not token:
+        return web.json_response({"status": "expired"})
+    resp = web.json_response({"status": "approved", "level": found.level})
+    _set_session(request, resp, token)
+    return resp
+
+
+async def signin_request_cancel(request: web.Request) -> web.Response:
+    body = await request.json()
+    request.app[SCREEN_SIGNIN].cancel(str(body.get("id") or "") if isinstance(body, dict) else "")
+    return web.json_response({"ok": True})
+
+
+async def signin_requests_list(request: web.Request) -> web.Response:
+    if denied := _full_only(request):
+        return denied
+    server = request.app[HUB].config.get("server") or {}
+    return web.json_response({"requests": request.app[SCREEN_SIGNIN].pending(),
+                              "read": bool(server.get("read_token"))})
+
+
+async def signin_request_approve(request: web.Request) -> web.Response:
+    if denied := _full_only(request):
+        return denied
+    hub = request.app[HUB]
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    code = pairing.normalize(str(body.get("code") or ""))
+    guard, client = request.app[GUARD], _client(request)
+    if wait := guard.wait(client, code):
+        return _too_many(wait)
+    level = body.get("level")
+    if level not in pairing.LEVELS:
+        raise ValueError(tr("Unknown access level: {level}", level=level))
+    if level == "read" and not (hub.config.get("server") or {}).get("read_token"):
+        raise ValueError(tr("Set a monitoring token first (Settings → Advanced)."))
+    store = request.app[SCREEN_SIGNIN]
+    found = store.find_by_code(code)
+    if found is None:
+        guard.failed(client, code)
+        return web.json_response({"error": tr("This code is wrong or has expired.")}, status=401)
+    if store.approve(code, level) is None:
+        guard.failed(client, code)
+        return web.json_response({"error": tr("This sign-in request is no longer valid.")}, status=401)
+    guard.succeeded(client)
+    return web.json_response({"ok": True, "level": level, "client": found.client})
+
+
+async def signin_request_deny(request: web.Request) -> web.Response:
+    if denied := _full_only(request):
+        return denied
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    code = pairing.normalize(str(body.get("code") or ""))
+    guard, client = request.app[GUARD], _client(request)
+    if wait := guard.wait(client, code):
+        return _too_many(wait)
+    store = request.app[SCREEN_SIGNIN]
+    found = store.find_by_code(code)
+    if found is None:
+        guard.failed(client, code)
+        return web.json_response({"error": tr("This code is wrong or has expired.")}, status=401)
+    if not store.deny(code):
+        guard.failed(client, code)
+        return web.json_response({"error": tr("This sign-in request is no longer valid.")}, status=401)
+    guard.succeeded(client)
+    return web.json_response({"ok": True})
+
+
 async def push_info(request: web.Request) -> web.Response:
     hub = request.app[HUB]
     reason = webpush.missing()
@@ -1599,6 +1768,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     app[NETWORK] = network
     app[GUARD] = TokenGuard()
     app[PAIRING] = pairing.Pairing()
+    app[SCREEN_SIGNIN] = screen_signin.ScreenSignIn()
     # With X-Content-Type-Options: nosniff a browser runs app.js only if it comes as JavaScript; aiohttp before 3.10
     # took the type from the Windows registry, where other programs sometimes enter text/plain for .js
     mimetypes.add_type("text/javascript", ".js")
@@ -1714,6 +1884,12 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/pair", pair_info)
     r.add_post("/api/pair", pair_create)
     r.add_delete("/api/pair", pair_cancel)
+    r.add_post("/api/signin-request", signin_request_create)
+    r.add_post("/api/signin-request/poll", signin_request_poll)
+    r.add_post("/api/signin-request/cancel", signin_request_cancel)
+    r.add_get("/api/signin-requests", signin_requests_list)
+    r.add_post("/api/signin-requests/approve", signin_request_approve)
+    r.add_post("/api/signin-requests/deny", signin_request_deny)
     r.add_get("/api/push", push_info)
     r.add_post("/api/push/devices", push_add)
     r.add_patch("/api/push/devices/{id}", push_change)

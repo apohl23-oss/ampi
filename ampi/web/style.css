@@ -289,6 +289,13 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .pair-code { margin: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .pair-code b { font: 600 28px/1.1 var(--font-mono); letter-spacing: .12em; }
 .pair-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+/* Touch: sign in a screen (ADR 0008) */
+#screen-signin { display: grid; gap: 8px; justify-items: center; margin: 10px 0; }
+#screen-signin[hidden] { display: none; }
+#screen-signin .row { justify-content: center; }
+.screen-signin-code { font: 600 24px/1.1 var(--font-mono); letter-spacing: .12em; }
+.screen-request { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.screen-request .muted { flex: 1 1 100%; }
 /* Inventory: totals per material, then search, filters and sorting */
 .spool-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .spool-summary .total { font-family: var(--font-display); font-weight: 700; margin-right: 4px; }
@@ -593,6 +600,54 @@ button.fil-tile:hover .fil-body, button.fil-tile:focus-visible .fil-body { outli
 .chat-form { display: flex; gap: 8px; }
 .chat-form input { flex: 1; padding: 12px 14px; }
 .chat-tools { display: flex; justify-content: space-between; align-items: center; }
+
+/* ---------- On-screen keyboard (kiosk) ---------- */
+:root { --osk-height: 190px; }
+html.osk-open { padding-bottom: var(--osk-height); }
+/* The height var is the painted height and the space html.osk-open reserves: five rows
+   (four table rows plus the bottom row) share it minus padding, border and gaps, so the
+   keys must not carry a min-height of their own or they would overflow the box. */
+.osk { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; height: var(--osk-height); background: var(--panel); border-top: 1px solid var(--line); font-family: var(--font-body); display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; }
+.osk[hidden] { display: none; }
+.osk-row { display: flex; gap: 6px; flex: 1; min-height: 0; }
+.osk-key { flex: 1; min-height: 0; background: var(--btn-bg); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 16px; cursor: pointer; padding: 4px; }
+.osk-key--active { background: var(--accent); color: var(--accent-ink); }
+.osk-key--shift { background: var(--input-bg); }
+.osk-key--back, .osk-key--enter, .osk-key--page { background: var(--input-bg); }
+.osk-close { background: var(--input-bg); flex: 0 0 48px; }
+.osk-spacer { flex: 3; }
+
+
+/* ---------- Low screens (480px high kiosk) ---------- */
+@media (max-height: 520px) {
+  /* 192px painted and reserved alike: minus 12px padding, 1px border and 4x4px gaps the
+     five rows get about 32px each at 800x480, with no key outside the keyboard. */
+  :root { --osk-height: 192px; }
+  .top { padding: 4px 10px; gap: 4px 8px; row-gap: 4px; }
+  .brand-name { font-size: 15px; }
+  .logo { width: 22px; height: 22px; }
+  .top-actions { gap: 6px; }
+  .pill { padding: 4px 8px; font-size: 12px; }
+  .mic { width: 32px; height: 32px; }
+  /* One compact tab row under the brand/actions row: no icons, no wrapping labels. */
+  .tabs { order: 3; flex: 1 1 100%; display: flex; flex-wrap: nowrap; justify-content: space-between; gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .tabs button { display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 4px 5px; font-size: 11px; letter-spacing: 0; line-height: 1.2; white-space: nowrap; min-width: 0; }
+  .tabs .tab-icon { display: none; }
+  .theme-pick select { max-width: 185px; padding: 4px 8px; font-size: 12px; }
+  .estop { padding: 9px 14px; font-size: 13px; flex: none; }
+  #tab-assistant .chat { height: calc(100dvh - var(--top-h, 0px) - 36px); }
+  /* With the keyboard open the chat column itself shortens by the keyboard height, so the
+     log, the suggestions, the form and the tools row stay in flow above it -- nothing is
+     lifted over the log and nothing sits under the keyboard. */
+  html.osk-open #tab-assistant .chat { height: calc(100dvh - var(--top-h, 0px) - 36px - var(--osk-height)); }
+  .chat-log { flex: 1; min-height: 0; overflow-y: auto; }
+  .chat-form { position: static; background: var(--panel); padding: 8px 0; }
+  .chat-tools { position: static; background: var(--panel); padding: 4px 0; }
+  html.osk-open .chat-form { position: static; }
+  html.osk-open .chat-tools { position: static; }
+}
+html.osk-open .chat-drawer { bottom: calc(18px + var(--osk-height)); height: min(680px, calc(100dvh - var(--top-h, 0px) - 36px - var(--osk-height))); }
+html.osk-open .chat-fab { bottom: calc(max(18px, env(safe-area-inset-bottom) + 8px) + var(--osk-height)); }
 /* Camera images the assistant looked at, inside its answer */
 .chat-image { display: block; margin-top: 8px; }
 .chat-image img { display: block; max-width: 100%; max-height: 260px; border-radius: var(--radius-sm); border: 1px solid var(--line); }

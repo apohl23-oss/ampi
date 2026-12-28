@@ -1295,5 +1295,12 @@
   "{name}: the board answered the USB check as a Marlin printer.": "{name}: Das Board hat bei der USB-Prüfung als Marlin-Drucker geantwortet.",
   "{what} answers on {port}. AMPI can add it as a Marlin printer over USB.": "{what} antwortet an {port}. AMPI kann es als Marlin-Drucker über USB hinzufügen.",
   "A Marlin printer over USB is not probed here. Save it, then press Connect on its card or in Control.": "Ein Marlin-Drucker über USB wird hier nicht geprüft. Speichere ihn und drücke dann „Verbinden“ auf seiner Karte oder in der Steuerung.",
-  "This printer has no fans AMPI can switch.": "Dieser Drucker hat keine Lüfter, die AMPI schalten kann."
+  "This printer has no fans AMPI can switch.": "Dieser Drucker hat keine Lüfter, die AMPI schalten kann.",
+  "AMPI has no access token, so a screen cannot sign in from another device.": "AMPI hat kein Zugangstoken, daher kann sich ein Bildschirm nicht von einem anderen Gerät anmelden.",
+  "Too many sign-in requests. Try again later.": "Zu viele Anmeldeanfragen. Bitte später erneut versuchen.",
+  "This code is wrong or has expired.": "Dieser Code ist falsch oder abgelaufen.",
+  "Only full access can sign in a screen.": "Nur Vollzugriff kann einen Bildschirm anmelden.",
+  "This sign-in request is no longer valid.": "Diese Anmeldeanfrage ist nicht mehr gültig.",
+"The sign-in link must point to this AMPI, not to another address.": "Der Anmelde-Link muss auf dieses AMPI zeigen, nicht auf eine andere Adresse.",
+"Unknown access level: {level}": "Unbekannte Zugriffsstufe: {level}"
 }

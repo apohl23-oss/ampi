@@ -106,6 +106,50 @@ An update never touches your data folder `~/.local/share/ampi`, and before each 
 subfolder `backups/`. `ampi backup --out ~/` writes one to take elsewhere; `ampi restore FILE` (after
 `systemctl --user stop ampi`) or Settings → Backup in the web UI brings it back.
 
+## Kiosk without a desktop
+
+For a small touch screen permanently beside the printer – the common 5-inch, 800x480 one – AMPI can run
+as a kiosk: cage (a minimal Wayland compositor) shows Chromium full-screen, with no desktop and no X
+server. AMPI's own on-screen keyboard (Settings -> Appearance, or `?kiosk=1` below) replaces any
+third-party keyboard extension.
+
+seatd is required: with logind alone the kiosk session never becomes active and cage gives up after
+10 seconds. Install and enable it:
+
+```
+sudo apt install cage seatd chromium
+sudo systemctl enable --now seatd
+```
+
+Start cage from your own session or autostart, as you prefer (seatd's `seat` group and the Pi OS
+variant decide the rest, so no ready-made service unit is printed here – a wrong one is worse than
+none). The Chromium command, with AMPI's address as the example form:
+
+```
+cage -- chromium --kiosk --ozone-platform=wayland --touch-events=enabled \
+  --autoplay-policy=no-user-gesture-required --disable-features=Translate,TranslateUi \
+  --lang=en-GB http://192.168.1.50:8770/?kiosk=1
+```
+
+Match `--lang` to the AMPI UI language. Opening AMPI with `?kiosk=1` turns AMPI's on-screen keyboard on
+for this browser; `?kiosk=0` (or Settings -> Appearance) turns it off again. Cage has no
+wlr-layer-shell, so classic Wayland on-screen keyboards such as wvkbd cannot run there – AMPI's
+keyboard is the way.
+
+Signing in without a keyboard: on the login screen choose "Sign in from another device", then approve
+the short code from a signed-in phone or a device with full access (see
+[ADR 0008](adr/0008-signing-in-a-screen.md)). Never type the access token on the kiosk.
+
+SD cards fail, usually without warning. Keep a backup off the card – `ampi backup` on a timer, for
+example once a day by crontab (choose a destination that is not on the same card, or the backup is
+pointless):
+
+```
+0 3 * * * /home/pi/.local/bin/ampi backup --out /mnt/backup-drive/ampi
+```
+
+Or use an SSD instead of the card in the first place.
+
 ## Alternative: Docker
 
 Only on a **64-bit** system – the image exists for `amd64` and `arm64`. Docker needs extra memory itself, so on a

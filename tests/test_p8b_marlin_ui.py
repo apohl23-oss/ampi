@@ -110,6 +110,24 @@ def test_marlin_emergency_texts_and_invalid_files_in_the_ui(tmp_path):
     assert "only written" in js                                          # per-printer Marlin dialog
 
 
+def test_a_local_ampi_config_save_cannot_accept_the_thermal_risk_either(tmp_path):
+    # Phases 8b and 9 together: a local `ampi config` save (X-AMPI-Config-CLI) may set own-route sections, but the
+    # thermal risk stays a Start/Resume decision (ADR 0007)
+    async def scenario():
+        hub = Hub(tmp_path)
+        cfg = next(p for p in DEMO_PRINTERS if p["type"] == "marlin")
+        hub.config.update({"printers": [{**cfg, "id": "demo-marlin"}]})
+        printers = hub.config.public()["printers"]
+        printers[0]["thermal_risk_accepted"] = True
+        async with TestClient(TestServer(create_app(hub))) as client:
+            resp = await client.put("/api/config", json={"printers": printers}, headers={"X-AMPI-Config-CLI": "1"})
+            assert resp.status == 200, await resp.text()
+        assert hub.config.printer("demo-marlin")["thermal_risk_accepted"] is False
+        await hub.stop()
+
+    asyncio.run(scenario())
+
+
 def test_hub_disconnect_and_emergency_stop_are_user_only(tmp_path):
     async def scenario():
         hub = Hub(tmp_path)

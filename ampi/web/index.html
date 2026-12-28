@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="industrial">
+<html lang="en" data-theme="industrial" data-theme-default="">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -14,8 +14,19 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="AMPI">
   <script>
-    // Set the design before the first paint so nothing flashes in the wrong colors
-    try { document.documentElement.dataset.theme = localStorage.getItem("ampi-theme") || "industrial"; } catch (e) {}
+    // Set the design before the first paint so nothing flashes in the wrong colors.
+    // Only the storage access is guarded: a blocked localStorage must never stop the
+    // saved > server > built-in choice below from being applied.
+    const known = ["industrial", "classic", "light", "terminal", "neon", "ai", "lime", "cobalt", "studio"];
+    const wanted = new URLSearchParams(location.search).get("theme");
+    let saved = null;
+    try { saved = localStorage.getItem("ampi-theme"); } catch (e) {}
+    const serverDefault = document.documentElement.dataset.themeDefault;
+    let name = "industrial";
+    if (known.includes(wanted)) { name = wanted; try { localStorage.setItem("ampi-theme", name); } catch (e) {} }
+    else if (known.includes(saved)) name = saved;
+    else if (known.includes(serverDefault)) name = serverDefault;
+    document.documentElement.dataset.theme = name;
   </script>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/themes.css">
@@ -161,9 +172,20 @@
       <p class="muted" data-i18n="This AMPI is protected with an access token.">This AMPI is protected with an access token.</p>
       <input id="login-token" type="password" data-i18n-placeholder="Access token" placeholder="Access token" autocomplete="current-password">
       <p class="hint" data-i18n="Connecting a phone? Type the code shown next to the QR code.">Connecting a phone? Type the code shown next to the QR code.</p>
+      <div id="screen-signin" hidden>
+        <p class="hint" data-i18n="No keyboard here? Sign in from another device.">No keyboard here? Sign in from another device.</p>
+        <div id="screen-signin-qr" class="pair-qr" role="img" data-i18n-aria-label="QR code" aria-label="QR code" hidden></div>
+        <p id="screen-signin-line" class="pair-code" hidden><b id="screen-signin-code"></b> <span id="screen-signin-status" class="muted"></span></p>
+        <div class="row">
+          <button id="screen-signin-start" type="button" class="plain" data-i18n="Sign in from another device">Sign in from another device</button>
+          <button id="screen-signin-cancel" type="button" class="ghost" data-i18n="Cancel" hidden>Cancel</button>
+        </div>
+      </div>
       <menu><button class="primary" type="submit" data-i18n="Sign in">Sign in</button></menu>
     </form>
   </dialog>
+
+  <div id="osk" class="osk" hidden role="application" aria-label="On-screen keyboard" data-i18n-aria-label="On-screen keyboard"></div>
 
   <script src="/static/app.js"></script>
 </body>

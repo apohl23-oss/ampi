@@ -95,9 +95,9 @@ def clean_url(url: str) -> str:
     return f"{parsed.scheme}://{host}" + (f":{port}" if port and port != default else "")
 
 
-def link(url: str, code: str | None) -> str:
+def link(url: str, code: str | None, name: str = "pair") -> str:
     """What the QR code holds: the address, and the code after # (a fragment never reaches a server or a log)."""
-    return f"{url}/#pair={code.replace('-', '')}" if code else f"{url}/"
+    return f"{url}/#{name}={code.replace('-', '')}" if code else f"{url}/"
 
 
 def qr_available() -> bool:

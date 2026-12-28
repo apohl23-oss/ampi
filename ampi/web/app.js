@@ -101,6 +101,7 @@ async function setLanguage(lang) {
     if (S.tab === "gcode" && G.report) renderGcodeReport();
     if (setupDialog.open) renderSetup();
   }
+  if (typeof oskRender === "function" && OSK.field) oskRender();
 }
 
 function applyStaticTexts() {
@@ -154,7 +155,7 @@ function confirmBox(text, yesLabel) {
   });
 }
 
-async function api(path, { method = "GET", body, raw = false } = {}) {
+async function api(path, { method = "GET", body, raw = false, noLogin = false } = {}) {
   const opts = { method, credentials: "same-origin", headers: {} };
   if (body !== undefined) {
     if (body instanceof Blob) {
@@ -166,7 +167,7 @@ async function api(path, { method = "GET", body, raw = false } = {}) {
     }
   }
   const res = await fetch(path, opts);
-  if (res.status === 401 && path !== "/api/login") {
+  if (res.status === 401 && path !== "/api/login" && !noLogin) {
     showLogin();
     throw new Error(t("Sign-in required"));
   }
@@ -176,6 +177,7 @@ async function api(path, { method = "GET", body, raw = false } = {}) {
   if (!res.ok) {
     const err = new Error((data && data.error) || t("Error {status}", { status: res.status }));
     err.code = data && data.code;     // e.g. "gcode_check" when the check before a print start refused it
+    err.status = res.status;
     throw err;
   }
   return data;
@@ -188,12 +190,15 @@ const THEMES = [
   ["lime", "Touchscreen lime"], ["cobalt", "Touchscreen cobalt"], ["studio", "Slicer light"],
 ];
 function currentTheme() {
-  const saved = localStorage.getItem("ampi-theme");
-  return THEMES.some(([k]) => k === saved) ? saved : "industrial";
+  let saved = null;
+  try { saved = localStorage.getItem("ampi-theme"); } catch (e) {}
+  if (THEMES.some(([k]) => k === saved)) return saved;
+  const serverDefault = document.documentElement.dataset.themeDefault;
+  return THEMES.some(([k]) => k === serverDefault) ? serverDefault : "industrial";
 }
-function applyTheme(name) {
+function applyTheme(name, persist = true) {
   document.documentElement.dataset.theme = name;
-  localStorage.setItem("ampi-theme", name);
+  if (persist) { try { localStorage.setItem("ampi-theme", name); } catch (e) {} }
   const color = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   if (color) $('meta[name="theme-color"]').setAttribute("content", color);
   renderThemePicker();
@@ -204,6 +209,252 @@ function renderThemePicker() {
   sel.replaceChildren(...THEMES.map(([k, label]) => h("option", { value: k, selected: k === cur }, t(label))));
 }
 $("#theme-select").addEventListener("change", (e) => applyTheme(e.target.value));
+
+/* ---------- On-screen keyboard (kiosk screens without a physical keyboard; off by default, per browser) ---------- */
+const OSK_LETTERS_DE = [
+  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "ß"],
+  ["q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "ü"],
+  ["a", "s", "d", "f", "g", "h", "j", "k", "l", "ö", "ä"],
+  ["shift", "y", "x", "c", "v", "b", "n", "m", "back"],
+];
+const OSK_LETTERS_EN = [
+  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+  ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+  ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
+  ["shift", "z", "x", "c", "v", "b", "n", "m", "back"],
+];
+const OSK_SYMBOLS = [
+  ["!", "?", ".", ",", ";", ":", "'", '\"', "@", "#"],
+  ["-", "_", "/", "\\", "(", ")", "[", "]", "{", "}"],
+  ["<", ">", "=", "+", "*", "%", "&", "€", "$", "~"],
+  ["page-letters", "`", "|", "^", "page-numbers", "enter"],
+];
+const OSK_NUMBERS = [
+  ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+  ["0", ".", ",", "-", "+", "/", "%", "back", "enter"],
+];
+const OSK = { field: null, page: "letters", shiftNext: false, home: null, repeat: null, repeatTimer: null, cancelClose: null };
+
+function oskEnabled() {
+  try { return localStorage.getItem("ampi-kiosk") === "1"; } catch (e) { return false; }
+}
+function setOskEnabled(on) {
+  try { if (on) localStorage.setItem("ampi-kiosk", "1"); else localStorage.removeItem("ampi-kiosk"); } catch (e) {}
+  if (!on) oskClose();
+  else if (oskIsEditable(document.activeElement)) oskOpen(document.activeElement);
+}
+function oskFromUrl() {
+  try {
+    const params = new URLSearchParams(location.search);
+    const kiosk = params.get("kiosk");
+    if (kiosk === "1") localStorage.setItem("ampi-kiosk", "1");
+    else if (kiosk === "0") localStorage.removeItem("ampi-kiosk");
+    if (params.has("kiosk") || params.has("theme")) {
+      params.delete("kiosk");
+      params.delete("theme");
+      const rest = params.toString();
+      history.replaceState(null, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
+    }
+  } catch (e) {}
+}
+function oskIsEditable(el) {
+  if (!el || el.disabled || el.readOnly) return false;
+  if (el.getAttribute && el.getAttribute("data-osk") === "off") return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === "TEXTAREA") return true;
+  if (el.tagName !== "INPUT") return false;
+  return ["", "text", "search", "url", "email", "password", "number", "tel"].includes((el.type || "text").toLowerCase());
+}
+function oskClearRepeat() {
+  if (OSK.repeatTimer) clearTimeout(OSK.repeatTimer);
+  if (OSK.repeat) clearInterval(OSK.repeat);
+  OSK.repeat = null;
+  OSK.repeatTimer = null;
+}
+function oskOpen(field) {
+  const box = $("#osk");
+  if (!field || !box) return;
+  oskCancelClose();
+  if (!OSK.home) OSK.home = box.parentNode;
+  OSK.field = field;
+  const mode = (field.inputMode || "").toLowerCase();
+  OSK.page = (mode === "numeric" || mode === "decimal" || field.type === "number" || field.type === "tel") ? "numbers" : "letters";
+  OSK.shiftNext = false;
+  const dialog = document.querySelector("dialog[open]");
+  if (dialog && box.parentNode !== dialog) {
+    dialog.append(box);
+    dialog.addEventListener("close", () => { if (OSK.field) oskClose(); }, { once: true });
+  }
+  oskRender();
+  box.hidden = false;
+  document.documentElement.classList.add("osk-open");
+  requestAnimationFrame(() => { try { field.scrollIntoView({ block: "nearest" }); } catch (e) {} });
+}
+// Closes the keyboard once the tap that asked for it is over. Hiding it on pointerdown or on the focus change moves
+// the page under the finger, and Chrome aims the tap's click at whatever is there afterwards (found at 800x480: the
+// Enter key's click landed on "Start a new conversation" and wiped the chat; tapping "Send" with the keyboard open
+// closed it and the click missed the button). Without a click (focus moved by the Tab key) a timer closes it.
+function oskCloseAfterTap() {
+  oskCancelClose();
+  const close = () => { oskCancelClose(); oskClose(); };
+  const timer = setTimeout(close, 700);
+  document.addEventListener("click", close, true);
+  OSK.cancelClose = () => { clearTimeout(timer); document.removeEventListener("click", close, true); };
+}
+function oskCancelClose() {
+  const cancel = OSK.cancelClose;
+  OSK.cancelClose = null;
+  if (cancel) cancel();
+}
+function oskClose() {
+  const box = $("#osk");
+  oskCancelClose();
+  oskClearRepeat();
+  if (box) {
+    box.hidden = true;
+    if (OSK.home && box.parentNode !== OSK.home) OSK.home.append(box);
+  }
+  document.documentElement.classList.remove("osk-open");
+  OSK.field = null;
+}
+function oskFieldOk() {
+  return OSK.field && document.contains(OSK.field) && oskIsEditable(OSK.field);
+}
+function oskDispatchInput(field, inputType, data) {
+  field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data }));
+}
+function oskInsert(text) {
+  if (!oskFieldOk()) { oskClose(); return; }
+  const field = OSK.field;
+  let done = false;
+  if (document.activeElement === field) {
+    try { done = document.execCommand("insertText", false, text); } catch (e) { done = false; }
+  }
+  if (!done && (field.tagName === "INPUT" || field.tagName === "TEXTAREA")) {
+    try {
+      const start = field.selectionStart === null || field.selectionStart === undefined ? field.value.length : field.selectionStart;
+      const end = field.selectionEnd === null || field.selectionEnd === undefined ? start : field.selectionEnd;
+      field.setRangeText(text, start, end, "end");
+      oskDispatchInput(field, "insertText", text);
+      done = true;
+    } catch (e) { field.value += text; oskDispatchInput(field, "insertText", text); done = true; }
+  }
+  if (!done && field.isContentEditable) {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      range.insertNode(document.createTextNode(text));
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      oskDispatchInput(field, "insertText", text);
+      done = true;
+    }
+  }
+  if (!done) return;
+  if (OSK.shiftNext && text.length === 1 && /[a-zäöüß]/i.test(text)) {
+    OSK.shiftNext = false;
+    oskRender();
+  }
+}
+function oskBackspace() {
+  if (!oskFieldOk()) { oskClose(); return; }
+  const field = OSK.field;
+  if (document.activeElement === field) {
+    let done = false;
+    try { done = document.execCommand("delete"); } catch (e) { done = false; }
+    if (done) return;
+  }
+  if (field.tagName === "INPUT" || field.tagName === "TEXTAREA") {
+    try {
+      let start = field.selectionStart, end = field.selectionEnd;
+      if (start === null || start === undefined) { start = field.value.length; end = start; }
+      if (start === end) start = Math.max(0, start - 1);
+      field.setRangeText("", start, end, "end");
+      oskDispatchInput(field, "deleteContentBackward", null);
+    } catch (e) {}
+    return;
+  }
+  try { document.execCommand("delete"); } catch (e) {}
+}
+function oskEnter() {
+  if (!oskFieldOk()) { oskClose(); return; }
+  const field = OSK.field;
+  if (field.tagName === "INPUT" && field.form) {
+    // A valid form is done: close the keyboard so the answer has the room (480px screens). An invalid one keeps it
+    // open, the browser shows what is missing and the person can correct it at once.
+    const valid = field.form.checkValidity();
+    field.form.requestSubmit();
+    if (valid) oskCloseAfterTap();
+  } else if (field.tagName === "TEXTAREA") oskInsert("\n");
+  else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+}
+function oskKeyButton(token) {
+  const upper = (s) => (OSK.shiftNext && OSK.page === "letters" && s !== "ß" ? s.toUpperCase() : s);
+  if (token === "shift") return h("button", { type: "button", class: "osk-key osk-key--shift" + (OSK.shiftNext ? " osk-key--active" : ""), "data-action": "shift", "aria-label": t("Shift") }, "⇧");
+  if (token === "back") return h("button", { type: "button", class: "osk-key osk-key--back", "data-action": "back", "aria-label": t("Backspace") }, "⌫");
+  if (token === "enter") return h("button", { type: "button", class: "osk-key osk-key--enter", "data-action": "enter", "aria-label": t("Enter") }, "↵");
+  if (token === "page-letters") return h("button", { type: "button", class: "osk-key osk-key--page", "data-action": "page-letters" }, t("Letters"));
+  if (token === "page-numbers") return h("button", { type: "button", class: "osk-key osk-key--page", "data-action": "page-numbers" }, t("Numbers"));
+  if (token === "page-symbols") return h("button", { type: "button", class: "osk-key osk-key--page", "data-action": "page-symbols" }, t("Symbols"));
+  const shown = upper(token);
+  return h("button", { type: "button", class: "osk-key", "data-key": shown }, shown);
+}
+function oskRender() {
+  const box = $("#osk");
+  if (!box) return;
+  const table = OSK.page === "symbols" ? OSK_SYMBOLS : OSK.page === "numbers" ? OSK_NUMBERS : (I18N.lang === "de" ? OSK_LETTERS_DE : OSK_LETTERS_EN);
+  const hasBack = table.some((row) => row.includes("back"));
+  const bottom = [];
+  if (OSK.page !== "letters") bottom.push(oskKeyButton("page-letters"));
+  if (OSK.page !== "symbols") bottom.push(oskKeyButton("page-symbols"));
+  if (OSK.page !== "numbers") bottom.push(oskKeyButton("page-numbers"));
+  bottom.push(h("button", { type: "button", class: "osk-key osk-spacer", "data-key": " " }, t("Space")));
+  bottom.push(oskKeyButton("enter"));
+  if (!hasBack) bottom.push(oskKeyButton("back"));
+  bottom.push(h("button", { type: "button", class: "osk-key osk-close", "data-action": "close", "aria-label": t("Hide keyboard") }, "✕"));
+  fill(box, ...table.map((row) => h("div", { class: "osk-row" }, row.map(oskKeyButton))),
+    h("div", { class: "osk-row" }, bottom));
+}
+function installOsk() {
+  const box = $("#osk");
+  if (!box) return;
+  document.addEventListener("focusin", (e) => {
+    // Focus alone only moves an open keyboard to the next field. Opening needs a tap (pointerdown below): a dialog
+    // that focuses its first field by itself (the login dialog) must not cover its own "sign in from another
+    // device" button with the keyboard.
+    if (oskEnabled() && oskIsEditable(e.target) && OSK.field) oskOpen(e.target);
+    else if (OSK.field && !box.contains(e.target) && !oskIsEditable(e.target)) oskCloseAfterTap();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (oskEnabled() && oskIsEditable(e.target)) oskOpen(e.target);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (OSK.field && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); oskClose(); }
+  }, true);
+  box.addEventListener("pointerdown", (e) => {
+    const btn = e.target.closest("[data-key],[data-action]");
+    if (!btn) return;
+    e.preventDefault();
+    if (!oskFieldOk()) { oskClose(); return; }
+    const action = btn.getAttribute("data-action");
+    if (action === "back") {
+      oskClearRepeat();
+      oskBackspace();
+      OSK.repeatTimer = setTimeout(() => { OSK.repeat = setInterval(oskBackspace, 70); }, 400);
+    } else if (action === "shift") { OSK.shiftNext = !OSK.shiftNext; oskRender(); }
+    else if (action === "close") oskCloseAfterTap();
+    else if (action === "enter") oskEnter();
+    else if (action && action.startsWith("page-")) { OSK.page = action.slice(5); oskRender(); }
+    else oskInsert(btn.getAttribute("data-key"));
+  });
+  const stopRepeat = () => oskClearRepeat();
+  box.addEventListener("pointerup", stopRepeat);
+  box.addEventListener("pointercancel", stopRepeat);
+  box.addEventListener("pointerleave", stopRepeat);
+  window.addEventListener("pointerup", stopRepeat);
+}
 
 $("#lang-toggle").addEventListener("click", async () => {
   const next = I18N.lang === "de" ? "en" : "de";
@@ -230,18 +481,15 @@ function applyAccess(level) {
 function showLogin() {
   const d = $("#login-dialog");
   if (!d.open) d.showModal();
+  const block = $("#screen-signin");
+  if (block) block.hidden = false;
 }
 
 $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
     const r = await api("/api/login", { method: "POST", body: { token: $("#login-token").value } });
-    S.signIn = true;
-    S.justPaired = !!r.paired;
-    applyAccess(r.level);
-    $("#login-dialog").close();
-    connect();
-    switchTab(S.tab);
+    finishLogin(r.level, { paired: !!r.paired });
   } catch (err) {
     toast(err.message, "warn");
   }
@@ -5416,9 +5664,15 @@ async function renderSettings(reload = true) {
     h("div", { class: "fields" },
       elementField(t("Colour scheme (this device)"), themeSelect,
         t("The colour scheme of this browser or device only – every device keeps its own. It changes nothing in AMPI itself and needs no saving.")),
+      field(t("Design for new screens"), "web.theme", "select",
+        { options: [["", t("Built-in default (Industrial)")], ...THEMES.map(([k, label]) => [k, t(label)])],
+          hint: t("For screens that have not chosen a design yet. A screen's own choice wins.") }),
+      elementField(t("On-screen keyboard on this screen"),
+        h("input", { type: "checkbox", checked: oskEnabled(), onchange: (e) => setOskEnabled(e.target.checked) }),
+        t("Show a keyboard on this screen for touching keys")),
       field(t("Language (all devices, announcements and AI)"), "general.language", "select",
         { options: [["auto", t("automatic (system language)")], ["en", "English"], ["de", "Deutsch"]] })),
-    h("p", { class: "hint" }, t("The design is stored per device. The language applies to AMPI as a whole, including spoken announcements.")));
+    h("p", { class: "hint" }, t("The design is stored per device. The language applies to AMPI as a whole, including spoken announcements. The design for new screens applies only to screens that have not chosen a design yet.")));
 
   // Bambu and RepRapFirmware report no lifetime print time: the hours before AMPI, which AMPI adds its own to
   const hoursBeforeField = (i) => field(t("Print hours so far (optional)"), `printers.${i}.print_hours_before`, "optnum",
@@ -7733,6 +7987,267 @@ async function pairFromLink() {
   }
 }
 
+/* ---------- Signing in a screen from another device (ADR 0008) ---------- */
+const SCREEN_SIGNIN = { id: "", pollTimer: null, tickTimer: null, ends: 0, polling: false };
+
+function finishLogin(level, { paired = false } = {}) {
+  S.signIn = true;
+  S.justPaired = !!paired;
+  applyAccess(level);
+  screenSignInStop();
+  $("#login-dialog").close();
+  connect();
+  switchTab(S.tab);
+  openPendingSigninDialog();
+}
+
+function screenSignInIdle() {
+  const start = $("#screen-signin-start");
+  if (!start) return;
+  start.hidden = false;
+  $("#screen-signin-cancel").hidden = true;
+  const qr = $("#screen-signin-qr");
+  qr.hidden = true;
+  qr.innerHTML = "";
+  $("#screen-signin-line").hidden = true;
+  $("#screen-signin-code").textContent = "";
+  $("#screen-signin-status").textContent = "";
+}
+
+function screenSignInStop() {
+  clearInterval(SCREEN_SIGNIN.pollTimer);
+  clearInterval(SCREEN_SIGNIN.tickTimer);
+  SCREEN_SIGNIN.pollTimer = null;
+  SCREEN_SIGNIN.tickTimer = null;
+  const id = SCREEN_SIGNIN.id;
+  SCREEN_SIGNIN.id = "";
+  return id;
+}
+
+async function screenSignInStart() {
+  screenSignInStop();
+  try {
+    const r = await api("/api/signin-request", { method: "POST", body: { url: location.origin }, noLogin: true });
+    SCREEN_SIGNIN.id = r.id;
+    SCREEN_SIGNIN.ends = Date.now() + (r.expires_in || 0) * 1000;
+    const qr = $("#screen-signin-qr");
+    if (r.qr) {
+      qr.innerHTML = r.qr;          // an SVG AMPI made itself
+      qr.hidden = false;
+    } else {
+      qr.innerHTML = "";
+      qr.hidden = true;
+    }
+    $("#screen-signin-code").textContent = r.code;
+    $("#screen-signin-line").hidden = false;
+    $("#screen-signin-start").hidden = true;
+    $("#screen-signin-cancel").hidden = false;
+    const status = $("#screen-signin-status");
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((SCREEN_SIGNIN.ends - Date.now()) / 1000));
+      status.textContent = left > 0 ? t("Waiting for approval on another device ...")
+        : t("This sign-in request has expired.");
+    };
+    tick();
+    SCREEN_SIGNIN.tickTimer = setInterval(tick, 1000);
+    SCREEN_SIGNIN.pollTimer = setInterval(screenSignInPoll, 3000);
+  } catch (e) {
+    if (e.status === 404) {
+      $("#screen-signin").hidden = true;
+      return;
+    }
+    toast(e.message, "warn");
+  }
+}
+
+async function screenSignInPoll() {
+  const id = SCREEN_SIGNIN.id;
+  if (!id || SCREEN_SIGNIN.polling) return;
+  SCREEN_SIGNIN.polling = true;
+  let r;
+  try {
+    r = await api("/api/signin-request/poll", { method: "POST", body: { id }, noLogin: true });
+  } catch {
+    return;                          // a lost poll: keep waiting, the next one asks again
+  } finally {
+    SCREEN_SIGNIN.polling = false;   // only one poll at a time: an approved answer cannot be overtaken by expired
+  }
+  if (SCREEN_SIGNIN.id !== id) return;
+  if (r.status === "pending") return;
+  if (r.status === "approved") {
+    screenSignInStop();
+    $("#screen-signin-status").textContent = t("Approved - signing in ...");
+    finishLogin(r.level);
+    return;
+  }
+  screenSignInStop();
+  $("#screen-signin-status").textContent = r.status === "denied" ? t("Denied on the other device.")
+    : t("This sign-in request has expired.");
+  $("#screen-signin-start").hidden = false;
+  $("#screen-signin-cancel").hidden = true;
+}
+
+async function screenSignInCancel() {
+  const id = screenSignInStop();
+  if (id) {
+    try {
+      await api("/api/signin-request/cancel", { method: "POST", body: { id }, noLogin: true });
+    } catch { /* the request expires on its own */ }
+  }
+  screenSignInIdle();
+}
+
+$("#screen-signin-start").addEventListener("click", screenSignInStart);
+$("#screen-signin-cancel").addEventListener("click", screenSignInCancel);
+$("#login-dialog").addEventListener("close", () => {
+  const id = screenSignInStop();
+  if (id) api("/api/signin-request/cancel", { method: "POST", body: { id }, noLogin: true }).catch(() => {});
+  screenSignInIdle();
+});
+
+function normalizeSigninCode(text) {
+  return String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function findSigninRequest(requests, code) {
+  const wanted = normalizeSigninCode(code);
+  if (!wanted) return null;
+  return (requests || []).find((item) => normalizeSigninCode(item.code) === wanted) || null;
+}
+
+function screenRequestTime(item) {
+  const left = Math.max(0, Math.floor(item.expires_in || 0));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+
+async function screenApprove(code, level, refresh, state) {
+  if (state && state.busy) return;
+  if (state) state.busy = true;
+  try {
+    await api("/api/signin-requests/approve", { method: "POST", body: { code, level } });
+    toast(t("Approved"));
+  } catch (e) {
+    toast(e.message, "warn");
+  } finally {
+    if (state) state.busy = false;
+  }
+  if (refresh) refresh();
+}
+
+async function screenDeny(code, refresh) {
+  try {
+    await api("/api/signin-requests/deny", { method: "POST", body: { code } });
+    toast(t("Denied"));
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  if (refresh) refresh();
+}
+
+function renderScreenApprovals(box, state, codeInput, details, refresh) {
+  if (!state.requests.length) {
+    fill(box, h("p", { class: "muted" }, t("No screen is asking to sign in.")));
+    return;
+  }
+  fill(box, ...state.requests.map((item) => h("div", { class: "screen-request" },
+    h("b", { class: "screen-signin-code" }, item.code),
+    h("span", { class: "muted" }, `${item.client} · ${screenRequestTime(item)}`),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: () => {
+        codeInput.value = item.code;
+        state.level = "";
+        renderScreenApprovalDetails(details, state, codeInput, refresh);
+      } }, t("Select")),
+      h("button", { class: "ghost", type: "button", onclick: () => screenDeny(item.code, refresh) }, t("Deny"))))));
+}
+
+function renderScreenApprovalDetails(details, state, codeInput, refresh) {
+  const item = findSigninRequest(state.requests, codeInput.value);
+  if (!item) {
+    fill(details, normalizeSigninCode(codeInput.value)
+      ? h("p", { class: "muted" }, t("No pending request with this code.")) : null);
+    return;
+  }
+  if (state.level === "read" && !state.read) state.level = "";
+  const choose = (value, label) => h("button", {
+    class: state.level === value ? "primary" : "plain",
+    type: "button",
+    "aria-pressed": state.level === value ? "true" : "false",
+    onclick: () => {
+      state.level = value;
+      renderScreenApprovalDetails(details, state, codeInput, refresh);
+    },
+  }, label);
+  fill(details,
+    h("p", {}, h("strong", {}, t("Sign in the screen at {client}?", { client: item.client }))),
+    h("p", { class: "muted" }, `${item.code} · ${screenRequestTime(item)}`),
+    h("div", { class: "row" },
+      choose("full", t("full access")),
+      state.read ? choose("read", t("monitoring only")) : null),
+    h("div", { class: "row" },
+      h("button", {
+        class: "primary", type: "button", disabled: !state.level,
+        onclick: () => {
+          if (!state.level) return;
+          screenApprove(item.code, state.level, refresh, state);
+        },
+      }, t("Confirm")),
+      h("button", { class: "ghost", type: "button", onclick: () => {
+        codeInput.value = "";
+        state.level = "";
+        renderScreenApprovalDetails(details, state, codeInput, refresh);
+      } }, t("Cancel"))));
+}
+
+function screenApproveDialog(prefilled = "") {
+  const code = h("input", { type: "text", value: prefilled, placeholder: "XXXX-XXXX",
+    "aria-label": t("Sign in a screen"), maxlength: 9, autocomplete: "off" });
+  const details = h("div", { id: "screen-approve-details" });
+  const box = h("div", { id: "screen-approve-list" });
+  const state = { requests: [], read: false, level: "", busy: false };
+  const refresh = async () => {
+    let r;
+    try {
+      r = await api("/api/signin-requests");
+    } catch (e) {
+      fill(box, h("p", { class: "muted" }, e.message));
+      return;
+    }
+    state.requests = r.requests || [];
+    state.read = !!r.read;
+    if (state.level === "read" && !state.read) state.level = "";
+    renderScreenApprovals(box, state, code, details, refresh);
+    renderScreenApprovalDetails(details, state, code, refresh);
+  };
+  code.addEventListener("input", () => {
+    state.level = "";
+    renderScreenApprovalDetails(details, state, code, refresh);
+  });
+  const d = openPanelDialog(t("Sign in a screen"),
+    h("div", { class: "pair" },
+      h("p", { class: "hint" }, t("A screen that is not signed in asks to sign in. Only approve if you started it there.")),
+      h("label", { class: "pair-field" }, h("span", {}, t("Code")), code),
+      details,
+      box));
+  refresh();
+  const timer = setInterval(refresh, 5000);
+  d.addEventListener("close", () => clearInterval(timer), { once: true });
+}
+
+function signinFromLink() {
+  const m = /^#signin=([A-Za-z0-9]{8})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, "", "/");
+  S.pendingSigninCode = m[1];
+}
+
+function openPendingSigninDialog() {
+  const code = S.pendingSigninCode || "";
+  if (!code || S.access !== "full") return;
+  S.pendingSigninCode = "";
+  screenApproveDialog(code);
+}
+
 function pushBlocker() {
   if (!window.isSecureContext) return t("Notifications need AMPI at an HTTPS address, e.g. with “tailscale serve”. The plain network address works for everything else.");
   if (isIOS() && !isStandalone()) return t("On an iPhone or iPad, add AMPI to the home screen first (Share → Add to Home Screen) and open it from there.");
@@ -7892,10 +8407,13 @@ async function renderPushDevices(box = $("#push-devices")) {
 function phoneSettings() {
   const devices = h("div", { id: "push-devices" });
   renderPushDevices(devices);
+  const approve = h("div", { id: "screen-approve" });
   return h("fieldset", {}, h("legend", {}, t("Phone and notifications")),
     h("p", { class: "hint" }, t("Open AMPI on a phone with a QR code, add it to the home screen like an app and get AMPI's notifications there – without an app store and without an account.")),
     h("div", { class: "row" }, h("button", { class: "primary", type: "button", onclick: pairDialog }, t("Connect a phone …"))),
-    devices);
+    devices,
+    h("div", { class: "row" }, h("button", { class: "plain", type: "button", onclick: () => screenApproveDialog() }, t("Sign in a screen ..."))),
+    approve);
 }
 
 async function pairDialog() {
@@ -7987,7 +8505,7 @@ function pairedGuide() {
 
 /* ---------- Start ---------- */
 (async function init() {
-  applyTheme(currentTheme());
+  applyTheme(currentTheme(), false);
   // The server writes AMPI's language into <html lang>, so the page starts in it (no flash of English texts)
   await setLanguage(document.documentElement.lang || localStorage.getItem("ampi-lang")
     || ((navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en"));
@@ -7999,7 +8517,10 @@ function pairedGuide() {
     S.openPrinter = query.get("printer");
     history.replaceState(null, "", `/${location.hash}`);
   }
+  oskFromUrl();
+  installOsk();
   await pairFromLink();
+  signinFromLink();
   try {
     const a = await api("/api/auth");
     if (a.language && a.language !== I18N.lang) await setLanguage(a.language);
@@ -8008,6 +8529,7 @@ function pairedGuide() {
     else {
       applyAccess(a.level);
       connect();
+      openPendingSigninDialog();
     }
   } catch {
     connect();

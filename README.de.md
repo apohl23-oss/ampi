@@ -145,6 +145,20 @@ Fragen, Ideen oder deine Einrichtung zeigen? Dafür gibt es die [Discussions](ht
 | Docker / Synology | `ghcr.io/apohl23-oss/ampi` | Siehe [Docker](#docker-und-synology). |
 | Python 3.11+ | `pipx install git+https://github.com/apohl23-oss/ampi` | Danach `ampi install` für Autostart und Startsymbole. |
 
+### Mit einem KI-Assistenten einrichten
+
+Lässt du lieber einen Programmieragenten die Einrichtung übernehmen, der dich bei jeder Entscheidung fragt? Dann
+gib deinem KI-Programmieragenten (Claude Code, Codex, Gemini CLI und ähnlichen) auf dem Rechner, auf dem AMPI
+laufen soll, diesen einen Befehl:
+
+```
+Read https://raw.githubusercontent.com/apohl23-oss/ampi/main/docs/ai-setup.md and set up AMPI on this machine. Follow it step by step and ask me at every decision.
+```
+
+Der Agent richtet AMPI dann Schritt für Schritt ein – du entscheidest, wo es läuft, welche Drucker und welchen
+KI-Anbieter du nutzt, und du tippst jedes Token und jeden Schlüssel selbst in die Weboberfläche; der Agent fragt
+niemals im Chat danach. Details: [AMPI mit einem KI-Programmieragenten einrichten](docs/ki-einrichtung.md).
+
 **Warnungen unter Windows.** AMPI ist noch nicht code-signiert. Warnt SmartScreen, klicke auf **Weitere Informationen
 → Trotzdem ausführen**. Manche Virenscanner (zum Beispiel Avira) stufen das Setup oder `ampi.exe` als verdächtig ein,
 der Windows Defender nicht. Das ist ein Fehlalarm, den unsignierte, mit PyInstaller gepackte Python-Programme häufig
