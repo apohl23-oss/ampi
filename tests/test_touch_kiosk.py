@@ -197,6 +197,13 @@ def test_chat_form_sticky_above_osk_at_low_height():
     assert "html.osk-open .chat-fab" in STYLE
 
 
+def test_chat_suggestions_give_way_to_osk_at_low_height():
+    # Measured at 800x480 with an empty chat: the suggestions (146px) pushed the input from
+    # above the keyboard (bottom 204px) to 299-347px, under the keyboard that starts at 288px.
+    block = _low_height_block()
+    assert "html.osk-open .chat-suggest { display: none; }" in block
+
+
 # --- Part C: default design from the server --------------------------------------------
 
 def test_web_theme_defaults_empty_and_normalizes(tmp_path):

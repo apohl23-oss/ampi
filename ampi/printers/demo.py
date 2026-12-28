@@ -821,6 +821,19 @@ class DemoMarlinPrinter(PrinterDriver):
     def start_check_mode(self, filename: str = "") -> str:
         return "unchecked"       # like a real Marlin SD card: AMPI cannot read the file back to check it
 
+    # What M105 reports: nothing while the port is closed, room temperature when idle (no target); a print heats to
+    # its targets and keeps them while paused (M25 leaves the heaters on), and cools down when it ends
+    TEMPS = ((22.0, 210.0, 15.0), (21.0, 60.0, 5.0))     # room, print target, change per poll: hotend, bed
+
+    def _set_temps(self) -> None:
+        for heater, (room, hot, step) in zip(self.state.heaters, self.TEMPS):
+            if not self.state.online:
+                heater.actual = heater.target = None
+                continue
+            heater.target = hot if self._printing else None
+            goal, now = heater.target or room, room if heater.actual is None else heater.actual
+            heater.actual = min(goal, now + step) if goal >= now else max(goal, now - step / 3)
+
     async def start(self) -> None:
         self._stopping = False
         self.state.online, self.state.status = False, "offline"
@@ -831,12 +844,14 @@ class DemoMarlinPrinter(PrinterDriver):
             if self._printing and not self._paused:
                 self.state.progress = min(0.99, (time.time() - self._started) / 600.0)
                 self.state.elapsed_s = time.time() - self._started
+            self._set_temps()
             self.publish()
             await asyncio.sleep(2)
 
     async def reconnect(self) -> bool:
         self.state.online, self.state.status = True, "standby" if not self._printing else "printing"
         self.state.message, self.state.error = "", ""
+        self._set_temps()
         self.publish()
         return True
 
@@ -845,6 +860,7 @@ class DemoMarlinPrinter(PrinterDriver):
         self.state.filename = ""
         self._printing = self._paused = False
         self.state.message = tr("Not connected. Use Connect to open the port.")
+        self._set_temps()
         self.publish()
 
     async def list_files(self) -> list[dict]:
@@ -864,6 +880,7 @@ class DemoMarlinPrinter(PrinterDriver):
         self._printing, self._paused = True, False
         self._started = time.time()
         self.state.status, self.state.filename, self.state.progress = "printing", filename, 0.0
+        self._set_temps()
         self.publish()
 
     async def pause(self) -> None:
@@ -881,6 +898,7 @@ class DemoMarlinPrinter(PrinterDriver):
     async def cancel(self) -> None:
         self._printing = self._paused = False
         self.state.status, self.state.filename, self.state.progress = "standby", "", None
+        self._set_temps()
         self.publish()
 
     async def emergency_stop(self) -> EmergencyStopResult:
@@ -893,6 +911,7 @@ class DemoMarlinPrinter(PrinterDriver):
         self.state.message = tr("Emergency stop (M112) was written; the halt is unconfirmed. Check the printer and "
                                 "switch it off at the power switch if it is still moving or heating. Then switch the "
                                 "printer off and on again and Connect.")
+        self._set_temps()
         self.publish()
         return EmergencyStopResult("sent")
 

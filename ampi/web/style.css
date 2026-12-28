@@ -645,6 +645,10 @@ html.osk-open { padding-bottom: var(--osk-height); }
   .chat-tools { position: static; background: var(--panel); padding: 4px 0; }
   html.osk-open .chat-form { position: static; }
   html.osk-open .chat-tools { position: static; }
+  /* The prompt suggestions of an empty chat are about 150px high: with the keyboard open they
+     pushed the input under it at 800x480, so the text being typed was out of sight. They are
+     a way not to type at all, and come back as soon as the keyboard closes. */
+  html.osk-open .chat-suggest { display: none; }
 }
 html.osk-open .chat-drawer { bottom: calc(18px + var(--osk-height)); height: min(680px, calc(100dvh - var(--top-h, 0px) - 36px - var(--osk-height))); }
 html.osk-open .chat-fab { bottom: calc(max(18px, env(safe-area-inset-bottom) + 8px) + var(--osk-height)); }

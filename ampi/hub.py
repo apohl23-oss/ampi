@@ -868,7 +868,9 @@ class Hub:
         if action == "heaters_off":
             return tr("{name}: switch off all heaters", name=name)
         if action == "reconnect":
-            return tr("{name}: opening the port may reset the printer and end a running print. Connect?", name=name)
+            # A statement like Disconnect's: it is the toast and the event after Connect (BEFUNDE B10). The question
+            # with the reset warning is asked by the Connect button itself; only the user may connect.
+            return tr("{name}: open the USB port (Connect)", name=name)
         if action == "disconnect":
             if state.kind != "marlin":
                 raise PrinterError(tr("Only a Marlin printer over USB is disconnected by hand; the others keep their connection."))

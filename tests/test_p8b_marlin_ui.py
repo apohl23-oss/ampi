@@ -74,6 +74,48 @@ def test_demo_marlin_connect_sd_list_start_pause_disconnect():
     asyncio.run(scenario())
 
 
+def test_demo_marlin_reports_temperatures_like_m105():
+    # BEFUNDE B9 (0.14 video take): after Connect the demo showed "– °C", although a real Marlin answers M105 at
+    # once; a print heats to its targets and keeps them while paused, and a closed port reports nothing.
+    async def scenario():
+        cfg = next(p for p in DEMO_PRINTERS if p["type"] == "marlin")
+        driver = create_driver({**cfg, "id": "demo-marlin"}, lambda state: None)
+        await driver.start()
+        hotend, bed = driver.state.heaters
+        assert hotend.actual is None and bed.actual is None
+        await driver.reconnect()
+        assert hotend.actual == 22.0 and bed.actual == 21.0 and hotend.target is None
+        await driver.start_print(DemoMarlinPrinter.SD_FILES[0])
+        assert (hotend.target, bed.target) == (210.0, 60.0) and hotend.actual > 22.0
+        for _ in range(20):
+            driver._set_temps()
+        assert (hotend.actual, bed.actual) == (210.0, 60.0)
+        await driver.pause()
+        driver._set_temps()
+        assert hotend.target == 210.0 and hotend.actual == 210.0
+        await driver.cancel()
+        assert hotend.target is None and 22.0 < hotend.actual < 210.0
+        await driver.close()
+        assert all(h.actual is None and h.target is None for h in driver.state.heaters)
+
+    asyncio.run(scenario())
+
+
+def test_connect_reports_what_was_done_not_the_question(tmp_path):
+    # BEFUNDE B10: the toast after Connect read "Done: …: opening the port may reset … Connect?."
+    async def scenario():
+        hub = Hub(tmp_path)
+        cfg = next(p for p in DEMO_PRINTERS if p["type"] == "marlin")
+        hub.config.update({"printers": [{**cfg, "id": "demo-marlin"}]})
+        await hub.reload_printers()
+        text = await hub.perform("demo-marlin", "reconnect", {})
+        assert hub.drivers["demo-marlin"].state.online
+        assert "?" not in text and ("(Connect)" in text or "(Verbinden)" in text)
+        await hub.stop()
+
+    asyncio.run(scenario())
+
+
 def test_marlin_emergency_texts_and_invalid_files_in_the_ui(tmp_path):
     # REVIEW-1 #2/#7, #7 and #9 (REVIEW-1 numbering): honest Marlin texts, no standalone thermal acceptance,
     # and no enabled Print button for an invalid M20 entry.

@@ -1266,7 +1266,7 @@
   "{name}: emergency stop (M112) was written; the halt is unconfirmed. Check the printer and switch it off at the power switch if it is still moving or heating. Then switch the printer off and on again and Connect.": "{name}: Not-Halt (M112) wurde geschrieben; der Halt ist nicht bestätigt. Prüfe den Drucker und schalte ihn am Netzschalter aus, wenn er sich noch bewegt oder heizt. Schalte den Drucker danach aus und wieder ein und wähle Verbinden.",
   "{name}: emergency stop; the file was not started.": "{name}: Not-Aus; die Datei wurde nicht gestartet.",
   "{name}: only the user may skip the check; the file was not started.": "{name}: Nur du darfst die Prüfung überspringen; die Datei wurde nicht gestartet.",
-  "{name}: opening the port may reset the printer and end a running print. Connect?": "{name}: Das Öffnen des Anschlusses kann den Drucker zurücksetzen und einen laufenden Druck beenden. Verbinden?",
+  "{name}: open the USB port (Connect)": "{name}: USB-Port öffnen (Verbinden)",
   "{name}: the connection changed; the file was not started.": "{name}: Die Verbindung hat gewechselt; die Datei wurde nicht gestartet.",
   "{name}: the emergency stop failed: {error} Cut the power at the power switch now.": "{name}: Der Not-Halt ist fehlgeschlagen: {error} Schalte jetzt am Netzschalter die Spannung ab.",
   "{name}: the file was selected but not started – the printer lost the selection.": "{name}: Die Datei wurde ausgewählt, aber nicht gestartet – der Drucker hat die Auswahl verloren.",
