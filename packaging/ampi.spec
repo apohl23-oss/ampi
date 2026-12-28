@@ -22,8 +22,13 @@ a = Analysis(
     pathex=[str(ROOT)],
     datas=datas,
     # ampi.plugin_process: the host of a building block in its own process ("ampi plugin-host") and its kinds,
-    # imported by name at run time
-    hiddenimports=["ampi.installer", "paho.mqtt.client", *collect_submodules("ampi.plugin_process")],
+    # imported by name at run time. The built-in building blocks are imported by name too, on first use
+    # (plugins.Plugin.load), which the import analysis cannot see: without this list the installers lacked the AI
+    # providers, PrusaLink, Marlin, the voice providers and the webhook formats. tests/test_packaging.py checks
+    # that every built-in block is covered.
+    hiddenimports=["ampi.installer", "paho.mqtt.client", *collect_submodules("ampi.plugin_process"),
+                   *collect_submodules("ampi.printers"), *collect_submodules("ampi.llm"),
+                   "ampi.vision", "ampi.voice_providers", "ampi.notify_formats"],
     excludes=["tkinter", "pytest"],
     noarchive=False,
 )
