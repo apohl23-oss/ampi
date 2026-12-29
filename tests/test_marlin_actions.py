@@ -7,10 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from ampi import i18n
+from ampi import i18n, usb
 from ampi.printers.marlin_actions import DISPLAY, IMPORTANT, OTHER, STATUS, classify_action
 from tests.fake_marlin import FakeMarlin
 from tests.test_marlin_driver import FakeClock, connect, make_driver, quiesce, settle
+
+
+@pytest.fixture(autouse=True)
+def free_port_holder(monkeypatch):
+    """The fake port "FAKE" has no owner Linux could look up; the ownership check has its own tests."""
+    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "free")
 
 
 @pytest.fixture(autouse=True)

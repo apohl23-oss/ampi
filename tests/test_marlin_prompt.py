@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from ampi import i18n
+from ampi import i18n, usb
 from tests.fake_marlin import FakeMarlin
 from tests.test_marlin_driver import FakeClock, connect, make_driver, quiesce
 
@@ -14,6 +14,12 @@ RESUMING_SD = ["//action:prompt_end", "//action:prompt_begin Resuming SD", "//ac
                "//action:prompt_show"]
 RUNOUT = ["//action:prompt_end", "//action:prompt_begin FilamentRunout T0", "//action:prompt_button PurgeMore",
           "//action:prompt_button Continue", "//action:prompt_show"]
+
+
+@pytest.fixture(autouse=True)
+def free_port_holder(monkeypatch):
+    """The fake port "FAKE" has no owner Linux could look up; the ownership check has its own tests."""
+    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "free")
 
 
 @pytest.fixture(autouse=True)

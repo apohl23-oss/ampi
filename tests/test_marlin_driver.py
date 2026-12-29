@@ -1609,20 +1609,25 @@ def test_twenty_minute_cap_and_ten_second_inactivity_still_close_a_dead_link():
         started = clock.now()
 
         async def carry(seconds):
-            # Advance in 8 s steps (< inactivity), waiting each step until the reader has
-            # fed the keep-alives, so real thread lag cannot accumulate into a false silence.
+            # Advance in 4 s steps, less than half the 10 s inactivity window, waiting each step until
+            # the reader has fed a keep-alive of the last step. The reader may feed a step's lines
+            # before or after the clock moves, so a keep-alive of the step before can satisfy the
+            # wait once; the silence the driver sees then stays at two steps (8 s), never 10 s.
+            step = 4.0
             remaining = seconds
             while remaining > 0 and driver.state.online:
-                fake.advance(8.0)
-                await clock.advance(8.0)
+                fake.advance(step)
+                await clock.advance(step)
                 for _ in range(300):
                     await settle(1)
-                    if (driver._sm.last_busy_at or 0.0) >= clock.now() - 8.0:
+                    if (driver._sm.last_busy_at or 0.0) >= clock.now() - step:
                         break
-                remaining -= 8.0
+                remaining -= step
 
         await carry(1152)
-        assert driver.state.online and fake.is_open             # still carried at ~1150 s
+        assert driver.state.online and fake.is_open, (          # still carried at ~1150 s
+            clock.now() - started, driver.state.message, driver.lifecycle_error,
+            driver._sm.last_busy_at, driver._sm.state, driver._pending and driver._pending.command)
         await carry(128)
         await settle(6)
         assert clock.now() - started > mp.LONG_COMMAND_CAP_S

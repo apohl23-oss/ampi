@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-from ampi import i18n
+from ampi import i18n, usb
 from ampi.printers.base import PrinterError
 from ampi.printers.marlin_halt import HaltReason, classify, message
 from tests.fake_marlin import FakeMarlin
@@ -23,6 +23,12 @@ NEW_BLOCK = (
     "Error:Printer halted. kill() called!",
     "//action:kill",
 )
+
+
+@pytest.fixture(autouse=True)
+def free_port_holder(monkeypatch):
+    """The fake port "FAKE" has no owner Linux could look up; the ownership check has its own tests."""
+    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "free")
 
 
 @pytest.fixture(autouse=True)

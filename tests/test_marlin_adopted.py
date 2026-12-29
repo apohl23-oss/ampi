@@ -5,13 +5,19 @@ import asyncio
 
 import pytest
 
-from ampi import i18n
+from ampi import i18n, usb
 from ampi.hub import Hub
 from ampi.printers import marlin as marlin_mod
 from ampi.printers.marlin_reports import parse_m27_c
 from ampi.records import RESULTS
 from tests.fake_marlin import FakeMarlin
 from tests.test_marlin_driver import FakeClock, advance_both, connect, make_driver, opened, quiesce, settle
+
+
+@pytest.fixture(autouse=True)
+def free_port_holder(monkeypatch):
+    """The fake port "FAKE" has no owner Linux could look up; the ownership check has its own tests."""
+    monkeypatch.setattr(usb, "_held_elsewhere", lambda port: "free")
 
 
 @pytest.fixture(autouse=True)
