@@ -268,6 +268,14 @@ Docker: `docker exec ampi ampi backup --out /data/backups/` writes a complete ba
 from the command line, stop the container and run `docker compose run --rm ampi ampi restore /data/backups/FILE`, or
 use the web UI.
 
+**Moving to another computer** – say from a Windows PC to a Raspberry Pi, which needs far less power and is enough
+for AMPI, or back: run `ampi backup` on the old computer, install AMPI on the new one, quit it there and run
+`ampi restore FILE`, or restore the file in the web UI. The spools, the settings, the history and the queue come
+along; a queued file keeps its name even where Windows would not allow it. A backup downloaded in the web UI works
+too, but holds no access codes: enter them again on the new computer. Then check what belongs to the old computer
+itself: the key file of voice output over SSH (AMPI names it when it is missing), a USB camera and the serial port of
+a Marlin board.
+
 ## Access from your phone
 
 AMPI is a web app. The simplest secure way to reach it from anywhere is [Tailscale](https://tailscale.com):

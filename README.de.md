@@ -285,6 +285,15 @@ Docker: `docker exec ampi ampi backup --out /data/backups/` schreibt eine vollst
 Zum Wiederherstellen auf der Befehlszeile den Container stoppen und
 `docker compose run --rm ampi ampi restore /data/backups/DATEI` ausführen, oder die Weboberfläche nutzen.
 
+**Umzug auf einen anderen Rechner** – etwa vom Windows-PC auf einen Raspberry Pi, der viel weniger Strom braucht und
+für AMPI reicht, oder zurück: auf dem alten Rechner `ampi backup` ausführen, AMPI auf dem neuen installieren, dort
+beenden und `ampi restore DATEI` ausführen oder die Datei in der Weboberfläche wiederherstellen. Spulen,
+Einstellungen, Verlauf und Warteschlange ziehen mit um; eine Datei in der Warteschlange behält ihren Namen, auch wo
+Windows ihn nicht erlauben würde. Eine in der Weboberfläche heruntergeladene Sicherung geht auch, enthält aber keine
+Zugangscodes: Die trägst du auf dem neuen Rechner neu ein. Danach prüfen, was zum alten Rechner selbst gehört: die
+Schlüsseldatei der Sprachausgabe über SSH (AMPI nennt sie, wenn sie fehlt), eine USB-Kamera und den seriellen
+Anschluss einer Marlin-Platine.
+
 ## Zugriff vom Handy
 
 AMPI ist eine Web-App. Am einfachsten und sicher erreichst du sie von überall mit [Tailscale](https://tailscale.com):
