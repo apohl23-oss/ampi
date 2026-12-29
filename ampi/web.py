@@ -29,7 +29,8 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import colour, page, updates
+from .httproutes import colour, core, page, updates
+from .httproutes.core import _flag, _upload, attachment
 from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL, NETWORK, PAIRING,
                               PUBLIC_PATHS, PUBLIC_PREFIXES, READ_ONLY_DENIED, READ_ONLY_DENIED_ENDS,
                               READ_ONLY_PUSH, SAFE_METHODS, SCREEN_SIGNIN, SECURITY_HEADERS, SESSION_DAYS,
@@ -596,10 +597,6 @@ async def spool_archive(request: web.Request) -> web.Response:
 
 
 # --- Filament library: export and import -----------------------------------
-def _flag(request: web.Request, name: str) -> bool:
-    return request.query.get(name, "") in ("1", "true", "yes")
-
-
 def _library(hub: Hub, *, archived: bool, assignments: bool, tags: bool, materials: bool) -> dict:
     spools = hub.spools.list() + (hub.spools.list(archived=True) if archived else [])
     return spool_io.export_library(spools, hub.config.get("materials", default={}) if materials else None,
@@ -716,24 +713,6 @@ async def backup_list(request: web.Request) -> web.Response:
     return web.json_response({"backups": items, "keep": backup.KEEP_AUTO})
 
 
-async def _upload(request: web.Request, folder: Path) -> Path:
-    """The body as a file in folder, read in pieces up to backup.MAX_UPLOAD."""
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f".upload-{os.urandom(6).hex()}.zip"
-    size = 0
-    try:
-        with path.open("wb") as fh:
-            async for chunk in request.content.iter_chunked(256 * 1024):
-                size += len(chunk)
-                if size > backup.MAX_UPLOAD:
-                    raise ValueError(tr("The file is larger than {size} MB.", size=backup.MAX_UPLOAD // (1024 * 1024)))
-                fh.write(chunk)
-    except BaseException:
-        path.unlink(missing_ok=True)
-        raise
-    return path
-
-
 async def backup_restore(request: web.Request) -> web.Response:
     """Restores a backup sent in the body, or an automatic one (?auto=name). ?dry_run=1 only checks it and says
     what it holds. Otherwise AMPI leaves it for its next start and restarts: the restore runs before anything
@@ -843,12 +822,6 @@ async def storage_delete(request: web.Request) -> web.Response:
         raise ValueError(tr("No files chosen."))
     deleted = await request.app[HUB].delete_storage(request.match_info["pid"], data["paths"])
     return web.json_response({"ok": True, "deleted": deleted})
-
-
-def attachment(name: str) -> str:
-    """Content-Disposition for a download: the name as it is (RFC 5987) and a plain fallback for old browsers."""
-    plain = re.sub(r'[^A-Za-z0-9._ -]', "_", name) or "download"
-    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"
 
 
 async def storage_download(request: web.Request) -> web.StreamResponse:
