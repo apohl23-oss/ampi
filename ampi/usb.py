@@ -475,7 +475,7 @@ def _ask(port) -> list[str]:
         answer += _lines(port, ANSWER_S, until=_answered)
         if any("FIRMWARE_NAME" in s for s in answer) or _is_console(answer):
             break
-    return answer
+    return greeting + answer
 
 
 def _held_elsewhere(port: str, platform: str = sys.platform, proc: str = "/proc", readlink=os.readlink,
@@ -663,10 +663,19 @@ def check_port(device: str, ports: list[dict] | None = None, opener=_open) -> di
                                       "network address.", port=found["port"])}
             answer = parse_m115(lines)
             if answer:
-                return {"ok": True, "baud": baud, "family": answer["family"], "firmware": answer["name"],
-                        "version": answer["version"], "machine": answer["machine"],
-                        "capabilities": answer["capabilities"], "caps": answer.get("caps", {}),
-                        "area": answer.get("area"), "message": answer_text(answer, found["port"])}
+                result = {"ok": True, "baud": baud, "family": answer["family"], "firmware": answer["name"],
+                          "version": answer["version"], "machine": answer["machine"],
+                          "capabilities": answer["capabilities"], "caps": answer.get("caps", {}),
+                          "area": answer.get("area"), "message": answer_text(answer, found["port"])}
+                from .printers import marlin_halt as mh
+                start = next((i for i, s in enumerate(lines) if s.lower().startswith("error")), None)
+                if start is not None:
+                    reason = mh.classify(lines[start:])
+                    if reason.kind in (*mh.SPECIFIC_KINDS, "killed", "stopped"):
+                        result["halted"] = True
+                        result["halt_reason"] = reason.kind
+                        result["message"] += " " + mh.reason_sentence(reason) + " " + tr("Fix this before the first print.")
+                return result
     finally:
         _checking.release()
     return {"ok": False, "message": tr("No printer answered on {port}. It may be another kind of device, or its "

@@ -431,7 +431,7 @@ def test_action_and_prompt_are_display_only_alerts_and_never_consume_ok():
         assert await connect(driver, clock)
         await quiesce(driver, stop_poller=True)
         driver._handle_line("//action:paused")
-        assert driver.state.alerts and any(a.key == "action:paused" for a in driver.state.alerts)
+        assert not any(a.key == "action:paused" for a in driver.state.alerts)  # status actions raise no alert (B11)
         assert driver.action_evidence == ["paused"]
         # Prompt lines are alert-only: state.prompt stays None and no M876 answer is sent.
         driver._handle_line("//action:prompt_text:Filament loaded?")
@@ -1400,7 +1400,7 @@ def test_fatal_line_in_greeting_aborts_connect_before_m115(fatal):
         await settle(6)
         with pytest.raises(PrinterError) as caught:
             await task
-        assert "fatal" in str(caught.value).lower() or "halt" in str(caught.value).lower()
+        assert any(w in str(caught.value).lower() for w in ("fatal", "halt", "stopped", "thermal"))
         assert not driver.state.online and driver.state.status in ("offline", "error")
         assert fake.is_open is False
         assert not any(w.strip().startswith("M115") for w in written)
@@ -1762,13 +1762,14 @@ def test_print_end_detected_by_done_printing_line():
         fake.advance(3.0)                            # EOF: 'Done printing file', then silence
         await settle(6)
         assert driver._job_state_unknown and driver._m27_due_now   # fallback M27 forced
+        assert driver.state.status == "printing"     # kept while the confirming M27 is pending (B12)
         for _ in range(10):
             await clock.advance(5.0)
             await settle(3)
-            if driver.state.status == "standby" and not driver._sd_print_active:
+            if driver.state.status == "complete" and not driver._sd_print_active:
                 break
-        assert driver.state.status == "standby" and not driver._sd_print_active
-        assert driver.state.progress is None
+        assert driver.state.status == "complete" and not driver._sd_print_active
+        assert driver.state.progress is None and driver.state.filename == "SMALL.GCO"
         await driver.close()
     asyncio.run(scenario())
 
@@ -1785,13 +1786,8 @@ def test_print_end_detected_by_unsolicited_not_sd_printing():
         await settle(6)
         fake.advance(3.0)                            # one idle SD tick: Not SD printing
         await settle(6)
-        assert not driver._sd_print_active and driver.state.status in ("standby", "unknown")
-        for _ in range(10):
-            await clock.advance(5.0)
-            await settle(3)
-            if driver.state.status == "standby":
-                break
-        assert driver.state.status == "standby" and driver.state.progress is None
+        assert not driver._sd_print_active and driver.state.status == "complete"
+        assert driver.state.progress is None
         await driver.close()
     asyncio.run(scenario())
 

@@ -90,6 +90,23 @@ def unsolicited_m27_decision(*, printing: bool, current_bytes: int | None,
     return IGNORE
 
 
+def parse_m27_c(line: str) -> str | None:
+    """The current file from an ``M27 C`` answer (stage C, B12): ``Current file: (no file)`` gives
+    None; with a file the line is ``Current file: <8.3 name> <long name>`` and the long name (the
+    rest of the line) wins when present."""
+    text = " ".join(str(line or "").split())
+    prefix = "current file:"
+    if not text.lower().startswith(prefix):
+        return None
+    rest = text[len(prefix):].strip()
+    if not rest or rest.lower() in ("(no file)", "(none)", "none"):
+        return None
+    parts = rest.split(None, 1)
+    if len(parts) == 2 and parts[1].strip():
+        return parts[1].strip()
+    return parts[0]
+
+
 def is_done_printing(line: str) -> bool:
     """Marlin's print-end line is ``Done printing file`` without a period (VERIFY 5); a trailing
     period is tolerated so either shape is recognised."""

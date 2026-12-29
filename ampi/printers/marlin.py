@@ -24,7 +24,9 @@ from .. import marlin_protocol as mp
 from .. import usb
 from ..i18n import N_, tr
 from ..model import Alert, Heater, PrinterState
+from . import marlin_actions as ma
 from . import marlin_control as mc
+from . import marlin_halt as mh
 from . import marlin_reports as mr
 from .base import (ControlResult, EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, UnsafeFilename)
 
@@ -47,6 +49,8 @@ SD_REPORT_STALE_S = mr.SD_REPORT_STALE_S
 TEMP_REPORT_STALE_S = mr.TEMP_REPORT_STALE_S
 TEMP_POLL_PRINTING_S = mr.TEMP_POLL_PRINTING_S
 LOCK_CHUNK_S = 0.05
+HALT_REASON_LINES = 6      # total block lines incl. the first fatal line (B10)
+HALT_REASON_WINDOW_S = 2.0
 
 FAMILY = "marlin"
 
@@ -239,6 +243,19 @@ class MarlinPrinter(PrinterDriver):
         self._cancel_epoch = 0          # bumped by an EP cancel; pause/resume tasks see it as superseded
         self._sync_future: asyncio.Future | None = None
         self._actions_since_m27: list[str] = []
+        self._halt_block: list[str] = []
+        self._halt_started_at: float | None = None
+        self._halt_reason = None
+        self._halt_logged = False
+        self._halt_log_task = None
+        self._greeting_active = False
+        self._display_text = ""
+        self._message_is_display = False
+        self._seen_other_actions: set[str] = set()
+        self._done_printing_seen = False
+        self._adopted_print = False
+        self._adopt_name_task = None
+        self._name_pending = False
         self._listing: list[dict] = []
         self._listing_generation = 0
         self._last_pos_poll = 0.0
@@ -276,6 +293,14 @@ class MarlinPrinter(PrinterDriver):
         self._listing = []
         self._listing_generation = 0
 
+    def publish(self) -> None:
+        # While an adopted print's name is being learned (M27 C in flight), hold publishes that
+        # would show the print without its name: the hub would start the job nameless (B12).
+        if (self._name_pending and not self.state.filename
+                and self.state.status in ("printing", "paused", "unknown")):
+            return
+        super().publish()
+
     def _reset_connection_state(self) -> None:
         """Clear everything that belonged to the previous connection (never carried into a new one)."""
         self._sd_print_active = False
@@ -297,6 +322,22 @@ class MarlinPrinter(PrinterDriver):
         self._actions_since_m27.clear()
         self.action_evidence = []
         self._drop_listing()
+        self._halt_block = []
+        self._halt_started_at = None
+        self._halt_reason = None
+        self._halt_logged = False
+        if self._halt_log_task is not None and not self._halt_log_task.done():
+            self._halt_log_task.cancel()
+        self._halt_log_task = None
+        self._display_text = ""
+        self._message_is_display = False
+        self._seen_other_actions.clear()
+        self._done_printing_seen = False
+        self._adopted_print = False
+        if self._adopt_name_task is not None and not self._adopt_name_task.done():
+            self._adopt_name_task.cancel()
+        self._adopt_name_task = None
+        self._name_pending = False
         self.state.filename = ""
         self.state.progress = None
 
@@ -390,7 +431,7 @@ class MarlinPrinter(PrinterDriver):
             self._accept_writes = False
             self._connected = False
             self._faulted = True
-            tasks = [t for t in (self._poller_task, self._line_task) if t is not None and not t.done()]
+            tasks = [t for t in (self._poller_task, self._line_task, self._halt_log_task, self._adopt_name_task) if t is not None and not t.done()]
             for task in tasks:
                 task.cancel()
             if tasks:
@@ -711,6 +752,7 @@ class MarlinPrinter(PrinterDriver):
                 if self._seed_stale(generation):
                     return
                 decided = False
+                deferred_publish = False
                 if outcome.outcome == "ok" and self._unsolicited_sd_seq != sd_seq:
                     decided = True      # a fresher unsolicited report already decided; never re-apply stale lines
                 elif outcome.outcome == "ok":
@@ -723,8 +765,29 @@ class MarlinPrinter(PrinterDriver):
                             self._last_sd_report_at = self._clock.now()
                         else:
                             self._application_m27(line)
-                            self.publish()
+                            if (report.printing and not self.state.filename
+                                    and self._m27_c_allowed()):
+                                # First printing publish carries the M27 C name when learnable (B12):
+                                # hold this one publish until the name attempt below has run.
+                                deferred_publish = True
+                                self._name_pending = True
+                            else:
+                                self.publish()
                         break
+                if (self._sd_print_active and not self.state.filename
+                        and self._m27_c_allowed() and not self._seed_stale(generation)):
+                    found_name = await self._fetch_current_file(generation)
+                    if found_name == "halted":
+                        self._name_pending = False
+                        return
+                    if found_name:
+                        self.state.filename = found_name
+                    if deferred_publish:
+                        self._name_pending = False
+                        self.publish()
+                elif deferred_publish:
+                    self._name_pending = False
+                    self.publish()
                 if not decided:
                     # No usable SD line (or a failed seed without closing the link): the state stays
                     # unknown. With SD autoreport on, the next unsolicited report or the 8 s stale
@@ -782,7 +845,10 @@ class MarlinPrinter(PrinterDriver):
         start = self._clock.now()
         last = None
         heard = False
-        while generation == self._generation and not self._faulted:
+        self._greeting_active = True
+        halt_settled = False
+        initial_settled = False
+        while generation == self._generation and (not self._faulted or self._sm.state == mp.HALTED):
             now = self._clock.now()
             while True:
                 try:
@@ -792,15 +858,34 @@ class MarlinPrinter(PrinterDriver):
                 heard = True
                 last = now
                 self._handle_line(line)
-                if self._faulted:
+                if self._faulted and self._sm.state != mp.HALTED:
                     break
-            if self._faulted:
+            if self._faulted and self._sm.state != mp.HALTED:
                 break
             if heard and last is not None and now - last >= QUIET_S:
+                if self._sm.state == mp.HALTED and not halt_settled:
+                    # The board sends a halt block in one burst, but the reader thread hands the
+                    # lines over one by one: give it a moment, then drain what arrived (B10).
+                    halt_settled = True
+                    await asyncio.sleep(0.05)
+                    continue
                 break
             if now - start >= BOOT_S:
+                if not heard and not initial_settled:
+                    # Nothing delivered yet: the reader thread hands lines over asynchronously,
+                    # so give it one brief real moment before ending the greeting window.
+                    initial_settled = True
+                    await asyncio.sleep(0.05)
+                    continue
+                if self._sm.state == mp.HALTED and not halt_settled:
+                    halt_settled = True
+                    await asyncio.sleep(0.05)
+                    continue
                 break
             await self._clock.sleep(LOCK_CHUNK_S)
+        self._greeting_active = False
+        if self._sm.state == mp.HALTED:
+            self._flush_halt_log()
 
     # --- reader thread and line dispatch -------------------------------------------------------------
 
@@ -885,7 +970,8 @@ class MarlinPrinter(PrinterDriver):
 
     def _handle_line(self, line: str) -> None:
         if self._sm.state == mp.HALTED:
-            return                           # drain only; never log raw lines
+            self._feed_halt_refinement(line)  # drain only; never log raw lines
+            return
         now = self._clock.now()
         pending = self._pending
         if pending is not None and len(pending.lines) < mp_max_lines():
@@ -957,7 +1043,16 @@ class MarlinPrinter(PrinterDriver):
             self._unsolicited_sd_seq += 1
             if decision == mr.APPLY:
                 self._application_m27(line)
-                self.publish()
+                if (self._sd_print_active and not self.state.filename
+                        and self._m27_c_allowed() and self._adopt_name_task is None):
+                    generation = self._generation
+                    with contextlib.suppress(RuntimeError):
+                        self._name_pending = True
+                        self._adopt_name_task = asyncio.create_task(
+                            self._adopt_name_after_report(generation),
+                            name=f"marlin-adopt-name-{self.cfg.get('id')}-{generation}")
+                else:
+                    self.publish()
             elif decision == mr.PROGRESS_ONLY:
                 self._last_sd_report_at = now
                 if report.printing and report.current_bytes and report.percent is not None:
@@ -967,9 +1062,10 @@ class MarlinPrinter(PrinterDriver):
                 self._last_sd_report_at = now
             return
         if mr.is_done_printing(line) and not self._job_state_unknown:
+            self._done_printing_seen = True
             self._job_state_unknown = True
-            if self.state.status == "printing":
-                self.state.status = "unknown"
+            # Keep the active status while the confirming M27 is pending: publishing "unknown" here
+            # would let the hub close the job as result-unknown before "complete" can arrive (B12).
             self._m27_due_now = True
             self.publish()
 
@@ -983,6 +1079,9 @@ class MarlinPrinter(PrinterDriver):
         stopped_ev = self._control_intent == "cancel" or any(
             a.startswith("cancel") or a in ("stopped", "stop") for a in actions)
         if report.printing:
+            if not self.state.filename and self.state.status in ("standby", "unknown", "offline"):
+                self._adopted_print = True
+            self._done_printing_seen = False
             self._sd_print_active = True
             self.state.progress = report.percent / 100.0 if report.percent is not None else None
             if stopped_ev:
@@ -995,13 +1094,21 @@ class MarlinPrinter(PrinterDriver):
             elif self.state.status not in ("paused",):
                 self.state.status = "printing"
         else:
+            finished = (self._done_printing_seen and not stopped_ev
+                        and not self._control_intent
+                        and self.state.status in ("printing", "paused", "unknown"))
             self._sd_print_active = False
             self.state.progress = None
-            self.state.filename = ""
+            if not finished:
+                self.state.filename = ""
             if stopped_ev:
                 self.state.status = "cancelled"
+            elif finished:
+                self.state.status = "complete"
             elif self.state.status in ("printing", "paused", "unknown"):
                 self.state.status = "standby"
+            self._done_printing_seen = False
+            self._adopted_print = False
         self._job_state_unknown = False
         self._control_intent = ""
         self._m27_due_now = False
@@ -1046,9 +1153,32 @@ class MarlinPrinter(PrinterDriver):
         del self.action_evidence[:-20]
         self._actions_since_m27.append(verb)
         del self._actions_since_m27[:-20]
-        text = tr("The printer sent an action: {action}", action=verb)
-        self._add_alert(f"action:{verb}", "warn", text)
-        log.info("%s: Marlin action %s", self.cfg.get("name") or self.cfg.get("id"), verb)
+        category, text = ma.classify_action(verb)
+        name = self.cfg.get("name") or self.cfg.get("id")
+        if category == ma.DISPLAY:
+            shown = _clean(text, 80)
+            if shown and shown != self._display_text:
+                may_show = (not self.state.message
+                            or (self._message_is_display and self.state.message == self._display_text))
+                self._display_text = shown
+                log.debug("%s: Marlin display %s", name, shown)
+                if may_show:
+                    self.state.message = shown
+                    self._message_is_display = True
+                self.publish()
+            return
+        if category == ma.STATUS:
+            log.debug("%s: Marlin action %s", name, verb)
+            return
+        if category == ma.IMPORTANT:
+            self._add_alert(f"action:{verb}", "warn", text)
+            log.info("%s: Marlin action %s", name, verb)
+            return
+        self._add_alert(f"action:{verb}", "info",
+                        tr("The printer sent an action: {action}", action=verb))
+        if verb not in self._seen_other_actions:
+            self._seen_other_actions.add(verb)
+            log.info("%s: Marlin action %s", name, verb)
 
     def _handle_prompt(self, parsed: mp.ParsedLine) -> None:
         if self.caps.get("PROMPT_SUPPORT") is not True:
@@ -1059,21 +1189,119 @@ class MarlinPrinter(PrinterDriver):
         self.state.prompt = None
         log.info("%s: Marlin prompt shown as alert only", self.cfg.get("name") or self.cfg.get("id"))
 
+    async def _fetch_current_file(self, generation: int):
+        """Ask M27 C once for the running print's file name (B12). Returns the name, "" for no
+        name, or "halted" when the caller must stop like for the other seed steps."""
+        if self._control_waiting or (self._control_task is not None and not self._control_task.done()):
+            return ""       # a queued or running pause/resume/cancel goes first; the print stays unnamed
+        outcome = await self._send_ordinary("M27 C", generation=generation)
+        if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted"):
+            return "halted"
+        if self._seed_stale(generation):
+            return "halted"
+        if outcome.outcome == "ok":
+            for cline in outcome.lines:
+                found_name = mr.parse_m27_c(cline)
+                if found_name:
+                    return found_name
+        return ""
+
+    async def _adopt_name_after_report(self, generation: int) -> None:
+        """Name a print an unsolicited SD report revealed (B12), then publish once: the first
+        printing publish carries the name whenever M27 C is allowed and answers."""
+        try:
+            found_name = await self._fetch_current_file(generation)
+            if found_name == "halted":
+                self._name_pending = False
+                return
+            if generation != self._generation or self._faulted or self._closing:
+                self._name_pending = False
+                return
+            if found_name and self._sd_print_active and not self.state.filename:
+                self.state.filename = found_name
+            self._name_pending = False
+            self.publish()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        finally:
+            self._adopt_name_task = None
+            self._name_pending = False       # never leave the publish gate stuck on (review round)
+
+    def _m27_c_allowed(self) -> bool:
+        """Whether M27 C may name an adopted print (stage C, B12): Marlin 2.x firmware by name, or
+        the EXTENDED_M20 / LONG_FILENAME caps. Older firmware is never asked."""
+        firmware_name = str((self.firmware or {}).get("name") or "")
+        low = firmware_name.lower()
+        if "marlin 2" in low or "bugfix-2" in low:
+            return True
+        return self.caps.get("EXTENDED_M20") is True or self.caps.get("LONG_FILENAME") is True
+
+    def _feed_halt_refinement(self, line: str) -> None:
+        """Feed one drained line after a halt to the reason refinement (B10): at most
+        HALT_REASON_LINES lines within HALT_REASON_WINDOW_S; publish once per improvement."""
+        if self._halt_started_at is None:
+            return
+        now = self._clock.now()
+        # During the greeting (_wait_greeting) the queued boot lines are collected regardless of the
+        # window: the board sent the whole block at once, before any command could be answered.
+        if ((now - self._halt_started_at > HALT_REASON_WINDOW_S and not self._greeting_active)
+                or len(self._halt_block) >= HALT_REASON_LINES):
+            self._flush_halt_log()
+            return
+        self._halt_block.append(line)
+        refined = mh.classify(self._halt_block)
+        if self._halt_reason is None or mh.specificity(refined) > mh.specificity(self._halt_reason):
+            self._halt_reason = refined
+            self.state.error = _clean(refined.raw or self.state.error, 200)
+            self.state.message = mh.message(refined)
+            self._message_is_display = False
+            self._add_alert("fatal", "critical", self.state.message)
+            self.publish()
+
+    def _flush_halt_log(self) -> None:
+        if self._halt_reason is None or self._halt_logged:
+            return
+        self._halt_logged = True
+        log.info("%s: Marlin halted: %s (%s)", self.cfg.get("name") or self.cfg.get("id"),
+                 self._halt_reason.kind, self._halt_reason.raw)
+
+    async def _halt_log_after_window(self) -> None:
+        try:
+            await self._clock.sleep(HALT_REASON_WINDOW_S)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return
+        if not self._greeting_active:      # during the greeting, _wait_greeting flushes once at its end
+            self._flush_halt_log()
+
     def _fatal_halt(self, error: str) -> None:
         self._accept_writes = False
         self._faulted = True
         self._connected = False
         self.state.online = False
         self.state.status = "error"
-        self.state.error = _clean(error, 200)
-        self.state.message = tr("The printer stopped with a fatal error. Switch it off at the power switch, then "
-                                "connect again.")
+        reason = mh.classify([error])
+        self._halt_block = [error]
+        self._halt_started_at = self._clock.now()
+        self._halt_reason = reason
+        self._halt_logged = False
+        self.state.error = _clean(reason.raw or error, 200)
+        self.state.message = (mh.message(reason) if reason.raw else
+                                tr("The printer stopped with a fatal error. Switch it off at the power switch, then connect again."))
+        self._message_is_display = False
         self._add_alert("fatal", "critical", self.state.message)
         for task in (self._poller_task, self._seed_task):
             if task is not None and not task.done():
                 task.cancel()
-        log.info("%s: Marlin %s halted: %s", self.cfg.get("name") or self.cfg.get("id"),
-                 self.firmware.get("family") or FAMILY, self.firmware.get("version") or "")
+        if self._halt_log_task is not None and not self._halt_log_task.done():
+            self._halt_log_task.cancel()
+        with contextlib.suppress(RuntimeError):
+            self._halt_log_task = asyncio.create_task(self._halt_log_after_window(),
+                                                      name=f"marlin-halt-log-{self.cfg.get('id')}")
+        self.publish()
 
     # --- command slot, deadlines and writes ----------------------------------------------------------
 

@@ -1053,6 +1053,23 @@ class FakeMarlin:
             self._emit(f'echo:Unknown command: "{body.split()[0]}"')
         self._emit(self._ok())
 
+    # --- stage C test controls (appended; DECISIONS-C) ---------------------------------------------------
+
+    def emit_halt_block(self, lines) -> None:
+        """Emit a full halt block now (the heating watch / M112 paths already use _emit_halt)."""
+        self._emit_halt(tuple(lines))
+
+    def start_print_at_board(self, short_name: str | None = None) -> None:
+        """Start printing a card file as if the user had started it at the printer's display,
+        before any host connects: the file is selected and printing, nothing is emitted."""
+        entry = next((f for f in self.files if short_name is None or f[0] == short_name), None)
+        if entry is None:
+            raise RuntimeError("start_print_at_board: no such file on the fake card")
+        self._selected = (entry[0], entry[1])
+        self._printing = True
+        self._paused = False
+        self._print_pos = entry[1] / 2.0
+
 
 class BlockingFakeMarlin(FakeMarlin):
     """A fake whose readline() blocks on an empty buffer until

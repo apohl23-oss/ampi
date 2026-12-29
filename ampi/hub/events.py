@@ -124,7 +124,7 @@ class _EventsMixin:
         self.jobs.finish_unknown(state.id, time.time())     # ready again, outcome unknown: nothing is charged
         self._print_slots.pop(state.id, None)
         self._skips.pop(state.id, None)
-        log.info("%s: the print %s ended while AMPI was not looking; result unknown.", state.name, job["file"])
+        log.info("%s: the print %s ended while AMPI was not looking; result unknown.", state.name, job["file"] or tr("untitled"))
         return []
 
     # --- Events -------------------------------------------------------
