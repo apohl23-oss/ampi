@@ -256,6 +256,104 @@ def test_source_folder_is_unpacked_over_and_keeps_its_data(tmp_path, monkeypatch
     asyncio.run(scenario())
 
 
+def test_source_update_removes_what_git_removed_and_nothing_else(tmp_path, monkeypatch):
+    """Copying over never removes: the comparison GitHub sends for the check names the files git removed or renamed
+    away, and those go after the copy – unless the new source still has them, or they are data or outside."""
+    monkeypatch.setattr(_build, "COMMIT", OLD)
+    monkeypatch.delenv("AMPI_DOCKER", raising=False)
+    root = source_folder(tmp_path / "src")
+    old = {"ampi/core.py": "OLD = 1\n", "ampi/web/main.js": "old();\n", "ampi/gone/only.py": "X = 1\n",
+           "ampi/back.py": "B = 1\n", "ampi/mine.py": "MINE = 1\n", "data/config.json": "{}"}
+    for name, text in old.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    (tmp_path / "outside.txt").write_text("stays", encoding="utf-8")
+    files = [{"status": "renamed", "filename": "ampi/core/__init__.py", "previous_filename": "ampi/core.py"},
+             {"status": "removed", "filename": "ampi/web/main.js"}, {"status": "added", "filename": "ampi/web/boot.js"},
+             {"status": "removed", "filename": "ampi/gone/only.py"},
+             {"status": "removed", "filename": "ampi/back.py"},          # removed, then added again: in the archive
+             {"status": "removed", "filename": "data/config.json"}, {"status": "removed", "filename": "../outside.txt"},
+             {"status": "modified", "filename": "ampi/__init__.py"}]
+    compare = {"status": "ahead", "ahead_by": 1, "html_url": "https://example.invalid/compare",
+               "commits": [commit(NEW1, "refactor: split the core")], "files": files}
+    archive = tarball(f"ampi-{NEW1}", {"pyproject.toml": (root / "pyproject.toml").read_text(encoding="utf-8"),
+                                       "ampi/__init__.py": 'VERSION = "new"\n', "ampi/core/__init__.py": "NEW = 1\n",
+                                       "ampi/web/boot.js": "boot();\n", "ampi/back.py": "B = 2\n"})
+
+    async def scenario():
+        hub = Hub(tmp_path / "data")
+        server = TestServer(fake_github(compare, archive=archive))
+        await server.start_server()
+        try:
+            updater = up.Updater(hub, root)
+            base = str(server.make_url("")).rstrip("/")
+            updater.api, updater.archive = base, base + "/archive/{sha}.tar.gz"
+            monkeypatch.setattr(updater, "restart_soon", lambda **kw: None)
+
+            async def broadcast(message):
+                pass
+            hub.broadcast = broadcast
+            status = await updater.check()
+            assert status["target"] == NEW1 and status["removed"] == [
+                "ampi/core.py", "ampi/web/main.js", "ampi/gone/only.py", "ampi/back.py", "data/config.json",
+                "../outside.txt"]
+            await updater.apply()
+        finally:
+            await server.close()
+    asyncio.run(scenario())
+    assert not (root / "ampi" / "core.py").exists() and (root / "ampi" / "core" / "__init__.py").is_file()
+    assert not (root / "ampi" / "web" / "main.js").exists() and (root / "ampi" / "web" / "boot.js").is_file()
+    assert not (root / "ampi" / "gone").exists()                         # the folder that became empty went too
+    assert (root / "ampi" / "back.py").read_text(encoding="utf-8") == "B = 2\n"
+    assert (root / "ampi" / "mine.py").is_file() and (root / "data" / "config.json").is_file()
+    assert (tmp_path / "outside.txt").read_text(encoding="utf-8") == "stays"
+
+
+def test_remove_gone_refuses_paths_that_leave_the_folder(tmp_path):
+    root = tmp_path / "root"
+    (root / "ampi").mkdir(parents=True)
+    (root / "ampi" / "old.py").write_text("x", encoding="utf-8")
+    (tmp_path / "victim.txt").write_text("x", encoding="utf-8")
+    bad = [str(tmp_path / "victim.txt"), "../victim.txt", "ampi\\..\\..\\victim.txt", "", "ampi", ".git/config",
+           ".private-words", None, 7]
+    assert up.remove_gone(root, bad) == [] and (tmp_path / "victim.txt").is_file()
+    assert up.remove_gone(root, ["ampi/old.py", "ampi/old.py", "ampi/missing.py"]) == ["ampi/old.py"]
+    assert not (root / "ampi").exists() and root.is_dir()               # an emptied folder goes, the root stays
+
+
+def test_removed_files_of_a_comparison():
+    files = [{"status": "removed", "filename": "a.py"}, {"status": "renamed", "filename": "b/__init__.py",
+             "previous_filename": "b.py"}, {"status": "modified", "filename": "c.py"},
+             {"status": "added", "filename": "d.py"}, {"status": "removed", "filename": "a.py"}, "junk",
+             {"status": "renamed", "filename": "e.py"}]
+    assert up.removed_in(files) == ["a.py", "b.py"] and up.removed_in(None) == []
+
+
+def test_leftovers_of_earlier_source_updates_go_on_the_first_start(tmp_path, monkeypatch):
+    """Updaters before 0.15.1 only copied over: a source folder kept up to date by them still holds every file git
+    removed since. The first start of this version removes them; a git checkout is git's business."""
+    monkeypatch.setattr(_build, "COMMIT", OLD)
+    monkeypatch.delenv("AMPI_DOCKER", raising=False)
+    for kind in ("source", "git"):
+        root = source_folder(tmp_path / kind)
+        if kind == "git":
+            (root / ".git").mkdir()
+        for name in (*up.LEFTOVERS, "ampi/hub/__init__.py", "docs/images/kept.jpg"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("x", encoding="utf-8")
+        updater = up.Updater(Hub(tmp_path / f"data-{kind}"), root)
+        assert updater.kind == kind
+        left = [name for name in up.LEFTOVERS if (root / name).exists()]
+        assert left == ([] if kind == "source" else list(up.LEFTOVERS))
+        assert (root / "ampi" / "hub" / "__init__.py").is_file() and (root / "docs" / "images" / "kept.jpg").is_file()
+
+
+def test_leftovers_are_not_part_of_this_version():
+    """A file named in LEFTOVERS would be removed at every start of a source folder: none may come back."""
+    project = Path(up.__file__).resolve().parents[1]
+    assert [name for name in up.LEFTOVERS if (project / name).exists()] == []
+
+
 def test_pipx_install_is_upgraded_from_the_commit_archive(tmp_path, monkeypatch):
     """As in the Raspberry Pi guide (pipx install git+…): pip in the same environment installs the new commit."""
     monkeypatch.delenv("AMPI_DOCKER", raising=False)

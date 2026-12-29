@@ -233,7 +233,7 @@ top with what changed. How it can update depends on how it was installed, which 
 | Installed as | Compared with | "Update now" |
 |---|---|---|
 | git checkout | every new commit on `main` | `git pull --ff-only` – only on a clean checkout on `main` |
-| source folder (e.g. unpacked from a GitHub archive) | every new commit on `main` | unpacks the new state over the folder; `data` stays |
+| source folder (e.g. unpacked from a GitHub archive) | every new commit on `main` | unpacks the new state over the folder and removes the files the new state no longer has; `data` stays |
 | Python package (pip) | every new commit on `main` | `pip install` of the new state |
 | Windows installer | releases | downloads the setup, checks it against the release's `SHA256SUMS`, installs it silently |
 | Linux archive, macOS app | releases | link to the release |

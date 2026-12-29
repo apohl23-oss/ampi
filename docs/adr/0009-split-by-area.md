@@ -89,8 +89,10 @@ and 3.13, and with the Python 3.12 of the Docker image.
 
 - A change in one area touches one module of a few hundred lines; the largest left are `settings.js` (about
   1,800 lines) and `printer-control.js` (about 1,250).
-- The updater of a source-folder install copies new and changed files but leaves removed ones in place, so an
-  old `ampi/hub.py` stays beside the package and an old `ampi/web/app.js` in the static folder. Neither is used:
-  Python imports the package, and `index.html` no longer loads `app.js`. Installs by pip, pipx, Docker and the
-  installers replace the files completely.
+- The updater of a source-folder install copied new and changed files but left removed ones in place until 0.15.0,
+  so an old `ampi/hub.py` stayed beside the package and an old `ampi/web/app.js` in the static folder. Neither was
+  used: Python imports the package, and `index.html` no longer loads `app.js`. Since 0.15.1 the updater removes the
+  files git removed (GitHub's comparison names them), and the first start of a source folder removes the files of
+  earlier releases (`LEFTOVERS` in `updater.py`). Installs by pip, pipx, Docker and the installers replace the
+  files completely.
 - Splitting `settings.js` and `printer-control.js` further is possible with the same rules.

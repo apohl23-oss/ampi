@@ -7,7 +7,8 @@ configured:
 - git        a git checkout: the commits on main since HEAD. Installed with `git pull --ff-only`, and only on a
              clean working tree on main – a development tree is never touched.
 - source     a source folder without git, e.g. unpacked with `git archive`: the commits on main since the commit in
-             _build.py. Installed by unpacking that commit's GitHub archive over the folder (data stays).
+             _build.py. Installed by unpacking that commit's GitHub archive over the folder (data stays); the files
+             git removed since the installed commit are removed too, as GitHub's comparison names them.
 - pip        a package in site-packages: the commits on main since the installed commit (PEP 610 or _build.py).
              Installed with pip from that commit's archive.
 - installer  a PyInstaller bundle: only releases are built for it. Windows: the release's setup, checked against
@@ -35,7 +36,8 @@ import sys
 import tarfile
 import tempfile
 import time
-from pathlib import Path
+from collections.abc import Iterable
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 import aiohttp
@@ -62,6 +64,12 @@ SHA = re.compile(r"[0-9a-f]{40}")
 KEEP = {"data", ".venv", "venv", ".git", "dist", "build", ".private-words"}   # left alone when unpacking a source
 SETUP = re.compile(r"AMPI-Setup-[\w.\-]+\.exe")
 COMMIT_KINDS = ("git", "source", "pip")
+# Every file git removed from the project before 0.15.1. The updater of a source folder only copied over until then,
+# so a folder kept up to date that way may still hold them; none of them is part of this version (tests check that).
+LEFTOVERS = ("ampi/hub.py", "ampi/web/app.js", "docs/images/overview.jpg", "docs/images/video-de.jpg",
+             "docs/images/video-en.jpg", "docs/images/video-install-de.jpg", "docs/images/video-install-en.jpg",
+             "website/assets/video-de.jpg", "website/assets/video-en.jpg", "website/assets/video-install-de.jpg",
+             "website/assets/video-install-en.jpg")
 
 
 class UpdateError(ValueError):
@@ -157,6 +165,52 @@ def copy_over(source: Path, root: Path) -> None:
             shutil.copy2(item, dest)
 
 
+def remove_gone(root: Path, paths: Iterable[str], source: Path | None = None) -> list[str]:
+    """Removes files the project no longer has, so a module that became a package or a script that was split does
+    not stay behind: copying over adds and replaces, it never removes. `paths` are relative, with "/" as GitHub
+    writes them. A path the new source still has, one that would leave the folder or enter a folder in KEEP, links
+    and folders are left alone; a folder that ends up empty goes too. Returns the paths removed."""
+    base, gone = root.resolve(), []
+    for name in paths:
+        rel = PurePosixPath(name) if isinstance(name, str) and "\\" not in name else None
+        if rel is None or rel.is_absolute() or not rel.parts or ".." in rel.parts or rel.parts[0] in KEEP:
+            continue
+        if source is not None and source.joinpath(*rel.parts).exists():
+            continue
+        path = root.joinpath(*rel.parts)
+        try:
+            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(base):
+                continue
+            path.unlink()
+        except OSError as exc:
+            log.warning("Could not remove %s, which this version no longer has: %s", name, exc)
+            continue
+        gone.append(str(rel))
+        folder = path.parent
+        while folder.resolve() != base:
+            try:
+                folder.rmdir()                       # only an empty folder
+            except OSError:
+                break
+            folder = folder.parent
+    if gone:
+        log.info("Removed %d file(s) this version no longer has: %s", len(gone), ", ".join(gone))
+    return gone
+
+
+def removed_in(files: list) -> list[str]:
+    """The paths a GitHub comparison removed or renamed away (its "files": status, filename, previous_filename)."""
+    out = []
+    for item in files or []:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("filename") if item.get("status") == "removed" else \
+            item.get("previous_filename") if item.get("status") == "renamed" else None
+        if isinstance(name, str) and name and name not in out:
+            out.append(name)
+    return out
+
+
 def checksum_of(sums: str, name: str) -> str:
     """The SHA-256 for a file name from a SHA256SUMS text ("<hash>  <name>" per line)."""
     for line in sums.splitlines():
@@ -182,6 +236,8 @@ class Updater:
         self.root = root
         self.kind = install_kind(root)
         self.commit = installed_commit(self.kind, root)
+        if self.kind == "source":                # once after an update by an updater that only copied over
+            remove_gone(root, LEFTOVERS)
         self.status = self._base()
         self._next = time.time() + FIRST_CHECK_S
         self._lock = asyncio.Lock()
@@ -202,7 +258,7 @@ class Updater:
         return {"kind": self.kind, "version": __version__, "commit": self.commit, "commit_date": commit_date,
                 "channel": self.channel, "available": False, "can_apply": False, "manual": "", "checked": None,
                 "error": "", "ahead_by": 0, "changes": [], "target": "", "release": None, "compare_url": "",
-                "enabled": bool(self.cfg.get("check", True))}
+                "removed": [], "enabled": bool(self.cfg.get("check", True))}
 
     def due(self, now: float) -> bool:
         return bool(self.cfg.get("check", True)) and now >= self._next and not self._lock.locked()
@@ -262,7 +318,10 @@ class Updater:
         changes = [{"sha": c.get("sha", "")[:7], "title": ((c.get("commit") or {}).get("message") or "").split("\n")[0],
                     "date": ((c.get("commit") or {}).get("committer") or {}).get("date", "")}
                    for c in reversed(commits[-20:])]
-        out = {"ahead_by": ahead, "changes": changes, "compare_url": data.get("html_url", "")}
+        # The files git removed on the way, for a source folder to remove too. GitHub lists at most 300 files: past
+        # that some removed files may be missing, and only those stay behind (what is listed is still right).
+        out = {"ahead_by": ahead, "changes": changes, "compare_url": data.get("html_url", ""),
+               "removed": removed_in(data.get("files") or [])}
         if state == "ahead" and ahead and commits:
             out.update(available=True, target=commits[-1].get("sha", ""))
         elif state == "diverged":
@@ -306,7 +365,7 @@ class Updater:
             if self.kind == "git":
                 await asyncio.to_thread(self._apply_git)
             elif self.kind == "source":
-                await self._apply_source(status["target"])
+                await self._apply_source(status["target"], status.get("removed") or [])
             elif self.kind == "pip":
                 await asyncio.to_thread(self._apply_pip, status["target"])
             else:
@@ -368,7 +427,7 @@ class Updater:
                             raise UpdateError(tr("The download is larger than expected; AMPI stops."))
                         fh.write(chunk)
 
-    async def _apply_source(self, sha: str) -> None:
+    async def _apply_source(self, sha: str, removed: Iterable[str] = ()) -> None:
         if not SHA.fullmatch(sha or ""):
             raise UpdateError(tr("There is no update to install."))
         with tempfile.TemporaryDirectory(prefix="ampi-update-") as tmp:
@@ -379,6 +438,7 @@ class Updater:
             def install() -> None:
                 top = safe_extract(archive, Path(tmp) / "unpacked")
                 copy_over(top, self.root)
+                remove_gone(self.root, removed, source=top)
                 if self._dependencies() != before:
                     self._pip_editable()
             await asyncio.to_thread(install)

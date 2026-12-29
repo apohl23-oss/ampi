@@ -248,7 +248,7 @@ erkennt:
 | Installiert als | Verglichen mit | „Jetzt aktualisieren“ |
 |---|---|---|
 | Git-Checkout | jedem neuen Commit auf `main` | `git pull --ff-only` – nur bei sauberem Checkout auf `main` |
-| Quellordner (z. B. aus einem GitHub-Archiv entpackt) | jedem neuen Commit auf `main` | entpackt den neuen Stand über den Ordner; `data` bleibt |
+| Quellordner (z. B. aus einem GitHub-Archiv entpackt) | jedem neuen Commit auf `main` | entpackt den neuen Stand über den Ordner und entfernt die Dateien, die es darin nicht mehr gibt; `data` bleibt |
 | Python-Paket (pip) | jedem neuen Commit auf `main` | `pip install` des neuen Stands |
 | Windows-Installer | Releases | lädt das Setup, prüft es gegen die `SHA256SUMS` des Releases, installiert still |
 | Linux-Archiv, macOS-App | Releases | Link zum Release |
