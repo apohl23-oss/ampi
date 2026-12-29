@@ -1,4 +1,7 @@
-"""Printer control routes: actions, the emergency stop, job reports, sending a file, the plate, the lock and the preheat plan."""
+"""Printer control routes.
+
+Actions, the emergency stop, job reports, sending a file, the plate, the lock and the preheat plan.
+"""
 
 from __future__ import annotations
 

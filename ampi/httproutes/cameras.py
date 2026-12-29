@@ -1,4 +1,8 @@
-"""Camera routes: snapshots and the live stream of a printer, stored images, and the frames, tests and checks of the camera monitoring."""
+"""Camera routes.
+
+Snapshots and the live stream of a printer, stored images, and the frames, tests and checks of the camera
+monitoring.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,8 @@
-"""Printer file routes: the file list, thumbnails, macros, calibrations, slots, the printer's storage, the diagnosis report and the G-code checks."""
+"""Printer file routes.
+
+The file list, thumbnails, macros, calibrations, slots, the printer's storage, the diagnosis report and the G-code
+checks.
+"""
 
 from __future__ import annotations
 

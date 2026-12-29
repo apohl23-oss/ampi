@@ -1,4 +1,8 @@
-"""AI routes: the chat, confirming, rejecting and undoing what it proposed, speech in and out, models, the AI test and the sign-in with ChatGPT."""
+"""AI routes.
+
+The chat, confirming, rejecting and undoing what it proposed, speech in and out, models, the AI test and the sign-in
+with ChatGPT.
+"""
 
 from __future__ import annotations
 

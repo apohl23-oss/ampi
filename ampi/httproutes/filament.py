@@ -1,4 +1,7 @@
-"""Filament routes: the materials, the spool library with export and import, OpenSpool tags, label reading and the catalogue search."""
+"""Filament routes.
+
+The materials, the spool library with export and import, OpenSpool tags, label reading and the catalogue search.
+"""
 
 from __future__ import annotations
 
