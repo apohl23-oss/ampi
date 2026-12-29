@@ -29,7 +29,8 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import access, ai, auth, backups, cameras, colour, core, filament, integrations, lightshow, page, phone, printerfiles, printers, queue, records, screensignin, settings, state, updates
+from .httproutes import (access, ai, auth, backups, cameras, colour, core, filament, integrations, lightshow, page,
+    phone, printerfiles, printers, queue, records, screensignin, settings, state, updates)
 from .httproutes.access import (_checks_token, _client, _from_funnel, _https, _internet_level, _loopback, _matches,
     _mcp_level, _offered, _origin_allowed, _public, _read_only_allowed, _same, _session_value, _set_session, _signs_in,
     _too_many, access_level, auth_middleware, error_middleware)
