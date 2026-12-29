@@ -11,9 +11,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-INACTIVITY_TIMEOUT_S = 10.0     # only echo:busy: resets this
-ABSOLUTE_DEADLINE_S = 60.0      # busy: never extends it
-CONTROL_DEADLINE_S = 15.0       # absolute delivery deadline for pause/resume/cancel
+INACTIVITY_TIMEOUT_S = 10.0     # only echo:busy: (and a pending command's W: report) resets this
+ABSOLUTE_DEADLINE_S = 60.0      # applies when no keep-alive was ever seen for the pending command
+LONG_COMMAND_CAP_S = 1200.0     # hard cap while keep-alives keep coming (stage A, D2)
+CONTROL_DEADLINE_S = 15.0       # absolute delivery deadline for pause/resume/cancel (unchanged in stage A)
+
+DONE_PRINTING_LINE = "Done printing file"   # STR_FILE_PRINTED, no trailing period (VERIFY 5)
 
 # Line kinds returned by classify_line().
 OK = "ok"
@@ -40,6 +43,7 @@ _OK_COUNTS = re.compile(r"\bP(\d+)\b.*\bB(\d+)\b")
 _M27_BYTES = re.compile(r"SD printing byte\s+(\d+)\s*/\s*(\d+)")
 _M114_TOKEN = re.compile(r"\b([XYZE]):\s*(-?\d+(?:\.\d+)?)")
 _M114_TOKEN_LOOSE = re.compile(r"\b([XYZE]):\s*(\S*)")
+_WAIT_TOKEN = re.compile(r"\bW:\s*(\?|-?\d+(?:\.\d+)?)")
 _SHORT_NAME = re.compile(r"^([^\s;*/\\.]{1,8})\.([^\s;*/\\.]{1,3})$")
 
 
@@ -51,6 +55,7 @@ class Temperatures:
     hotend_target: float | None = None
     bed: float | None = None
     bed_target: float | None = None
+    heat_wait: str | None = None    # raw W: value ("?" or a number as text); None without a W: token
 
 
 @dataclass(frozen=True)
@@ -89,7 +94,9 @@ def parse_temperatures(text: str) -> Temperatures | None:
                 bed, bed_target = float(cur), (float(target) if target else None)
         elif axis in ("T", "T0") and hotend is None:
             hotend, hotend_target = float(cur), (float(target) if target else None)
-    return Temperatures(hotend, hotend_target, bed, bed_target) if seen else None
+    wait = _WAIT_TOKEN.search(text or "")
+    return Temperatures(hotend, hotend_target, bed, bed_target,
+                        wait.group(1) if wait else None) if seen else None
 
 
 def parse_m105(line: str) -> Temperatures | None:
@@ -173,19 +180,24 @@ class ReplyStateMachine:
     """Who owns the next ``ok`` (ADR table). IDLE: nobody. WAIT_OK: the pending command. ERROR_SEEN: the command
     that raised the per-line error (its closing ok completes it once with that error). HALTED: nobody, every line
     is drained until reconnect. busy:/T:/echo://action:/prompt lines never complete a command in any state; only
-    ``echo:busy:`` resets the inactivity timer, and nothing extends the absolute (or control) deadline."""
+    exact ``echo:busy:`` kinds (and, while pending, a ``T:`` line carrying ``W:``) reset inactivity and count as
+    keep-alives. Keep-alives carry an ordinary command past the 60 s deadline up to ``LONG_COMMAND_CAP_S``;
+    control commands keep their 15 s deadline and ``allow_long=False`` (Connect's M115) keeps the 60 s rule."""
 
     def __init__(self, inactivity_timeout_s: float = INACTIVITY_TIMEOUT_S, absolute_deadline_s: float = ABSOLUTE_DEADLINE_S,
-                 control_deadline_s: float = CONTROL_DEADLINE_S):
+                 control_deadline_s: float = CONTROL_DEADLINE_S, long_command_cap_s: float = LONG_COMMAND_CAP_S):
         self.inactivity_timeout_s = inactivity_timeout_s
         self.absolute_deadline_s = absolute_deadline_s
         self.control_deadline_s = control_deadline_s
+        self.long_command_cap_s = long_command_cap_s
         self._state = IDLE
         self._pending: str | None = None
         self._error: str | None = None
         self._started: float | None = None
         self._last_activity: float | None = None
         self._control: bool = False
+        self._last_busy: float | None = None
+        self._allow_long: bool = True
 
     @property
     def state(self) -> str:
@@ -199,13 +211,24 @@ class ReplyStateMachine:
     def error(self) -> str | None:
         return self._error
 
-    def begin(self, command: str, now: float = 0.0, control: bool = False) -> None:
-        """Take the single ordinary slot. Raises RuntimeError unless IDLE: one command at a time, no pipelining."""
+    @property
+    def last_busy_at(self) -> float | None:
+        return self._last_busy
+
+    def busy_recent(self, now: float) -> bool:
+        return (self._pending is not None and self._last_busy is not None
+                and now - self._last_busy <= self.inactivity_timeout_s)
+
+    def begin(self, command: str, now: float = 0.0, control: bool = False, allow_long: bool = True) -> None:
+        """Take the single ordinary slot. Raises RuntimeError unless IDLE: one command at a time, no pipelining.
+        A new command never inherits the previous one's keep-alive (DECISIONS-A correction 2)."""
         if self._state != IDLE or self._pending is not None:
             raise RuntimeError(f"ordinary slot is busy in state {self._state}")
         self._state, self._pending, self._error = WAIT_OK, command, None
         self._started = self._last_activity = now
         self._control = control
+        self._last_busy = None
+        self._allow_long = allow_long
 
     def _resolve(self, outcome: str, error: str | None, state: str, line: ParsedLine | None = None,
                  resets: bool = False) -> FeedResult:
@@ -225,7 +248,15 @@ class ReplyStateMachine:
             resets = parsed.busy_kind in ("processing", "paused for user")
             if self._pending is not None and resets:
                 self._last_activity = now
+                self._last_busy = now
             return FeedResult("ignored", self._state, None, None, resets and self._pending is not None, parsed)
+        if (parsed.kind == TEMPERATURE and parsed.temps is not None
+                and parsed.temps.heat_wait is not None and self._pending is not None):
+            # Heat-wait W: report (any value, incl. W:?) counts exactly like a busy keep-alive
+            # only while a command is pending; a plain T: line never does (DECISIONS-A 1).
+            self._last_activity = now
+            self._last_busy = now
+            return FeedResult("ignored", self._state, None, None, True, parsed)
         if parsed.kind == OK:
             if self._state == IDLE:
                 return FeedResult("noise_ok", IDLE, line=parsed)
@@ -249,9 +280,14 @@ class ReplyStateMachine:
         reasons = []
         if self._last_activity is not None and now - self._last_activity > self.inactivity_timeout_s:
             reasons.append("inactivity timeout (lost reply)")
-        deadline = self._started + self.absolute_deadline_s
+        # Stage A: a control command keeps today's 15 s state-machine deadline exactly;
+        # an ordinary command with keep-alives passes 60 s up to the long-command cap.
         if self._control:
-            deadline = min(deadline, self._started + self.control_deadline_s)
+            deadline = self._started + min(self.absolute_deadline_s, self.control_deadline_s)
+        elif self._allow_long and self._last_busy is not None and self._state == WAIT_OK:
+            deadline = self._started + self.long_command_cap_s
+        else:
+            deadline = self._started + self.absolute_deadline_s
         if now > deadline:
             reasons.append("deadline exceeded (lost reply)")
         if not reasons:
@@ -267,7 +303,8 @@ class ReplyStateMachine:
 
     def reset(self) -> None:
         """Back to IDLE after an explicit Connect (new connection generation)."""
-        self.__init__(self.inactivity_timeout_s, self.absolute_deadline_s, self.control_deadline_s)
+        self.__init__(self.inactivity_timeout_s, self.absolute_deadline_s, self.control_deadline_s,
+                      self.long_command_cap_s)
 
 
 # -- M27 / M114 ------------------------------------------------------------------------------------------------------

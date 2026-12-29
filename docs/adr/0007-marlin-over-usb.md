@@ -79,8 +79,12 @@ checksums and no resend transaction exist in stage 1.
   enters `HALTED`. In stage 1 `ok` is the only way an ordinary command completes normally; there is no automatic
   resend.
 - **Deadlines: a lost reply is a disconnect.** Every in-flight ordinary command has an inactivity timeout (10 s)
-  and an absolute deadline (60 s). Only `echo:busy: processing` / `echo:busy: paused for user` reset inactivity;
-  `T:`, `echo:`, `//action:` and prompt lines never do, and `busy:` never extends the absolute deadline. A control
+  and an absolute deadline (60 s). Only `echo:busy: processing` / `echo:busy: paused for user` reset inactivity
+  (`T:` reports carrying a heat-wait `W:` field do so too, only while a command is pending, with any `W:`
+  value including `W:?`; a plain `T:` line never does). While such keep-alives keep coming, an ordinary
+  pending command also passes the 60 s absolute deadline, up to a hard cap `LONG_COMMAND_CAP_S` (20 min);
+  without keep-alives the 60 s rule holds unchanged. Connect's `M115` always keeps the 60 s rule
+  (`allow_long=False`). A control
   request (`pause`, `resume`, `cancel`) has its own absolute delivery deadline of 15 s (`CONTROL_DEADLINE_S`);
   `busy:` never postpones it. `M112` expects no `ok` and has no delivery deadline: its only bound is the 200 ms
   lock acquisition of the emergency path. **When any command's deadline expires — control commands and
@@ -158,13 +162,17 @@ checksums and no resend transaction exist in stage 1.
   incomplete or invalid area is left out (`None`). Relevant stage 1 caps: `SDCARD`, `EMERGENCY_PARSER`,
   `LONG_FILENAME`, `SERIAL_XON_XOFF`, `THERMAL_PROTECTION`, and `HOST_ACTION_COMMANDS` / `PROMPT_SUPPORT` for
   display-only alerts (`//action:` lines are kept as evidence for the next `M27` answer). Caps for moved features
-  (`SD_WRITE`, `AUTOREPORT_TEMP`, `CHAMBER_TEMPERATURE`, `EXTENDED_M20`) are parsed and retained but do not enable
-  stage 1 behaviour.
-- **Temperatures.** Poll `M105` every 2 s as an ordinary request and parse `T:<cur> /<target> B:<cur> /<target>`
-  (also `ok T:…` lines) into hotend and bed temperatures. `M155` auto-report is not used in stage 1 (see stage 2);
-  a `T:` line that arrives unsolicited is treated as status data and never as an `ok`.
-- **Position.** Poll `M114` every 5 s while idle and every 10 s during an SD print as an ordinary request, so it
-  never overtakes a control command. Parse `X:`, `Y:`, `Z:` into the existing XYZ `state.position` and homed axes
+  (`SD_WRITE`, `CHAMBER_TEMPERATURE`, `EXTENDED_M20`) are parsed and retained but do not enable
+  stage 1 behaviour. (`AUTOREPORT_TEMP` and `AUTOREPORT_SD_STATUS` do enable the autoreports below.)
+- **Temperatures.** With `Cap:AUTOREPORT_TEMP:1` the driver enables `M155 S2` after Connect (one ordinary
+  command in a background seed task; never switched off by AMPI — Marlin drops the lines to a closed port,
+  and an `S0` `ok` on a later connection could complete the wrong command; if that seed `M155` is not
+  confirmed the flag stays off and `M105` polls continue) and then sends no `M105` polls;
+  unsolicited `T:` lines are applied as status data and never as an `ok`. Without the cap, `M105` is polled
+  every 2 s (every 5 s while an SD print runs or its state is unknown) and `T:<cur> /<target> B:<cur> /<target>`
+  (also `ok T:…` lines) is parsed into hotend and bed temperatures.
+- **Position.** Poll `M114` every 5 s while idle only — never while an SD print is known or its state is
+  unknown — as an ordinary request, so it never overtakes a control command. Parse `X:`, `Y:`, `Z:` into the existing XYZ `state.position` and homed axes
   where reported; `E:` is validated and discarded (there is no existing extruder field and no new state field in
   stage 1). Missing or malformed fields leave the value `None` and are logged; a missing reply is a deadline and
   follows the lost-reply disconnect rule above. Jogging and homing stay out of stage 1.
@@ -181,8 +189,18 @@ checksums and no resend transaction exist in stage 1.
 - **Start, pause, resume, cancel.** `M23 <name>` selects the file, then `M24` starts it; `M25` pauses; `M24`
   resumes a paused SD print; `M524` aborts an SD print; `M27` reports progress (`SD printing byte <a>/<b>` parsed
   into percent, `Not SD printing` clears the job state). `SD printing byte` means an SD job is active or paused
-  (`M27` cannot distinguish them). `M27` is polled every 5 s while an SD print runs, and once right after pause,
-  resume or stop. After `M25`, `M24` (resume) or `M524` the job state is shown as "unknown" until that confirming
+  (`M27` cannot distinguish them). With `Cap:AUTOREPORT_SD_STATUS:1` the driver enables `M27 S3` after Connect
+  (never switched off by AMPI, as with `M155`) and applies unsolicited `SD printing byte` lines like polled
+  ones, with two exceptions: a byte-0 report (a merely selected file) only stamps the report time and never
+  activates a print, and during a control sequence (pause/resume/cancel deciding) an unsolicited report
+  updates only progress and the stamp, never the decided state; an `M27` poll then runs only as a fallback when no SD report came for 8 s (`2×3 s + 2 s`) or right
+  after a `Done printing file` line (no trailing period). Default builds also send unsolicited
+  `Not SD printing` reports when no print runs (applied like a polled one, ending a known print); builds
+  with `QUIETER_AUTO_REPORT_SD_STATUS` stay silent instead, which the stale fallback covers. Without the cap,
+  `M27` is polled every 5 s while an SD print runs or its state is unknown. Once right after Connect the driver
+  asks `M27` once, so a print already running (started at the display, past byte 0) shows as printing; if
+  that seed gets no usable SD line, the state stays unknown and the poll retries every 5 s. `M27` is still
+  asked once right after pause, resume or stop to confirm. After `M25`, `M24` (resume) or `M524` the job state is shown as "unknown" until that confirming
   `M27` answers, never as confirmed: the command's `ok` and any `//action:` line in between are evidence only.
   When `M27` answers, the state is published from the answer together with that evidence: `Not SD printing` after
   `M524` = stopped; `SD printing byte` after an acknowledged `M25` (or `//action:paused`) = paused; `SD printing
@@ -268,17 +286,17 @@ Versions and options are the documented requirements. Where a firmware does not 
 | G-code | Purpose in stage 1 | Documented Marlin / configuration requirement |
 |---|---|---|
 | `M115` | Firmware identity, capabilities (`Cap:…`), optional geometry | All Marlin versions for the identity fields; `Cap:` report requires a Marlin 2.x build with extended capability reporting. Missing caps are treated as off; explicit `:0` is kept separate. |
-| `M105` | Poll hotend/bed temperatures every 2 s | All Marlin versions, no option. |
+| `M105` | Poll hotend/bed temperatures every 2 s | All Marlin versions, no option. Not sent while the `M155` autoreport is on; every 5 s while an SD print runs (or its state is unknown) without the cap. |
 | `M114` | Poll position | All Marlin versions, no option. `X:`, `Y:`, `Z:` are parsed; `E:` is validated and discarded; absent fields stay `None`. |
 | `M21` | Mount/initialise the SD card | Requires `SDSUPPORT` (Marlin 1.1.x and 2.x). |
 | `M20` | List SD card files | Requires `SDSUPPORT`. Plain `M20` only in stage 1, parsed as `Begin file list` / `<short name> <size>[ /<long name>]` / `End file list`; the short name identifies a file, the long name is display only. Extended `M20 L` is not used. |
 | `M23` | Select the SD file by its listed 8.3 short name | Requires `SDSUPPORT`. `M23` uses exactly the validated 8.3 short name from the fresh plain `M20` listing; long names are display only. |
 | `M24` | Start, or resume, the selected SD print | Requires `SDSUPPORT`. |
 | `M25` | Pause an SD print | Requires `SDSUPPORT` (Marlin 1.1.x and 2.x). |
-| `M27` | SD print progress (`SD printing byte a/b`, `Not SD printing`) | Requires `SDSUPPORT`. Polled every 5 s while an SD print runs and once right after pause, resume or stop; job state is shown "unknown" until the confirming `M27` answers. `SD printing byte` means active or paused, not distinguishable; `Not SD printing` clears the job. |
+| `M27` | SD print progress (`SD printing byte a/b`, `Not SD printing`) | Requires `SDSUPPORT`. `M27 S3` autoreport enabled after Connect with `Cap:AUTOREPORT_SD_STATUS:1` (never switched off); polled every 5 s without the cap, and as an 8 s-staleness / after-`Done printing file` fallback with it; asked once right after Connect and once after pause, resume or stop; job state is shown "unknown" until the confirming `M27` answers. `SD printing byte` means active or paused, not distinguishable; `Not SD printing` clears the job. |
 | `M524` | Abort an SD print | Documented for Marlin 2.x with `SDSUPPORT`; not assumed on older firmware. An `Unknown command` answer is reported honestly (use `M25` and stop at the display/power switch). |
 | `M112` | Emergency stop | Requires `EMERGENCY_PARSER`; gated on `Cap:EMERGENCY_PARSER:1`. Documented for Marlin 2.x and available in older builds only with that option. No `ok`; contract returns `sent` (written, halt unconfirmed) or `failed` (offline, tell user to cut power); no `M524` fallback. |
-| `M155` | Temperature auto-report | **Not used in stage 1.** Documented with `AUTO_REPORT_TEMPERATURES` (`Cap:AUTOREPORT_TEMP:1`); belongs to stage 2. |
+| `M155` | Temperature auto-report | **Used in stage 1 when `Cap:AUTOREPORT_TEMP:1`:** `M155 S2` after Connect, never switched off by AMPI. Documented with `AUTO_REPORT_TEMPERATURES`. |
 | `M999` | Firmware restart after stop | **Not used in stage 1.** AMPI offers no firmware restart and no `M999`; the UI says switch the printer off and on, then Connect. |
 | `M104`/`M140`/`M141` | Heaters off | **Not used in stage 1:** `heaters_off()` raises `NotSupported` (moved to stage 2). No priority-path heater command exists. |
 
@@ -340,7 +358,8 @@ moved there:
 - **Deadline classes for streamed commands.** Add a motion/long-command class with a conservative command-derived
   bound (distance/feed plus acceleration and margin) so a valid long move is not aborted at 60 s; keep dwell `G4`
   (parameter-derived), homing/probing (`G28`/`G29`) and heater-wait (`M109`/`M190`) classes; malformed parameters
-  fall back to the normal class. `M155` auto-report may be enabled here (with the interleaving rules above).
+  fall back to the normal class. `M155`/`M27 S3` autoreports are already enabled in stage 1 when the caps say
+  so; stage 2 adds only the streaming interleaving rules.
 - **`//action:` and prompts with streaming.** Printer-originated pause/cancel stops the sender after the in-flight
   `ok` and discards unsent lines; resume never restarts the sender. Prompt handling (if ever answered) needs
   explicit prompt suspension from the first prompt line until answer/`ok` or a bounded prompt deadline with
@@ -365,7 +384,7 @@ moved there:
 - **Automatic opening at startup and automatic reconnect:** explicitly excluded from stage 1 by the owner's
   decision; only the explicit Connect action exists.
 - **Recovery after `M112` through AMPI** (`M999`/`firmware_restart`): excluded; power cycle and Connect.
-- **`M155` auto-report and `heaters_off()`:** stage 2.
+- **`heaters_off()`:** stage 2. (`M155`/`M27 S3` autoreport is stage 1 when capped, above.)
 - **More baud rates** than `usb.BAUD_RATES` (115200, 250000), automatic port selection by content, RTS/CTS boards.
 - **SD card management** beyond list/start/pause/resume/cancel (no delete, upload, folders; non-ASCII or unusable
   names are not startable).
@@ -415,15 +434,20 @@ moved there:
   bypassing a waiting command; `ok P15 B3`, `Cap:` lines including explicit `:0`, `area:{…}`, `M115`, `ok T:…`,
   `echo:busy:` during a slow command, `M20` (with and without trailing `/long name`), `M21`/`M23`/`M24`/`M25`/
   `M27`/`M524`, `M114`, dummy sensors, a fake whose `readline()` blocks beyond the join bound or raises a read
-  error, `Unknown command` for `M524`, and capability cases. No network, no serial port, no real time.
+  error, `Unknown command` for `M524`, and capability cases. `M155`/`M27 S3` autoreports also during a long
+  SD command, an SD print executing a long command (SD dwell or heat wait) with host commands queued behind
+  it (busy keep-alives, `W:` heat-wait lines every 1 s, M155 suppressed while heating), both silent and
+  `Not SD printing` idle SD autoreports, and `Done printing file` (no period) at end of file. No network,
+  no serial port, no real time.
 - **Protocol unit tests** (no driver): reply state machine (`IDLE`, `WAIT_OK`, `ERROR_SEEN`, `HALTED`);
   `Error:Unknown command`/`echo:Unknown command` followed by `ok` completes once with that error and never
   completes a later command early; informational `echo:` never completes anything; `ok` in `IDLE`/`HALTED` owns
   nothing; parse of `ok`, `ok T:`, `busy:`, `Error:` classes, `//action:`, prompt lines, `M27`, `M114`, `M20`;
   capability gating, explicit `:0` vs missing; `parse_m115()` caps/area/UUID omission; short-name validator (exact
   8.3 form and raw control chars, `;`, `*`, `/`, `\`, spaces); inactivity vs absolute deadlines; only `busy:`
-  resets inactivity; any deadline closes the port and marks offline (no resync/probe); software-flow-control
-  refusal.
+  (and, while pending, a `W:` heat-wait report) resets inactivity, and keep-alives carry an ordinary command
+  past 60 s up to the 20 min cap while `M115` (`allow_long=False`) and control commands keep their deadlines;
+  any deadline closes the port and marks offline (no resync/probe); software-flow-control refusal.
 - **Driver tests** against the fake: baud order 115200 then 250000 and "no answer"; resetting and non-resetting
   board; no open at startup and no automatic reopen (offline until explicit Connect); `reconnect` through
   `Hub.perform()` and the real HTTP action route with `LINK` policy (allowed offline and after `STALE_S`, blocked

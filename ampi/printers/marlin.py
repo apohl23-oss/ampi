@@ -24,6 +24,7 @@ from .. import marlin_protocol as mp
 from .. import usb
 from ..i18n import N_, tr
 from ..model import Alert, Heater, PrinterState
+from . import marlin_reports as mr
 from .base import (EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, UnsafeFilename)
 
 log = logging.getLogger(__name__)
@@ -38,8 +39,12 @@ QUEUE_PUT_S = 1.0                   # reader waits at most this long for the loo
 EMERGENCY_LOCK_S = 0.2              # the only bound of M112
 TEMP_POLL_S = 2.0
 POS_POLL_S = 5.0
-POS_POLL_PRINTING_S = 10.0
 M27_POLL_S = 5.0
+TEMP_AUTOREPORT_S = 2
+SD_AUTOREPORT_S = 3
+SD_REPORT_STALE_S = mr.SD_REPORT_STALE_S
+TEMP_REPORT_STALE_S = mr.TEMP_REPORT_STALE_S
+TEMP_POLL_PRINTING_S = mr.TEMP_POLL_PRINTING_S
 LOCK_CHUNK_S = 0.05
 
 FAMILY = "marlin"
@@ -218,6 +223,13 @@ class MarlinPrinter(PrinterDriver):
         self._sd_print_active = False
         self._job_state_unknown = False
         self._control_intent = ""
+        self._temp_autoreport_on = False
+        self._sd_autoreport_on = False
+        self._last_sd_report_at: float | None = None
+        self._last_temp_report_at: float | None = None
+        self._m27_due_now = False
+        self._unsolicited_sd_seq = 0
+        self._seed_task: asyncio.Task | None = None
         self._actions_since_m27: list[str] = []
         self._listing: list[dict] = []
         self._listing_generation = 0
@@ -261,6 +273,12 @@ class MarlinPrinter(PrinterDriver):
         self._sd_print_active = False
         self._job_state_unknown = False
         self._control_intent = ""
+        self._temp_autoreport_on = False
+        self._sd_autoreport_on = False
+        self._last_sd_report_at = None
+        self._last_temp_report_at = None
+        self._m27_due_now = False
+        self._unsolicited_sd_seq = 0
         self._actions_since_m27.clear()
         self.action_evidence = []
         self._drop_listing()
@@ -270,6 +288,7 @@ class MarlinPrinter(PrinterDriver):
     def _clear_control_state(self) -> None:
         self._job_state_unknown = False
         self._control_intent = ""
+        self._m27_due_now = False
         self._actions_since_m27.clear()
 
     def _current_listing(self) -> list[dict]:
@@ -364,6 +383,14 @@ class MarlinPrinter(PrinterDriver):
             self._poller_task = None
             self._line_task = None
             self._fail_pending("disconnected", tr("The connection to the printer was closed."))
+            # No M155 S0 / M27 S0 is ever sent (not here either): Marlin keeps autoreports on, lines
+            # to a closed port are dropped, and a late S0 ok on a new connection could complete the
+            # wrong command (DECISIONS-A 9). The seed task is cancelled only after the pending
+            # future above was failed, so it can never wake and write to the closing port.
+            if self._seed_task is not None and not self._seed_task.done():
+                self._seed_task.cancel()
+                await asyncio.gather(self._seed_task, return_exceptions=True)
+            self._seed_task = None
             self._stop_event.set()
             if self._queue is not None:
                 while True:                     # free a slot in case the reader waits on queue.put()
@@ -559,7 +586,8 @@ class MarlinPrinter(PrinterDriver):
                                    or tr("The connection to the printer broke off while connecting."))
             self._line_task = asyncio.create_task(self._line_loop(self._queue, generation),
                                                   name=f"marlin-lines-{self.cfg.get('id')}-{generation}")
-            outcome = await self._send_ordinary("M115", timeout_reason=self._no_answer_text(), generation=generation)
+            outcome = await self._send_ordinary("M115", timeout_reason=self._no_answer_text(),
+                                                generation=generation, allow_long=False)
             if outcome.outcome == "ok":
                 info = usb.parse_m115(outcome.lines)
                 if info is None:
@@ -592,8 +620,10 @@ class MarlinPrinter(PrinterDriver):
                 self.publish()
                 log.info("%s: connected to %s %s", self.cfg.get("name") or self.cfg.get("id"),
                          self.firmware.get("family") or FAMILY, self.firmware.get("version") or "")
-                self._poller_task = asyncio.create_task(self._poll_loop(generation),
-                                                        name=f"marlin-poller-{self.cfg.get('id')}-{generation}")
+                # One seed task enables the autoreports and asks M27 once (B8), then starts the
+                # poll loop itself; Connect returns without waiting (DECISIONS-A 6).
+                self._seed_task = asyncio.create_task(self._after_connect(generation),
+                                                      name=f"marlin-seed-{self.cfg.get('id')}-{generation}")
                 connected = True
             else:
                 reason = outcome.error or self._no_answer_text()
@@ -619,6 +649,81 @@ class MarlinPrinter(PrinterDriver):
     # Alias used by callers and tests: the explicit Connect action is reconnect().
     async def connect(self) -> bool:
         return await self.reconnect()
+
+    def _seed_stale(self, generation: int) -> bool:
+        return generation != self._generation or self._closing or self._faulted
+
+    async def _after_connect(self, generation: int) -> None:
+        """Seed after Connect (DECISIONS-A 6): enable autoreports where capped, ask M27 once so a
+        print already running at the display shows as printing (B8), then start the poll loop.
+        Each step is one ordinary command taking the ordinary lock itself. An SD print paused at
+        the display also answers 'SD printing byte', so the seed shows it as printing."""
+        try:
+            if self.caps.get("AUTOREPORT_TEMP") is True and not self._seed_stale(generation):
+                outcome = await self._send_ordinary(f"M155 S{TEMP_AUTOREPORT_S}", generation=generation)
+                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted"):
+                    return
+                if self._seed_stale(generation):
+                    return
+                if outcome.outcome == "ok":
+                    self._temp_autoreport_on = True
+                    self._last_temp_report_at = self._clock.now()
+                else:
+                    log.warning("%s: M155 S%s was not confirmed (%s); temperature polls continue",
+                                self.cfg.get("name") or self.cfg.get("id"), TEMP_AUTOREPORT_S,
+                                outcome.outcome)
+            if (self.caps.get("AUTOREPORT_SD_STATUS") is True and self._sd_refusal() == ""
+                    and not self._seed_stale(generation)):
+                outcome = await self._send_ordinary(f"M27 S{SD_AUTOREPORT_S}", generation=generation)
+                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted"):
+                    return
+                if self._seed_stale(generation):
+                    return
+                if outcome.outcome == "ok":
+                    self._sd_autoreport_on = True
+                    self._last_sd_report_at = self._clock.now()
+            if self._sd_refusal() == "" and not self._seed_stale(generation):
+                sd_seq = self._unsolicited_sd_seq
+                outcome = await self._send_ordinary("M27", generation=generation)
+                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted"):
+                    return
+                if self._seed_stale(generation):
+                    return
+                decided = False
+                if outcome.outcome == "ok" and self._unsolicited_sd_seq != sd_seq:
+                    decided = True      # a fresher unsolicited report already decided; never re-apply stale lines
+                elif outcome.outcome == "ok":
+                    for line in outcome.lines:
+                        report = mp.parse_m27(line)
+                        if report is None:
+                            continue
+                        decided = True
+                        if report.printing and not report.current_bytes:
+                            self._last_sd_report_at = self._clock.now()
+                        else:
+                            self._application_m27(line)
+                            self.publish()
+                        break
+                if not decided:
+                    # No usable SD line (or a failed seed without closing the link): the state stays
+                    # unknown. With SD autoreport on, the next unsolicited report or the 8 s stale
+                    # fallback decides (correction 7's table wins over a fixed 5 s retry); without
+                    # it, the poll retries every 5 s.
+                    self._job_state_unknown = True
+            self._start_poller(generation)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:                       # seed failures are log-only, never user-visible
+            log.warning("%s: seed after Connect failed: %s", self.cfg.get("name") or self.cfg.get("id"),
+                        _clean(exc, 160))
+            self._start_poller(generation)             # a broken seed step must not leave AMPI poll-less
+
+    def _start_poller(self, generation: int) -> None:
+        if (not self._seed_stale(generation) and self._connected
+                and (self._poller_task is None or self._poller_task.done())):
+            self._poller_task = asyncio.create_task(
+                self._poll_loop(generation),
+                name=f"marlin-poller-{self.cfg.get('id')}-{generation}")
 
     def _obtain_port(self, exclusive: bool):
         if self._injected_port is not None:
@@ -735,9 +840,9 @@ class MarlinPrinter(PrinterDriver):
                         "still moving or heating, and connect again.")
         self._fail_pending("disconnected", reason)
         self._sm.halt(reason)
-        task = self._poller_task
-        if task is not None and not task.done():
-            task.cancel()
+        for task in (self._poller_task, self._seed_task):
+            if task is not None and not task.done():
+                task.cancel()
         self.state.online = False
         self.state.status = "offline"
         self.state.message = reason
@@ -768,11 +873,13 @@ class MarlinPrinter(PrinterDriver):
         parsed = result.line
         if parsed is not None:
             if parsed.temps is not None:
+                self._last_temp_report_at = now
                 self._apply_temperatures(parsed.temps)
             if parsed.kind == mp.ACTION:
                 self._handle_action(parsed)
             elif parsed.kind == mp.PROMPT:
                 self._handle_prompt(parsed)
+        self._handle_unsolicited(line, now)
         if result.outcome == "error_seen":
             self.publish()
             return
@@ -789,6 +896,49 @@ class MarlinPrinter(PrinterDriver):
                 self._resolve_pending(CommandOutcome("halted", result.completed_command,
                                                      list(pending.lines) if pending else [], error))
                 self._fatal_halt(error)
+            self.publish()
+
+    def _report_flags(self) -> mr.ReportFlags:
+        return mr.ReportFlags(self._temp_autoreport_on, self._sd_autoreport_on,
+                              self._sd_print_active, self._job_state_unknown)
+
+    def _handle_unsolicited(self, line: str, now: float) -> None:
+        """Unsolicited SD reports and the print-end line (SPEC 2.5, DECISIONS-A 8). A report belonging
+        to our own pending M27 is applied by that command's caller, never here. Lines drained during
+        the greeting (before Connect's M115 succeeded) never decide job state either."""
+        if not self._connected:
+            return
+        pending = self._pending
+        own_m27 = pending is not None and pending.command.startswith("M27")
+        if own_m27:
+            return
+        report = mp.parse_m27(line)
+        if report is not None:
+            decision = mr.unsolicited_m27_decision(
+                printing=report.printing, current_bytes=report.current_bytes,
+                sd_print_active=self._sd_print_active, job_state_unknown=self._job_state_unknown,
+                control_intent=self._control_intent)
+            if decision == mr.IGNORE:
+                return
+            # Count every applied/stamped unsolicited report: a polled or seed M27 that was sent
+            # before this report must not re-apply its older lines afterwards (review F1).
+            self._unsolicited_sd_seq += 1
+            if decision == mr.APPLY:
+                self._application_m27(line)
+                self.publish()
+            elif decision == mr.PROGRESS_ONLY:
+                self._last_sd_report_at = now
+                if report.printing and report.current_bytes and report.percent is not None:
+                    self.state.progress = report.percent / 100.0
+                self.publish()
+            elif decision == mr.STAMP_ONLY:
+                self._last_sd_report_at = now
+            return
+        if mr.is_done_printing(line) and not self._job_state_unknown:
+            self._job_state_unknown = True
+            if self.state.status == "printing":
+                self.state.status = "unknown"
+            self._m27_due_now = True
             self.publish()
 
     def _application_m27(self, line: str):
@@ -822,6 +972,8 @@ class MarlinPrinter(PrinterDriver):
                 self.state.status = "standby"
         self._job_state_unknown = False
         self._control_intent = ""
+        self._m27_due_now = False
+        self._last_sd_report_at = self._clock.now() if report.printing else None
         self._actions_since_m27.clear()
         return report
 
@@ -885,9 +1037,9 @@ class MarlinPrinter(PrinterDriver):
         self.state.message = tr("The printer stopped with a fatal error. Switch it off at the power switch, then "
                                 "connect again.")
         self._add_alert("fatal", "critical", self.state.message)
-        task = self._poller_task
-        if task is not None and not task.done():
-            task.cancel()
+        for task in (self._poller_task, self._seed_task):
+            if task is not None and not task.done():
+                task.cancel()
         log.info("%s: Marlin %s halted: %s", self.cfg.get("name") or self.cfg.get("id"),
                  self.firmware.get("family") or FAMILY, self.firmware.get("version") or "")
 
@@ -912,7 +1064,8 @@ class MarlinPrinter(PrinterDriver):
             pending.future.set_result(CommandOutcome(outcome_name, command, lines, error))
 
     async def _send_ordinary(self, command: str, *, control: bool = False, timeout_reason: str = "",
-                             generation: int | None = None, _lock_held: bool = False) -> CommandOutcome:
+                             generation: int | None = None, _lock_held: bool = False,
+                             allow_long: bool = True) -> CommandOutcome:
         if not self._connected and self._port is None or self._faulted or self._closing or not self._accept_writes:
             return CommandOutcome("disconnected", command, [], tr("The printer is not connected."))
         if generation is None:
@@ -924,7 +1077,7 @@ class MarlinPrinter(PrinterDriver):
                 return CommandOutcome("disconnected", command, [], tr("The command slot is not free."))
             now = self._clock.now()
             try:
-                self._sm.begin(command, now, control=control)
+                self._sm.begin(command, now, control=control, allow_long=allow_long)
             except RuntimeError:
                 return CommandOutcome("disconnected", command, [], tr("The command slot is not free."))
             loop = asyncio.get_running_loop()
@@ -992,25 +1145,34 @@ class MarlinPrinter(PrinterDriver):
     # --- reading polls -------------------------------------------------------------------------------
 
     async def _poll_loop(self, generation: int) -> None:
+        # Poll plan (DECISIONS-A 7, table in marlin_reports): a skipped poll still advances its due
+        # time, so no burst of polls follows a long skip.
         next_temp = self._clock.now()
         next_pos = self._clock.now()
         next_m27 = self._clock.now() + M27_POLL_S
         try:
             while generation == self._generation and not self._faulted and not self._closing:
+                # Refresh clock and flags immediately before each decision: an awaited poll must
+                # never feed stale flags (e.g. print just became known) into the next decision.
                 now = self._clock.now()
                 if now >= next_temp:
-                    next_temp = now + TEMP_POLL_S
-                    await self._poll_temp(generation)
+                    interval = mr.temp_poll_interval(self._report_flags(), TEMP_POLL_S, now,
+                                                     self._last_temp_report_at)
+                    next_temp = now + (interval if interval is not None else TEMP_POLL_S)
+                    if interval is not None:
+                        await self._poll_temp(generation)
+                now = self._clock.now()
                 if now >= next_pos:
-                    interval = POS_POLL_PRINTING_S if self._sd_print_active else POS_POLL_S
-                    next_pos = now + interval
-                    await self._poll_position(generation)
+                    interval = mr.pos_poll_interval(self._report_flags(), POS_POLL_S)
+                    next_pos = now + (interval if interval is not None else POS_POLL_S)
+                    if interval is not None:
+                        await self._poll_position(generation)
+                now = self._clock.now()
                 if now >= next_m27:
-                    if self._sd_print_active or self._job_state_unknown:
-                        next_m27 = now + M27_POLL_S
+                    next_m27 = now + M27_POLL_S
+                    if mr.m27_poll_due(self._report_flags(), now, self._last_sd_report_at, self._m27_due_now):
+                        self._m27_due_now = False
                         await self._poll_m27(generation)
-                    else:
-                        next_m27 = now + M27_POLL_S
                 await self._clock.sleep(LOCK_CHUNK_S)
         except asyncio.CancelledError:
             raise
@@ -1062,6 +1224,7 @@ class MarlinPrinter(PrinterDriver):
             if (self._faulted or not self._connected or self._pending is not None
                     or self._sm.state != mp.IDLE):
                 return
+            sd_seq = self._unsolicited_sd_seq
             outcome = await self._send_ordinary("M27", generation=generation, _lock_held=True)
             card_error = self._card_error(outcome.lines)
             if outcome.outcome not in ("ok", "error") and not card_error:
@@ -1090,6 +1253,8 @@ class MarlinPrinter(PrinterDriver):
                 self._add_alert("card_error", "critical", text)
                 self.publish()
                 return
+            if self._unsolicited_sd_seq != sd_seq:
+                return                      # a fresher unsolicited report already decided; the ok still counts
             found = False
             for line in outcome.lines:
                 if self._application_m27(line) is not None:

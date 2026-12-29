@@ -87,15 +87,117 @@ def test_fatal_and_thermal_errors_halt_at_once(line):
     assert sm.feed("ok").outcome == "drained"                          # a late ok owns nothing in HALTED
 
 
-def test_only_busy_resets_inactivity_and_busy_never_extends_absolute_deadline():
+def test_only_busy_resets_inactivity_and_plain_t_never_does():
+    # Stage A: busy keeps resetting inactivity AND carries an ordinary command past 60 s (D2),
+    # up to the 20 min cap; a plain T: line still never resets anything.
     sm = _machine()
     sm.feed("echo:busy: processing", now=9.0)
     sm.feed("T:1 /0", now=18.0)                                        # T: does not reset inactivity
     assert sm.check_deadline(19.1).outcome == "deadline" and sm.state == mp.HALTED
     sm = _machine()
-    for t in range(5, 65, 5):                                          # busy keeps resetting inactivity...
+    for t in range(5, 65, 5):
         sm.feed("echo:busy: processing", now=float(t))
-    assert sm.check_deadline(61.0).outcome == "deadline"               # ...but never the 60 s absolute deadline
+    assert sm.check_deadline(61.0) is None                             # carried past 60 s by keep-alives
+
+
+def test_busy_keepalives_carry_past_60s_but_never_past_the_20min_cap():
+    sm = _machine()
+    for t in range(5, 1205, 5):
+        sm.feed("echo:busy: processing", now=float(t))
+        if t == 1195:
+            assert sm.check_deadline(1199.0) is None
+    result = sm.check_deadline(1201.0)
+    assert result.outcome == "deadline" and result.completed_command == "M105" and sm.state == mp.HALTED
+
+
+def test_silent_command_still_dies_at_inactivity_and_without_busy_at_60s():
+    sm = _machine()
+    assert sm.check_deadline(10.1).outcome == "deadline"               # no busy ever: inactivity
+    sm = _machine()
+    sm.feed("echo:busy: processing", now=5.0)
+    assert sm.check_deadline(15.1).outcome == "deadline"              # busy then silence: inactivity at +10 s
+
+
+def test_m115_allow_long_false_keeps_the_60s_rule():
+    sm = mp.ReplyStateMachine()
+    sm.begin("M115", now=0.0, allow_long=False)
+    for t in range(5, 65, 5):
+        sm.feed("echo:busy: processing", now=float(t))
+    assert sm.check_deadline(60.1).outcome == "deadline"               # dies at 60 s despite busy lines
+
+
+def test_w_heat_wait_line_counts_as_keepalive_only_while_pending():
+    sm = _machine()
+    sm.feed("T:25.00 /200.00 B:25.00 /0.00 @:0 B@:0 W:?", now=9.0)
+    assert sm.check_deadline(19.0) is None and sm.busy_recent(19.0)
+    sm.feed("T:25.00 /200.00 B:25.00 /0.00 @:0 B@:0 W:12", now=18.0)
+    assert sm.check_deadline(28.0) is None and sm.last_busy_at == 18.0
+    idle = mp.ReplyStateMachine()
+    idle.feed("T:25.00 /200.00 B:25.00 /0.00 W:?", now=9.0)
+    assert idle.last_busy_at is None                                   # no pending command: no keep-alive
+    plain = _machine()
+    plain.feed("T:25.00 /200.00 B:25.00 /0.00 @:0 B@:0", now=9.0)      # plain T: never counts
+    assert plain.check_deadline(19.1).outcome == "deadline" and plain.last_busy_at is None
+
+
+def test_begin_resets_the_previous_commands_keepalive():
+    sm = _machine()
+    sm.feed("echo:busy: processing", now=5.0)
+    assert sm.feed("ok", now=6.0).completed_command == "M105"
+    sm.begin("M105", now=10.0)
+    assert sm.last_busy_at is None and not sm.busy_recent(10.0)        # never inherited
+
+
+def test_w_field_is_parsed_as_raw_text_including_question_mark():
+    assert mp.parse_temperatures("T:25 /200 B:25 /0 W:?").heat_wait == "?"
+    assert mp.parse_temperatures("T:25 /200 B:25 /0 W:12").heat_wait == "12"
+    assert mp.parse_temperatures("T:25 /200 B:25 /0").heat_wait is None
+    assert mp.parse_m105("ok T:25 /200 B:25 /0 W:12.50").heat_wait == "12.50"
+
+
+def test_error_seen_command_is_not_carried_past_60s_by_keepalives():
+    sm = _machine()
+    assert sm.feed('echo:Unknown command: "M105"', now=1.0).outcome == "error_seen"
+    for t in range(5, 65, 5):
+        sm.feed("echo:busy: processing", now=float(t))
+    result = sm.check_deadline(60.1)
+    assert result.outcome == "deadline" and result.completed_command == "M105"  # ERROR_SEEN: 60 s again (F4)
+
+
+def test_plain_lines_every_few_seconds_never_extend_a_command():
+    sm = _machine()
+    for t in range(3, 60, 3):
+        sm.feed("T:25.00 /0.00 B:25.00 /0.00 @:0 B@:0", now=float(t))
+        sm.feed("echo:still here", now=float(t))
+        assert sm.last_busy_at is None                    # never a keep-alive, throughout
+    result = sm.check_deadline(60.1)
+    assert result is not None and result.outcome == "deadline" and sm.last_busy_at is None
+    # Inactivity (10 s) necessarily fires long before 60 s on this traffic; the point is no
+    # extension: a fresh machine fed the same lines is already dead at 10.1 s.
+    sm2 = _machine()
+    sm2.feed("T:25.00 /0.00 B:25.00 /0.00", now=3.0)
+    sm2.feed("echo:still here", now=6.0)
+    assert sm2.check_deadline(10.1).outcome == "deadline" and sm2.last_busy_at is None
+
+
+def test_temp_poll_falls_back_to_m105_when_autoreport_goes_stale():
+    from ampi.printers import marlin_reports as mr
+    on = mr.ReportFlags(temp_autoreport_on=True)
+    assert mr.temp_poll_interval(on, 2.0, now=10.0, last_temp_report_at=9.0) is None      # fresh: skip
+    assert mr.temp_poll_interval(on, 2.0, now=20.0, last_temp_report_at=9.0) == 2.0       # stale: poll again
+    assert mr.temp_poll_interval(on, 2.0, now=20.0, last_temp_report_at=None) == 2.0       # never arrived: poll
+    printing = mr.ReportFlags(temp_autoreport_on=True, sd_print_active=True)
+    assert mr.temp_poll_interval(printing, 2.0, now=20.0, last_temp_report_at=9.0) == 5.0  # printing interval
+    assert mr.temp_poll_interval(mr.ReportFlags(), 2.0, now=20.0, last_temp_report_at=9.0) == 2.0
+
+
+def test_control_intent_alone_yields_progress_only():
+    from ampi.printers import marlin_reports as mr
+    kw = dict(printing=True, current_bytes=100, sd_print_active=True, job_state_unknown=False)
+    assert mr.unsolicited_m27_decision(control_intent="pause", **kw) == mr.PROGRESS_ONLY
+    assert mr.unsolicited_m27_decision(control_intent="", **kw) == mr.APPLY
+    kw2 = dict(printing=False, current_bytes=None, sd_print_active=False, job_state_unknown=False)
+    assert mr.unsolicited_m27_decision(control_intent="cancel", **kw2) == mr.PROGRESS_ONLY
 
 
 def test_control_deadline_is_15s_and_expiry_resolves_once_as_not_confirmed():
@@ -230,5 +332,5 @@ def test_only_exact_busy_kinds_reset_inactivity():
         sm = _machine()
         sm.feed(line, now=9.0)
         assert sm.check_deadline(10.1) is None
-        assert sm.check_deadline(60.1).outcome == "deadline"
+        assert sm.check_deadline(19.1).outcome == "deadline"           # one busy then silence: inactivity
 

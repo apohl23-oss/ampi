@@ -106,8 +106,9 @@ def test_m115_answers_with_the_capture_cap_lines_and_advanced_ok(fake):
         "UUID:00000000-0000-4000-8000-000000000001")
     assert "Cap:AUTOREPORT_TEMP:1" in reply
     assert "Cap:SDCARD:1" in reply and "Cap:THERMAL_PROTECTION:1" in reply
-    # not implemented by the fake, so not advertised (review finding 7)
-    assert "Cap:EXTENDED_M20:0" in reply and "Cap:AUTOREPORT_SD_STATUS:0" in reply
+    # EXTENDED_M20 is not implemented by the fake, so not advertised; the
+    # SD autoreport IS implemented now (stage A) and advertised 1 (capture).
+    assert "Cap:EXTENDED_M20:0" in reply and "Cap:AUTOREPORT_SD_STATUS:1" in reply
     # SD upload is ADR-0007 stage 2: the fake must not advertise SD_WRITE
     # while rejecting M28/M29 (review N3); M28 stays an unknown command.
     assert "Cap:SD_WRITE:0" in reply
@@ -294,10 +295,10 @@ def test_sd_card_listing_selection_and_status(fake):
 
 def test_sd_printing_progress_pause_and_abort(fake):
     ask(fake, "M23 EXAMPLE2.GCO")
-    assert ask(fake, "M24") == ["ok P15 B3"]
+    assert ask(fake, "M24") == ["//action:resume", "ok P15 B3"]       # F6 (capture 2)
     fake.advance(2)  # 1000 bytes per fake second by default
     assert ask(fake, "M27") == ["SD printing byte 2000/6789", "ok P15 B3"]
-    assert ask(fake, "M25") == ["ok P15 B3"]  # pause
+    assert ask(fake, "M25") == ["//action:pause", "ok P15 B3"]  # pause (F6)
     fake.advance(5)
     assert ask(fake, "M27") == ["SD printing byte 2000/6789", "ok P15 B3"]
     assert ask(fake, "M524") == ["ok P15 B3"]  # abort
@@ -311,7 +312,7 @@ def test_sd_print_finishes_at_end_of_file():
     fake.advance(1.499)
     assert lines(fake) == []  # not finished just before the exact end
     fake.advance(0.001)  # exactly 1500 bytes at 1000 B/s
-    assert lines(fake) == ["Done printing file."]
+    assert lines(fake) == ["Done printing file"]   # no period (VERIFY 5)
     assert ask(fake, "M27") == ["Not SD printing", "ok P15 B3"]
 
 
@@ -396,7 +397,8 @@ def test_waiting_for_temperature_ends_in_the_heating_kill(fake, command):
     reply = lines(fake)
     assert reply[-2:] == ["Error:Heating failed, system stopped! Heater_ID: 0",
                            "Error:Printer halted. kill() called!"]
-    assert all(line == "echo:busy: processing" for line in reply[:-2])  # only busy lines before
+    # only busy lines and heat-wait W: reports before the kill (stage A F5)
+    assert all(line == "echo:busy: processing" or " W:" in line for line in reply[:-2])
     assert not any(line == "ok" or line.startswith("ok ") for line in reply)
     assert fake.halted
 
@@ -718,6 +720,123 @@ def test_read_raises_with_raising_fake_and_injected_error():
         other.read()
     other.set_read_error(None)
     assert ask(other, "M105")[0].startswith("ok T:")
+
+
+# --- stage A: SD autoreports, SD-internal long commands, heat waits (F1-F6, F9, F10) ------------------------------
+
+
+def test_m27_s3_autoreports_while_printing_and_is_silent_without_a_file():
+    fake = FakeMarlin()
+    assert ask(fake, "M27 S3") == ["ok P15 B3"]
+    fake.advance(10)
+    assert lines(fake) == []                       # bench build: silent with no print
+    ask(fake, "M23 EXAMPLE1.GCO")
+    ask(fake, "M24")
+    fake.advance(3)
+    out = lines(fake)
+    assert sum(l.startswith("SD printing byte") for l in out) == 1
+    fake.advance(3)
+    out = lines(fake)
+    assert sum(l.startswith("SD printing byte") for l in out) == 1
+
+
+def test_m27_s3_idle_variant_sends_not_sd_printing_each_tick():
+    fake = FakeMarlin(sd_report_idle=True)
+    ask(fake, "M27 S3")
+    fake.advance(3)
+    assert lines(fake) == ["Not SD printing"]
+    fake.advance(3)
+    assert lines(fake) == ["Not SD printing"]
+
+
+def test_m27_s3_autoreport_continues_during_sd_dwell_and_pause():
+    fake = FakeMarlin(busy_interval_s=2.0)
+    ask(fake, "M27 S3")
+    ask(fake, "M23 EXAMPLE1.GCO")
+    ask(fake, "M24")
+    fake.begin_sd_dwell(10)
+    ask(fake, "M105")                              # queued behind the SD dwell
+    fake.advance(10)
+    out = lines(fake)
+    assert any(l.startswith("SD printing byte") for l in out)      # reports during the dwell
+    assert "echo:busy: processing" in out                          # busy meanwhile (capture 1/2)
+    ask(fake, "M25")
+    lines(fake)
+    fake.advance(3)
+    out = lines(fake)
+    assert any(l.startswith("SD printing byte") for l in out)      # and while paused, same byte
+
+
+def test_host_command_queued_behind_sd_heat_wait_answers_at_its_end():
+    fake = FakeMarlin(busy_interval_s=2.0, heat_busy=False)
+    ask(fake, "M23 EXAMPLE1.GCO")
+    ask(fake, "M24")
+    fake.begin_sd_heat_wait(20)
+    ask(fake, "M105")
+    fake.advance(19)
+    out = lines(fake)
+    assert not any(l.startswith("ok") for l in out)                # nothing answered yet
+    fake.advance(1)
+    out = lines(fake)
+    assert any(l.startswith("ok T:") for l in out)                 # the queued M105 answers at the end
+
+
+def test_sd_heat_wait_reports_w_and_optionally_no_busy_and_suppresses_m155():
+    fake = FakeMarlin(heat_busy=False, busy_interval_s=2.0)
+    ask(fake, "M155 S2")
+    fake.begin_sd_heat_wait(30)
+    fake.advance(30)
+    out = lines(fake)
+    w_lines = [l for l in out if " W:" in l]
+    assert w_lines and all(" W:" in l for l in out)                 # only wait-loop lines (M155 suppressed)
+    assert len(w_lines) == 29                                        # exactly one per second (t=1..29)
+    assert all(l.endswith(" W:?") for l in w_lines[:19])            # outside residency: W:?
+    numeric = [l.rsplit(" W:", 1)[1] for l in w_lines[19:]]
+    assert numeric == [str(n) for n in range(10, 0, -1)]            # residency countdown W:10..W:1
+    assert not any("busy" in l for l in out)
+
+
+def test_sd_heat_wait_default_busy_lines_before_queued_answer():
+    fake = FakeMarlin(busy_interval_s=2.0)                           # heat_busy defaults True
+    ask(fake, "M23 EXAMPLE1.GCO")
+    ask(fake, "M24")
+    fake.begin_sd_heat_wait(20)
+    ask(fake, "M105")                                                # queued behind the heat wait
+    fake.advance(19)
+    out = lines(fake)
+    assert any(l == "echo:busy: processing" for l in out)           # busy lines during the wait
+    assert not any(l.startswith("ok") for l in out)                 # but no answer yet
+    fake.advance(1)
+    out = lines(fake)
+    assert any(l.startswith("ok T:") for l in out)                  # the queued M105 answers at the end
+
+
+def test_m155_autoreport_fires_during_a_dwell():
+    fake = FakeMarlin(busy_interval_s=2.0)
+    ask(fake, "M155 S2")
+    fake.begin_sd_dwell(6)
+    fake.advance(6)
+    out = lines(fake)
+    assert sum(l.startswith("T:") and " W:" not in l for l in out) >= 2   # capture 1
+
+
+def test_done_printing_line_has_no_period():
+    fake = FakeMarlin(files=[("SMALL.GCO", 1000)])
+    ask(fake, "M23 SMALL.GCO")
+    ask(fake, "M24")
+    fake.advance(1)
+    assert lines(fake) == ["Done printing file"]
+
+
+def test_received_records_every_host_line_and_power_cycle_clears_sd_autoreport():
+    fake = FakeMarlin()
+    ask(fake, "M27 S3")
+    ask(fake, "M23 EXAMPLE1.GCO")
+    ask(fake, "M24")
+    assert fake.received[:3] == ["M27 S3", "M23 EXAMPLE1.GCO", "M24"]
+    fake.power_cycle()
+    fake.advance(9)
+    assert lines(fake) == []
 
 
 # --- round 4: power_cycle resets volatile state (review N5) -------------------------------------------------------

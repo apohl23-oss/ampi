@@ -85,14 +85,28 @@ async def connect(driver, clock, seconds=3.2):
     return await task
 
 
+async def advance_both(fake, clock, seconds, step=1.0):
+    """Advance fake and driver clocks together in small steps (stage-A long-command tests)."""
+    elapsed = 0.0
+    while elapsed < seconds:
+        amount = min(step, seconds - elapsed)
+        fake.advance(amount)
+        await clock.advance(amount)
+        await settle(2)
+        elapsed += amount
+
+
 async def quiesce(driver, *, stop_poller=False):
     """Wait until no ordinary command is in flight and the reader has handed over every line, then (optional) stop
     the poller at its sleep on the fake clock. Keeps a stale poll reply from arriving inside a test command."""
     for _ in range(200):
+        seed = getattr(driver, "_seed_task", None)
+        seed_done = seed is None or seed.done()
         if (driver._poller_task is None or driver._poller_task.done()
                 or (driver._pending is None and driver._sm.state == mp.IDLE
                     and not driver._ordinary_lock.locked())):
-            if driver._pending is None and driver._sm.state == mp.IDLE and not driver._ordinary_lock.locked():
+            if (seed_done and driver._pending is None and driver._sm.state == mp.IDLE
+                    and not driver._ordinary_lock.locked()):
                 break
         await asyncio.sleep(0.005)
     if stop_poller and driver._poller_task is not None:
@@ -184,7 +198,8 @@ def test_hub_start_opens_no_port_and_loss_schedules_nothing(tmp_path, monkeypatc
         await clock.advance(3.2)
         await settle(6)
         assert await task and opens == [("FAKE", 115200)]
-        assert driver._reader_thread is not None and driver._poller_task is not None
+        assert driver._reader_thread is not None
+        assert await wait_until(lambda: driver._poller_task is not None)  # seed task starts it (stage A)
         # Link loss: offline at once, nothing scheduled for reopen, no automatic second open.
         fake.fail_reads(SerialException("device disconnected"))
         await settle(6)
@@ -370,19 +385,22 @@ def test_connect_m115_caps_build_volume_and_polls_temperatures_and_position():
         assert driver.caps.get("SDCARD") is True and driver.caps.get("AUTOREPORT_TEMP") is True
         assert driver.state.build_volume == [200.0, 200.0, 200.0]
         assert driver.state.can_emergency_stop is True
-        # Let the poller run: M105 and M114 are ordinary commands.
+        # Stage A: with Cap:AUTOREPORT_TEMP the seed sends M155 S2 and temps arrive as
+        # autoreports (no M105 poll); M114 is still polled while idle.
+        await settle(6)
+        assert driver._temp_autoreport_on and "M155 S2" in fake.received
+        assert "M105" not in fake.received
+        fake.advance(2.0)                       # one M155 interval on the fake clock
         await settle(6)
         assert driver.state.heaters
         hot = next(h for h in driver.state.heaters if h.kind == "nozzle")
         assert hot.actual == pytest.approx(25.0)
-        pos_task = asyncio.create_task(driver._send_ordinary("M114"))
-        await settle(4)
-        # poller owns the slot; wait for it to finish, then poll M114 directly via a fresh turn
-        outcome = await asyncio.wait_for(pos_task, timeout=1.0) if pos_task.done() else None
-        if outcome is None:
-            pos_task.cancel()
-            await asyncio.gather(pos_task, return_exceptions=True)
-        await driver._poll_position(driver._generation)
+        # The idle M114 poll (5 s on the driver clock) owns running it; give it turns.
+        for _ in range(10):
+            if driver.state.position is not None:
+                break
+            await clock.advance(5.0)
+            await settle(4)
         assert driver.state.position == [0.0, 0.0, 0.0]
         await driver.close()
 
@@ -595,7 +613,8 @@ def test_queue_overflow_in_reader_marks_offline_and_closes(monkeypatch):
 
 def test_m27_poll_reads_progress_and_not_sd_printing_clears_the_job():
     async def scenario():
-        fake = FakeMarlin()
+        # Caps off: this test keeps exercising the polled-M27 path (SPEC 7.4).
+        fake = FakeMarlin(caps={"AUTOREPORT_TEMP": False, "AUTOREPORT_SD_STATUS": False})
         clock = FakeClock()
         driver = make_driver(fake, clock=clock)
         assert await connect(driver, clock)
@@ -1148,11 +1167,44 @@ class NoCardM27Fake(FakeMarlin):
         super()._execute_m(code, params, rest, body)
 
 
-class StallingM27Fake(FakeMarlin):
-    """Fake that never answers M27 (for the 15 s control deadline of the confirming poll)."""
+class HeldSeedFake(FakeMarlin):
+    """Holds the seed commands (M155, M27) unanswered until release_seed() (stage-A order test)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.seed_released = False
+        self._held: list[str] = []
 
     def _execute_m(self, code, params, rest, body):
-        if code == 27:
+        if not self.seed_released and code in (155, 27):
+            self._held.append(body)
+            return                       # no ok yet: the seed step stays pending
+        super()._execute_m(code, params, rest, body)
+
+    def release_seed(self):
+        self.seed_released = True
+        held, self._held = self._held, []
+        for body in held:
+            self._process(body)
+
+
+class SilentEndFake(FakeMarlin):
+    """Drops the Done-printing line (stale-fallback print-end test)."""
+
+    def _emit(self, line):
+        if line == "Done printing file":
+            return
+        super()._emit(line)
+
+
+class StallingM27Fake(FakeMarlin):
+    """Fake that never answers a plain M27 once `stall_m27` is set (for the 15 s control deadline
+    of the confirming poll). Stage A's seed M27/M27 S3 run before the test sets the flag."""
+
+    stall_m27 = False
+
+    def _execute_m(self, code, params, rest, body):
+        if code == 27 and "S" not in params and self.stall_m27:
             return
         super()._execute_m(code, params, rest, body)
 
@@ -1459,6 +1511,7 @@ def test_confirming_m27_uses_the_15s_control_deadline():
         assert await connect(driver, clock)
         await quiesce(driver, stop_poller=True)
         await driver.start_print("TEST.GCO")
+        fake.stall_m27 = True                       # the confirming M27 never answers
         task = asyncio.create_task(driver.pause())
         for _ in range(100):
             await asyncio.sleep(0.005)
@@ -1477,6 +1530,421 @@ def test_confirming_m27_uses_the_15s_control_deadline():
         assert not driver.state.online
         await driver.close()
 
+    asyncio.run(scenario())
+
+
+# --- stage A: autoreports, long commands, print before Connect (DECISIONS-A) ------------------------------------
+
+
+def test_no_lost_reply_during_a_75s_sd_command_with_keepalives():
+    async def scenario():
+        fake = FakeMarlin(files=[("BIG.GCO", 10_000_000)], busy_interval_s=2.0)
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver)
+        await driver.start_print("BIG.GCO")
+        fake.begin_sd_dwell(75)
+        await advance_both(fake, clock, 20)
+        fake.ambient = 31.5
+        await advance_both(fake, clock, 55)
+        assert driver.state.online and driver.connected and fake.is_open
+        assert driver.state.status == "printing" and driver._sd_print_active
+        hot = next(h for h in driver.state.heaters if h.kind == "nozzle")
+        assert hot.actual == pytest.approx(31.5)      # M155 autoreports kept temps fresh
+        assert fake.received.count("M105") == 0       # autoreport on: no M105 polls at all
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_no_lost_reply_during_a_75s_sd_heat_wait_without_busy_lines():
+    async def scenario():
+        fake = FakeMarlin(files=[("BIG.GCO", 10_000_000)], busy_interval_s=2.0, heat_busy=False)
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver)
+        await driver.start_print("BIG.GCO")
+        fake.begin_sd_heat_wait(75)
+        await advance_both(fake, clock, 30)
+        fake.ambient = 33.0
+        await advance_both(fake, clock, 45)
+        assert driver.state.online and driver.connected and fake.is_open
+        assert driver.state.status == "printing"
+        hot = next(h for h in driver.state.heaters if h.kind == "nozzle")
+        assert hot.actual == pytest.approx(33.0)      # from the wait-loop W: lines
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_twenty_minute_cap_and_ten_second_inactivity_still_close_a_dead_link():
+    async def scenario():
+        # (a) keep-alives forever: the pending poll survives to just under 1200 s, then the cap closes.
+        fake = FakeMarlin(files=[("BIG.GCO", 100_000_000)], busy_interval_s=2.0)
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        await driver.start_print("BIG.GCO")
+        fake.begin_sd_dwell(1500)
+        task = asyncio.create_task(driver._poll_m27(driver._generation))
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if driver._pending is not None:
+                break
+        assert driver._pending is not None and driver._pending.command == "M27"
+        started = clock.now()
+
+        async def carry(seconds):
+            # Advance in 8 s steps (< inactivity), waiting each step until the reader has
+            # fed the keep-alives, so real thread lag cannot accumulate into a false silence.
+            remaining = seconds
+            while remaining > 0 and driver.state.online:
+                fake.advance(8.0)
+                await clock.advance(8.0)
+                for _ in range(300):
+                    await settle(1)
+                    if (driver._sm.last_busy_at or 0.0) >= clock.now() - 8.0:
+                        break
+                remaining -= 8.0
+
+        await carry(1152)
+        assert driver.state.online and fake.is_open             # still carried at ~1150 s
+        await carry(128)
+        await settle(6)
+        assert clock.now() - started > mp.LONG_COMMAND_CAP_S
+        assert not driver.state.online and not fake.is_open      # cap: link closed as lost reply
+        await asyncio.gather(task, return_exceptions=True)
+        # (b) silence: a dropped ok with no keep-alives dies at inactivity (10 s).
+        fake2 = FakeMarlin(caps={"AUTOREPORT_TEMP": False, "AUTOREPORT_SD_STATUS": False})
+        clock2 = FakeClock()
+        driver2 = make_driver(fake2, clock=clock2)
+        assert await connect(driver2, clock2)
+        await quiesce(driver2, stop_poller=True)
+        fake2.drop_next_ok()
+        task2 = asyncio.create_task(driver2._poll_m27(driver2._generation))
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if driver2._pending is not None:
+                break
+        await clock2.advance(11.0)
+        await settle(8)
+        assert not driver2.state.online and not fake2.is_open
+        await asyncio.gather(task2, return_exceptions=True)
+        await driver2.close()
+    asyncio.run(scenario())
+
+
+def test_print_running_before_connect_shows_as_printing():
+    async def scenario():
+        fake = FakeMarlin(files=[("BIG.GCO", 100000)])
+        fake.write_line("M23 BIG.GCO")
+        fake.write_line("M24")
+        fake.advance(2.0)                            # 2000 bytes printed before Connect
+        fake.read_available()                        # the old host already read the M23/M24 replies
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        for _ in range(100):
+            await settle(3)
+            if driver.state.status == "printing" and driver.state.progress:
+                break
+        assert driver.state.status == "printing" and driver._sd_print_active
+        assert driver.state.progress == pytest.approx(2000 / 100000, rel=0.02)
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_connect_sends_m155_m27s3_m27_in_order_and_returns_before_they_are_answered():
+    async def scenario():
+        fake = HeldSeedFake(files=[("BIG.GCO", 100000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)          # returns although the seed is unanswered
+        assert "M155 S2" in fake.received and fake._held == ["M155 S2"]
+        assert "M27 S3" not in fake.received and "M27" not in fake.received[2:]
+        fake.release_seed()
+        for _ in range(100):
+            await settle(3)
+            seed = driver._seed_task
+            if seed is not None and seed.done() and driver._poller_task is not None:
+                break
+        order = [r for r in fake.received if r in ("M155 S2", "M27 S3", "M27")]
+        assert order == ["M155 S2", "M27 S3", "M27"]
+        assert driver._temp_autoreport_on and driver._sd_autoreport_on
+        await driver.close()
+        assert not any(r.endswith(" S0") for r in fake.received)   # close() sends no S0
+    asyncio.run(scenario())
+
+
+def test_seed_failure_still_starts_the_poll_loop():
+    async def scenario():
+        fake = FakeMarlin(files=[("BIG.GCO", 100000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        real_apply = driver._application_m27
+
+        def exploding_apply(line):
+            raise RuntimeError("synthetic seed failure")
+
+        driver._application_m27 = exploding_apply     # the seed M27 step blows up
+        assert await connect(driver, clock)
+        assert await wait_until(lambda: driver._poller_task is not None
+                                and not driver._poller_task.done())
+        driver._application_m27 = real_apply
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_caps_off_polls_m105_and_m27_every_5s_and_no_m114_while_printing():
+    async def scenario():
+        fake = FakeMarlin(files=[("BIG.GCO", 10_000_000)],
+                          caps={"AUTOREPORT_TEMP": False, "AUTOREPORT_SD_STATUS": False})
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        writes: list[tuple[float, str]] = []
+        orig_write = fake.write
+
+        def rec(data):
+            text = data.decode() if isinstance(data, bytes) else data
+            cmd = text.strip()
+            if cmd in ("M105", "M27"):
+                writes.append((clock.now(), cmd))
+            return orig_write(data)
+
+        fake.write = rec
+        assert await connect(driver, clock)
+        await quiesce(driver)
+        await driver.start_print("BIG.GCO")
+        mark = len(fake.received)
+        start_t = clock.now()
+        writes.clear()
+        for _ in range(20):
+            fake.advance(1.0)
+            await clock.advance(1.0)
+            await settle(6)
+        sent = fake.received[mark:]
+        assert "M114" not in sent
+        for cmd in ("M105", "M27"):
+            times = [t for t, c in writes if c == cmd]
+            assert len(times) >= 3, (cmd, times)
+            assert times[0] <= start_t + 10.0          # only the initial phase may differ
+            diffs = [b - a for a, b in zip(times, times[1:])]
+            # One poll per 5 s interval: never a burst (< 5 s) and never a skipped interval. Under load a
+            # poll may land one 1 s clock step late, because the reader thread is not driven by the fake clock.
+            assert all(5.0 - 1e-6 <= d <= 6.0 + 1e-6 for d in diffs), (cmd, times)
+        assert not driver._temp_autoreport_on and not driver._sd_autoreport_on
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_print_end_detected_by_done_printing_line():
+    async def scenario():
+        fake = FakeMarlin(files=[("SMALL.GCO", 3000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver)
+        await driver.start_print("SMALL.GCO")
+        fake.advance(3.0)                            # EOF: 'Done printing file', then silence
+        await settle(6)
+        assert driver._job_state_unknown and driver._m27_due_now   # fallback M27 forced
+        for _ in range(10):
+            await clock.advance(5.0)
+            await settle(3)
+            if driver.state.status == "standby" and not driver._sd_print_active:
+                break
+        assert driver.state.status == "standby" and not driver._sd_print_active
+        assert driver.state.progress is None
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_print_end_detected_by_unsolicited_not_sd_printing():
+    async def scenario():
+        fake = FakeMarlin(files=[("SMALL.GCO", 3000)], sd_report_idle=True)
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver)
+        await driver.start_print("SMALL.GCO")
+        fake.advance(3.0)
+        await settle(6)
+        fake.advance(3.0)                            # one idle SD tick: Not SD printing
+        await settle(6)
+        assert not driver._sd_print_active and driver.state.status in ("standby", "unknown")
+        for _ in range(10):
+            await clock.advance(5.0)
+            await settle(3)
+            if driver.state.status == "standby":
+                break
+        assert driver.state.status == "standby" and driver.state.progress is None
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_print_end_detected_by_stale_fallback_on_a_silent_build():
+    async def scenario():
+        fake = SilentEndFake(files=[("SMALL.GCO", 5000)])   # no Done line, no idle reports
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver)
+        await driver.start_print("SMALL.GCO")
+        fake.advance(3.0)                            # one SD report (3000/5000) stamps the clock
+        await settle(6)
+        fake.advance(2.0)                            # EOF silently: SD reports just stop
+        await settle(6)
+        assert driver._sd_print_active               # not yet known to have ended
+        assert driver._last_sd_report_at is not None
+        mark = len(fake.received)
+        await advance_both(fake, clock, 7.0)         # < 8 s stale threshold: no fallback yet
+        assert fake.received[mark:].count("M27") == 0
+        assert driver._sd_print_active
+        await advance_both(fake, clock, 6.0)         # past 8 s: exactly one stale-fallback M27
+        assert fake.received[mark:].count("M27") == 1
+        assert await wait_until(lambda: driver.state.status == "standby" and not driver._sd_print_active)
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_polled_m27_does_not_reapply_lines_after_fresher_unsolicited_report():
+    async def scenario():
+        fake = FakeMarlin(files=[("BIG.GCO", 10000)],
+                          caps={"AUTOREPORT_TEMP": False, "AUTOREPORT_SD_STATUS": False})
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        await driver.start_print("BIG.GCO")
+        fake.advance(2.0)
+        await driver._poll_m27(driver._generation)
+        assert driver.state.status == "printing" and driver.state.progress
+
+        async def stale_send(command="", **kwargs):
+            # A fresher unsolicited report lands after this M27 was sent but is applied
+            # before the (stale) poll answer is applied (review F1 window).
+            driver._handle_line("Not SD printing")
+            return marlin_mod.CommandOutcome("ok", command, ["SD printing byte 900/1000"], "")
+
+        driver._send_ordinary = stale_send
+        await driver._poll_m27(driver._generation)
+        assert driver.state.status == "standby" and driver.state.progress is None
+        assert not driver._sd_print_active          # stale poll lines were not re-applied
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_poll_loop_refreshes_flags_before_position_decision():
+    async def scenario():
+        fake = FakeMarlin(caps={"AUTOREPORT_TEMP": False})   # SD autoreport stays on
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver)
+        assert await wait_until(lambda: "M105" in fake.received and "M114" in fake.received)
+        mark = len(fake.received)
+        fake.begin_sd_dwell(20)                      # the next M105 queues behind the dwell
+        await clock.advance(5.0)
+        for _ in range(100):
+            await settle(2)
+            if "M105" in fake.received[mark:]:
+                break
+        assert "M105" in fake.received[mark:]
+        driver._handle_line("SD printing byte 100/1000")   # print becomes known mid-iteration
+        assert driver._sd_print_active
+        fake.advance(20.0)                           # dwell ends; the M105 reply arrives
+        await settle(8)
+        await clock.advance(2.0)
+        await settle(4)
+        assert "M114" not in fake.received[mark:]    # refreshed flags forbade it
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_temp_autoreport_stale_falls_back_to_m105_and_recovers():
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver)
+        assert driver._temp_autoreport_on
+        mark = len(fake.received)
+        await clock.advance(9.0)                     # no T: line for >8 s (fake clock frozen)
+        await settle(6)
+        assert "M105" in fake.received[mark:]        # fallback polls resumed
+        mark2 = len(fake.received)
+        fake.advance(2.0)                            # the M155 autoreport line arrives again
+        await settle(6)
+        await clock.advance(5.0)
+        await settle(6)
+        assert "M105" not in fake.received[mark2:]   # fresh again: M105 polls stop
+        assert driver._temp_autoreport_on            # flag never cleared, no M155 S0 sent
+        assert "M155 S0" not in fake.received
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_seed_retry_unknown_waits_for_stale_fallback_not_5s_tick():
+    async def scenario():
+        fake = ScriptedM27Fake(m27_reply=None)       # every M27 answers ok with no SD line
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        assert await wait_until(lambda: driver._poller_task is not None)
+        await settle(4)
+        assert driver._job_state_unknown and driver._sd_autoreport_on
+        mark = len(fake.received)
+        await clock.advance(5.0)                     # first poll tick: only ~5 s since the stamp
+        await settle(4)
+        assert fake.received[mark:].count("M27") == 0   # correction 7 wins: no 5 s retry
+        await advance_both(fake, clock, 6.0)         # past the 8 s stale threshold
+        assert fake.received[mark:].count("M27") == 1   # exactly one stale-fallback M27
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_unsolicited_not_sd_printing_decides_a_seed_retry_unknown():
+    async def scenario():
+        fake = FakeMarlin(sd_report_idle=True)
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        driver._job_state_unknown = True            # as after a seed M27 with no usable line
+        driver._control_intent = ""
+        driver._handle_line("Not SD printing")      # unsolicited, outside a control sequence
+        assert not driver._job_state_unknown        # the report decided (DECISIONS-A 8)
+        assert driver.state.status == "standby" and not driver._sd_print_active
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_unsolicited_sd_report_during_pending_m25_does_not_clear_control_intent():
+    async def scenario():
+        fake = FakeMarlin(files=[("BIG.GCO", 10_000_000)], busy_interval_s=2.0)
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        await driver.start_print("BIG.GCO")
+        fake.begin_sd_dwell(10)
+        task = asyncio.create_task(driver.pause())     # M25 queues behind the dwell
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if driver._pending is not None and driver._pending.command == "M25":
+                break
+        assert driver._pending is not None and driver._pending.command == "M25"
+        fake.advance(4.0)                              # SD autoreports arrive during the wait
+        await settle(6)
+        assert driver._control_intent == "pause"       # not cleared by an unsolicited report
+        assert driver.state.status == "unknown"
+        fake.advance(10.0)                             # dwell ends: M25 ok, confirming M27
+        await asyncio.wait_for(task, timeout=5.0)
+        assert driver.state.status == "paused" and driver._sd_print_active
+        assert driver._control_intent == "" and not driver._job_state_unknown
+        await driver.close()
     asyncio.run(scenario())
 
 
@@ -1506,8 +1974,8 @@ def test_driver_writes_only_stage1_unnumbered_allowed_commands():
         await driver.cancel()
         await driver.emergency_stop()
         await settle(3)
-        allowed = {"M115", "M105", "M114", "M27", "M21", "M20", "M23", "M24", "M25", "M524", "M112"}
-        forbidden = {"M155", "M108", "M410", "M109", "M190"}
+        allowed = {"M115", "M105", "M114", "M27", "M21", "M20", "M23", "M24", "M25", "M524", "M112", "M155"}
+        forbidden = {"M108", "M410", "M109", "M190"}   # M155 S2 is allowed since stage A (DECISIONS-A 12)
         assert written
         for raw in written:
             for line in raw.replace("\r", "").split("\n"):
@@ -1521,7 +1989,7 @@ def test_driver_writes_only_stage1_unnumbered_allowed_commands():
                 assert _re.match(r"^M\d+$", code), f"non-M command written: {line!r}"
                 assert code in allowed, f"command not allowed in stage 1: {line!r}"
         codes = {raw.strip().split()[0] for raw in written if raw.strip()}
-        for required in ("M115", "M105", "M114", "M27", "M20", "M23", "M24", "M25", "M524", "M112"):
+        for required in ("M115", "M155", "M114", "M27", "M20", "M23", "M24", "M25", "M524", "M112"):
             assert required in codes, f"{required} was not recorded"
 
     asyncio.run(scenario())

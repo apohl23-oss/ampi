@@ -95,9 +95,8 @@ def numbered_line(number: int, command: str) -> str:
 # The M115 answer modelled on a bench capture, without the final ok line.
 # Machine name and UUID are explicitly synthetic (never a real board's
 # identity); geometry is made up. Cap:EXTENDED_M20 and
-# Cap:AUTOREPORT_SD_STATUS are advertised as 0 until their exact wire
-# formats are confirmed by public documentation or an approved capture -
-# this fake implements neither feature, so claiming 1 would contradict it.
+# Cap:AUTOREPORT_SD_STATUS is advertised as 1 (bench capture header) and
+# M27 S<n> autoreports are modelled below. Cap:EXTENDED_M20 stays 0.
 M115_LINES = (
     "FIRMWARE_NAME:Marlin bugfix-2.1.x (Dec 27 2026 10:59:00) SOURCE_CODE_URL:github.com/MarlinFirmware/Marlin "
     "PROTOCOL_VERSION:1.0 MACHINE_TYPE:Example Cartesian Printer KINEMATICS:Cartesian EXTRUDER_COUNT:1 "
@@ -125,7 +124,7 @@ M115_LINES = (
     "Cap:MULTI_VOLUME:0",
     "Cap:REPEAT:0",
     "Cap:SD_WRITE:0",
-    "Cap:AUTOREPORT_SD_STATUS:0",
+    "Cap:AUTOREPORT_SD_STATUS:1",
     "Cap:LONG_FILENAME:1",
     "Cap:LFN_WRITE:0",
     "Cap:CUSTOM_FIRMWARE_UPLOAD:0",
@@ -229,7 +228,7 @@ class FakeMarlin:
                  busy_interval_s=1.0, print_speed_bps=1000.0, ambient=25.0,
                  bed_ambient=None, advanced_ok=True, port="FAKE", baudrate=115200,
                  caps=None, m524_supported=True, block_readline=False,
-                 read_error=None, m20_hook=None):
+                 read_error=None, m20_hook=None, sd_report_idle=False, heat_busy=True):
         if files is None:
             files = [("EXAMPLE1.GCO", 12345), ("EXAMPLE2.GCO", 6789)]
         if isinstance(files, dict):
@@ -281,9 +280,16 @@ class FakeMarlin:
         self._selected = None            # (name, size) chosen by M23
         self._printing = False
         self._print_pos = 0.0            # float: step-size independent progress
-        self._pending = None             # slow command: {"kind", "end", "heater"}
+        self._pending = None             # slow command: {"kind", "end", "heater", "host", "heat"}
         self._queue = deque()            # complete lines received while busy
         self._busy_at = None             # next fake time for a busy line
+        self._sd_autoreport_s = 0.0
+        self._next_sd_report = None
+        self._next_heat_report = None
+        self._paused = False
+        self.sd_report_idle = bool(sd_report_idle)
+        self.heat_busy = bool(heat_busy)
+        self.received: list[str] = []    # every complete host line, in order (F9)
 
     # --- pyserial-shaped surface ---------------------------------------------------------------------------------
 
@@ -458,6 +464,7 @@ class FakeMarlin:
         card-less board (synthetic shapes, see _execute_m)."""
         self._sd_present = False
         self._printing = False
+        self._paused = False
         self._selected = None
         self._print_pos = 0.0
 
@@ -490,6 +497,10 @@ class FakeMarlin:
         self._queue.clear()
         self._watch.clear()
         self._next_autoreport = None
+        self._sd_autoreport_s = 0.0
+        self._next_sd_report = None
+        self._next_heat_report = None
+        self._paused = False
         self._printing = False
         self._selected = None
         self._print_pos = 0.0
@@ -548,8 +559,13 @@ class FakeMarlin:
             self._emitting_halt = False
 
     def _temperature_line(self) -> str:
-        return (f"T:{self.ambient:.2f} /{self._targets['hotend']:.2f} "
+        line = (f"T:{self.ambient:.2f} /{self._targets['hotend']:.2f} "
                 f"B:{self.bed_ambient:.2f} /{self._targets['bed']:.2f} @:0 B@:0")
+        pending = self._pending
+        if pending is not None and pending.get("heat"):
+            remaining = pending["end"] - self._now
+            line += " W:?" if remaining > 10 else f" W:{int(remaining)}"
+        return line
 
     # --- receiving commands ------------------------------------------------------------------------------------------
 
@@ -569,6 +585,7 @@ class FakeMarlin:
         line = raw.strip()
         if not line or line.startswith(";"):
             return
+        self.received.append(line)
         if self._halted:
             return  # dropped, never queued: a halted printer stays silent
         # Emergency parsing exists only with Cap:EMERGENCY_PARSER:1; without
@@ -673,6 +690,10 @@ class FakeMarlin:
         times = []
         if self._next_autoreport is not None:
             times.append(self._next_autoreport)
+        if self._next_sd_report is not None:
+            times.append(self._next_sd_report)
+        if self._next_heat_report is not None:
+            times.append(self._next_heat_report)
         if self._pending is not None:
             times.append(self._pending["end"])
             if self._busy_at is not None:
@@ -681,13 +702,40 @@ class FakeMarlin:
             times.append(min(self._watch.values()))
         return min(times) if times else None
 
+    def _sd_report_line(self):
+        """One M27 autoreport, or None (DECISIONS-A 4): a printing/paused job
+        reports its byte, nothing at/after EOF; without a job the bench
+        (QUIETER) build is silent and sd_report_idle=True sends
+        'Not SD printing' each tick instead."""
+        if self._selected is not None and self._sd_present and self._print_pos < self._selected[1] \
+                and (self._printing or self._paused):
+            return f"SD printing byte {int(self._print_pos)}/{self._selected[1]}"
+        if self.sd_report_idle and self._sd_present and not self._printing and not self._paused:
+            return "Not SD printing"
+        return None
+
     def _fire_events_at(self, when: float) -> None:
         if self._pending is not None and self._busy_at is not None and when >= self._busy_at \
                 and when < self._pending["end"]:
-            self._emit("echo:busy: processing")
+            if not (self._pending.get("heat") and not self.heat_busy):
+                self._emit("echo:busy: processing")
             self._busy_at = when + self.busy_interval_s if self.busy_interval_s > 0 else None
+        if self._next_heat_report is not None and when >= self._next_heat_report:
+            if self._pending is not None and self._pending.get("heat") and when < self._pending["end"]:
+                self._emit(self._temperature_line())
+                self._next_heat_report = when + 1.0
+            else:
+                self._next_heat_report = None
+        if self._next_sd_report is not None and when >= self._next_sd_report:
+            line = self._sd_report_line()
+            if line is not None and not self._halted:
+                self._emit(line)
+            self._next_sd_report = when + self._sd_autoreport_s if self._sd_autoreport_s > 0 else None
         if self._next_autoreport is not None and when >= self._next_autoreport:
-            if not self._halted:
+            # M155 ticks are suppressed (timer still consumed) while heating;
+            # the heat-wait loop prints its own lines instead (VERIFY 4).
+            heating = self._pending is not None and self._pending.get("heat")
+            if not self._halted and not heating:
                 self._emit(self._temperature_line())
             self._next_autoreport = when + self._autoreport_s if self._autoreport_s > 0 else None
         # A heating watch that fires while a M109/M190 wait is pending takes
@@ -696,25 +744,50 @@ class FakeMarlin:
             self._emit_halt(HALT_LINES)
             return
         if self._pending is not None and when >= self._pending["end"]:
+            host = self._pending.get("host", True)
             self._pending = None
             self._busy_at = None
-            self._emit(self._ok())
+            self._next_heat_report = None
+            if host:
+                self._emit(self._ok())
             self._drain_queue()
 
     def _apply_print_progress(self, when: float) -> None:
         delta = when - self._now
         if delta <= 0 or not self._printing or self._selected is None:
             return
+        if self._pending is not None:
+            # The file position does not advance while an in-file dwell/heat-wait (or any
+            # other long command) executes (CAPTURES 1-2, VERIFY 4): the byte repeats.
+            return
         # float position: the total depends only on elapsed fake time, never
         # on the advance() step size; truncated only when reporting (M27).
         self._print_pos = min(float(self._selected[1]), self._print_pos + self.print_speed_bps * delta)
         if self._print_pos >= self._selected[1]:
             self._printing = False
-            self._emit("Done printing file.")
+            self._paused = False
+            self._emit("Done printing file")
 
-    def _start_pending(self, kind: str, end: float, heater=None) -> None:
-        self._pending = {"kind": kind, "end": end, "heater": heater}
+    def _start_pending(self, kind: str, end: float, heater=None, host: bool = True, heat: bool = False) -> None:
+        self._pending = {"kind": kind, "end": end, "heater": heater, "host": host, "heat": heat}
         self._busy_at = self._now + self.busy_interval_s if self.busy_interval_s > 0 else None
+        self._next_heat_report = self._now + 1.0 if heat else None
+
+    def begin_sd_dwell(self, seconds: float) -> None:
+        """Test control: the SD file executes a dwell of `seconds` now (F4).
+        Host commands received meanwhile queue behind it and answer at its
+        end, with busy lines meanwhile; the SD command owns no host ok."""
+        if self._pending is not None:
+            raise RuntimeError("begin_sd_dwell while another command is pending")
+        self._start_pending("dwell", self._now + float(seconds), host=False)
+
+    def begin_sd_heat_wait(self, seconds: float) -> None:
+        """Test control: the SD file waits for heat for `seconds` now (F4/F5).
+        M155 ticks are suppressed; the wait loop prints W: lines every 1 s
+        and busy lines follow heat_busy."""
+        if self._pending is not None:
+            raise RuntimeError("begin_sd_heat_wait while another command is pending")
+        self._start_pending("heat_wait", self._now + float(seconds), host=False, heat=True)
 
     # --- executing one command -------------------------------------------------------------------------------------------
 
@@ -839,13 +912,13 @@ class FakeMarlin:
             if "B" in params:
                 self._set_target("bed", params["B"])
             if code == 109 and params.get("S", 0) and params["S"] > 0:
-                self._start_pending("heat_wait", self._watch["hotend"], "hotend")
+                self._start_pending("heat_wait", self._watch["hotend"], "hotend", heat=True)
                 return
         elif code in (140, 190):
             if "S" in params:
                 self._set_target("bed", params["S"])
             if code == 190 and params.get("S", 0) and params["S"] > 0:
-                self._start_pending("heat_wait", self._watch["bed"], "bed")
+                self._start_pending("heat_wait", self._watch["bed"], "bed", heat=True)
                 return
         elif code == 21:
             self._emit("echo:SD card ok" if self._sd_present else "echo:SD open failed")
@@ -880,19 +953,26 @@ class FakeMarlin:
                 self._selected = found
                 self._print_pos = 0
                 self._printing = False
+                self._paused = False
                 self._emit(f"echo:Selected file: {found[0]}")
             else:
                 self._emit("echo:File not found")
         elif code == 24:
             if self._selected is not None and self._sd_present:
                 self._printing = True
+                self._paused = False
+                self._emit("//action:resume")
             else:
                 self._emit("echo:No SD file selected")
         elif code == 25:
             if not self._sd_present:
                 # ASSUMPTION (synthetic no-card shape, review N3).
                 self._emit("echo:SD open failed")
+            elif self._selected is not None:
+                self._emit("//action:pause")
             self._printing = False
+            if self._selected is not None and self._sd_present:
+                self._paused = True
         elif code == 524:
             if not self.m524_supported:
                 # ASSUMPTION (synthetic): older firmware without M524
@@ -906,9 +986,16 @@ class FakeMarlin:
                 self._print_pos = 0
             else:
                 self._printing = False
+                self._paused = False
                 self._print_pos = 0
                 self._selected = None        # Marlin closes the file (abortFilePrintNow)
         elif code == 27:
+            if "S" in params:
+                seconds = params["S"]
+                self._sd_autoreport_s = seconds if seconds and seconds > 0 else 0.0
+                self._next_sd_report = self._now + seconds if seconds and seconds > 0 else None
+                self._emit(self._ok())
+                return
             if not self._sd_present:
                 # A removed card ends the job (remove_card cleared it):
                 # never report progress for a card that is gone (N3).
