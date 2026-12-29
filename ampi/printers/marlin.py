@@ -1058,16 +1058,7 @@ class MarlinPrinter(PrinterDriver):
             self._unsolicited_sd_seq += 1
             if decision == mr.APPLY:
                 self._application_m27(line)
-                if (self._sd_print_active and not self.state.filename
-                        and self._m27_c_allowed() and self._adopt_name_task is None):
-                    generation = self._generation
-                    with contextlib.suppress(RuntimeError):
-                        self._name_pending = True
-                        self._adopt_name_task = asyncio.create_task(
-                            self._adopt_name_after_report(generation),
-                            name=f"marlin-adopt-name-{self.cfg.get('id')}-{generation}")
-                else:
-                    self.publish()
+                self._publish_or_name(self._generation)
             elif decision == mr.PROGRESS_ONLY:
                 self._last_sd_report_at = now
                 if report.printing and report.current_bytes and report.percent is not None:
@@ -1284,6 +1275,21 @@ class MarlinPrinter(PrinterDriver):
                 if found_name:
                     return found_name
         return ""
+
+    def _publish_or_name(self, generation: int) -> None:
+        """Publish an applied SD report, unless it revealed a print without a name that M27 C can
+        name: then the name is asked first and the first printing publish carries it (B12, B15)."""
+        if self._adopt_name_task is not None and not self._adopt_name_task.done():
+            return                          # a name query runs; it publishes when it ends
+        if self._sd_print_active and not self.state.filename and self._m27_c_allowed():
+            with contextlib.suppress(RuntimeError):
+                self._name_pending = True
+                self._adopt_name_task = asyncio.create_task(
+                    self._adopt_name_after_report(generation),
+                    name=f"marlin-adopt-name-{self.cfg.get('id')}-{generation}")
+                return
+            self._name_pending = False
+        self.publish()
 
     async def _adopt_name_after_report(self, generation: int) -> None:
         """Name a print an unsolicited SD report revealed (B12), then publish once: the first
@@ -1611,7 +1617,7 @@ class MarlinPrinter(PrinterDriver):
                     found = True
                     break
             if found:
-                self.publish()
+                self._publish_or_name(generation)   # the poll may be the first to see an adopted print (B15)
             else:
                 log.debug("%s: M27 answer had no SD state line",
                           self.cfg.get("name") or self.cfg.get("id"))

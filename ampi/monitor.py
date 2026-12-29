@@ -140,7 +140,13 @@ class Monitor:
         # --- Status changes -------------------------------------------------
         prev, cur = mem.status, state.status
         first = prev is None
-        if first:
+        if cur == "unknown":
+            # The driver does not know the state for a moment (Marlin: a pause, resume or cancel waits
+            # for its confirming M27). Neither an end nor a start: the next known status is compared
+            # with the last known one, so paused -> unknown -> printing is a resume, not a new print,
+            # and printing -> unknown -> cancelled is a cancel (B15).
+            pass
+        elif first:
             mem.status = cur
             if cur in ACTIVE and state.progress is not None:
                 mem.milestones = {m for m in rules.get("milestones") or [] if state.progress * 100 >= m}

@@ -116,3 +116,22 @@ def test_a_milestone_without_time_left_names_no_time():
     m.evaluate(make("printing", progress=0.0, remaining_s=900), RULES, 0)
     events = m.evaluate(make("printing", progress=0.5, remaining_s=480), RULES, 10)
     assert events[0].text == "U1: 50 % geschafft, noch etwa 8 Minuten."
+
+
+def test_unknown_in_between_is_neither_an_end_nor_a_start():
+    """B15: Marlin shows "unknown" while a pause, resume or cancel waits for its confirming M27."""
+    m = Monitor()
+    m.evaluate(make("standby"), RULES, 0)
+    assert kinds(m.evaluate(make("printing", progress=0.1), RULES, 10)) == ["print_started"]
+    assert m.evaluate(make("unknown", progress=0.1), RULES, 20) == []
+    assert kinds(m.evaluate(make("paused", progress=0.1), RULES, 30)) == ["print_paused"]
+    assert m.evaluate(make("unknown", progress=0.1), RULES, 40) == []
+    assert kinds(m.evaluate(make("printing", progress=0.1), RULES, 50)) == ["print_resumed"]
+    assert m.evaluate(make("unknown", progress=0.2), RULES, 60) == []
+    assert kinds(m.evaluate(make("cancelled"), RULES, 70)) == ["print_cancelled"]
+
+
+def test_unknown_at_startup_then_printing_is_a_silent_start_mid_print():
+    m = Monitor()
+    assert m.evaluate(make("unknown"), RULES, 0) == []
+    assert m.evaluate(make("printing", progress=0.4), RULES, 10) == []

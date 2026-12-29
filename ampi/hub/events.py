@@ -114,8 +114,8 @@ class _EventsMixin:
         or the printer restarted while it was out of reach): end it with what the printer shows now."""
         job = self.jobs.current(state.id)
         if (job is None or not state.online or state.id in self._ending
-                or state.status in (*ACTIVE, "busy", "offline")):
-            return []
+                or state.status in (*ACTIVE, "busy", "offline", "unknown")):
+            return []                       # "unknown" is not an end either: the next known status decides (B15)
         if state.status in CAUGHT_UP:
             kind, severity, text = CAUGHT_UP[state.status]
             self._ending.add(state.id)
