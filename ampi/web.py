@@ -29,7 +29,7 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import backups, colour, core, filament, lightshow, page, records, updates
+from .httproutes import backups, colour, core, filament, lightshow, page, printers, records, updates
 from .httproutes.backups import backup_download, backup_list, backup_restore
 from .httproutes.core import _flag, _upload, attachment
 from .httproutes.filament import (_library, catalog_search, materials, read_spool_label, spool_archive, spool_create,
@@ -42,6 +42,8 @@ from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL,
 from .httproutes.lightshow import (lightshow_music, lightshow_music_delete, lightshow_music_upload, lightshow_settings,
     lightshow_start, lightshow_stop)
 from .httproutes.page import favicon, index, index_file, manifest, service_worker
+from .httproutes.printers import (emergency_stop, job_report, plate_clear, preheat_plan, printer_action, printer_lock,
+    printer_send)
 from .httproutes.records import events, maintenance, maintenance_items, maintenance_reset, stats
 from .httproutes.updates import update_apply, update_check, update_status
 from .i18n import tr
@@ -459,62 +461,6 @@ async def set_language(request: web.Request) -> web.Response:
     return web.json_response(await request.app[HUB].set_language(setting))
 
 
-async def printer_action(request: web.Request) -> web.Response:
-    hub = request.app[HUB]
-    data = await request.json()
-    action = data.get("action")
-    if action not in ACTIONS:
-        raise ValueError(tr("Unknown action: {action}", action=action))
-    accept = data.get("accept_thermal_risk", False)
-    if not isinstance(accept, bool):
-        raise ValueError(tr("accept_thermal_risk must be true or false."))
-    result = await hub.perform(request.match_info["pid"], action, data.get("params") or {}, source="user",
-                               accept_thermal_risk=accept)
-    return web.json_response({"ok": True, "message": result})
-
-
-async def printer_lock(request: web.Request) -> web.Response:
-    """Locks or unlocks a printer: {"locked": true, "reason": "…"} or {"locked": false}. Locked, AMPI does not heat,
-    move or start it (policy.py); pause, cancel, heaters off and the emergency stop keep working."""
-    data = await request.json()
-    if not isinstance(data, dict) or not isinstance(data.get("locked"), bool):
-        raise ValueError(tr("Send “locked”: true to lock the printer or false to unlock it."))
-    lock = await request.app[HUB].set_lock(request.match_info["pid"], data["locked"], str(data.get("reason") or ""))
-    return web.json_response({"ok": True, "locked": lock})
-
-
-async def job_report(request: web.Request) -> web.Response:
-    """The AI watcher's report on a finished print."""
-    report = request.app[HUB].db.job_report(request.match_info["uid"])
-    if report is None:
-        return web.json_response({"error": tr("There is no report on this print.")}, status=404)
-    return web.json_response(report)
-
-
-async def emergency_stop(request: web.Request) -> web.Response:
-    """The emergency stop button: every printer at once (a monitoring token is refused like any POST)."""
-    data = await request.json() if request.can_read_body else {}
-    return web.json_response(await request.app[HUB].emergency_stop(hard=bool((data or {}).get("hard"))))
-
-
-async def preheat_plan(request: web.Request) -> web.Response:
-    """What a preheat with these settings would do, without heating: for the button's preview.
-
-    A printer that is not idle is the normal case when the control tab opens, so it answers
-    200 with available=False and the reason instead of an error (the automated idle rule lives
-    in preheat_unavailable(), shared with make_plan()). Real errors (unknown printer, bad
-    material) still raise and become 4xx via the error middleware.
-    """
-    hub = request.app[HUB]
-    state = hub.driver(request.match_info["pid"]).state
-    if reason := preheat_unavailable(state):
-        return web.json_response({"available": False, "reason": reason})
-    plan = make_plan(state, hub.materials, await request.json())
-    return web.json_response({"available": True, "description": plan.description, "material": plan.material,
-                              "profile": plan.profile["name"], "soak_min": round(plan.soak_s / 60),
-                              "soak_available_min": plan.soak_available_min})
-
-
 async def catalog_update(request: web.Request) -> web.Response:
     hub = request.app[HUB]
     try:
@@ -869,25 +815,6 @@ async def gcode_analyze(request: web.Request) -> web.Response:
     return web.json_response(hub.with_cost(report))
 
 
-async def printer_send(request: web.Request) -> web.Response:
-    """Sends a file to the printer: the raw file in the body; name, start, leveling (on unless "0"), flow_cali (off
-    unless "1"), force and the filament → slot mapping ({"0": 3, …} as JSON) as query parameters. Checked by the hub
-    like every print start."""
-    data = await request.read()
-    query = request.query
-    try:
-        mapping = json.loads(query.get("mapping") or "{}")
-    except ValueError:
-        mapping = None
-    if not isinstance(mapping, dict):
-        raise ValueError(tr("The head assignment could not be read."))
-    message = await request.app[HUB].send_file(
-        request.match_info["pid"], query.get("name", ""), data, start=query.get("start", "1") == "1",
-        mapping=mapping, leveling=query.get("leveling", "1") != "0", force=query.get("force") == "1",
-        flow_cali=query.get("flow_cali") == "1")
-    return web.json_response({"message": message})
-
-
 async def queue_list(request: web.Request) -> web.Response:
     return web.json_response(request.app[HUB].queue_overview())
 
@@ -930,11 +857,6 @@ async def queue_move(request: web.Request) -> web.Response:
 
 async def queue_retry(request: web.Request) -> web.Response:
     return web.json_response({"entry": await request.app[HUB].queue_retry(_entry_id(request))})
-
-
-async def plate_clear(request: web.Request) -> web.Response:
-    message = await request.app[HUB].confirm_plate_clear(request.match_info["pid"])
-    return web.json_response({"ok": True, "message": message})
 
 
 async def printer_file_analyze(request: web.Request) -> web.Response:
@@ -1333,19 +1255,16 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/plugins/rescan", rescan_plugins)
     r.add_post("/api/language", set_language)
     r.add_post("/api/printer-test", try_printer)
-    r.add_post("/api/printers/{pid}/action", printer_action)
-    r.add_post("/api/emergency-stop", emergency_stop)
+    printers.add_control_routes(app)
     lightshow.add_routes(app)
-    r.add_get("/api/jobs/{uid}/report", job_report)
-    r.add_post("/api/printers/{pid}/send", printer_send)
+    printers.add_job_routes(app)
     r.add_post("/api/printers/{pid}/queue", queue_add)
-    r.add_post("/api/printers/{pid}/plate-clear", plate_clear)
-    r.add_post("/api/printers/{pid}/lock", printer_lock)
+    printers.add_plate_routes(app)
     r.add_get("/api/queue", queue_list)
     r.add_delete("/api/queue/{qid}", queue_delete)
     r.add_post("/api/queue/{qid}/move", queue_move)
     r.add_post("/api/queue/{qid}/retry", queue_retry)
-    r.add_post("/api/printers/{pid}/preheat-plan", preheat_plan)
+    printers.add_preheat_routes(app)
     filament.add_library_routes(app)
     colour.add_routes(app)
     filament.add_tag_routes(app)
