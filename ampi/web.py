@@ -29,7 +29,7 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import backups, colour, core, filament, page, records, updates
+from .httproutes import backups, colour, core, filament, lightshow, page, records, updates
 from .httproutes.backups import backup_download, backup_list, backup_restore
 from .httproutes.core import _flag, _upload, attachment
 from .httproutes.filament import (_library, catalog_search, materials, read_spool_label, spool_archive, spool_create,
@@ -39,6 +39,8 @@ from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL,
                               PUBLIC_PATHS, PUBLIC_PREFIXES, READ_ONLY_DENIED, READ_ONLY_DENIED_ENDS,
                               READ_ONLY_PUSH, SAFE_METHODS, SCREEN_SIGNIN, SECURITY_HEADERS, SESSION_DAYS,
                               WEB_DIR, _REFUSED_ORIGINS)
+from .httproutes.lightshow import (lightshow_music, lightshow_music_delete, lightshow_music_upload, lightshow_settings,
+    lightshow_start, lightshow_stop)
 from .httproutes.page import favicon, index, index_file, manifest, service_worker
 from .httproutes.records import events, maintenance, maintenance_items, maintenance_reset, stats
 from .httproutes.updates import update_apply, update_check, update_status
@@ -493,43 +495,6 @@ async def emergency_stop(request: web.Request) -> web.Response:
     """The emergency stop button: every printer at once (a monitoring token is refused like any POST)."""
     data = await request.json() if request.can_read_body else {}
     return web.json_response(await request.app[HUB].emergency_stop(hard=bool((data or {}).get("hard"))))
-
-
-async def lightshow_start(request: web.Request) -> web.Response:
-    """The light show: optional {"bpm": number}; answers at once which printers take part."""
-    body = await request.json() if request.can_read_body else None
-    result = await request.app[HUB].lightshow.start((body or {}).get("bpm"))
-    return web.json_response({"ok": True, **result})
-
-
-async def lightshow_stop(request: web.Request) -> web.Response:
-    """Ends the light show and waits until every light is back as it was."""
-    await request.app[HUB].lightshow.stop()
-    return web.json_response({"ok": True})
-
-
-async def lightshow_settings(request: web.Request) -> web.Response:
-    """Tempo, the second of the music at which the lights start, music earlier or later, length."""
-    return web.json_response(request.app[HUB].lightshow.save_settings(await request.json()))
-
-
-async def lightshow_music(request: web.Request) -> web.StreamResponse:
-    """The user's music for the light show (with ranges, which Safari needs for audio)."""
-    found = request.app[HUB].lightshow.music_file()
-    if found is None:
-        raise web.HTTPNotFound()
-    path, kind = found
-    return web.FileResponse(path, headers={"Content-Type": kind, "Cache-Control": "private, max-age=86400"})
-
-
-async def lightshow_music_upload(request: web.Request) -> web.Response:
-    """The raw file in the body, its name as a query parameter; replaces the music there was."""
-    data = await request.read()
-    return web.json_response(await request.app[HUB].lightshow.save_music(data, request.query.get("name", "")))
-
-
-async def lightshow_music_delete(request: web.Request) -> web.Response:
-    return web.json_response(await request.app[HUB].lightshow.remove_music())
 
 
 async def preheat_plan(request: web.Request) -> web.Response:
@@ -1370,12 +1335,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/printer-test", try_printer)
     r.add_post("/api/printers/{pid}/action", printer_action)
     r.add_post("/api/emergency-stop", emergency_stop)
-    r.add_post("/api/lightshow/start", lightshow_start)
-    r.add_post("/api/lightshow/stop", lightshow_stop)
-    r.add_post("/api/lightshow/settings", lightshow_settings)
-    r.add_get("/api/lightshow/music", lightshow_music)
-    r.add_post("/api/lightshow/music", lightshow_music_upload)
-    r.add_delete("/api/lightshow/music", lightshow_music_delete)
+    lightshow.add_routes(app)
     r.add_get("/api/jobs/{uid}/report", job_report)
     r.add_post("/api/printers/{pid}/send", printer_send)
     r.add_post("/api/printers/{pid}/queue", queue_add)
