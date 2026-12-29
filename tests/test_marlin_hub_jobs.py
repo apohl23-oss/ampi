@@ -66,3 +66,25 @@ def test_poll_that_finds_an_adopted_print_publishes_it_with_its_name():
         assert printing and printing[0][1] == "a long file name.gcode"
         await driver.close()
     asyncio.run(scenario())
+
+
+def test_halt_during_a_print_ends_the_job_as_error_with_the_reason(tmp_path, monkeypatch):
+    """B16: the halt block drops the link; the job still ends as an error, at once."""
+    async def scenario():
+        fake = CurrentFileFake(files=[("SMALL.GCO", 30000)])
+        clock = FakeClock()
+        hub, driver = await _hub_with_fake(tmp_path, monkeypatch, fake, clock)
+        await quiesce(driver)
+        await driver.start_print("SMALL.GCO")
+        await settle(10)
+        assert hub.jobs.current("m1") is not None
+        for line in ("Error:Heating failed, system stopped! Heater_ID: E0", "echo:E0 HEATING FAILED",
+                     "Error:Printer halted. kill() called!", "//action:kill"):
+            driver._handle_line(line)
+        await settle(10)
+        assert driver.state.status == "error" and not driver.state.online
+        assert hub.jobs.current("m1") is None
+        record = hub.jobs.recent(1)[0]
+        assert record["result"] == RESULTS["print_error"] and record["file"] == "SMALL.GCO"
+        await hub.stop()
+    asyncio.run(scenario())

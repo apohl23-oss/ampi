@@ -93,6 +93,19 @@ class Monitor:
         if not state.online:
             if mem.offline_since is None:
                 mem.offline_since = now
+            if state.status == "error" and mem.status not in (None, "error"):
+                # The printer stopped with a fatal error and dropped its link (a Marlin halt): report the
+                # error with its reason now, not "no longer reachable" a minute later, so the job ends as
+                # an error (B16). The plain-language message comes first, the raw firmware line second.
+                detail = state.message or state.error
+                if mem.status in ACTIVE:
+                    text = tr("{name}: Error during the print.", name=name)
+                else:
+                    text = tr("{name}: Error.", name=name)
+                emit("print_error", "critical", text + (f" {detail}" if detail else ""))
+                mem.status = "error"
+                mem.offline_reported = True
+                return events
             if (mem.seen_online and not mem.offline_reported
                     and now - mem.offline_since >= float(rules.get("offline_after_s", 60))):
                 mem.offline_reported = True

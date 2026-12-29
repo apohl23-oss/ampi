@@ -135,3 +135,23 @@ def test_unknown_at_startup_then_printing_is_a_silent_start_mid_print():
     m = Monitor()
     assert m.evaluate(make("unknown"), RULES, 0) == []
     assert m.evaluate(make("printing", progress=0.4), RULES, 10) == []
+
+
+def test_fatal_halt_without_link_reports_the_error_with_its_reason_at_once():
+    """B16: a Marlin halt sets status "error" and drops the link; the error comes at once, not as
+    "no longer reachable" a minute later."""
+    m = Monitor()
+    m.evaluate(make("standby"), RULES, 0)
+    m.evaluate(make("printing", progress=0.1), RULES, 10)
+    halted = make("error", progress=0.1, online=False, message="The heater did not heat up (Heating failed).",
+                  error="Error:Heating failed, system stopped! Heater_ID: E0")
+    events = m.evaluate(halted, RULES, 20)
+    assert kinds(events) == ["print_error"] and events[0].severity == "critical"
+    assert "The heater did not heat up (Heating failed)." in events[0].text
+    assert m.evaluate(halted, RULES, 200) == []          # no "no longer reachable" afterwards
+    assert kinds(m.evaluate(make("standby"), RULES, 300)) == ["printer_online"]
+
+
+def test_error_without_link_at_startup_stays_silent():
+    m = Monitor()
+    assert m.evaluate(make("error", online=False, message="halted"), RULES, 0) == []
