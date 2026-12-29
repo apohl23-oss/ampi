@@ -17,27 +17,27 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import backup, camera_advisor, costs, fixes, gcode_check, i18n, local_camera, openai_oauth, plugin_process, plugins, policy
-from .assistant import Assistant
-from .calibrations import CalibrationLog
-from .camera import CameraFeeds
-from .colorimetry import ColourCatalogue
-from .config import MAX_LOCK_REASON, Config
-from .db import Database
-from .gcode_check import HEAD_KINDS, analyze, summary_for_ai
-from .i18n import N_, tr, tr_marked
-from .lightshow import LightShow
-from .model import ACTIVE, SPEED_MODES, PrinterState, PrintObject, can_heat
-from .monitor import PRINTER_ACTIONS, Event, Monitor, short_name
-from .object_use import ObjectUse
-from .preheat import Preheater, make_plan
-from .printers import (NotSupported, PrinterDriver, PrinterError, bambu_hms, create_driver, driver_class,
+from .. import backup, camera_advisor, costs, fixes, gcode_check, i18n, local_camera, openai_oauth, plugin_process, plugins, policy
+from ..assistant import Assistant
+from ..calibrations import CalibrationLog
+from ..camera import CameraFeeds
+from ..colorimetry import ColourCatalogue
+from ..config import MAX_LOCK_REASON, Config
+from ..db import Database
+from ..gcode_check import HEAD_KINDS, analyze, summary_for_ai
+from ..i18n import N_, tr, tr_marked
+from ..lightshow import LightShow
+from ..model import ACTIVE, SPEED_MODES, PrinterState, PrintObject, can_heat
+from ..monitor import PRINTER_ACTIONS, Event, Monitor, short_name
+from ..object_use import ObjectUse
+from ..preheat import Preheater, make_plan
+from ..printers import (NotSupported, PrinterDriver, PrinterError, bambu_hms, create_driver, driver_class,
                        unavailable_reason)
-from .printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, file_list, normalize_settings,
+from ..printer_files import (CHECK_EVERY_S, FIRST_CHECK_S, SANE_TIME, UploadLog, file_list, normalize_settings,
                             same_print, size_text)
-from .printqueue import PrintQueue, check_copies, clean_reference
-from .setup_jobs import Installer
-from .printers.base import (CALIBRATION_READY, EmergencyStopResult, calibration_label, calibration_plate,
+from ..printqueue import PrintQueue, check_copies, clean_reference
+from ..setup_jobs import Installer
+from ..printers.base import (CALIBRATION_READY, EmergencyStopResult, calibration_label, calibration_plate,
                             check_auto_off, check_calibration, check_extrude, check_jog, check_level,
                             check_prompt_answer, check_z_offset, plate_label)
 
@@ -45,17 +45,17 @@ MOTION_ACTIONS = ("jog", "home", "extrude")
 # An object id goes into a G-code line (Klipper: EXCLUDE_OBJECT NAME=…): nothing in it may end the name or add a command
 UNSAFE_OBJECT_ID = re.compile(r"[\s;#\"'\\]")
 QUIET_ACTIONS = ("jog", "extrude", "set_light", "set_z_offset")
-from .records import JobLog, Maintenance
-from .speech import sprechtext
-from .spoolman_db import Catalog
-from .spool_watch import SpoolWatch
-from .spools import SpoolStore, spool_material
-from .updater import Updater
-from .voice import synthesize
-from .vision import Vision
-from .watch import ProcessWatch
-from .webhooks import Webhooks
-from .webpush import WebPush
+from ..records import JobLog, Maintenance
+from ..speech import sprechtext
+from ..spoolman_db import Catalog
+from ..spool_watch import SpoolWatch
+from ..spools import SpoolStore, spool_material
+from ..updater import Updater
+from ..voice import synthesize
+from ..vision import Vision
+from ..watch import ProcessWatch
+from ..webhooks import Webhooks
+from ..webpush import WebPush
 
 log = logging.getLogger(__name__)
 JOB_EVENTS = ("print_started", "print_finished", "print_cancelled", "print_error")
@@ -2334,7 +2334,7 @@ class Hub:
         """Starts a sign-in on this host's loopback address (the settings page opens the returned address) and
         waits for the callback in the background. A second call cancels the attempt that is still running.
         Returns the address for the browser only: it carries the state and PKCE challenge, so it is never logged."""
-        from . import openai_oauth
+        from .. import openai_oauth
 
         lock = self.__dict__.setdefault("_chatgpt_start_lock", asyncio.Lock())
         async with lock:        # two quick clicks: the second waits, then cancels the first instead of "port in use"
@@ -2401,7 +2401,7 @@ class Hub:
 
     async def chatgpt_logout(self, profile_id: str) -> dict:
         """Signs the account out: revokes the refresh token at the issuer and clears the saved tokens."""
-        from . import openai_oauth
+        from .. import openai_oauth
 
         if not isinstance(profile_id, str) or not profile_id.strip():
             raise openai_oauth.AuthError(tr("Unknown ChatGPT profile."), "unknown_profile")
