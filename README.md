@@ -1037,7 +1037,8 @@ Structure: `ampi/printers/` (drivers, pure mapping functions `build_state`/`map_
 `webhooks.py`, `mcp.py` (MCP server), `metrics.py` (Prometheus), `i18n.py` + `locales/` (server translations),
 `installer.py` (autostart, shortcuts, launcher), `web.py` and `httproutes/` (HTTP API, route modules per area) and `web/`
 (UI without a build step: one classic script per area, such as `core-helpers.js`, `settings.js` and `light-show.js`,
-started by `boot.js`; `style.css`, `themes.css`, `i18n/`).
+started by `boot.js`; `style.css`, `themes.css`, `i18n/`). New functions go into the module of their area, not
+into `hub/__init__.py`, `web.py` or `boot.js` ([ADR 0009](docs/adr/0009-split-by-area.md)).
 
 Build the installers locally with `pip install -e ".[build]"` and `pyinstaller packaging/ampi.spec --noconfirm`
 (Windows installer additionally `iscc packaging\windows\ampi.iss`). Pushing a tag `v*` builds the installers for all
