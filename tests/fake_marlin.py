@@ -14,7 +14,9 @@ Conventions where the capture is silent (fixed here so tests can rely on
 them): M23 answers ``echo:Selected file: <name>`` (or ``echo:File not found``),
 M24 without a selected file answers ``echo:No SD file selected`` plus ok,
 M24/M25/M524 otherwise answer with ok only, M27 while printing answers
-``SD printing byte <pos>/<size>``, autoreport (M155) temperature lines carry
+``SD printing byte <pos>/<size>``, and so does M27 for a file M23 only selected
+(``SD printing byte 0/<size>``, captured on the bench with Marlin 2.1;
+M524 closes the file), autoreport (M155) temperature lines carry
 no ``ok`` prefix, and a halt answers with no ok: the heating watch emits
 the two Error lines, while M112 emits the single ``Error:Printer halted.
 kill() called!`` line. Opening the port says nothing (as on the bench).
@@ -905,6 +907,7 @@ class FakeMarlin:
             else:
                 self._printing = False
                 self._print_pos = 0
+                self._selected = None        # Marlin closes the file (abortFilePrintNow)
         elif code == 27:
             if not self._sd_present:
                 # A removed card ends the job (remove_card cleared it):
@@ -912,7 +915,7 @@ class FakeMarlin:
                 self._emit("Not SD printing")
             elif self._printing and self._selected is not None:
                 self._emit(f"SD printing byte {int(self._print_pos)}/{self._selected[1]}")
-            elif self._selected is not None and 0 < self._print_pos < self._selected[1]:
+            elif self._selected is not None and self._print_pos < self._selected[1]:
                 self._emit(f"SD printing byte {int(self._print_pos)}/{self._selected[1]}")
             else:
                 self._emit("Not SD printing")

@@ -1614,3 +1614,61 @@ def test_a_close_that_does_not_come_back_holds_the_port_until_it_does(monkeypatc
         await driver.close()
 
     asyncio.run(scenario())
+
+
+# -- B7: a file M23 only selected is no print (bench capture, Marlin 2.1) ---------------------------------------------
+
+def test_pause_and_resume_send_nothing_for_a_file_that_was_only_selected():
+    # Marlin answers M27 for a file that M23 only selected (another host, or a start whose guard failed after M23)
+    # like for a paused print, at byte 0. Pausing it made AMPI show "paused", and Resume then sent M24, which started
+    # the file without AMPI's check.
+    async def scenario():
+        fake = FakeMarlin(files=[("TEST.GCO", 10000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        assert (await driver._send_ordinary("M23 TEST.GCO")).ok
+        written = []
+        orig_write = fake.write
+        fake.write = lambda data: (written.append(data.decode() if isinstance(data, bytes) else data),
+                                   orig_write(data))[1]
+        for call, needle in ((driver.pause, "nothing was paused"), (driver.resume, "nothing was resumed")):
+            with pytest.raises(PrinterError) as caught:
+                await call()
+            assert needle in str(caught.value)
+        commands = [w.strip() for w in written]
+        assert commands == ["M27", "M27"], commands
+        assert driver.state.status == "standby" and not driver._sd_print_active
+        await driver.close()
+
+    asyncio.run(scenario())
+
+
+def test_pause_still_reaches_a_print_that_started_before_ampi_saw_it():
+    # A print started at the printer's display: the driver does not know it, the card does. Pausing is a safety
+    # action, so it must still reach such a print, and Resume then continues it.
+    async def scenario():
+        fake = FakeMarlin(files=[("TEST.GCO", 10000)])
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        assert (await driver._send_ordinary("M23 TEST.GCO")).ok
+        assert (await driver._send_ordinary("M24")).ok
+        fake.advance(1.0)
+        assert not driver._sd_print_active
+        written = []
+        orig_write = fake.write
+        fake.write = lambda data: (written.append(data.decode() if isinstance(data, bytes) else data),
+                                   orig_write(data))[1]
+        await driver.pause()
+        assert [w.strip() for w in written] == ["M27", "M25", "M27"]
+        assert driver.state.status == "paused" and driver._sd_print_active
+        written.clear()
+        await driver.resume()
+        assert [w.strip() for w in written] == ["M24", "M27"]
+        assert driver.state.status == "printing"
+        await driver.close()
+
+    asyncio.run(scenario())

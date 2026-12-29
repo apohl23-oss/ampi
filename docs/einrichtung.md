@@ -145,7 +145,16 @@ wird. AMPI kann eine SD-Datei nicht zurücklesen, ein Start ist daher *ungeprüf
 darfst du sie trotzdem starten. Meldet die Firmware keinen Schutz vor thermischem Durchgehen, bittet
 AMPI dich in der Bestätigung von Start oder Fortsetzen, dieses Risiko anzuerkennen; in den Einstellungen lässt es
 sich nicht vorab bestätigen. Dateien senden, Heizen, Bewegen und das Ausschalten der Heizungen gibt es in Stufe 1 nicht.
-Neu, noch nicht an einem echten Board bestätigt.
+Getestet an einem Prüf-Board ohne Heizungen und Motoren (Marlin 2.1, Windows); an einem Drucker noch nicht bestätigt.
+
+**Bekannte Grenzen von Stufe 1** (an diesem Prüf-Board gefunden, sie fallen in einer späteren Version weg): Läuft
+ein Befehl der SD-Datei lange – Aufheizen mit `M190`/`M109`, ein langes `G4` –, beantwortet Marlin AMPIs
+Statusabfragen erst, wenn er endet. Anhalten und Abbrechen melden dann, dass der Drucker beschäftigt ist (kurz
+darauf noch einmal drücken oder das Display des Druckers nutzen), und nach 60 Sekunden hält AMPI die fehlende
+Antwort für eine verlorene Verbindung und zeigt den Drucker offline, während der Druck weiterläuft; verbinde
+neu, sobald er nicht mehr heizt. Ein Druck, der beim Drücken von **Verbinden** schon lief, erscheint als
+Bereitschaft; Anhalten erreicht ihn trotzdem, mit der Grenze von oben. Formatieren lässt sich die SD-Karte über USB nicht – Marlin hat
+dafür keinen Befehl: Formatiere sie an einem Computer als FAT32.
 
 ### Eine USB-Kamera am Computer, auf dem AMPI läuft
 

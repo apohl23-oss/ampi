@@ -139,7 +139,15 @@ cancelling an SD print, and an emergency stop (M112) that is shown as unconfirme
 back, so starting one is *unchecked*: after a distinct dialog you may start it anyway. If the firmware reports
 no thermal runaway protection, AMPI asks you to acknowledge that risk in the start or resume confirmation;
 it cannot be accepted in the settings. Uploading files, heating, moving and switching the heaters off are not in
-stage 1. New, not yet confirmed on a real board.
+stage 1. Tested on a bench board without heaters and motors (Marlin 2.1, Windows); not yet confirmed on a printer.
+
+**Known limits of stage 1** (found on that bench board, to be lifted in a later version): while one command of the
+SD file runs for a long time – heating with `M190`/`M109`, a long `G4` – Marlin answers AMPI's status queries only
+when it ends. Pause and Cancel then say that the printer is busy (press again a moment later, or use the printer's
+display), and after 60 seconds AMPI takes the missing answer for a lost connection and shows the printer offline
+while the print goes on; connect again once it heats no more. A print that already ran when you pressed Connect is
+shown as standby; Pause still reaches it, within the limit above. The SD card cannot be formatted over USB – Marlin has no command for
+it: format it as FAT32 on a computer.
 
 ### A USB camera on the computer AMPI runs on
 

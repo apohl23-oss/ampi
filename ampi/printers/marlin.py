@@ -1359,6 +1359,23 @@ class MarlinPrinter(PrinterDriver):
         self._application_m27(report_line)
         self.publish()
 
+    async def _started_print_on_card(self, generation: int) -> bool:
+        """Whether the card holds a started SD print the driver did not see begin (started at the printer's display
+        or before AMPI connected). Marlin answers M27 for a file that M23 only selected like for a paused print, at
+        byte 0 (bench capture, Marlin 2.1); an M24 would start that file without AMPI's check, so it does not count.
+        Called with the ordinary lock held."""
+        outcome = await self._send_ordinary("M27", generation=generation, _lock_held=True)
+        if self._card_error(outcome.lines):
+            self._drop_listing()
+            raise self._no_card_error()
+        if outcome.outcome != "ok":
+            raise PrinterError(outcome.error or tr("The printer did not answer M27."))
+        for line in outcome.lines:
+            report = mp.parse_m27(line)
+            if report is not None:
+                return report.printing and bool(report.current_bytes)
+        return False
+
     async def pause(self) -> None:
         self._require_sd()
         self._require_connected()
@@ -1371,6 +1388,8 @@ class MarlinPrinter(PrinterDriver):
                 raise PrinterError(tr("The printer is not connected."))
             generation = self._generation
             previous = self.state.status
+            if not self._sd_print_active and not await self._started_print_on_card(generation):
+                raise PrinterError(tr("{name}: no SD print is running – nothing was paused.", name=name))
             self._control_intent = "pause"
             self._actions_since_m27.clear()
             self._job_state_unknown = True
@@ -1402,6 +1421,9 @@ class MarlinPrinter(PrinterDriver):
                 raise PrinterError(tr("The printer is not connected."))
             generation = self._generation
             previous = self.state.status
+            if not self._sd_print_active and not await self._started_print_on_card(generation):
+                raise PrinterError(tr("{name}: there is no started SD print to resume – nothing was resumed.",
+                                      name=name))
             try:
                 await self._call_guard(guard, name)
             except Exception as exc:

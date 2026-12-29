@@ -187,7 +187,10 @@ checksums and no resend transaction exist in stage 1.
   When `M27` answers, the state is published from the answer together with that evidence: `Not SD printing` after
   `M524` = stopped; `SD printing byte` after an acknowledged `M25` (or `//action:paused`) = paused; `SD printing
   byte` after `M24` = printing. `resume` stays under the
-  existing `START` policy check; `pause` and `cancel` are `SAFE`. If `M524` is answered with `Unknown command`
+  existing `START` policy check; `pause` and `cancel` are `SAFE`. `M25` and the resuming `M24` are sent only for a
+  started SD print: one the driver saw start, or one whose `M27` answer, asked first, is past byte 0 (a print
+  started at the display). Marlin reports a file that `M23` only selected as `SD printing byte 0/<size>`, like a
+  paused print, and an `M24` would start it unchecked (bench capture, 0.15.2). If `M524` is answered with `Unknown command`
   (older firmware, see table), AMPI reports honestly that the firmware did not stop the print and offers `M25`
   pause plus stopping at the display or power switch; it never claims the print stopped.
 - **The `M20` line format and one short-name validator; only listed short names are started.** The plain `M20`
