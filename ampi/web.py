@@ -29,8 +29,10 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import backups, colour, core, filament, lightshow, page, printerfiles, printers, queue, records, updates
+from .httproutes import backups, cameras, colour, core, filament, lightshow, page, printerfiles, printers, queue, records, updates
 from .httproutes.backups import backup_download, backup_list, backup_restore
+from .httproutes.cameras import (STREAM_BOUNDARY, camera_check, camera_reference, image, printer_snapshot,
+    printer_stream, vision_frame, vision_test)
 from .httproutes.core import _flag, _upload, attachment
 from .httproutes.filament import (_library, catalog_search, materials, read_spool_label, spool_archive, spool_create,
     spool_openspool_payload, spool_openspool_read, spool_question, spool_update, spool_weigh, spools_export,
@@ -475,66 +477,6 @@ async def catalog_update(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "count": count})
 
 
-async def printer_snapshot(request: web.Request) -> web.Response:
-    hub = request.app[HUB]
-    pid = request.match_info["pid"]
-    driver = hub.driver(pid)
-    live = hub.cameras.latest(pid)       # a running live feed: no second connection to the camera
-    if live:
-        body, content_type = live
-        return web.Response(body=body, content_type=content_type.split(";")[0], headers={"Cache-Control": "no-store"})
-    if hub.cameras.running(pid):         # the feed holds the camera (some serve one client only): its last image
-        old = hub.cameras.newest(pid)
-        if not old:
-            return web.json_response({"error": tr("No camera image available")}, status=404)
-        body, content_type, taken = old
-        return web.Response(body=body, content_type=content_type.split(";")[0],
-                            headers={"Cache-Control": "no-store", "X-Image-Time": f"{taken:.0f}"})
-    try:
-        result = await driver.snapshot()
-    except Exception as exc:
-        log.debug("Camera image failed: %s", exc)
-        result = None
-    if not result:
-        return web.json_response({"error": tr("No camera image available")}, status=404)
-    body, content_type = result
-    headers = {"Cache-Control": "no-store"}
-    if driver.stale_image_time:              # old image (camera asleep): the UI shows from when
-        headers["X-Image-Time"] = f"{driver.stale_image_time:.0f}"
-    return web.Response(body=body, content_type=content_type.split(";")[0], headers=headers)
-
-
-STREAM_BOUNDARY = "ampiframe"
-
-
-async def printer_stream(request: web.Request) -> web.StreamResponse:
-    """The live camera of a printer as an MJPEG stream (multipart/x-mixed-replace), fed by one shared camera
-    connection per printer."""
-    hub = request.app[HUB]
-    pid = request.match_info["pid"]
-    driver = hub.driver(pid)
-    if not driver.state.camera:
-        return web.json_response({"error": tr("No camera image available")}, status=404)
-    resp = web.StreamResponse(status=200, headers={
-        "Content-Type": f"multipart/x-mixed-replace; boundary={STREAM_BOUNDARY}",
-        "Cache-Control": "no-store",
-        "X-Accel-Buffering": "no",
-    })
-    await resp.prepare(request)
-
-    def alive() -> bool:                      # a closed view is noticed even while the camera sends nothing
-        return request.transport is not None and not request.transport.is_closing()
-
-    try:
-        async for body, kind in hub.cameras.feed(pid).watch(alive):
-            part = (f"--{STREAM_BOUNDARY}\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\n\r\n"
-                    .encode("latin-1") + body + b"\r\n")
-            await resp.write(part)
-    except (ConnectionResetError, ConnectionError):
-        pass                                  # the client is gone; watch() unregisters it in its finally
-    return resp
-
-
 async def chat(request: web.Request) -> web.Response:
     data = await request.json()
     text = str(data.get("text", "")).strip()
@@ -747,14 +689,6 @@ async def costs_estimate(request: web.Request) -> web.Response:
         report, data.get("quantity", 1), currency if isinstance(currency, str) else None, data.get("overrides")))
 
 
-async def image(request: web.Request) -> web.FileResponse:
-    name = request.match_info["name"]
-    path = request.app[HUB].image_dir / name
-    if not (name.endswith((".jpg", ".png")) and re.fullmatch(r"[\w.-]+", name)) or not path.is_file():
-        raise web.HTTPNotFound()
-    return web.FileResponse(path, headers={"Cache-Control": "max-age=86400"})
-
-
 async def metrics_endpoint(request: web.Request) -> web.Response:
     return web.Response(text=metrics.render(request.app[HUB]), content_type="text/plain",
                         headers={"X-Content-Type-Version": "0.0.4"})
@@ -777,50 +711,6 @@ async def mcp_endpoint(request: web.Request) -> web.Response:
     status, body = await mcp_server.handle(request.app[HUB], message, request.get(LEVEL, ""),
                                            request.headers.get("MCP-Protocol-Version", ""))
     return web.json_response(body, status=status) if body is not None else web.Response(status=status)
-
-
-async def vision_frame(request: web.Request) -> web.Response:
-    frame = request.app[HUB].vision.frame(request.match_info["token"])
-    if frame is None:
-        raise web.HTTPNotFound()
-    return web.Response(body=frame[0], content_type=frame[1], headers={"Cache-Control": "no-store"})
-
-
-async def vision_test(request: web.Request) -> web.Response:
-    """One check of the current camera image, without alarm – for setting up the image recognition."""
-    return web.json_response(await request.app[HUB].vision.check(request.match_info["pid"], alert=False))
-
-
-async def camera_check(request: web.Request) -> web.Response:
-    """One placement check of a printer's camera image (POST /api/printers/{pid}/camera-check)."""
-    hub = request.app[HUB]
-    pid = request.match_info["pid"]
-    if pid not in hub.drivers or pid not in hub.states:
-        return web.json_response({"error": tr("Printer unknown or disabled.")}, status=404)
-    try:
-        body = await request.json()
-    except Exception:
-        body = None
-    save_reference = not (isinstance(body, dict) and body.get("save_reference") is False)
-    try:
-        result = await hub.vision.check_camera_image(pid, save_reference)
-    except ValueError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    return web.json_response(result)
-
-
-async def camera_reference(request: web.Request) -> web.Response:
-    """The reference image saved by a passed placement check (GET .../camera-reference)."""
-    hub = request.app[HUB]
-    pid = request.match_info["pid"]
-    if pid not in hub.drivers or pid not in hub.states:
-        return web.json_response({"error": tr("No reference image saved for this printer.")}, status=404)
-    path = camera_advisor.reference_file(hub.data_dir, pid)
-    if path is not None:
-        content_type = "image/png" if path.suffix == ".png" else "image/jpeg"
-        return web.Response(body=path.read_bytes(), content_type=content_type,
-                            headers={"Cache-Control": "no-store"})
-    return web.json_response({"error": tr("No reference image saved for this printer.")}, status=404)
 
 
 async def webhook_test(request: web.Request) -> web.Response:
@@ -1109,8 +999,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     filament.add_spool_routes(app)
     r.add_post("/api/catalog/update", catalog_update)
     printerfiles.add_file_routes(app)
-    r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
-    r.add_get("/api/printers/{pid}/stream", printer_stream)
+    cameras.add_stream_routes(app)
     printerfiles.add_report_routes(app)
     r.add_post("/api/chat", chat)
     r.add_post("/api/chat/reset", chat_reset)
@@ -1133,13 +1022,10 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/costs/demo", costs_demo)
     r.add_post("/api/costs/rates", costs_rates)
     r.add_post("/api/costs/estimate", costs_estimate)
-    r.add_get("/api/images/{name}", image)
+    cameras.add_image_routes(app)
     r.add_get("/metrics", metrics_endpoint)
     r.add_route("*", "/mcp", mcp_endpoint)
-    r.add_get("/vision/frame/{token}", vision_frame)
-    r.add_post("/api/vision/{pid}/test", vision_test)
-    r.add_post("/api/printers/{pid}/camera-check", camera_check)
-    r.add_get("/api/printers/{pid}/camera-reference", camera_reference)
+    cameras.add_vision_routes(app)
     r.add_post("/api/webhooks/{id}/test", webhook_test)
     r.add_get("/api/pair", pair_info)
     r.add_post("/api/pair", pair_create)
