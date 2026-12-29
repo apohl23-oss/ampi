@@ -208,6 +208,20 @@ printer was added.
 | Air purifier | Snapmaker U1 | `purifier` (running time of its filter fan, only while one is attached) | 🟡 implemented |
 | Maintenance counters (`care`) | Bambu Lab | undocumented, the values are no plain counter | ➖ left out |
 
+## Moving to another computer
+
+A backup made with `ampi backup` restores on any other system, with `ampi restore` or *Settings → Backup → Restore
+from a file …*: the printers with their access codes, the spools, the print history and events, the queue, camera
+images, the light show music, building blocks and the ChatGPT sign-in. Step by step: [README](../README.md#backup-and-restore).
+
+| What | Status |
+|---|---|
+| One backup carried once around Linux PC → Windows 11 → macOS → Debian 13 → Raspberry Pi 5 → Windows 11 → Linux PC: 4 printers, 17 spools, 21 prints, 339 events, 26 camera images and the light show music | ✅ confirmed (29 Dec 2026): every computer restored it with its own AMPI (Windows installer, pip and pipx; Python 3.11 to 3.14; x86-64 and ARM), added something and made the next backup – a queued file on Windows, four queued files with names only Linux and macOS allow on macOS, a spool on the Raspberry Pi. At the end every file was the same byte for byte, the database passed its check, the settings with their access codes were unchanged and everything added on the way was there |
+| A queued file whose name Windows does not allow (`<>:"\|?*`, a name ending in a dot) | ✅ confirmed (29 Dec 2026): the queue keeps the file under a name every system can hold; the name you see and the printer gets stays the original one |
+| A backup from the web UI (without access codes) | ✅ confirmed (29 Dec 2026, Windows installer): restoring it keeps the access codes set on the new computer; on a fresh install enter them again |
+| Settings that name a file on the old computer (the SSH key of speech output and input) | 🟡 come along as they are: copy the key to the new computer or choose another one in the voice settings; AMPI names the missing file |
+| A USB camera, a Marlin printer on a serial port | 🟡 check the device and the port after the move: their names differ between systems (`COM3`, `/dev/ttyACM0`) |
+
 ## Expected to work – reports welcome
 
 | Printer family | Why it should work | Known limits |
