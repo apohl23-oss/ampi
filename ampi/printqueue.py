@@ -12,12 +12,16 @@ Entries live in the table `queue` of ampi.db, their files in the data folder und
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from .i18n import tr
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS queue (
@@ -37,6 +41,7 @@ OPEN = ("waiting", "printing", "failed")          # still in the queue; "done" a
 MAX_COPIES = 999
 MAX_REFERENCE = 100
 KEEP_FINISHED = 50                                # finished entries kept per printer for the list
+NOT_PORTABLE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')   # not allowed in a Windows file name
 
 
 class QueueError(ValueError):
@@ -47,6 +52,13 @@ def clean_reference(value) -> str:
     """An outside reference such as an order number: one line of plain text."""
     text = re.sub(r"\s+", " ", str(value or "")).strip()
     return "".join(ch for ch in text if ch.isprintable())[:MAX_REFERENCE]
+
+
+def stored_name(entry_id: int, filename: str) -> str:
+    """The name the queue keeps a file under in its folder: the entry's id and the file name, with every character
+    Windows does not allow in a name replaced. Linux and macOS allow them, so without this a queue (and a backup of
+    it) could not move to Windows. The name shown and sent to the printer stays the original one ("file")."""
+    return f"{entry_id}-{NOT_PORTABLE.sub('_', filename)}".rstrip(". ") or str(entry_id)
 
 
 def check_copies(value) -> int:
@@ -69,6 +81,25 @@ class PrintQueue:
             for name, definition in ADDED_COLUMNS.items():
                 if name not in have:
                     con.execute(f"ALTER TABLE queue ADD COLUMN {name} {definition}")
+            self._portable_paths(con)
+
+    def _portable_paths(self, con) -> None:
+        """A file an older AMPI queued under a name Windows does not allow is renamed once (see stored_name), so a
+        backup of the queue restores on every system. A failed rename stays as it was and is tried at the next start."""
+        for entry_id, path in con.execute("SELECT id, path FROM queue WHERE path != ''").fetchall():
+            if not NOT_PORTABLE.search(path) and path == path.rstrip(". "):
+                continue
+            name = NOT_PORTABLE.sub("_", path).rstrip(". ") or str(entry_id)
+            source, target = self.folder / path, self.folder / name
+            try:
+                if source.exists():
+                    if target.exists():
+                        continue
+                    os.replace(source, target)
+            except OSError as exc:
+                log.warning("Could not rename the queued file %s: %s", source, exc)
+                continue
+            con.execute("UPDATE queue SET path = ? WHERE id = ?", (name, entry_id))
 
     @contextmanager
     def _conn(self):
@@ -145,7 +176,7 @@ class PrintQueue:
                 (printer_id, filename, copies, (last or 0) + 1, json.dumps(mapping or {}), int(bool(leveling)),
                  int(bool(flow_cali)), clean_reference(reference), now, now))
             entry_id = cur.lastrowid
-        path = f"{entry_id}-{filename}"
+        path = stored_name(entry_id, filename)
         self.folder.mkdir(parents=True, exist_ok=True)
         try:
             (self.folder / path).write_bytes(data)

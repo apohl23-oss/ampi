@@ -5,6 +5,7 @@ finished" come about as they do with a real printer.
 """
 
 import asyncio
+import os
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -120,6 +121,36 @@ def test_store_keeps_order_files_and_a_stop(tmp_path):
         with pytest.raises(QueueError):
             queue.add("p1", "x.gcode", b"X", copies=bad)
     assert clean_reference("a\tb\x00c" + "x" * 200) == "a bc" + "x" * 96
+
+
+def test_a_queued_file_is_kept_under_a_name_every_system_allows(tmp_path):
+    """Linux and macOS allow <>:"|?* in a name, Windows does not: the queue folder (and a backup of it) must move
+    between them. Shown and sent to the printer is the original name."""
+    from ampi import backup
+    from ampi.db import Database
+    queue = PrintQueue(Database(tmp_path / "ampi.db"), tmp_path / "queue")
+    entry = queue.add("p1", 'Benchy: "v2"?.gcode', b"G28")
+    assert entry["file"] == 'Benchy: "v2"?.gcode' and entry["path"] == f'{entry["id"]}-Benchy_ _v2__.gcode'
+    assert queue.data(entry) == b"G28" and backup.portable("queue/" + entry["path"])
+
+
+def test_a_file_an_older_ampi_queued_under_such_a_name_is_renamed_once(tmp_path):
+    from ampi.db import Database
+    db = Database(tmp_path / "ampi.db")
+    queue = PrintQueue(db, tmp_path / "queue")
+    kept, gone = queue.add("p1", "a.gcode", b"X"), queue.add("p1", "c.gcode", b"Y")
+    old = {kept["id"]: f"{kept['id']}-a:b.gcode", gone["id"]: f"{gone['id']}-c?.gcode"}
+    if os.name != "nt":                      # Windows cannot hold such a name at all: there only the record is left
+        (tmp_path / "queue" / kept["path"]).rename(tmp_path / "queue" / old[kept["id"]])
+    (tmp_path / "queue" / gone["path"]).unlink()
+    with queue._conn() as con:
+        for entry_id, path in old.items():
+            con.execute("UPDATE queue SET path = ? WHERE id = ?", (path, entry_id))
+    again = PrintQueue(db, tmp_path / "queue")
+    assert again.get(kept["id"])["path"] == f"{kept['id']}-a_b.gcode"
+    assert again.get(gone["id"])["path"] == f"{gone['id']}-c_.gcode"
+    if os.name != "nt":
+        assert again.data(again.get(kept["id"])) == b"X" and not (tmp_path / "queue" / old[kept["id"]]).exists()
 
 
 # --- Hub ----------------------------------------------------------------------

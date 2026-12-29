@@ -64,6 +64,7 @@ EXPECTED_LOGGER_NAMES = [
     "ampi.printers.octoprint",
     "ampi.printers.prusalink",
     "ampi.printers.reprap",
+    "ampi.printqueue",
     "ampi.setup_api",
     "ampi.setup_jobs",
     "ampi.spool_watch",

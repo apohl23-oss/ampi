@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import time
 import zipfile
@@ -69,6 +70,23 @@ MAX_UPLOAD = 4 * 1024 ** 3     # a backup sent through the web UI
 REASONS = ("update", "restore", "setting")
 AUTO_NAME = re.compile(r"auto-(?:update|restore|setting)-\d{8}-\d{6}(?:-\d+)?\.zip")
 CHUNK = 256 * 1024
+# A backup moves between Windows, Linux, macOS and a Raspberry Pi; Windows is the strictest about names, and Windows
+# and macOS do not tell upper from lower case. What this system cannot hold is skipped on restore (older backups).
+NOT_PORTABLE = frozenset('<>:"\\|?*')
+WINDOWS_DEVICES = frozenset({"con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)),
+                             *(f"lpt{n}" for n in range(1, 10))})
+STRICT_NAMES = os.name == "nt"
+FOLDED_CASE = os.name == "nt" or sys.platform == "darwin"
+
+
+def portable(rel: str) -> bool:
+    """A path every system AMPI runs on can hold: no part with <>:"\\|?* or a control character, none ending in a
+    dot or a space, none named like a Windows device (CON, NUL, COM1 …)."""
+    for part in rel.split("/"):
+        if (not part or part[-1] in ". " or NOT_PORTABLE & set(part) or not part.isprintable()
+                or part.split(".")[0].rstrip(" ").lower() in WINDOWS_DEVICES):
+            return False
+    return True
 
 
 # --- Writing ---------------------------------------------------------------------
@@ -121,11 +139,19 @@ def create(folder: Path, target: Path, *, secrets: bool = True, reason: str = "m
     only its owner may read it (with secrets it holds every access code, and the others are nobody's business)."""
     folder, target = Path(folder), Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    members = _members(folder, secrets)
     files: dict[str, dict[str, Any]] = {}
     config: Any = None
     counts: dict[str, int] = {}
     warnings: list[str] = []
+    members, seen = [], set()
+    for rel in _members(folder, secrets):        # a backup must restore on every system, not only on this one
+        if not portable(rel):
+            warnings.append(f"{rel} was left out: its name does not work on every system")
+        elif rel.casefold() in seen:
+            warnings.append(f"{rel} was left out: another file has the same name apart from upper and lower case")
+        else:
+            seen.add(rel.casefold())
+            members.append(rel)
     partial = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     partial.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="ampi-backup-") as work:
@@ -322,10 +348,19 @@ def restore(folder: Path, archive: Path) -> dict[str, Any]:
     stage = folder / f".restore-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     new, old = stage / "new", stage / "old"
     keep = False
+    skipped, seen = [], set()
     try:
         with zipfile.ZipFile(archive) as zf:
             for rel, entry in manifest["files"].items():
+                # an older backup from Linux or macOS may hold a name this system cannot: that file stays out
+                if (STRICT_NAMES and not portable(rel)) or (FOLDED_CASE and rel.casefold() in seen):
+                    skipped.append(rel)
+                    continue
+                seen.add(rel.casefold())
                 _copy(zf, rel, entry, new / rel)
+        if skipped:
+            log.warning("These files of the backup cannot be stored on this system and were left out: %s",
+                        ", ".join(skipped))
         if (new / DATABASE).is_file():
             _check_database(new / DATABASE)
         if not manifest["secrets"] and (new / CONFIG).is_file():
@@ -342,7 +377,7 @@ def restore(folder: Path, archive: Path) -> dict[str, Any]:
     finally:
         if not keep:
             shutil.rmtree(stage, ignore_errors=True)
-    return {**describe(manifest), "saved": str(saved)}
+    return {**describe(manifest), "saved": str(saved), "skipped": skipped}
 
 
 class HalfRestored(OSError):

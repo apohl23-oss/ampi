@@ -541,6 +541,8 @@ def restore_backup(args: argparse.Namespace) -> int:
     finally:
         lock.release()
     print(f"Restored. The data as it was before is saved in {result['saved']}.")
+    if result.get("skipped"):
+        print("Left out, because this system cannot store a file under that name: " + ", ".join(result["skipped"]))
     return 0
 
 

@@ -339,6 +339,55 @@ def test_a_damaged_database_does_not_stand_in_the_way_of_restoring(tmp_path):
         assert json.loads(zf.read(backup.MANIFEST))["warnings"] == ["ampi.db is damaged and was copied as it is"]
 
 
+# --- Between systems (Windows, Linux, macOS, Raspberry Pi) --------------------------------------
+@pytest.mark.parametrize("rel, ok", [
+    ("queue/3-part.gcode", True), ("bilder/20261229-063000-x1.jpg", True), ("plugins/own/.hidden", True),
+    ("plugins/own/con1.txt", True), ("queue/3-a:b.gcode", False), ("plugins/own/what?.txt", False),
+    ('plugins/own/"x".json', False), ("plugins/own/a|b", False), ("plugins/own/aux.json", False),
+    ("plugins/own/COM1", False), ("plugins/own/trail.", False), ("plugins/own/space ", False),
+    ("plugins/own/tab\tname", False), ("plugins/a\\b", False)])
+def test_only_names_every_system_can_hold_are_portable(rel, ok):
+    assert backup.portable(rel) is ok
+
+
+def test_a_backup_leaves_out_what_another_system_could_not_restore(tmp_path, monkeypatch):
+    """Linux and macOS allow names Windows does not, and Linux tells upper from lower case: such a file would make the
+    backup fail on Windows (with a colon: everywhere), so it stays out with a warning and the rest moves anywhere."""
+    hub = stocked(tmp_path / "data")
+    odd = ["plugins/own/what?.txt", "plugins/own/aux.json", "queue/9-a:b.gcode", "plugins/own/PLUGIN.json"]
+    real = backup._members
+    monkeypatch.setattr(backup, "_members", lambda folder, secrets: real(folder, secrets) + odd)
+    manifest = backup.create(tmp_path / "data", tmp_path / "b.zip")
+    assert [w.split(" was left out")[0] for w in manifest["warnings"]] == odd
+    assert not set(odd) & set(manifest["files"]) and "plugins/own/plugin.json" in manifest["files"]
+    hub.db.close()
+    result = backup.restore(tmp_path / "other", tmp_path / "b.zip")
+    assert result["skipped"] == [] and result["summary"]["spools"] == 1
+    assert config_of(tmp_path / "other")["printers"][0]["access_code"] == "code-before"
+
+
+def test_an_older_backup_with_names_this_system_cannot_hold_restores_without_them(tmp_path, monkeypatch):
+    """A backup an AMPI before 0.15 made on Linux may hold such a name; on Windows (and for upper/lower case also on
+    macOS) that one file stays out instead of the restore failing halfway through unpacking."""
+    import hashlib
+    hub = stocked(tmp_path / "data")
+    backup.create(tmp_path / "data", tmp_path / "linux.zip")
+    hub.db.close()
+    extra = {"plugins/own/what?.txt": b"question", "plugins/own/PLUGIN.json": b"{}"}
+
+    def add(files, manifest):
+        for rel, data in extra.items():
+            files["data/" + rel] = data
+            manifest["files"][rel] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    rewrite(tmp_path / "linux.zip", add)
+    monkeypatch.setattr(backup, "STRICT_NAMES", True)
+    monkeypatch.setattr(backup, "FOLDED_CASE", True)
+    result = backup.restore(tmp_path / "windows", tmp_path / "linux.zip")
+    assert sorted(result["skipped"]) == sorted(extra)
+    assert (tmp_path / "windows" / "plugins" / "own" / "plugin.json").is_file()
+    assert result["summary"]["spools"] == 1 and (tmp_path / "windows" / "ampi.db").is_file()
+
+
 # --- The restore left for the next start ---------------------------------------------------------
 def test_a_staged_restore_runs_at_the_next_start(tmp_path):
     folder = tmp_path / "data"
