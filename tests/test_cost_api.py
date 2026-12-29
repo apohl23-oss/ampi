@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from aiohttp.test_utils import TestClient, TestServer
 
 from ampi import cost_presets
-from ampi import web as web_module
+from ampi.httproutes import printcosts as cost_routes
 from ampi.gcode_check import cost_for_ai, summary_for_ai
 from ampi.hub import Hub
 from ampi.model import Filament
@@ -116,7 +116,7 @@ def test_cost_settings_demo_prices_and_exchange_rates(tmp_path, monkeypatch):
             FakeSession.urls.append(url)
             return FakeResponse()
 
-    monkeypatch.setattr(web_module, "ClientSession", FakeSession)
+    monkeypatch.setattr(cost_routes, "ClientSession", FakeSession)       # read where costs_rates looks it up
 
     async def scenario():
         hub = Hub(tmp_path)

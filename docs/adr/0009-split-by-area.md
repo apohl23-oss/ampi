@@ -44,13 +44,15 @@ method that existed before.
 
 ### The web routes: modules with `add_*_routes(app)`
 
-The handlers moved into `ampi/httproutes/<area>.py` (21 modules: access and auth, the page, state, settings,
+The handlers moved into `ampi/httproutes/<area>.py` (22 modules: access and auth, the page, state, settings,
 printers, queue, files, cameras, filament, AI, phone and push, screen sign-in, backups, light show, records,
-integrations, updates and others). Each contiguous run of route registrations in `create_app()` became one
+integrations, updates, print costs and others). Each contiguous run of route registrations in `create_app()` became one
 function of its module, called at exactly the place the run stood, so aiohttp sees every route in the same
-order. `ampi/web.py` (about 200 lines) re-exports every moved name as the same object, so `ampi.web.X` still
-works for code and tests. Routes whose handlers read names tests patch through `ampi.web` (the cost routes,
-the catalogue update) stay in `web.py`.
+order. `ampi/web.py` (about 150 lines) re-exports every moved name as the same object, so `ampi.web.X` still
+works for code and tests, and only wires the modules together. The cost routes and the catalogue update
+followed in 0.15.1 (`printcosts.py`, `filament.py`): the cost test now replaces `ClientSession` in
+`ampi.httproutes.printcosts`, where `costs_rates` reads it, and the catalogue update reads
+`aiohttp.ClientSession`, so that replacement reaches every reader.
 
 ### The browser script: classic scripts per area
 

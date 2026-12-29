@@ -1,6 +1,6 @@
 """Filament routes.
 
-The materials, the spool library with export and import, OpenSpool tags, label reading and the catalogue search.
+The materials, the spool library with export and import, OpenSpool tags, label reading, the catalogue search and its update.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import json
 import time
 from datetime import datetime
 
+import aiohttp
 from aiohttp import web
 
 from .. import __version__, i18n, openspool, spool_io
@@ -17,7 +18,8 @@ from .. import label as spool_label
 from ..hub import Hub
 from ..i18n import tr
 from ..materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
-from ..spoolman_db import ATTRIBUTION
+from ..printers import PrinterError
+from ..spoolman_db import ATTRIBUTION, CatalogError
 from ..spools import SIZES, TYPICAL_TARE
 from ..storage import write_json
 from .core import _flag, attachment
@@ -180,6 +182,16 @@ async def catalog_search(request: web.Request) -> web.Response:
                               "attribution": ATTRIBUTION, "results": results})
 
 
+async def catalog_update(request: web.Request) -> web.Response:
+    hub = request.app[HUB]
+    try:
+        async with aiohttp.ClientSession(headers={"User-Agent": f"AMPI/{__version__}"}) as session:
+            count = await hub.catalog.update(session)
+    except CatalogError as exc:
+        raise PrinterError(tr("The filament catalogue could not be loaded: {error}", error=exc)) from exc
+    return web.json_response({"ok": True, "count": count})
+
+
 def add_library_routes(app: web.Application) -> None:
     r = app.router
     r.add_get("/api/materials", materials)
@@ -203,3 +215,4 @@ def add_spool_routes(app: web.Application) -> None:
     r.add_post("/api/spools/{sid}/weigh", spool_weigh)
     r.add_delete("/api/spools/{sid}", spool_archive)
     r.add_get("/api/catalog", catalog_search)
+    r.add_post("/api/catalog/update", catalog_update)

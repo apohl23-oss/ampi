@@ -74,6 +74,7 @@ import pytest
 import ampi
 from ampi import hub as hub_module
 from ampi import web as web_module
+from ampi.httproutes import printcosts as printcosts_module
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "ampi" / "web"
 
@@ -105,11 +106,12 @@ WEB_NAMES = [
 # (module, patched name) pairs that tests monkeypatch at module level:
 # - ampi.hub.QUEUE_START_GRACE_S: monkeypatch.setattr("ampi.hub.QUEUE_START_GRACE_S", ...)
 # - ampi.hub.EMERGENCY_WAIT_S:    monkeypatch.setattr(ampi.hub, "EMERGENCY_WAIT_S", ...)
-# - ampi.web.ClientSession:       monkeypatch.setattr(web_module, "ClientSession", ...)
+# - ampi.httproutes.printcosts.ClientSession: monkeypatch.setattr(cost_routes, "ClientSession", ...)
+#   (until 0.15.0 ampi.web.ClientSession, while costs_rates was in web.py)
 MONKEYPATCHED = [
     (hub_module, "QUEUE_START_GRACE_S"),
     (hub_module, "EMERGENCY_WAIT_S"),
-    (web_module, "ClientSession"),
+    (printcosts_module, "ClientSession"),
 ]
 
 

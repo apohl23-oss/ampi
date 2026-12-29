@@ -30,7 +30,7 @@ from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
 from .httproutes import (access, ai, auth, backups, cameras, colour, core, filament, integrations, lightshow, page,
-    phone, printerfiles, printers, queue, records, screensignin, settings, state, updates)
+    phone, printcosts, printerfiles, printers, queue, records, screensignin, settings, state, updates)
 from .httproutes.access import (_checks_token, _client, _from_funnel, _https, _internet_level, _loopback, _matches,
     _mcp_level, _offered, _origin_allowed, _public, _read_only_allowed, _same, _session_value, _set_session, _signs_in,
     _too_many, access_level, auth_middleware, error_middleware)
@@ -42,7 +42,7 @@ from .httproutes.backups import backup_download, backup_list, backup_restore
 from .httproutes.cameras import (STREAM_BOUNDARY, camera_check, camera_reference, image, printer_snapshot,
     printer_stream, vision_frame, vision_test)
 from .httproutes.core import _flag, _upload, attachment
-from .httproutes.filament import (_library, catalog_search, materials, read_spool_label, spool_archive, spool_create,
+from .httproutes.filament import (_library, catalog_search, catalog_update, materials, read_spool_label, spool_archive, spool_create,
     spool_openspool_payload, spool_openspool_read, spool_question, spool_update, spool_weigh, spools_export,
     spools_import, spools_list)
 from .httproutes.integrations import mcp_endpoint, metrics_endpoint, webhook_test
@@ -53,6 +53,7 @@ from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL,
 from .httproutes.lightshow import (lightshow_music, lightshow_music_delete, lightshow_music_upload, lightshow_settings,
     lightshow_start, lightshow_stop)
 from .httproutes.page import favicon, index, index_file, manifest, service_worker
+from .httproutes.printcosts import costs_demo, costs_estimate, costs_info, costs_rates
 from .httproutes.phone import (_push_body, _server_port, pair_cancel, pair_create, pair_info, push_add, push_change,
     push_info, push_remove, push_test)
 from .httproutes.printerfiles import (gcode_analyze, gcode_review, printer_calibrations, printer_file_analyze,
@@ -83,52 +84,7 @@ from .voice import VoiceError, list_voices, synthesize, transcribe
 log = logging.getLogger(__name__)
 
 
-async def catalog_update(request: web.Request) -> web.Response:
-    hub = request.app[HUB]
-    try:
-        async with ClientSession(headers={"User-Agent": f"AMPI/{__version__}"}) as session:
-            count = await hub.catalog.update(session)
-    except CatalogError as exc:
-        raise PrinterError(tr("The filament catalogue could not be loaded: {error}", error=exc)) from exc
-    return web.json_response({"ok": True, "count": count})
-
-
-async def costs_info(request: web.Request) -> web.Response:
-    return web.json_response(request.app[HUB].cost_info())
-
-
-async def costs_demo(request: web.Request) -> web.Response:
-    """The demo prices of a currency (?currency=USD), for the settings page to load; nothing is saved."""
-    return web.json_response(costs.demo_settings(request.query.get("currency", "EUR")))
-
-
-async def costs_rates(request: web.Request) -> web.Response:
-    """Today's euro reference rates of the European Central Bank, only when the user asks; nothing is saved."""
-    try:
-        async with ClientSession(headers={"User-Agent": f"AMPI/{__version__}"},
-                                 timeout=ClientTimeout(total=20)) as session:
-            async with session.get(ECB_URL) as resp:
-                resp.raise_for_status()
-                text = await resp.text()
-    except (ClientError, asyncio.TimeoutError) as exc:
-        raise PrinterError(tr("The exchange rates could not be loaded: {error}", error=str(exc) or type(exc).__name__)) \
-            from exc
-    return web.json_response(costs.parse_ecb(text))
-
-
-async def costs_estimate(request: web.Request) -> web.Response:
-    """Print costs of a checked report again, with another quantity, currency or markup ({report, quantity,
-    currency, overrides})."""
-    data = await request.json()
-    report = data.get("report") if isinstance(data, dict) else None
-    if not isinstance(report, dict) or not isinstance(report.get("tools") or [], list):
-        raise ValueError(tr("A check report is expected."))
-    currency = data.get("currency")
-    return web.json_response(request.app[HUB].cost_estimate(
-        report, data.get("quantity", 1), currency if isinstance(currency, str) else None, data.get("overrides")))
-
-
-# --- Signing in a screen (ADR 0008) --------------------------------------------------------------
+# --- The application: each area adds its routes, in the order they always had ---------------------
 def create_app(hub: Hub, network: bool = False) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=MAX_BYTES + 1024 * 1024)
     app[HUB] = hub
@@ -140,7 +96,6 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     # took the type from the Windows registry, where other programs sometimes enter text/plain for .js
     mimetypes.add_type("text/javascript", ".js")
     mimetypes.add_type("text/css", ".css")
-    r = app.router
     page.add_routes(app)
     state.add_socket_routes(app)
     auth.add_routes(app)
@@ -159,17 +114,13 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     backups.add_routes(app)
     updates.add_routes(app)
     filament.add_spool_routes(app)
-    r.add_post("/api/catalog/update", catalog_update)
     printerfiles.add_file_routes(app)
     cameras.add_stream_routes(app)
     printerfiles.add_report_routes(app)
     ai.add_routes(app)
     records.add_routes(app)
     printerfiles.add_gcode_routes(app)
-    r.add_get("/api/costs", costs_info)
-    r.add_get("/api/costs/demo", costs_demo)
-    r.add_post("/api/costs/rates", costs_rates)
-    r.add_post("/api/costs/estimate", costs_estimate)
+    printcosts.add_routes(app)
     cameras.add_image_routes(app)
     integrations.add_endpoint_routes(app)
     cameras.add_vision_routes(app)
