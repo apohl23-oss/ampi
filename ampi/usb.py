@@ -49,6 +49,8 @@ BOOT_S = 2.5                     # boards that restart when the port opens talk 
 QUIET_S = 0.6                    # ... their greeting is over after this long without a new line
 ANSWER_S = 3.0                   # how long a board gets to answer M115
 MAX_LINES = 200
+OPEN_TIMEOUT_S = 5.0             # opening a port: a board that stopped (Marlin after M112) holds it without limit
+CLOSE_TIMEOUT_S = 3.0            # ... and closing it can hang the same way (see call_bounded)
 _checking = threading.Lock()     # one check at a time: two would open the same board twice
 _KEY_SALT = os.urandom(16)       # the page names a port by a key of this AMPI process (see key_of)
 
@@ -564,6 +566,55 @@ def _read_error(error: Exception, port: str) -> str:
     return tr("The connection to {port} broke off during the check: {error}", port=port, error=clean(text, 160))
 
 
+def _stuck_text(port: str) -> str:
+    return tr("The board behind {port} does not answer when the port is opened. A board that stopped – for example "
+              "after an emergency stop (M112) – answers again only after it restarts: unplug its USB cable, plug it in "
+              "again and check once more.", port=port)
+
+
+def _close_quietly(port) -> None:
+    if port is not None:
+        with contextlib.suppress(Exception):
+            port.close()
+
+
+def call_bounded(fn, timeout_s: float, name: str, late=None) -> tuple[bool, object]:
+    """(True, what fn() returned) when it returns within timeout_s seconds, (False, None) when it does not; an
+    exception of fn passes through. fn runs on a daemon thread of its own: Windows' serial driver waits without limit
+    for a board whose firmware no longer serves USB – Marlin after an emergency stop (M112), until the board restarts
+    – when its port is opened (the driver sets the line settings) or closed. Unbounded, that wait held whoever asked,
+    the event loop included, and a stuck thread of asyncio's pool would keep AMPI from exiting.
+
+    late(value) runs on that thread when fn returns after the caller stopped waiting (value None when it raised): it
+    closes a port that opened too late and frees a port marked as held."""
+    lock = threading.Lock()
+    finished = threading.Event()
+    outcome: dict = {}
+    abandoned: list[bool] = []
+
+    def work() -> None:
+        try:
+            outcome["value"] = fn()
+        except BaseException as exc:         # handed to the caller, or dropped once it stopped waiting
+            outcome["error"] = exc
+        with lock:
+            finished.set()
+            given_up = bool(abandoned)
+        if given_up and late is not None:
+            with contextlib.suppress(Exception):
+                late(outcome.get("value"))
+
+    threading.Thread(target=work, name=name, daemon=True).start()
+    finished.wait(timeout_s)
+    with lock:
+        if not finished.is_set():
+            abandoned.append(True)
+            return False, None
+    if "error" in outcome:
+        raise outcome["error"]
+    return True, outcome["value"]
+
+
 def check_port(device: str, ports: list[dict] | None = None, opener=_open) -> dict:
     """Asks the board behind a port found by serial_ports() what firmware it runs (M115). device is the port's key,
     its stable name or the port; only a port of that list: AMPI never opens a path it was merely given. Opening
@@ -588,11 +639,14 @@ def check_port(device: str, ports: list[dict] | None = None, opener=_open) -> di
             return {"ok": False, "message": _unverified_text(found["port"])}
         for i, baud in enumerate(BAUD_RATES):
             try:
-                port = opener(found["port"], baud)
+                opened, port = call_bounded(lambda rate=baud: opener(found["port"], rate), OPEN_TIMEOUT_S,
+                                            "usb-check-open", late=_close_quietly)
             except Exception as e:           # SerialException, OSError: busy, no permission, unplugged
                 if i == 0:
                     return {"ok": False, "message": _open_error(e, found["port"])}
                 break                        # a speed the driver refuses after the first opened: no answer either
+            if not opened:                   # a stopped board: the open waits until it restarts
+                return {"ok": False, "message": _stuck_text(found["port"])}
             try:
                 lines = _ask(port)
             except Exception as e:           # unplugged in the middle, a driver error
@@ -601,7 +655,7 @@ def check_port(device: str, ports: list[dict] | None = None, opener=_open) -> di
                 with contextlib.suppress(Exception):
                     port.reset_output_buffer()   # nothing left to send: close() waits for no board that takes nothing
                 with contextlib.suppress(Exception):
-                    port.close()
+                    call_bounded(port.close, CLOSE_TIMEOUT_S, "usb-check-close")
             if _is_console(lines):
                 return {"ok": False, "family": "console",
                         "message": tr("{port} leads to the text console of a computer (it asks for a login), not to a "

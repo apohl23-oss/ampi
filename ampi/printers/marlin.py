@@ -1,9 +1,11 @@
-"""Driver for Marlin printers over USB serial (ADR 0007, stage 1: reading and connection).
+"""Driver for Marlin printers over USB serial (ADR 0007, stage 1: connection, reading and SD printing).
 
 The pure protocol layer lives in :mod:`ampi.marlin_protocol`. This module owns the serial port, the one reader
-thread, the single write lock, the one ordinary command slot, the explicit Connect lifecycle and the reading polls
-(``M115``, ``M105``, ``M114``, ``M27``). SD listing and SD control belong to the next part; their methods are clean
-``NotSupported`` stubs here.
+thread, the single write lock, the one ordinary command slot, the explicit Connect lifecycle, the reading polls
+(``M115``, ``M105``, ``M114``, ``M27``), the SD card (``M21``, ``M20``; start ``M23``/``M24``, pause ``M25``, cancel
+``M524``) and the emergency stop (``M112``). Heating, moving and uploads are not part of stage 1: those methods are
+clean ``NotSupported`` refusals. The port is opened and closed off the event loop and within a time limit
+(usb.call_bounded), because a board that stopped can hold either until it restarts.
 """
 
 from __future__ import annotations
@@ -156,6 +158,15 @@ def thermal_warning_text(caps: dict) -> str:
               "print until you acknowledge this risk.")
 
 
+class _PortHold:
+    """An open or a close of the port that did not come back in time: the port counts as held until it does."""
+
+    __slots__ = ("done",)
+
+    def __init__(self) -> None:
+        self.done = False
+
+
 class MarlinPrinter(PrinterDriver):
     """Marlin over USB serial, stage 1 (ADR 0007)."""
 
@@ -203,6 +214,7 @@ class MarlinPrinter(PrinterDriver):
         self._wedged = False
         self._wedged_port = ""
         self._wedge_token = None
+        self._wedge_lock = threading.Lock()   # a late open or close frees the port from its own thread
         self._sd_print_active = False
         self._job_state_unknown = False
         self._control_intent = ""
@@ -377,9 +389,15 @@ class MarlinPrinter(PrinterDriver):
                 self.publish()
                 self._start_reaper(reader, port, token)
             else:
-                if port is not None:
-                    with contextlib.suppress(Exception):
-                        port.close()
+                if port is not None and not await self._close_port(port):
+                    # The close did not come back (a board that stopped): the port stays held until it does.
+                    self.lifecycle_error = "CloseStuck"
+                    self.state.online = False
+                    self.state.status = "offline"
+                    self.state.message = tr("The system still holds the port – unplug the printer's USB cable or "
+                                            "restart AMPI.")
+                    self._add_alert("reader_stuck", "critical", self.state.message)
+                    self.publish()
                 self._port = None
                 self._reader_thread = None
             self._reset_connection_state()
@@ -415,6 +433,45 @@ class MarlinPrinter(PrinterDriver):
                                                daemon=True)
         self._reaper_thread.start()
 
+    def _hold_port(self, hold: _PortHold) -> bool:
+        """Marks the port as held by an open or a close that did not come back in time. False when it has come
+        back meanwhile (the late hook ran first): then nothing holds the port."""
+        with self._wedge_lock:
+            if hold.done:
+                return False
+            self._wedge_token = hold
+            self._wedged = True
+            self._wedged_port = self.port_name
+            return True
+
+    def _release_port(self, hold: _PortHold):
+        """The late hook for usb.call_bounded: closes a port that opened too late and frees the held port."""
+        def release(port=None) -> None:
+            if port is not None:
+                with contextlib.suppress(Exception):
+                    port.close()
+            with self._wedge_lock:
+                hold.done = True
+                if self._wedge_token is hold:
+                    self._wedged = False
+                    self._wedged_port = ""
+                    self._wedge_token = None
+        return release
+
+    async def _close_port(self, port) -> bool:
+        """Closes the port off the event loop; False when the close did not come back in time."""
+        hold = _PortHold()
+        try:
+            closed, _ = await asyncio.to_thread(usb.call_bounded, port.close, usb.CLOSE_TIMEOUT_S,
+                                                f"marlin-close-{self.cfg.get('id')}", self._release_port(hold))
+        except RuntimeError:                 # asyncio's thread pool is gone (AMPI is exiting): close it right here
+            with contextlib.suppress(Exception):
+                port.close()
+            return True
+        except Exception:                    # a close that failed has still let go of the port
+            return True
+        return closed or not self._hold_port(hold)
+
     def _add_alert(self, key: str, level: str, text: str, code: str = "") -> None:
         for alert in self.state.alerts:
             if alert.key == key:
@@ -437,8 +494,12 @@ class MarlinPrinter(PrinterDriver):
         self._generation += 1                 # invalidate any deferred close from the previous connection
         if self._connected or self._reader_thread is not None:
             await self.close()
+        if self._wedged and self._wedged_port == self.port_name:      # the old connection's close did not come back
+            text = tr("The system still holds the port – unplug the printer's USB cable or restart AMPI.")
+            self.set_offline(text)
+            raise PrinterError(text)
         self.lifecycle_error = ""
-        held = usb._held_elsewhere(self.port_name)
+        held = await asyncio.to_thread(usb._held_elsewhere, self.port_name)    # macOS asks lsof, up to 5 s
         if held == "held":
             text = usb._busy_text(self.port_name)
             self.set_offline(text)
@@ -448,12 +509,27 @@ class MarlinPrinter(PrinterDriver):
             self.set_offline(text)
             raise PrinterError(text)
         exclusive = held == "unknown" and self.allow_unverified_port
+        hold = _PortHold()
         try:
-            port = self._obtain_port(exclusive)
+            # Off the event loop and bounded: Windows waits without limit for a board that stopped (Marlin after
+            # M112 serves no USB until it restarts), and that wait froze all of AMPI (usb.call_bounded).
+            opened, port = await asyncio.to_thread(usb.call_bounded, lambda: self._obtain_port(exclusive),
+                                                   usb.OPEN_TIMEOUT_S, f"marlin-open-{self.cfg.get('id')}",
+                                                   self._release_port(hold))
         except Exception as exc:
             text = usb._open_error(exc, self.port_name)
             self.set_offline(text)
             raise PrinterError(text) from None
+        if not opened:
+            self._hold_port(hold)
+            self.lifecycle_error = "OpenStuck"
+            text = tr("The printer's board does not answer when the port is opened. A board that stopped – for "
+                      "example after an emergency stop (M112) – answers again only after it restarts: switch the "
+                      "printer off and on again or unplug its USB cable and plug it in again, then Connect.")
+            self.set_offline(text)
+            self._add_alert("port_stuck", "critical", text)
+            self.publish()
+            raise PrinterError(text)
         generation = self._generation
         self._reset_connection_state()
         self._faulted = False
@@ -500,7 +576,7 @@ class MarlinPrinter(PrinterDriver):
                 self.state.online = True
                 self.state.status = "standby"
                 self.state.error = ""
-                stale = {"fatal", "link_lost", "lost_reply", "reader_stuck", "emergency_stop",
+                stale = {"fatal", "link_lost", "lost_reply", "reader_stuck", "port_stuck", "emergency_stop",
                          "emergency_stop_failed", "prompt"}
                 self.state.alerts = [a for a in self.state.alerts
                                      if a.key not in stale and not a.key.startswith("action:")]

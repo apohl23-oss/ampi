@@ -6,6 +6,7 @@ no real time is used for the protocol; small real yields let the reader thread h
 
 import asyncio
 import logging
+import threading
 import time
 
 import pytest
@@ -63,9 +64,21 @@ def make_driver(fake, *, cfg=None, clock=None, opener=None, port=None):
     return MarlinPrinter(base, lambda state: None, port=port, clock=clock or FakeClock(), opener=opener)
 
 
+async def opened(driver, task):
+    """Wait in real time until the driver's new connection has its port open. The port is opened on a thread of its
+    own (usb.call_bounded), so a fixed settle() could let the fake clock move before the greeting window starts."""
+    before = driver.generation           # the task has not run yet: a reader of a later generation is the new one
+    for _ in range(500):
+        reader = driver._reader_thread
+        if task.done() or (reader is not None and int(reader.name.rsplit("-", 1)[1]) > before):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the driver never opened the port")
+
+
 async def connect(driver, clock, seconds=3.2):
     task = asyncio.create_task(driver.reconnect())
-    await settle(2)
+    await opened(driver, task)
     await clock.advance(seconds)
     await settle(6)
     return await task
@@ -166,7 +179,7 @@ def test_hub_start_opens_no_port_and_loss_schedules_nothing(tmp_path, monkeypatc
         clock = FakeClock()
         driver._clock = clock
         task = asyncio.create_task(driver.reconnect())
-        await settle(2)
+        await opened(driver, task)
         await clock.advance(3.2)
         await settle(6)
         assert await task and opens == [("FAKE", 115200)]
@@ -470,7 +483,7 @@ def test_port_holder_check_fails_closed_and_allow_unverified_requests_exclusive(
         assert seen == {}
         driver.allow_unverified_port = True
         task = asyncio.create_task(driver.reconnect())
-        await settle(2)
+        await opened(driver, task)
         await clock.advance(3.2)
         await settle(5)
         assert await task
@@ -538,7 +551,7 @@ def test_connect_uses_only_the_stored_baud_and_m115_lost_reply_reports_no_answer
         driver = make_driver(fake, clock=clock, cfg={"baud": 250000}, opener=opener)
         fake.drop_next_ok()                         # M115 gets no reply at all
         task = asyncio.create_task(driver.reconnect())
-        await settle(2)
+        await opened(driver, task)
         await clock.advance(3.2)
         await settle(6)
         await clock.advance(mp.ABSOLUTE_DEADLINE_S + 1.0)
@@ -617,7 +630,7 @@ def test_hub_guard_callback_reads_current_state_before_m23_and_m24(tmp_path, mon
         driver = hub.drivers["m1"]
         driver._clock = clock
         task = asyncio.create_task(hub.perform("m1", "reconnect", {}))
-        await settle(2)
+        await opened(driver, task)
         await clock.advance(3.2)
         await settle(6)
         await task
@@ -1183,7 +1196,7 @@ def test_hub_reports_contradictory_confirm_m27_as_failure_not_done(tmp_path, mon
             driver = hub.drivers["m1"]
             driver._clock = clock
             task = asyncio.create_task(hub.perform("m1", "reconnect", {}))
-            await settle(2)
+            await opened(driver, task)
             await clock.advance(3.2)
             await settle(6)
             await task
@@ -1347,7 +1360,7 @@ def test_hub_disconnect_closes_port_and_publishes_offline(tmp_path, monkeypatch)
         driver = hub.drivers["m1"]
         driver._clock = clock
         task = asyncio.create_task(hub.perform("m1", "reconnect", {}))
-        await settle(2)
+        await opened(driver, task)
         await clock.advance(3.2)
         await settle(6)
         await task
@@ -1370,7 +1383,7 @@ def test_stale_generation_close_never_tears_down_new_connect():
         assert await connect(driver, clock)
         old = driver._generation
         task = asyncio.create_task(driver.reconnect())
-        await settle(10)
+        await opened(driver, task)
         await clock.advance(3.2)
         await settle(6)
         assert await task
@@ -1397,7 +1410,7 @@ def test_reconnect_resets_control_intent_and_job_state():
         driver._job_state_unknown = True
         driver._sd_print_active = True
         task = asyncio.create_task(driver.reconnect())
-        await settle(10)
+        await opened(driver, task)
         await clock.advance(3.2)
         await settle(6)
         assert await task
@@ -1512,3 +1525,91 @@ def test_driver_writes_only_stage1_unnumbered_allowed_commands():
 
     asyncio.run(scenario())
 
+# --- A board that stopped holds the open or the close (board test of 2026-12-29) --------------------------------
+async def wait_until(condition, seconds=3.0):
+    for _ in range(int(seconds / 0.01)):
+        if condition():
+            return True
+        await asyncio.sleep(0.01)
+    return False
+
+
+def test_an_open_that_does_not_come_back_leaves_the_loop_free_and_holds_the_port(monkeypatch):
+    """After M112 a Fly Super8 Pro (Marlin) served no USB until it restarted, and Windows waited without limit in the
+    open of its port. The open ran on the event loop and froze all of AMPI. Now it runs on a thread of its own within
+    usb.OPEN_TIMEOUT_S, and the port counts as held until the open comes back."""
+    monkeypatch.setattr(usb, "OPEN_TIMEOUT_S", 0.3)
+    fake = FakeMarlin()
+    release = threading.Event()
+    calls = []
+
+    def opener(port_name, baud, exclusive=False):
+        calls.append(port_name)
+        if len(calls) == 1:
+            release.wait(10)                       # the stopped board: the open waits until it restarts
+        return fake
+
+    async def scenario():
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock, opener=opener)
+        ticks = 0
+
+        async def ticker():
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0.02)
+        beat = asyncio.create_task(ticker())
+        started = time.monotonic()
+        with pytest.raises(PrinterError) as stuck:
+            await driver.reconnect()
+        assert time.monotonic() - started < 3
+        assert ticks >= 5                          # the event loop went on while the open hung
+        assert "M112" in str(stuck.value) and driver.lifecycle_error == "OpenStuck"
+        assert driver.wedged and not driver.state.online and driver.state.message == str(stuck.value)
+        assert any(a.key == "port_stuck" for a in driver.state.alerts)
+        with pytest.raises(PrinterError):          # held: no second open on top of the first
+            await driver.reconnect()
+        assert len(calls) == 1
+        release.set()                              # the board restarts: the late open comes back
+        assert await wait_until(lambda: not driver.wedged)
+        assert fake.is_open is False               # the port that opened too late was closed again
+        assert await connect(driver, clock)        # and Connect works once more
+        assert not any(a.key == "port_stuck" for a in driver.state.alerts)
+        await driver.close()
+        beat.cancel()
+
+    asyncio.run(scenario())
+
+
+def test_a_close_that_does_not_come_back_holds_the_port_until_it_does(monkeypatch):
+    monkeypatch.setattr(usb, "CLOSE_TIMEOUT_S", 0.3)
+    fake = FakeMarlin()
+
+    async def scenario():
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        release = threading.Event()
+        real_close = fake.close
+
+        def stuck_close():
+            release.wait(10)
+            real_close()
+        fake.close = stuck_close
+        started = time.monotonic()
+        await driver.close()
+        assert time.monotonic() - started < 3
+        assert driver.wedged and driver.lifecycle_error == "CloseStuck" and not driver.state.online
+        assert any(a.key == "reader_stuck" for a in driver.state.alerts)
+        with pytest.raises(PrinterError):          # held: Connect waits for the old close
+            await driver.reconnect()
+        release.set()
+        assert await wait_until(lambda: not driver.wedged)
+        assert fake.is_open is False
+        fake.close = real_close
+        assert await connect(driver, clock)
+        await driver.close()
+
+    asyncio.run(scenario())

@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -435,6 +436,57 @@ def test_a_board_unplugged_during_the_check_is_named_so(quick):
             raise OSError("Write timeout")
     assert "unplugged" in usb.check_port("/dev/ttyUSB0", PORTS, lambda port, baud: Unplugged())["message"]
     assert "broke off" in usb.check_port("/dev/ttyUSB0", PORTS, lambda port, baud: Broken())["message"]
+
+
+def test_call_bounded_hands_over_a_value_an_error_or_a_late_value():
+    assert usb.call_bounded(lambda: 7, 1.0, "bounded-value") == (True, 7)
+
+    def broken():
+        raise ValueError("kaputt")
+    with pytest.raises(ValueError, match="kaputt"):
+        usb.call_bounded(broken, 1.0, "bounded-error")
+    release, late = threading.Event(), []
+
+    def slow():
+        release.wait(10)
+        return "late"
+    assert usb.call_bounded(slow, 0.05, "bounded-late", late=late.append) == (False, None)
+    waiting = [t for t in threading.enumerate() if t.name == "bounded-late"]
+    assert waiting and all(t.daemon for t in waiting)        # never keeps AMPI from exiting
+    assert late == []
+    release.set()
+    for _ in range(200):
+        if late:
+            break
+        time.sleep(0.01)
+    assert late == ["late"]                                  # what came back too late reaches the late hook
+
+
+def test_a_stopped_board_ends_the_check_instead_of_holding_it(quick, monkeypatch):
+    """Board test of 2026-12-29: after M112 a Marlin board served no USB until it restarted, and Windows waited without
+    limit when its port was opened. The check gives up after OPEN_TIMEOUT_S, says what to do, leaves the next check
+    free, and closes the port should the open still come back."""
+    monkeypatch.setattr(usb, "OPEN_TIMEOUT_S", 0.2)
+    release = threading.Event()
+    late = FakePort()
+
+    def stopped_board(port, baud):
+        release.wait(10)
+        return late
+    started = time.monotonic()
+    result = usb.check_port("/dev/ttyUSB0", PORTS, stopped_board)
+    assert time.monotonic() - started < 2
+    assert not result["ok"] and "does not answer when the port is opened" in result["message"]
+    assert "M112" in result["message"] and "/dev/ttyUSB0" in result["message"]
+    following = usb.check_port("/dev/ttyUSB0", PORTS, lambda port, baud: FakePort())
+    assert following["message"].startswith("No printer answered")          # not "A check is running already"
+    assert not late.closed
+    release.set()
+    for _ in range(200):
+        if late.closed:
+            break
+        time.sleep(0.01)
+    assert late.closed                                       # the port that opened too late does not stay open
 
 
 @pytest.mark.skipif(os.name == "nt", reason="on Windows a refused port is one in use")
