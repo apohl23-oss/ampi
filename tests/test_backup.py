@@ -653,7 +653,7 @@ def test_an_update_saves_a_backup_first_and_is_not_installed_without_one(tmp_pat
         updater = up.Updater(hub, root)
         applied, restarts = [], []
 
-        async def fake_apply(sha):
+        async def fake_apply(sha, removed=()):
             applied.append(sha)
         monkeypatch.setattr(updater, "_apply_source", fake_apply)
         monkeypatch.setattr(updater, "restart_soon", lambda **kw: restarts.append(kw))
