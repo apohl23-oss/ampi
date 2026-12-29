@@ -175,6 +175,18 @@ def test_ssh_tts_and_stt_work_as_before(registry, monkeypatch):
     assert asyncio.run(transcribe(stt, WAV)) == "Text" and calls[-1][0] == "stt de"
 
 
+def test_ssh_names_a_key_file_that_is_not_on_this_computer(tmp_path):
+    """A backup restored on another computer brings the key path along, not the key: say so instead of the
+    "Permission denied" ssh would give."""
+    missing = tmp_path / "id_ed25519_alt"
+    with pytest.raises(VoiceError, match="Die SSH-Schlüsseldatei .*id_ed25519_alt gibt es auf diesem Rechner nicht"):
+        voice.ssh_argv({"host": "user@192.168.1.50", "key_file": str(missing)})
+    missing.write_text("key", encoding="utf-8")
+    argv = voice.ssh_argv({"host": "user@192.168.1.50", "key_file": str(missing)})
+    assert argv[argv.index("-i") + 1] == str(missing) and argv[-1] == "user@192.168.1.50"
+    assert "-i" not in voice.ssh_argv({"host": "user@192.168.1.50", "key_file": ""})
+
+
 # --- A provider from the plugin folder ----------------------------------------
 def test_a_usable_folder_provider_is_used(registry, tmp_path, plugin_imports):
     write_voice_plugin(tmp_path / "plugins" / "meins", name="meins", kind="tts")

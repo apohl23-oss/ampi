@@ -63,7 +63,11 @@ def ssh_argv(cfg: dict) -> list[str]:
             "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30"]
     key = (cfg.get("key_file") or "").strip()
     if key:
-        argv += ["-i", os.path.expanduser(key)]
+        path = os.path.expanduser(key)
+        if not os.path.isfile(path):     # e.g. a setting a backup brought along from another computer
+            raise VoiceError(tr("The SSH key file {path} is not on this computer. Copy the key here, or choose "
+                                "another one in the voice settings.", path=key))
+        argv += ["-i", path]
     return argv + [host]
 
 

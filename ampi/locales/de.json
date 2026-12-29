@@ -333,6 +333,7 @@
   "Check the belt tension": "Riemenspannung prüfen",
   "Replace the air filter": "Luftfilter tauschen",
   "SSH target is missing or invalid (format: user@host).": "SSH-Ziel fehlt oder ist ungültig (Format: benutzer@rechner).",
+  "The SSH key file {path} is not on this computer. Copy the key here, or choose another one in the voice settings.": "Die SSH-Schlüsseldatei {path} gibt es auf diesem Rechner nicht. Kopiere den Schlüssel hierher oder wähle in den Spracheinstellungen einen anderen.",
   "The ssh program was not found.": "Das Programm ssh wurde nicht gefunden.",
   "Timed out after {seconds:.0f} s": "Zeitüberschreitung nach {seconds:.0f} s",
   "SSH command failed ({code}): {detail}": "SSH-Befehl fehlgeschlagen ({code}): {detail}",
