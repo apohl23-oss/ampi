@@ -145,16 +145,30 @@ wird. AMPI kann eine SD-Datei nicht zurücklesen, ein Start ist daher *ungeprüf
 darfst du sie trotzdem starten. Meldet die Firmware keinen Schutz vor thermischem Durchgehen, bittet
 AMPI dich in der Bestätigung von Start oder Fortsetzen, dieses Risiko anzuerkennen; in den Einstellungen lässt es
 sich nicht vorab bestätigen. Dateien senden, Heizen, Bewegen und das Ausschalten der Heizungen gibt es in Stufe 1 nicht.
-Getestet an einem Prüf-Board ohne Heizungen und Motoren (Marlin 2.1, Windows); an einem Drucker noch nicht bestätigt.
+Getestet an zwei Prüf-Boards ohne Heizungen und Motoren (Marlin 2.1 auf einem STM32-Board, ein altes Marlin 1.x auf einem
+8-Bit-Board, Windows); an einem Drucker noch nicht bestätigt.
 
-**Bekannte Grenzen von Stufe 1** (an diesem Prüf-Board gefunden, sie fallen in einer späteren Version weg): Läuft
-ein Befehl der SD-Datei lange – Aufheizen mit `M190`/`M109`, ein langes `G4` –, beantwortet Marlin AMPIs
-Statusabfragen erst, wenn er endet. Anhalten und Abbrechen melden dann, dass der Drucker beschäftigt ist (kurz
-darauf noch einmal drücken oder das Display des Druckers nutzen), und nach 60 Sekunden hält AMPI die fehlende
-Antwort für eine verlorene Verbindung und zeigt den Drucker offline, während der Druck weiterläuft; verbinde
-neu, sobald er nicht mehr heizt. Ein Druck, der beim Drücken von **Verbinden** schon lief, erscheint als
-Bereitschaft; Anhalten erreicht ihn trotzdem, mit der Grenze von oben. Formatieren lässt sich die SD-Karte über USB nicht – Marlin hat
-dafür keinen Befehl: Formatiere sie an einem Computer als FAT32.
+**Lange Befehle, Anhalten und Abbrechen** (seit 0.15.2): Läuft ein Befehl der SD-Datei lange – Aufheizen mit
+`M190`/`M109`, ein langes `G4` –, bleibt der Drucker verbunden, solange das Board Lebenszeichen sendet (`busy:`-Zeilen
+oder beim Heizen Temperaturzeilen mit `W:`), bis zu 20 Minuten. Boards mit Marlin 2.x melden Temperaturen und den
+SD-Fortschritt nach dem Verbinden von selbst, die Anzeige bleibt also aktuell. Anhalten, Fortsetzen und Abbrechen
+warten auf den laufenden Befehl: AMPI sagt, ob der Befehl noch wartet oder gesendet ist, und zeigt das Ergebnis,
+sobald der Drucker es bestätigt. Mit dem Notfall-Parser (`EMERGENCY_PARSER`) geht Abbrechen sofort hinaus (`M524`),
+Marlin hält aber erst an, wenn der laufende Befehl endet – während eines `G4 S120` bis zu zwei Minuten später. Ein
+Druck, der beim Drücken von **Verbinden** schon lief, erscheint als laufender Druck, bei Marlin 2.x mit Dateinamen.
+Hält das Board mit einem schweren Fehler an (Heizung wird nicht warm, thermisches Durchgehen, MINTEMP/MAXTEMP), nennt
+AMPI den Grund und die Heizung in Klartext und beendet den Druck als Fehler; schalte das Board aus und wieder ein,
+bevor du neu verbindest. Fragen, die der Drucker an seinem Display stellt (Host-Prompts), erscheinen als ein Hinweis
+mit ihren Knöpfen; AMPI beantwortet sie nie.
+
+**Alte Firmware** (Marlin 1.x auf 8-Bit-Boards) sendet keine `busy:`-Lebenszeichen: Läuft ein Befehl der SD-Datei
+länger als 10 Sekunden ohne eines – ein langes `G4` oder Aufheizen bei Firmware, die beim Warten kein `W:` sendet –,
+hält AMPI die Stille für eine verlorene Verbindung und zeigt den Drucker offline, während der Druck weiterläuft;
+verbinde danach neu. Solche Firmware meldet weder ihre Fähigkeiten noch einen Schutz vor thermischem Durchgehen,
+beantwortet `M112` womöglich nur mit `ok` ohne Haltemeldung, sodass AMPI nicht erkennt, ob es angehalten hat (im Notfall den Netzschalter nutzen) und liest ein großes
+`N` irgendwo in einer Zeile als Zeilennummer. Aktualisiere sie, wenn du kannst. Am STM32-Prüf-Board hat das Flashen
+einer neuen Firmware die gespeicherten Einstellungen gelöscht: Sichere sie vorher (`M503`). Formatieren lässt sich
+die SD-Karte über USB nicht – Marlin hat dafür keinen Befehl: Formatiere sie an einem Computer als FAT32.
 
 ### Eine USB-Kamera am Computer, auf dem AMPI läuft
 

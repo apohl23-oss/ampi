@@ -139,15 +139,29 @@ cancelling an SD print, and an emergency stop (M112) that is shown as unconfirme
 back, so starting one is *unchecked*: after a distinct dialog you may start it anyway. If the firmware reports
 no thermal runaway protection, AMPI asks you to acknowledge that risk in the start or resume confirmation;
 it cannot be accepted in the settings. Uploading files, heating, moving and switching the heaters off are not in
-stage 1. Tested on a bench board without heaters and motors (Marlin 2.1, Windows); not yet confirmed on a printer.
+stage 1. Tested on two bench boards without heaters and motors (Marlin 2.1 on an STM32 board, an old Marlin 1.x on an 8-bit
+board, Windows); not yet confirmed on a printer.
 
-**Known limits of stage 1** (found on that bench board, to be lifted in a later version): while one command of the
-SD file runs for a long time – heating with `M190`/`M109`, a long `G4` – Marlin answers AMPI's status queries only
-when it ends. Pause and Cancel then say that the printer is busy (press again a moment later, or use the printer's
-display), and after 60 seconds AMPI takes the missing answer for a lost connection and shows the printer offline
-while the print goes on; connect again once it heats no more. A print that already ran when you pressed Connect is
-shown as standby; Pause still reaches it, within the limit above. The SD card cannot be formatted over USB – Marlin has no command for
-it: format it as FAT32 on a computer.
+**Long commands, pause and cancel** (since 0.15.2): while one command of the SD file runs for a long time – heating
+with `M190`/`M109`, a long `G4` – the printer stays online as long as the board sends keep-alives (`busy:` lines, or
+temperature lines with `W:` while it heats), for up to 20 minutes. Marlin 2.x boards report temperatures and the SD
+progress on their own after Connect, so the view stays current. Pause, Resume and Cancel wait for the running
+command: AMPI says whether the command is still waiting or was sent, and shows the result once the printer confirms
+it. With the emergency parser (`EMERGENCY_PARSER`) Cancel goes out at once (`M524`), but Marlin stops only when the
+running command ends – during a `G4 S120` up to two minutes later. A print that already ran when you pressed Connect
+shows as printing, on Marlin 2.x with its file name. When the board stops with a fatal error (heating failed,
+thermal runaway, MINTEMP/MAXTEMP), AMPI names the reason and the heater in plain words and ends the print as an
+error; switch the board off and on before you connect again. Questions the printer asks on its display (host
+prompts) appear as one alert with their buttons; AMPI never answers them.
+
+**Old firmware** (Marlin 1.x on 8-bit boards) sends no `busy:` keep-alives: if one command of the SD file runs longer
+than 10 seconds without one – a long `G4`, or heating on firmware that sends no `W:` while it waits – AMPI takes the
+silence for a lost connection and shows the printer offline while the print goes on; connect again afterwards. Such
+firmware reports neither its capabilities nor thermal runaway protection, may answer `M112` with a plain `ok` and no halt
+message, so AMPI cannot tell whether it stopped (in an emergency, use the power switch), and takes a capital `N` anywhere in a line for a line number. Update
+it if you can. On the STM32 bench board, flashing a new firmware erased the stored settings: save them (`M503`)
+before you flash. The SD card cannot be formatted over USB – Marlin has no command for it: format it as FAT32 on a
+computer.
 
 ### A USB camera on the computer AMPI runs on
 
