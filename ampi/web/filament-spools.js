@@ -379,3 +379,515 @@ function weighSpool(sp) {
 
 // Cardboard or plastic: the same filament often exists on both, with a different empty spool weight
 const spoolType = (type) => (type === "cardboard" ? ` · ${t("cardboard spool")}` : type === "plastic" ? ` · ${t("plastic spool")}` : "");
+
+// Phone photos have 12+ megapixels; 1600 px on the long edge keep a label legible for the model and the upload small.
+// createImageBitmap turns the image the way the camera held it (EXIF orientation).
+async function shrinkPhoto(file, edge = 1600) {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+    const canvas = h("canvas", { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    if (bitmap.close) bitmap.close();
+    return await new Promise((resolve) => canvas.toBlob((blob) => resolve(blob || file), "image/jpeg", 0.88));
+  } catch {
+    return file;      // the browser cannot decode it (e.g. HEIC on a desktop): the server says what it accepts
+  }
+}
+
+/* ---------- Measure a colour ----------
+   A photo with the grey card beside the filament, two taps (the card, then the filament). The server takes the median
+   colour of both spots, corrects light and exposure with the card and compares the result with the colour catalogue
+   the user loaded (none ships with AMPI). Always approximate, always with ΔE00. Mobile first: taps, no hover. */
+const MEASURE_NOTE = "Approximate: light and camera change the result. Below ΔE00 2 the difference is hard to see, above 5 it is clear.";
+
+function measureColour(apply) {
+  const photo = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
+  photo.addEventListener("change", () => {
+    const file = photo.files && photo.files[0];
+    photo.value = "";
+    if (file) measureDialog(file, apply);
+  });
+  document.body.append(photo);
+  photo.click();
+  setTimeout(() => photo.remove(), 60000);
+}
+
+function measureDialog(file, apply) {
+  const dialog = h("dialog", { class: "panel-dialog spool-dialog colour-dialog" });
+  const canvas = h("canvas", { class: "colour-photo" });
+  const prompt = h("p", { class: "colour-prompt", "aria-live": "polite" });
+  const answer = h("div", { class: "colour-result" });
+  const again = h("button", { class: "ghost", type: "button", hidden: true }, t("Measure again"));
+  const use = h("button", { class: "primary", type: "button", hidden: true }, t("Use this colour"));
+  const footer = h("p", { class: "muted small colour-catalogue" });
+  const taps = [];                      // fractions of the picture: the grey card first, then the filament
+  let closed = false, tapsDrawn = [], result = null, picked = null, bitmap = null;
+
+  const draw = () => {
+    const ctx = canvas.getContext("2d");
+    if (!ctx || !bitmap) return;         // not decoded yet or no 2D canvas: the taps still count, only the rings go
+    const w = canvas.width, hgt = canvas.height;
+    ctx.drawImage(bitmap, 0, 0, w, hgt);
+    const r = Math.max(8, Math.min(w, hgt) / 26);
+    tapsDrawn.forEach(([x, y], i) => {
+      ctx.lineWidth = Math.max(2, r / 6);
+      for (const [radius, colour] of [[r, "rgba(0,0,0,0.6)"], [r - ctx.lineWidth * 1.8,
+        i === 0 ? "#e8e8e8" : result ? result.color : "#ffd54f"]]) {
+        ctx.beginPath();
+        ctx.arc(x * w, y * hgt, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = colour;
+        ctx.stroke();
+      }
+    });
+  };
+  const sizeCanvas = () => {
+    const width = Math.round(Math.max(200, Math.min(520, (dialog.clientWidth || 360) - 40)));
+    canvas.style.width = `${width}px`;
+    canvas.style.maxWidth = "100%";
+    canvas.style.height = "auto";
+    draw();
+  };
+
+  const reset = () => {
+    taps.length = tapsDrawn.length = 0;
+    result = null;
+    picked = null;
+    draw();
+    answer.replaceChildren();
+    use.hidden = again.hidden = true;
+    prompt.textContent = t("Tap the grey card.");
+  };
+
+  const measure = async () => {
+    prompt.textContent = t("Measuring …");
+    const [card, spot] = taps;
+    try {
+      const r = await api(`/api/colour/measure?card=${card[0]},${card[1]}&spot=${spot[0]},${spot[1]}`,
+        { method: "POST", body: await shrinkPhoto(file) });
+      if (closed) return;
+      result = r;
+      prompt.textContent = t("Result");
+      drawResult();
+    } catch (e) {
+      if (closed) return;
+      // Start over from the card: the error may be about either tap (no grey card, or a spot too dark or too bright)
+      taps.length = tapsDrawn.length = 0;
+      draw();
+      prompt.textContent = `${e.message} ${t("Tap the grey card.")}`;
+    }
+  };
+
+  const drawResult = () => {
+    const r = result;
+    const hit = (m) => h("button", { type: "button", class: "catalog-hit", "aria-pressed": String(m === picked), onclick: () => {
+      picked = picked === m ? null : m;
+      drawResult();
+    } }, h("i", { class: "swatch", style: `background:${m.hex}` }),
+    h("span", { class: "hit-name" }, t("≈ {name} (ΔE00 {de})", { name: m.name, de: m.de00.toFixed(1) })));
+    const nearest = r.nearest;
+    fill(answer, h("div", { class: "row colour-swatch-row" },
+      h("i", { class: "colour-swatch", style: `background:${r.color}` }), h("b", { class: "colour-hex" }, r.color.toUpperCase())),
+    ...r.notes.map((n) => h("div", { class: "notice" }, n)),
+    nearest ? h("div", { class: "catalog-hits" }, nearest.matches.map(hit),
+      nearest.verdict === "ambiguous" ? h("small", { class: "hint" }, t("Several colours are about as close."))
+        : nearest.verdict === "none" ? h("small", { class: "hint" }, t("No catalogue colour is close.")) : null,
+      h("small", { class: "hint" }, t("Tap a match to take its name with the colour."))) : null,
+    h("p", { class: "hint" }, t(MEASURE_NOTE)));
+    use.hidden = again.hidden = false;
+    draw();
+  };
+
+  canvas.addEventListener("pointerdown", async (e) => {
+    if (taps.length >= 2 || !bitmap) return;
+    const box = canvas.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const x = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width));
+    const y = Math.min(1, Math.max(0, (e.clientY - box.top) / box.height));
+    taps.push([+x.toFixed(4), +y.toFixed(4)]);
+    tapsDrawn.push([x, y]);
+    draw();                             // the ring, before the photo is sent
+    if (taps.length === 1) prompt.textContent = t("Now tap the filament.");
+    else await measure();
+  });
+  again.addEventListener("click", reset);
+  use.addEventListener("click", () => {
+    apply(result.color.toUpperCase(), picked ? picked.name : "");
+    dialog.close();
+  });
+
+  dialog.append(h("h3", {}, t("Measure colour")), prompt, canvas, answer, h("div", { class: "row" }, again, use), footer,
+    h("menu", {}, h("button", { class: "ghost", type: "button", onclick: () => dialog.close() }, t("Cancel"))));
+  dialog.addEventListener("close", () => {
+    closed = true;
+    if (bitmap && bitmap.close) bitmap.close();
+    dialog.remove();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  reset();
+  drawCatalogue(footer, reset);
+  // A File is no image: decode it once. createImageBitmap turns it upright as the camera held it, the same way
+  // shrinkPhoto does for the copy the server measures, so a tap's fractions point at the same spot in both.
+  createImageBitmap(file).then((img) => {
+    if (closed) {
+      if (img.close) img.close();
+      return;
+    }
+    const scale = Math.min(1, 1024 / Math.max(img.width, img.height));
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    bitmap = img;
+    sizeCanvas();
+  }).catch(() => {
+    if (!closed) prompt.textContent = t("This browser cannot open the photo: use a JPEG.");
+  });
+  window.addEventListener("resize", function resize() {
+    if (closed) window.removeEventListener("resize", resize);
+    else sizeCanvas();
+  });
+}
+
+// The user's colour catalogue: shown below the camera, loaded with a file, removed on request
+async function drawCatalogue(box, after) {
+  let info = { name: null, count: 0 };
+  try {
+    info = await api("/api/colour/catalogue");
+  } catch { /* monitoring only: the catalogue stays unknown */ }
+  const file = h("input", { type: "file", accept: ".csv,.json,text/csv,application/json", hidden: true });
+  file.addEventListener("change", async () => {
+    const chosen = file.files && file.files[0];
+    file.value = "";
+    if (!chosen) return;
+    box.textContent = t("Loading …");
+    try {
+      const r = await api(`/api/colour/catalogue?name=${encodeURIComponent(chosen.name)}`, { method: "PUT", body: chosen });
+      toast(r.skipped ? t("Colour catalogue: {name} ({count} colours, {skipped} rows skipped)", r) : t("Colour catalogue: {name} ({count} colours)", r));
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+    drawCatalogue(box, after);
+  });
+  const loaded = info && info.name;
+  fill(box, h("small", {}, loaded ? t("Colour catalogue: {name} ({count} colours)", info) : t("No colour catalogue loaded")),
+    h("button", { class: "ghost", type: "button", onclick: () => file.click() }, t("Load catalogue…")),
+    loaded ? h("button", { class: "ghost", type: "button", onclick: async () => {
+      try { await api("/api/colour/catalogue", { method: "DELETE" }); } catch (e) { toast(e.message, "warn"); }
+      drawCatalogue(box, after);
+    } }, t("Remove")) : null, file);
+}
+
+// round: spools already saved in this sitting with "Save and next spool" (taking stock of a shelf);
+// preset: values a new spool starts with (material, colour and slot of a spool AMPI asks about)
+function editSpool(sp, round = 0, preset = null) {
+  const v = sp || { name: "", vendor: "", material: "", color: "#808080", color_name: "", diameter: 1.75, density: null, net_weight: 1000, spool_weight: null, remaining: null, printer_id: "", slot: "", notes: "", source: "", ...(preset || {}) };
+  const input = (value, attrs = {}) => h("input", { value: value ?? "", ...attrs });
+  const f = {
+    name: input(v.name), vendor: input(v.vendor), material: input(v.material, { placeholder: "PLA" }),
+    color_name: input(v.color_name),
+    diameter: input(v.diameter, { type: "number", step: "0.05", min: "1" }),
+    density: input(v.density, { type: "number", step: "0.01", min: "0.5", placeholder: "1.24" }),
+    net_weight: input(v.net_weight, { type: "number", step: "1", min: "1", list: "spool-sizes" }),
+    spool_weight: input(v.spool_weight, { type: "number", step: "1", min: "0" }),
+    remaining: input(sp ? v.remaining : "", { type: "number", step: "1", min: "0", placeholder: t("full") }),
+    price: input(v.price, { type: "number", step: "0.01", min: "0" }),
+    price_currency: h("select", {}, h("option", { value: "" }, t("currency of the print costs")),
+      CURRENCY_CODES.map((x) => h("option", { value: x, selected: x === v.price_currency }, x))),
+    notes: input(v.notes),
+  };
+  const colorsEd = colorEditor(v);
+  const slot = h("select", {}, h("option", { value: "" }, t("not in a printer")),
+    slotOptions().map(([value, label]) => h("option", { value, selected: value === `${v.printer_id}|${v.slot}` }, label)));
+  const sizes = h("datalist", { id: "spool-sizes" }, (S.spoolSizes || []).map((g) => h("option", { value: g }, fmtGrams(g))));
+  let source = v.source || "";
+
+  // Catalogue: SpoolmanDB as templates; picking one fills the form
+  const query = h("input", { type: "search", placeholder: t("e.g. Polymaker PLA Pro black") });
+  const hits = h("div", { class: "catalog-hits" });
+  const catalogInfo = h("p", { class: "muted" });
+  function takeOver(e) {
+    f.vendor.value = e.manufacturer; f.material.value = e.material; f.color_name.value = e.name;
+    if ((e.color_hexes || []).length > 1) colorsEd.set(e.color_hex, e.color_hexes, e.color_type);
+    else if (e.color_hex) colorsEd.set(e.color_hex);
+    if (e.diameter) f.diameter.value = e.diameter;
+    if (e.density) f.density.value = e.density;
+    if (e.weight) f.net_weight.value = e.weight;
+    if (e.spool_weight !== null && e.spool_weight !== undefined) f.spool_weight.value = e.spool_weight;
+    f.name.value = `${e.manufacturer} ${e.material} ${e.name}`.trim();
+    source = `spoolmandb:${e.id}`;
+    showTare();
+    catalogInfo.textContent = t("Taken over: {name}", { name: f.name.value });
+  }
+  // A picked hit stays in the list, marked, so another one can still be chosen
+  const hitButton = (e, picked) => h("button", { type: "button", class: "catalog-hit", "aria-pressed": picked ? "true" : "false", onclick: (ev) => {
+    for (const b of hits.querySelectorAll(".catalog-hit")) b.setAttribute("aria-pressed", "false");
+    ev.currentTarget.setAttribute("aria-pressed", "true");
+    takeOver(e);
+  } }, h("i", { class: "swatch", style: `background:${colorFill({ color: e.color_hex, colors: e.color_hexes, color_type: e.color_type }) || "transparent"}` }),
+    h("span", { class: "hit-name" }, `${e.manufacturer} · ${e.material} · ${e.name}`),
+    h("small", { class: "hit-meta muted" }, `⌀ ${e.diameter} mm · ${fmtGrams(e.weight || 0)}${e.spool_weight !== null && e.spool_weight !== undefined ? ` / ${t("empty")} ${e.spool_weight} g` : ""}${spoolType(e.spool_type)}`));
+  const search = async () => {
+    try {
+      const r = await api(`/api/catalog?q=${encodeURIComponent(query.value)}`);
+      catalogInfo.textContent = r.loaded ? `${t("{count} filaments in the catalogue.", { count: r.count })} ${r.attribution}` : t("The catalogue is not downloaded yet.");
+      // Hits only for a search: the empty field would list 40 arbitrary filaments
+      hits.replaceChildren(...(query.value.trim() ? r.results.map((e) => hitButton(e, false)) : []));
+    } catch (e) {
+      catalogInfo.textContent = e.message;
+    }
+  };
+
+  // Label photo: the AI reads the label, the catalogue adds the matching entry with the empty spool weight
+  const takeLabel = (l) => {
+    const colour = [l.product, l.color_name || l.color_name_en].filter(Boolean).join(" ");
+    if (l.manufacturer) f.vendor.value = l.manufacturer;
+    if (l.material) f.material.value = l.material;
+    if (colour) f.color_name.value = colour;
+    if ((l.color_hexes || []).length > 1) colorsEd.set(l.color_hex, l.color_hexes, l.color_type);
+    else if (l.color_hex) colorsEd.set(l.color_hex);
+    if (l.diameter) f.diameter.value = l.diameter;
+    if (l.net_weight) f.net_weight.value = l.net_weight;
+    if (l.spool_weight) f.spool_weight.value = l.spool_weight;
+    f.name.value = [l.manufacturer, l.material, colour].filter(Boolean).join(" ");
+    const range = (a, b) => (a === b ? `${a}` : `${a}–${b}`);
+    const temps = [l.nozzle_min !== null ? t("nozzle {range} °C", { range: range(l.nozzle_min, l.nozzle_max) }) : "",
+      l.bed_min !== null ? t("bed {range} °C", { range: range(l.bed_min, l.bed_max) }) : ""].filter(Boolean).join(", ");
+    if (temps && !f.notes.value) f.notes.value = t("Label: {temps}", { temps });
+    source = "label";
+    showTare();
+  };
+  const showLabel = (r) => {
+    const l = r.label;
+    if (!l.readable) {
+      hits.replaceChildren();
+      catalogInfo.textContent = t("No filament label found in the photo. Try again closer, straight on and with more light.");
+      return;
+    }
+    takeLabel(l);
+    const best = r.matches.find((e) => e.id === r.best);
+    hits.replaceChildren(...r.matches.map((e) => hitButton(e, e === best)));
+    if (best) {
+      takeOver(best);
+      if (l.spool_weight) f.spool_weight.value = l.spool_weight;     // printed on the label: beats the catalogue
+    }
+    const note = best ? t("Taken over: {name}. Check the values; you can pick another entry below.", { name: f.name.value })
+      : !r.catalog ? t("Filled in from the label. Download the catalogue to get the empty spool weight as well.")
+      : r.matches.length ? t("Filled in from the label. Pick the matching entry below for the empty spool weight.")
+      : l.manufacturer ? t("Filled in from the label. “{name}” is not in the catalogue: enter the empty spool weight yourself.", { name: l.manufacturer })
+      : t("Filled in from the label. The manufacturer is not legible: search the catalogue below.");
+    catalogInfo.textContent = `${t("Read by {provider}.", { provider: r.provider })} ${note}`;
+  };
+  const photo = h("input", { type: "file", accept: "image/*", hidden: true });
+  const photoButton = h("button", { class: "ghost", type: "button", onclick: () => photo.click() }, t("Photo of the label"));
+  photo.addEventListener("change", async () => {
+    const file = photo.files && photo.files[0];
+    if (!file) return;
+    photoButton.disabled = true;
+    catalogInfo.textContent = t("The AI is reading the label …");
+    try {
+      showLabel(await api("/api/spools/label", { method: "POST", body: await shrinkPhoto(file) }));
+    } catch (e) {
+      catalogInfo.textContent = e.message;
+    } finally {
+      photo.value = "";
+      photoButton.disabled = false;
+    }
+  });
+  let timer;
+  query.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 300); });
+  const download = h("button", { class: "ghost", type: "button", onclick: async () => {
+    catalogInfo.textContent = t("Loading …");
+    try {
+      await api("/api/catalog/update", { method: "POST" });
+      search();
+    } catch (e) {
+      catalogInfo.textContent = e.message;
+    }
+  } }, t("Download or update the catalogue"));
+  search();
+
+  // OpenSpool NFC tag: read it into the form (or find the spool it belongs to), or write this spool onto a blank tag
+  const nfcStatus = h("p", { class: "muted", role: "status" });
+  let dialog = null;
+  const takeTag = (r) => {
+    const s = r.spool;
+    if (s.vendor) f.vendor.value = s.vendor;
+    if (s.material) f.material.value = s.material;
+    if (s.color) colorsEd.set(s.color);
+    f.name.value = [s.vendor, s.material, f.color_name.value].filter(Boolean).join(" ");
+    const lo = r.temps.min, hi = r.temps.max;
+    const temps = lo !== null && hi !== null ? t("nozzle {range} °C", { range: lo === hi ? `${lo}` : `${lo}–${hi}` })
+      : lo !== null ? t("nozzle from {lo} °C", { lo }) : hi !== null ? t("nozzle up to {hi} °C", { hi }) : "";
+    if (temps && !f.notes.value) f.notes.value = t("Label: {temps}", { temps });
+    source = "nfc";
+    showTare();
+    const match = r.matches[0];
+    if (!sp && match) {
+      nfcStatus.replaceChildren(t("This tag matches “{name}”.", { name: match.name }), " ",
+        h("button", { class: "ghost", type: "button", onclick: () => { const d = dialog; setTimeout(() => editSpool(match), 0); if (d) d.close(); } },
+          t("Open this spool")));
+    } else {
+      nfcStatus.textContent = t("Filled in from the NFC tag.");
+    }
+  };
+  const readButton = h("button", { class: "ghost", type: "button", onclick: async () => {
+    readButton.disabled = true;
+    nfcStatus.textContent = t("Hold the phone to the tag …");
+    try {
+      const tag = await nfcRun(nfcReadTag);
+      nfcStatus.textContent = t("Reading the tag …");
+      takeTag(await api("/api/spools/openspool", { method: "POST", body: tag }));
+    } catch (e) {
+      nfcStatus.textContent = (e && e.message) || String(e);
+    }
+    readButton.disabled = false;
+  } }, t("Read NFC tag"));
+  const writeButton = sp && nfcAvailable() ? h("button", { class: "ghost", type: "button", onclick: async () => {
+    // The tag carries the saved spool: unsaved edits would be lost on another phone
+    const unsaved = [f.name, f.vendor, f.material, f.spool_weight, f.notes];
+    const changed = unsaved.some((el, i) => String(el.value) !== String([sp.name, sp.vendor, sp.material, sp.spool_weight, sp.notes][i] ?? ""))
+      || JSON.stringify(colorsEd.value()) !== JSON.stringify({ color: sp.color, colors: sp.colors || [], color_type: sp.color_type || "single" });
+    if (changed) {
+      nfcStatus.textContent = t("Save the spool first, then write the tag.");
+      return;
+    }
+    writeButton.disabled = true;
+    nfcStatus.textContent = t("Hold the phone to the tag …");
+    try {
+      const data = await api(`/api/spools/${sp.id}/openspool`);
+      const records = [{ recordType: "mime", mediaType: "application/json", data: new TextEncoder().encode(JSON.stringify(data)) }];
+      await nfcRun((signal) => new NDEFReader().write({ records }, { signal }));
+      nfcStatus.textContent = t("Written: the tag now carries {name}.", { name: sp.name });
+    } catch (e) {
+      nfcStatus.textContent = (e && e.message) || String(e);
+    }
+    writeButton.disabled = false;
+  } }, t("Write NFC tag")) : null;
+  const nfcHint = /Android/i.test(navigator.userAgent) && !window.isSecureContext
+    ? h("small", { class: "hint muted" }, t("NFC tags need AMPI over HTTPS, for example through Tailscale.")) : null;
+  const writeHint = sp ? h("small", { class: "hint" }, t("Use a blank NTAG215 or NTAG216 tag.")) : null;
+  const nfcRow = nfcHint || (nfcAvailable()
+    ? h("div", {}, h("div", { class: "row" }, sp ? null : readButton, writeButton, writeHint), nfcStatus)
+    : null);
+
+  const row = (label, el, hint) => h("div", { class: "field" }, labeledField(label, el), hint ? (hint instanceof Node ? hint : h("small", { class: "hint" }, hint)) : null);
+  // Typical empty spool for the chosen size: only a hint, the real value comes from manufacturer, catalogue or scale
+  const tareHint = h("small", { class: "hint" });
+  const showTare = () => {
+    const [card, plastic] = (S.typicalTare || {})[String(Math.round(Number(f.net_weight.value)))] || [];
+    const typical = [card ? t("cardboard ≈ {grams} g", { grams: card }) : "", plastic ? t("plastic ≈ {grams} g", { grams: plastic }) : ""].filter(Boolean).join(", ");
+    tareHint.textContent = typical ? `${t("needed to weigh the rest")} · ${t("typical: {values}", { values: typical })}` : t("needed to weigh the rest");
+  };
+  f.net_weight.addEventListener("input", showTare);
+  showTare();
+  // Colour from a photo: the phone camera, a grey card beside the filament, two taps. The result is approximate
+  // (light and camera change it) and AMPI ships no colour data – only a catalogue the user loads is compared.
+  const measure = h("button", { class: "ghost", type: "button", onclick: () => measureColour((hex, name) => {
+    colorsEd.set(hex.toLowerCase());
+    if (name && !f.color_name.value.trim()) f.color_name.value = name;
+  }) }, t("Measure colour"));
+  const form = h("div", {},
+    round ? h("p", { class: "notice info" }, t("Saved in this round: {count}. Next spool: photo of the label.", { count: round })) : null,
+    sp ? null : h("fieldset", { class: "catalog" }, h("legend", {}, t("From a label photo or the catalogue (SpoolmanDB)")),
+      h("div", { class: "row" }, photoButton, photo, h("small", { class: "hint" }, t("The photo goes to your AI provider and is not stored."))),
+      sp ? null : nfcRow, h("div", { class: "row" }, query, download), catalogInfo, hits),
+    sp ? nfcRow : null,
+    h("div", { class: "row" }, measure, h("small", { class: "hint" }, t("with the phone camera and a grey card"))),
+    h("div", { class: "fields" },
+      row(t("Name"), f.name), row(t("Manufacturer"), f.vendor), row(t("Material"), f.material),
+      h("div", { class: "field" }, labeledField(t("Colour"), colorsEd.el)), row(t("Colour name"), f.color_name), row(t("Diameter (mm)"), f.diameter),
+      row(t("Density (g/cm³)"), f.density), row(t("Spool size: filament when full (g)"), f.net_weight, t("250 g to 10 kg, or any value")),
+      row(t("Empty spool (g)"), f.spool_weight, tareHint),
+      row(t("Filament left (g)"), f.remaining, t("empty = full; for a started spool enter an estimate or use “Weigh the rest” later")),
+      row(t("Price of the spool"), h("div", { class: "row price-row" }, f.price, f.price_currency), t("what you paid; empty = the price list")),
+      row(t("In printer"), slot), row(t("Note"), f.notes)),
+    sizes);
+  dialog = spoolDialog(sp ? t("Edit spool") : t("Add spool"), form, async () => {
+    const [printer_id, slotId] = slot.value ? slot.value.split("|") : ["", ""];
+    const body = { name: f.name.value, vendor: f.vendor.value, material: f.material.value, ...colorsEd.value(),
+      color_name: f.color_name.value, diameter: f.diameter.value, density: f.density.value, net_weight: f.net_weight.value,
+      spool_weight: f.spool_weight.value, remaining: f.remaining.value === "" ? (sp ? sp.remaining : "") : f.remaining.value,
+      printer_id, slot: slotId, notes: f.notes.value, price: f.price.value, price_currency: f.price_currency.value, source };
+    return !!(await spoolCall(sp ? `/api/spools/${sp.id}` : "/api/spools", sp ? "PUT" : "POST", body));
+  }, null, sp ? null : () => editSpool(null, round + 1));
+  // Browsers only open the camera from a tap, so the next round focuses the photo button instead of opening it
+  if (round) setTimeout(() => photoButton.focus(), 50);
+}
+
+/* ---------- Which spool is it? ----------
+   A spool without an RFID tag went into an AMS slot (spool_watch.py): AMPI asks which library spool it is. The spool
+   that came out of the slot comes first, then those of the same material, those not in a printer and the closest
+   colour. "Later" (or Esc) leaves the question on the printer card for this tab. */
+let spoolOpen = null;                    // { key, dialog } of the question shown right now
+const spoolLater = new Set();            // questions put off in this tab
+const questionKey = (q) => `${q.printer_id}|${q.slot}|${q.since}`;
+
+function spoolAsk(s, f) {
+  const q = S.spoolQuestions.find((x) => x.printer_id === s.id && String(x.slot) === String(f.slot));
+  return q && S.access !== "read"
+    ? h("button", { class: "pill warn", type: "button", onclick: () => spoolQuestion(q) }, t("Which spool?")) : null;
+}
+
+function askSpool() {
+  if (spoolOpen || S.access === "read") return;
+  const q = S.spoolQuestions.find((x) => !spoolLater.has(questionKey(x)));
+  if (q) spoolQuestion(q);
+}
+
+const colorGap = (a, b) => {
+  if (!a || !b || a.length !== 7 || b.length !== 7) return 999;
+  return Math.max(...[1, 3, 5].map((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16))));
+};
+
+async function spoolQuestion(q) {
+  if (spoolOpen) return;
+  const key = questionKey(q);
+  const dialog = h("dialog", { class: "panel-dialog spool-dialog" });
+  spoolOpen = { key, dialog };
+  try {
+    S.spools = (await api("/api/spools")).spools;
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  const rank = (sp) => [sp.id === q.previous ? 0 : 1, materialOf(sp) === (q.material || "").toUpperCase() ? 0 : 1,
+    sp.printer_id ? 1 : 0, colorGap(sp.color, q.color)];
+  const spools = [...(S.spools || [])].sort((a, b) => {
+    const x = rank(a), y = rank(b);
+    return x.reduce((d, value, i) => d || value - y[i], 0);
+  });
+  let answered = false;
+  const answer = async (spoolId) => {
+    try {
+      await api("/api/spools/question", { method: "POST", body: { printer_id: q.printer_id, slot: q.slot, spool_id: spoolId } });
+      answered = true;
+      dialog.close();
+      renderFilament();
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  };
+  const hit = (sp) => h("button", { type: "button", class: "catalog-hit", onclick: () => answer(sp.id) },
+    h("i", { class: "swatch", style: `background:${colorFill(sp) || "transparent"}` }),
+    h("span", { class: "hit-name" }, sp.name),
+    h("small", { class: "hit-meta muted" }, [sp.id === q.previous ? t("was in this slot before") : slotName(sp) || t("not in a printer"),
+      `≈ ${fmtGrams(sp.remaining || 0)}`].join(" · ")));
+  dialog.append(h("h3", {}, t("Spool changed: {printer} · {slot}", { printer: q.printer, slot: q.label })),
+    h("p", {}, h("i", { class: "swatch", style: `background:${colorFill(q) || "transparent"}` }), " ",
+      t("A spool without an RFID tag went into this slot. The printer reports {material}. Which spool from the filament library is it?", { material: q.material || "?" })),
+    spools.length ? h("div", { class: "catalog-hits" }, spools.map(hit)) : h("p", { class: "muted" }, t("The filament library is still empty.")),
+    h("menu", {},
+      h("button", { class: "ghost", type: "button", onclick: () => dialog.close() }, t("Later")),
+      h("button", { class: "ghost", type: "button", onclick: () => answer(null) }, t("Ignore")),
+      h("button", { class: "primary", type: "button", onclick: () => {
+        dialog.close();
+        editSpool(null, 0, { material: q.material, color: q.color, colors: q.colors, color_type: q.color_type, printer_id: q.printer_id, slot: q.slot });
+      } }, t("Add new spool"))));
+  dialog.addEventListener("close", () => {
+    if (!answered) spoolLater.add(key);    // the button on the printer card stays
+    dialog.remove();
+    spoolOpen = null;
+    setTimeout(askSpool, 0);
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+}
