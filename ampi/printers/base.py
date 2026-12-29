@@ -51,6 +51,22 @@ class EmergencyStopResult:
         self.ok = None
 
 
+@dataclass
+class ControlResult:
+    """Result of a Marlin pause/resume/cancel (stage B, DECISIONS-B B2). ``confirmed``: the printer
+    confirmed the new state. ``sent``: written/queued but not yet confirmed -- ``ok`` is None (never a
+    failure, never a success), and ``message`` is the text to show. Other drivers return None."""
+
+    outcome: str
+    message: str = ""
+    ok: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.outcome not in ("confirmed", "sent"):
+            raise ValueError("outcome must be 'confirmed' or 'sent'")
+        self.ok = True if self.outcome == "confirmed" else None
+
+
 class PrinterDriver(ABC):
     kind = "base"
 

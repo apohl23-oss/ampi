@@ -200,13 +200,58 @@ def test_control_intent_alone_yields_progress_only():
     assert mr.unsolicited_m27_decision(control_intent="cancel", **kw2) == mr.PROGRESS_ONLY
 
 
-def test_control_deadline_is_15s_and_expiry_resolves_once_as_not_confirmed():
+def test_control_commands_have_no_15s_state_machine_deadline():
+    # Stage B: the 15 s is only the caller's budget in the driver; a control command follows the
+    # ordinary rule (60 s without keep-alives, long cap with them, 10 s inactivity always).
     sm = mp.ReplyStateMachine()
     sm.begin("M25", now=0.0, control=True)
     sm.feed("echo:busy: paused for user", now=14.0)
-    result = sm.check_deadline(16.0)
-    assert result.outcome == "deadline" and result.completed_command == "M25" and "lost reply" in result.error
-    assert sm.check_deadline(99.0) is None and sm.feed("ok").outcome == "drained"   # late ok releases nothing
+    assert sm.check_deadline(16.0) is None                      # past 15 s, keep-alive recent: alive
+    sm.feed("echo:busy: paused for user", now=59.0)
+    assert sm.check_deadline(61.0) is None                      # past 60 s with keep-alives: carried
+    result = sm.check_deadline(69.1)
+    assert result is not None and result.outcome == "deadline"  # inactivity: 10.1 s after last busy
+    sm2 = mp.ReplyStateMachine()
+    sm2.begin("M524", now=0.0, control=True)
+    assert sm2.check_deadline(61.0).outcome == "deadline"       # silent control command: 60 s rule
+
+
+def test_sync_wait_discards_oks_and_other_markers_until_expected_then_synced_once():
+    sm = mp.ReplyStateMachine()
+    sm.begin("M105", now=0.0)
+    result = sm.enter_sync(1.0)
+    assert result.outcome == "superseded" and result.completed_command == "M105" and sm.state == mp.SYNC_WAIT
+    assert sm.enter_sync(2.0).completed_command is None        # resolves a pending command only once
+    sm.expect_marker("AMPI-MARK-3-2", now=2.0)                  # only the last written marker counts
+    assert sm.feed("ok P15 B3", now=2.5).outcome == "sync_discard_ok" and sm.state == mp.SYNC_WAIT
+    assert sm.feed("AMPI-MARK-3-1", now=2.6).outcome == "ignored" and sm.state == mp.SYNC_WAIT
+    assert sm.feed("echo:AMPI-MARK-3-2", now=2.7).outcome == "sync_marker_seen" and sm.state == mp.SYNC_GOT
+    assert sm.feed("AMPI-MARK-3-2", now=2.8).outcome == "ignored" and sm.state == mp.SYNC_GOT
+    result = sm.feed("ok P15 B3", now=2.9)
+    assert result.outcome == "synced" and result.completed_command == "M118 AMPI-MARK-3-2" and sm.state == mp.IDLE
+    assert sm.feed("ok P15 B3", now=3.0).outcome == "noise_ok"   # a later ok is noise, never a second sync
+
+
+def test_sync_wait_busy_keeps_alive_fatal_halts_and_deadline():
+    sm = mp.ReplyStateMachine()
+    sm.enter_sync(0.0)
+    sm.expect_marker("AMPI-MARK-1-1", now=0.0)
+    assert sm.feed("echo:busy: processing", now=9.0).outcome == "ignored"
+    assert sm.check_deadline(11.0) is None                      # busy at 9 s keeps SYNC_WAIT alive
+    assert sm.check_deadline(19.1).outcome == "deadline"        # 10 s silence after the last keep-alive
+    sm2 = mp.ReplyStateMachine()
+    sm2.enter_sync(0.0)
+    sm2.expect_marker("AMPI-MARK-1-1", now=0.0)
+    assert sm2.feed("Error:Printer halted. kill() called!", now=1.0).outcome == "halted"
+    assert sm2.state == mp.HALTED
+    with pytest.raises(RuntimeError):
+        sm2.enter_sync(2.0)                                     # refuses in HALTED
+    sm3 = mp.ReplyStateMachine()
+    sm3.begin("M105", now=0.0)
+    res = sm3.enter_sync(1.0)
+    assert res.completed_command == "M105"
+    with pytest.raises(RuntimeError):
+        sm3.begin("M105", now=1.0)                              # ordinary slot stays taken while syncing
 
 
 def test_one_ordinary_command_at_a_time_and_emergency_halt_aborts_pending():
@@ -334,3 +379,12 @@ def test_only_exact_busy_kinds_reset_inactivity():
         assert sm.check_deadline(10.1) is None
         assert sm.check_deadline(19.1).outcome == "deadline"           # one busy then silence: inactivity
 
+
+
+def test_resync_marker_lines_contain_no_letter_n():
+    # Old Marlin (1.0.x) treats a capital N anywhere as a line number; the marker must avoid it.
+    for generation in (0, 1, 12):
+        for n in range(1, mp.RESYNC_MAX_MARKERS + 1):
+            line = f"M118 AMPI-MARK-{generation}-{n}"
+            assert "N" not in line
+            assert mp.classify_line(f"AMPI-MARK-{generation}-{n}").kind == mp.MARKER

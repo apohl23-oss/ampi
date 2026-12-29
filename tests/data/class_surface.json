@@ -95,6 +95,11 @@
             "has_default": false,
             "kind": "POSITIONAL_OR_KEYWORD",
             "name": "forced"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "text"
           }
         ]
       },

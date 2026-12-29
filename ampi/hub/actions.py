@@ -17,7 +17,7 @@ from ..model import ACTIVE, PrintObject, PrinterState, SPEED_MODES, can_heat
 from ..monitor import Event
 from ..preheat import make_plan
 from ..printers import NotSupported, PrinterDriver, PrinterError
-from ..printers.base import (CALIBRATION_READY, EmergencyStopResult, calibration_label, calibration_plate,
+from ..printers.base import (CALIBRATION_READY, ControlResult, EmergencyStopResult, calibration_label, calibration_plate,
     check_auto_off, check_calibration, check_extrude, check_jog, check_level, check_prompt_answer, check_z_offset,
     plate_label)
 from ..printqueue import check_copies
@@ -513,16 +513,17 @@ class _ActionsMixin:
             if isinstance(result, EmergencyStopResult) and result.outcome == "failed":
                 return tr("{name}: the emergency stop failed: {error} Cut the power at the power switch now.", name=driver.state.name, error=result.error)
             return tr("Done: {action}.", action=description)
+        control_result = None
         if action == "pause":
-            await driver.pause()
+            control_result = await driver.pause()
         elif action == "resume":
             guard = self._guard_for(printer_id, driver, "resume", source, params)
             if self._accepts_guard(driver, "resume"):
-                await driver.resume(guard=guard)
+                control_result = await driver.resume(guard=guard)
             else:
-                await driver.resume()
+                control_result = await driver.resume()
         elif action == "cancel":
-            await driver.cancel()
+            control_result = await driver.cancel()
         elif action == "heaters_off":
             await driver.heaters_off()
             await self.preheater.stop(printer_id)
@@ -608,12 +609,25 @@ class _ActionsMixin:
                                source=source)
         elif action == "plate_clear":                  # its own action event
             return await self.confirm_plate_clear(printer_id, source=source)
+        if isinstance(control_result, ControlResult) and control_result.outcome == "sent":
+            await self._action_event(printer_id, driver.state.name, description, source, forced,
+                                     text=control_result.message)
+            return control_result.message
         if action in QUIET_ACTIONS and source == "user":   # jogging and the light would flood the event list; what
             return tr("Done: {action}.", action=description)  # an AI or MCP client switched is listed
         await self._action_event(printer_id, driver.state.name, description, source, forced)
         return tr("Done: {action}.", action=description)
 
-    async def _action_event(self, printer_id: str, name: str, description: str, source: str, forced: bool) -> None:
+    async def _action_event(self, printer_id: str, name: str, description: str, source: str, forced: bool,
+                            text: str | None = None) -> None:
+        if text is not None:
+            record = Event(printer_id, name, "action", "info", text)
+            self.events.append(record.to_dict())
+            self.db.add_event(record.to_dict())
+            self.webhooks.dispatch(record.to_dict())
+            self.push.dispatch(record.to_dict())
+            await self.broadcast({"type": "event", "event": record.to_dict()})
+            return
         if forced:
             text = tr("Executed (user, G-code check skipped): {action}", action=description)
         elif source == "user":

@@ -228,7 +228,8 @@ class FakeMarlin:
                  busy_interval_s=1.0, print_speed_bps=1000.0, ambient=25.0,
                  bed_ambient=None, advanced_ok=True, port="FAKE", baudrate=115200,
                  caps=None, m524_supported=True, block_readline=False,
-                 read_error=None, m20_hook=None, sd_report_idle=False, heat_busy=True):
+                 read_error=None, m20_hook=None, sd_report_idle=False, heat_busy=True,
+                 sd_abort_gcode="G28XY"):
         if files is None:
             files = [("EXAMPLE1.GCO", 12345), ("EXAMPLE2.GCO", 6789)]
         if isinstance(files, dict):
@@ -289,6 +290,8 @@ class FakeMarlin:
         self._paused = False
         self.sd_report_idle = bool(sd_report_idle)
         self.heat_busy = bool(heat_busy)
+        self.sd_abort_gcode = sd_abort_gcode   # EVENT_GCODE_SD_ABORT lines on an EP M524 abort; None for none
+        self._sd_abort_pending = False         # EP M524 flagged at receive, abort runs at the executing command's end
         self.received: list[str] = []    # every complete host line, in order (F9)
 
     # --- pyserial-shaped surface ---------------------------------------------------------------------------------
@@ -494,6 +497,7 @@ class FakeMarlin:
         self._halted = False
         self._pending = None
         self._busy_at = None
+        self._sd_abort_pending = False
         self._queue.clear()
         self._watch.clear()
         self._next_autoreport = None
@@ -547,6 +551,7 @@ class FakeMarlin:
     def _emit_halt(self, lines) -> None:
         self._halted = True
         self._pending = None
+        self._sd_abort_pending = False
         self._queue.clear()
         self._watch.clear()
         self._next_autoreport = None
@@ -577,7 +582,7 @@ class FakeMarlin:
         if numbered:
             body = numbered.group(2).strip()
         match = _WORD.match(body)
-        if match and match.group(1).upper() == "M" and float(match.group(2)) in (108.0, 112.0, 410.0):
+        if match and match.group(1).upper() == "M" and float(match.group(2)) in (108.0, 112.0, 410.0, 524.0):
             return int(float(match.group(2)))
         return None
 
@@ -613,9 +618,20 @@ class FakeMarlin:
                 return
             self._process(line)
             return
+        if emergency == 524 and self.m524_supported and self.cap("SDCARD") is True:
+            # F7: at receive only a flag. The abort runs when the executing command ends (its own ok first
+            # for a host command), then clears the queue dropping every host line received meanwhile
+            # (M524 itself included: capture 2 shows no M524 ok). Idle queue: abort at once, ok after.
+            if self._pending is not None:
+                self._sd_abort_pending = True
+                return
+            self._run_sd_abort()
+            self._emit(self._ok())
+            return
         if emergency == 410:
             self._pending = None
             self._busy_at = None
+            self._sd_abort_pending = False
             self._queue.clear()
             self._process(line)
             return
@@ -706,7 +722,10 @@ class FakeMarlin:
         """One M27 autoreport, or None (DECISIONS-A 4): a printing/paused job
         reports its byte, nothing at/after EOF; without a job the bench
         (QUIETER) build is silent and sd_report_idle=True sends
-        'Not SD printing' each tick instead."""
+        'Not SD printing' each tick instead. Once an EP M524 is flagged the
+        print stops being reported (fetching stopped) in both idle variants."""
+        if self._sd_abort_pending:
+            return "Not SD printing"
         if self._selected is not None and self._sd_present and self._print_pos < self._selected[1] \
                 and (self._printing or self._paused):
             return f"SD printing byte {int(self._print_pos)}/{self._selected[1]}"
@@ -750,7 +769,23 @@ class FakeMarlin:
             self._next_heat_report = None
             if host:
                 self._emit(self._ok())
+            if self._sd_abort_pending:
+                self._sd_abort_pending = False
+                self._run_sd_abort()          # clears the queue: queued host lines get no ok
+                return
             self._drain_queue()
+
+    def _run_sd_abort(self) -> None:
+        """The deferred EP-M524 abort (F7): drop every queued host line, run the firmware abort G-code's
+        lines if configured, stop the print and close the file."""
+        self._queue.clear()
+        if self.sd_abort_gcode:
+            self._emit(f'echo:enqueueing "{self.sd_abort_gcode}"')
+            self._emit("X:0.00 Y:0.00 Z:5.00 E:0.00 Count X:0 Y:0 Z:2000")
+        self._printing = False
+        self._paused = False
+        self._print_pos = 0
+        self._selected = None
 
     def _apply_print_progress(self, when: float) -> None:
         delta = when - self._now
@@ -874,6 +909,7 @@ class FakeMarlin:
         if code == 410:  # quickstop: discard pending work and everything queued
             self._pending = None
             self._busy_at = None
+            self._sd_abort_pending = False
             self._queue.clear()
         elif code == 92:
             for axis in "XYZE":
@@ -900,6 +936,13 @@ class FakeMarlin:
                     line = (f"echo:  M92 X{self._steps['X']:.2f} Y{self._steps['Y']:.2f} "
                             f"Z{self._steps['Z']:.2f} E{self._steps['E']:.2f}")
                 self._emit(line)
+        elif code == 118:
+            # F8: bare text replies bare; M118 E1 <text> replies echo:<text> (capture 3).
+            text = rest.strip()
+            if text == "E1" or text.startswith("E1 "):
+                self._emit(f"echo:{text[2:].strip()}")
+            else:
+                self._emit(text)
         elif code == 110:
             self._last_line = int(params.get("N", 0))
         elif code == 155:

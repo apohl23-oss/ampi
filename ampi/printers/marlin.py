@@ -24,8 +24,9 @@ from .. import marlin_protocol as mp
 from .. import usb
 from ..i18n import N_, tr
 from ..model import Alert, Heater, PrinterState
+from . import marlin_control as mc
 from . import marlin_reports as mr
-from .base import (EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, UnsafeFilename)
+from .base import (ControlResult, EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, UnsafeFilename)
 
 log = logging.getLogger(__name__)
 
@@ -230,6 +231,13 @@ class MarlinPrinter(PrinterDriver):
         self._m27_due_now = False
         self._unsolicited_sd_seq = 0
         self._seed_task: asyncio.Task | None = None
+        self._control_task: asyncio.Task | None = None
+        self._control_kind = ""
+        self._control_stage = ""        # queued | sent | confirm while a control task runs
+        self._control_waiting = False   # pollers start nothing new while True
+        self._control_detached = False  # the caller already returned a sent/queued result
+        self._cancel_epoch = 0          # bumped by an EP cancel; pause/resume tasks see it as superseded
+        self._sync_future: asyncio.Future | None = None
         self._actions_since_m27: list[str] = []
         self._listing: list[dict] = []
         self._listing_generation = 0
@@ -279,6 +287,13 @@ class MarlinPrinter(PrinterDriver):
         self._last_temp_report_at = None
         self._m27_due_now = False
         self._unsolicited_sd_seq = 0
+        self._control_task = None
+        self._control_kind = ""
+        self._control_stage = ""
+        self._control_waiting = False
+        self._control_detached = False
+        self._cancel_epoch = 0
+        self._sync_future = None
         self._actions_since_m27.clear()
         self.action_evidence = []
         self._drop_listing()
@@ -391,6 +406,12 @@ class MarlinPrinter(PrinterDriver):
                 self._seed_task.cancel()
                 await asyncio.gather(self._seed_task, return_exceptions=True)
             self._seed_task = None
+            # Last resort only (DECISIONS-B B1): a control task is normally never cancelled; close()
+            # is the one place that may, after the pending future above was failed.
+            if self._control_task is not None and not self._control_task.done():
+                self._control_task.cancel()
+                await asyncio.gather(self._control_task, return_exceptions=True)
+            self._control_task = None
             self._stop_event.set()
             if self._queue is not None:
                 while True:                     # free a slot in case the reader waits on queue.put()
@@ -605,7 +626,7 @@ class MarlinPrinter(PrinterDriver):
                 self.state.status = "standby"
                 self.state.error = ""
                 stale = {"fatal", "link_lost", "lost_reply", "reader_stuck", "port_stuck", "emergency_stop",
-                         "emergency_stop_failed", "prompt"}
+                         "emergency_stop_failed", "prompt", "control_unconfirmed"}
                 self.state.alerts = [a for a in self.state.alerts
                                      if a.key not in stale and not a.key.startswith("action:")]
                 if self._thermal_alert_text:
@@ -661,7 +682,7 @@ class MarlinPrinter(PrinterDriver):
         try:
             if self.caps.get("AUTOREPORT_TEMP") is True and not self._seed_stale(generation):
                 outcome = await self._send_ordinary(f"M155 S{TEMP_AUTOREPORT_S}", generation=generation)
-                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted"):
+                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted", "superseded"):
                     return
                 if self._seed_stale(generation):
                     return
@@ -675,7 +696,7 @@ class MarlinPrinter(PrinterDriver):
             if (self.caps.get("AUTOREPORT_SD_STATUS") is True and self._sd_refusal() == ""
                     and not self._seed_stale(generation)):
                 outcome = await self._send_ordinary(f"M27 S{SD_AUTOREPORT_S}", generation=generation)
-                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted"):
+                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted", "superseded"):
                     return
                 if self._seed_stale(generation):
                     return
@@ -685,7 +706,7 @@ class MarlinPrinter(PrinterDriver):
             if self._sd_refusal() == "" and not self._seed_stale(generation):
                 sd_seq = self._unsolicited_sd_seq
                 outcome = await self._send_ordinary("M27", generation=generation)
-                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted"):
+                if outcome.outcome in ("not_confirmed", "disconnected", "halted", "aborted", "superseded"):
                     return
                 if self._seed_stale(generation):
                     return
@@ -880,6 +901,14 @@ class MarlinPrinter(PrinterDriver):
             elif parsed.kind == mp.PROMPT:
                 self._handle_prompt(parsed)
         self._handle_unsolicited(line, now)
+        if result.outcome in ("sync_discard_ok", "sync_marker_seen"):
+            return
+        if result.outcome == "synced":
+            fut, self._sync_future = self._sync_future, None
+            if fut is not None and not fut.done():
+                fut.set_result("synced")
+            self.publish()
+            return
         if result.outcome == "error_seen":
             self.publish()
             return
@@ -895,6 +924,9 @@ class MarlinPrinter(PrinterDriver):
                 error = result.error or tr("The printer stopped with a fatal error.")
                 self._resolve_pending(CommandOutcome("halted", result.completed_command,
                                                      list(pending.lines) if pending else [], error))
+                fut, self._sync_future = self._sync_future, None
+                if fut is not None and not fut.done():
+                    fut.set_result("halted")
                 self._fatal_halt(error)
             self.publish()
 
@@ -1103,7 +1135,10 @@ class MarlinPrinter(PrinterDriver):
                     reason = timeout_reason or tr("No reply in time (lost reply): the command {command} was not "
                                                   "confirmed. The connection was closed; connect again explicitly.",
                                                   command=command)
-                    if control:
+                    if control and command.startswith("M524"):
+                        # M524 was written: never "the action did not happen" (L2, review ruling).
+                        reason = mc.resync_lost_text(self.cfg.get("name") or self.cfg.get("id") or "")
+                    elif control:
                         reason = tr("The control command {command} was not confirmed in time (lost reply); the "
                                     "action did not happen. The connection was closed; connect again explicitly.",
                                     command=command)
@@ -1182,6 +1217,8 @@ class MarlinPrinter(PrinterDriver):
     # nothing waits on this lock while the pollers run: every caller checks locked() first and answers "busy", and
     # the one blocking caller (M115 in connect) runs before the pollers start.
     async def _poll_temp(self, generation: int) -> None:
+        if self._control_waiting:
+            return
         if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
             return
         await self._ordinary_lock.acquire()
@@ -1200,6 +1237,8 @@ class MarlinPrinter(PrinterDriver):
             self._ordinary_lock.release()
 
     async def _poll_position(self, generation: int) -> None:
+        if self._control_waiting:
+            return
         if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
             return
         await self._ordinary_lock.acquire()
@@ -1217,6 +1256,8 @@ class MarlinPrinter(PrinterDriver):
             self._ordinary_lock.release()
 
     async def _poll_m27(self, generation: int) -> None:
+        if self._control_waiting:
+            return
         if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
             return
         await self._ordinary_lock.acquire()
@@ -1226,6 +1267,8 @@ class MarlinPrinter(PrinterDriver):
                 return
             sd_seq = self._unsolicited_sd_seq
             outcome = await self._send_ordinary("M27", generation=generation, _lock_held=True)
+            if outcome.outcome == "superseded":
+                return                      # EP cancel took over: no job-state change from this poll
             card_error = self._card_error(outcome.lines)
             if outcome.outcome not in ("ok", "error") and not card_error:
                 # A lost reply, a halt or a lost link: the path that resolved the command already set the state and
@@ -1268,7 +1311,23 @@ class MarlinPrinter(PrinterDriver):
         finally:
             self._ordinary_lock.release()
 
-    # --- emergency path (the only priority write) ----------------------------------------------------
+    # --- emergency path (the only priority writes) ---------------------------------------------------
+
+    def _priority_write(self, payload: bytes, mid=None) -> str:
+        """One priority write (M112 / EP M524) under the write lock. Returns ok | lock_timeout | closed;
+        a write exception propagates. ``mid`` runs synchronously under the lock just before the write:
+        the EP cancel enters SYNC and resolves the pending command there, with no await in between."""
+        if not self._write_lock.acquire(timeout=EMERGENCY_LOCK_S):
+            return "lock_timeout"
+        try:
+            if self._port is None or not self._accept_writes:
+                return "closed"
+            if mid is not None:
+                mid()
+            self._port.write(payload)
+            return "ok"
+        finally:
+            self._write_lock.release()
 
     async def emergency_stop(self) -> EmergencyStopResult:
         name = self.cfg.get("name") or self.cfg.get("id")
@@ -1279,21 +1338,17 @@ class MarlinPrinter(PrinterDriver):
         if port is None or not self._accept_writes or self._faulted or self._closing:
             result = self._emergency_failed(tr("The port is not open: switch the printer off at the power switch."))
             return result
-        acquired = self._write_lock.acquire(timeout=EMERGENCY_LOCK_S)
-        if not acquired:
-            result = self._emergency_failed(tr("The emergency stop could not be written in time: switch the printer "
-                                                "off at the power switch."))
-            return result
         try:
-            if self._port is None or not self._accept_writes:
-                return self._emergency_failed(tr("The port is not open: switch the printer off at the power "
-                                                  "switch."))
-            port.write(b"M112\r\n")
+            status = self._priority_write(b"M112\r\n")
         except Exception as exc:
             return self._emergency_failed(tr("The emergency stop could not be written ({error}): switch the printer "
                                               "off at the power switch.", error=_clean(exc, 120)))
-        finally:
-            self._write_lock.release()
+        if status == "lock_timeout":
+            return self._emergency_failed(tr("The emergency stop could not be written in time: switch the printer "
+                                             "off at the power switch."))
+        if status == "closed":
+            return self._emergency_failed(tr("The port is not open: switch the printer off at the power "
+                                             "switch."))
         # Written: atomically halt the state machine, abort any pending command, clear the queue.
         result = self._sm.emergency_halt()
         if self._pending is not None:
@@ -1377,8 +1432,10 @@ class MarlinPrinter(PrinterDriver):
         return PrinterError(tr("No SD card: the printer could not open the card."))
 
     async def _mount_sd(self, generation: int) -> None:
-        self._drop_listing()
         outcome = await self._send_ordinary("M21", generation=generation, _lock_held=True)
+        if outcome.outcome == "superseded":
+            raise mc.Superseded()         # silent unwind: listing and state stay as they were
+        self._drop_listing()
         if outcome.outcome != "ok":
             self._drop_listing()
             raise PrinterError(outcome.error or tr("The SD card could not be mounted."))
@@ -1387,6 +1444,8 @@ class MarlinPrinter(PrinterDriver):
 
     async def _fresh_m20(self, generation: int) -> list[dict]:
         outcome = await self._send_ordinary("M20", generation=generation, _lock_held=True)
+        if outcome.outcome == "superseded":
+            raise mc.Superseded()         # silent unwind: listing and state stay as they were
         if outcome.outcome != "ok" or self._card_error(outcome.lines):
             if outcome.outcome == "ok" or self._card_error(outcome.lines):
                 raise self._no_card_error()
@@ -1407,10 +1466,13 @@ class MarlinPrinter(PrinterDriver):
             if not self._connected or self._faulted:
                 raise PrinterError(tr("The printer is not connected."))
             generation = self._generation
-            await self._mount_sd(generation)
-            if generation != self._generation:
-                raise PrinterError(tr("The connection changed; the SD card list was not loaded."))
-            entries = await self._fresh_m20(generation)
+            try:
+                await self._mount_sd(generation)
+                if generation != self._generation:
+                    raise PrinterError(tr("The connection changed; the SD card list was not loaded."))
+                entries = await self._fresh_m20(generation)
+            except mc.Superseded:
+                return self._current_listing()   # an EP cancel took over: silently keep the old listing
             self.publish()
             return entries
         finally:
@@ -1446,6 +1508,8 @@ class MarlinPrinter(PrinterDriver):
                 if generation != self._generation:
                     raise PrinterError(tr("the connection changed"))
                 entries = await self._fresh_m20(generation)
+            except mc.Superseded:
+                return                      # an EP cancel took over: unwind silently, nothing started
             except PrinterError as exc:
                 raise PrinterError(tr("{name}: {file} was not started – {error}", name=name, file=selected,
                                       error=exc)) from exc
@@ -1460,6 +1524,8 @@ class MarlinPrinter(PrinterDriver):
                 raise PrinterError(tr("{name}: {file} was not started – {error}", name=name, file=selected,
                                       error=exc)) from exc
             outcome = await self._send_ordinary(f"M23 {match['name']}", generation=generation, _lock_held=True)
+            if outcome.outcome == "superseded":
+                return                      # silent unwind, no listing drop, no error text
             if outcome.outcome != "ok" or self._card_error(outcome.lines):
                 if self._card_error(outcome.lines):
                     self._drop_listing()
@@ -1477,6 +1543,8 @@ class MarlinPrinter(PrinterDriver):
                 raise PrinterError(tr("{name}: the file was selected but not started – {error}", name=name,
                                       error=exc)) from exc
             outcome = await self._send_ordinary("M24", generation=generation, _lock_held=True)
+            if outcome.outcome == "superseded":
+                return                      # silent unwind, no listing drop, no error text
             if outcome.outcome != "ok" or self._card_error(outcome.lines):
                 if self._card_error(outcome.lines):
                     self._drop_listing()
@@ -1495,9 +1563,17 @@ class MarlinPrinter(PrinterDriver):
         finally:
             self._ordinary_lock.release()
 
-    async def _confirm_m27(self, generation: int) -> None:
+    async def _confirm_m27(self, generation: int, epoch: int | None = None) -> None:
         intent = self._control_intent
         outcome = await self._send_ordinary("M27", control=True, generation=generation, _lock_held=True)
+        if outcome.outcome == "superseded":
+            raise mc.Superseded()
+        # Ownership re-check right after the awaited send, before any mutation or publish: an EP cancel
+        # (epoch bump) or a generation change may have landed while this M27 was in flight.
+        if epoch is not None and epoch != self._cancel_epoch:
+            raise mc.Superseded()
+        if generation != self._generation:
+            raise PrinterError(tr("The printer is not connected."))
         if outcome.outcome != "ok":
             self._clear_control_state()
             raise PrinterError(outcome.error or tr("The confirming M27 got no answer."))
@@ -1530,6 +1606,8 @@ class MarlinPrinter(PrinterDriver):
         byte 0 (bench capture, Marlin 2.1); an M24 would start that file without AMPI's check, so it does not count.
         Called with the ordinary lock held."""
         outcome = await self._send_ordinary("M27", generation=generation, _lock_held=True)
+        if outcome.outcome == "superseded":
+            raise mc.Superseded()
         if self._card_error(outcome.lines):
             self._drop_listing()
             raise self._no_card_error()
@@ -1541,115 +1619,446 @@ class MarlinPrinter(PrinterDriver):
                 return report.printing and bool(report.current_bytes)
         return False
 
-    async def pause(self) -> None:
-        self._require_sd()
-        self._require_connected()
-        name = self.cfg.get("name") or self.cfg.get("id") or ""
-        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
-            raise PrinterError(tr("{name}: the print was not paused – the printer is busy.", name=name))
-        await self._ordinary_lock.acquire()
-        try:
-            if not self._connected or self._faulted:
-                raise PrinterError(tr("The printer is not connected."))
-            generation = self._generation
-            previous = self.state.status
-            if not self._sd_print_active and not await self._started_print_on_card(generation):
-                raise PrinterError(tr("{name}: no SD print is running – nothing was paused.", name=name))
-            self._control_intent = "pause"
-            self._actions_since_m27.clear()
-            self._job_state_unknown = True
-            self.state.status = "unknown"
-            outcome = await self._send_ordinary("M25", control=True, generation=generation, _lock_held=True)
-            if outcome.outcome != "ok" or self._card_error(outcome.lines):
-                if self._card_error(outcome.lines):
-                    self._drop_listing()
-                    raise self._no_card_error()
-                self._job_state_unknown = False
-                self._control_intent = ""
-                self.state.status = previous
-                self.publish()
-                raise PrinterError(outcome.error or tr("The printer did not accept M25."))
-            self.publish()
-            await self._confirm_m27(generation)
-        finally:
-            self._ordinary_lock.release()
+    # --- control commands (stage B, DECISIONS-B B1/B3): one task owns one operation ---------------------
 
-    async def resume(self, guard=None) -> None:
+    def _printer_name(self) -> str:
+        return self.cfg.get("name") or self.cfg.get("id") or ""
+
+    def _stale(self, generation: int, epoch: int | None = None) -> bool:
+        return (generation != self._generation or self._closing or self._faulted or not self._connected
+                or self._sm.state == mp.HALTED or (epoch is not None and epoch != self._cancel_epoch))
+
+    def _stale_result(self, kind: str, epoch: int) -> PrinterError:
+        if kind in ("pause", "resume") and epoch != self._cancel_epoch:
+            return PrinterError(mc.superseded_text(kind, self._printer_name()))
+        return PrinterError(tr("The printer is not connected."))
+
+    def _superseded_result(self, kind: str) -> PrinterError:
+        if kind in ("pause", "resume"):
+            return PrinterError(mc.superseded_text(kind, self._printer_name()))
+        return PrinterError(tr("The printer is not connected."))
+
+    async def _await_control(self, task: asyncio.Task, kind: str) -> ControlResult:
+        """The caller waits at most the 15 s budget; the control task itself is never cancelled here."""
+        started = self._clock.now()
+        while not task.done():
+            if self._clock.now() - started >= mp.CONTROL_DEADLINE_S:
+                self._control_detached = True
+                if self._control_stage == "queued":
+                    return ControlResult("sent", mc.queued_text(kind, self._printer_name()))
+                return ControlResult("sent", mc.sent_text(kind, self._printer_name()))
+            # Race the task against a clock chunk (as _send_ordinary does): a task that finishes at once
+            # must not wait for a fake-clock advance that may never come.
+            sleeper = asyncio.create_task(self._clock.sleep(LOCK_CHUNK_S))
+            done, _ = await asyncio.wait({task, sleeper}, return_when=asyncio.FIRST_COMPLETED)
+            if sleeper not in done:
+                sleeper.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await sleeper
+        if task.cancelled():
+            raise PrinterError(tr("The printer is not connected."))
+        try:
+            result = task.result()
+        except asyncio.CancelledError:
+            raise PrinterError(tr("The printer is not connected.")) from None
+        if isinstance(result, PrinterError):
+            raise result
+        return result
+
+    async def _start_control(self, kind: str, guard=None) -> ControlResult:
         self._require_sd()
         self._require_connected()
-        name = self.cfg.get("name") or self.cfg.get("id") or ""
-        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
-            raise PrinterError(tr("{name}: the print was not resumed – the printer is busy.", name=name))
-        await self._ordinary_lock.acquire()
+        name = self._printer_name()
+        task = self._control_task
+        if task is not None and not task.done():
+            if kind == "cancel" and self.caps.get("EMERGENCY_PARSER") is True and self._control_kind in ("pause", "resume"):
+                self._cancel_epoch += 1       # synchronous supersede signal for the running pause/resume
+            else:
+                raise PrinterError(mc.refused_text(kind, name, self._control_kind))
+        generation = self._generation
+        epoch = self._cancel_epoch
+        self._control_kind = kind
+        self._control_stage = "queued"
+        self._control_waiting = True          # set synchronously before the task starts: pollers start nothing
+        self._control_detached = False
+        task = asyncio.create_task(self._control_run(kind, guard, generation, epoch))
+        self._control_task = task
+        return await self._await_control(task, kind)
+
+    async def _sleep_or_future(self, fut) -> None:
+        """Sleep one clock chunk, but wake at once when ``fut`` completes (a fake clock may not advance
+        while a direct caller awaits the control operation)."""
+        sleeper = asyncio.create_task(self._clock.sleep(LOCK_CHUNK_S))
+        done, _ = await asyncio.wait({fut, sleeper}, return_when=asyncio.FIRST_COMPLETED)
+        if sleeper not in done:
+            sleeper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sleeper
+
+    def _halt_truth(self) -> str | None:
+        """The fatal-halt / emergency-stop outcome, if one already owns the state (review round: a halt
+        or M112 is stronger than a resync L2 and must never be overwritten by it)."""
+        if any(a.key in ("fatal", "emergency_stop", "emergency_stop_failed") for a in self.state.alerts) \
+                or self.state.status == "error":
+            return self.state.message or tr("The printer stopped with a fatal error.")
+        return None
+
+    def _lose_link(self, text: str) -> None:
+        self._sm.halt(text)
+        self._faulted = True
+        self._connected = False
+        self._accept_writes = False
+        self.state.online = False
+        self.state.status = "offline"
+        self.state.message = text
+        self._add_alert("lost_reply", "critical", text)
+        self.publish()
+        self._schedule_close()
+
+    def _clear_control_alert(self) -> None:
+        if any(a.key == "control_unconfirmed" for a in self.state.alerts):
+            self.state.alerts = [a for a in self.state.alerts if a.key != "control_unconfirmed"]
+            self.publish()
+
+    async def _control_run(self, kind: str, guard, generation: int, epoch: int):
+        """Runs one whole control operation; returns a ControlResult or a PrinterError, never raises."""
+        acquired = False
         try:
-            if not self._connected or self._faulted:
-                raise PrinterError(tr("The printer is not connected."))
-            generation = self._generation
+            if kind == "cancel" and self.caps.get("EMERGENCY_PARSER") is True:
+                try:
+                    return await self._control_run_ep_cancel(generation)
+                except asyncio.CancelledError:
+                    # close() is the one canceller (last resort): M524 was already written, so the
+                    # honest outcome is still L2, never a bare cancelled/not-connected.
+                    current = asyncio.current_task()
+                    if current is not None and hasattr(current, "uncancel"):
+                        current.uncancel()
+                    if self._control_stage in ("sent", "confirm"):
+                        halt_text = self._halt_truth()
+                        if halt_text is not None:
+                            return PrinterError(halt_text)
+                        return PrinterError(mc.resync_lost_text(self._printer_name()))
+                    raise
+            name = self._printer_name()
+            epoched = epoch if kind != "cancel" else None
+            guard_done = False
+            if kind == "resume" and self._sd_print_active:
+                # Guard first, without the slot: an external guard must not hold the ordinary lock
+                # while it waits (review item 4). The M27 precondition is already known here.
+                try:
+                    await self._call_guard(guard, name)
+                except Exception as exc:
+                    if self._stale(generation, epoched):
+                        return self._stale_result(kind, epoch)
+                    return PrinterError(tr("{name}: the print was not resumed – {error}", name=name, error=exc))
+                guard_done = True
+                if self._stale(generation, epoched):
+                    return self._stale_result(kind, epoch)
+            while self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+                if self._stale(generation, epoched):
+                    return self._stale_result(kind, epoch)
+                await self._clock.sleep(LOCK_CHUNK_S)
+            if self._stale(generation, epoched):
+                return self._stale_result(kind, epoch)
+            await self._ordinary_lock.acquire()
+            acquired = True
+            if self._stale(generation, epoched):
+                return self._stale_result(kind, epoch)
             previous = self.state.status
-            if not self._sd_print_active and not await self._started_print_on_card(generation):
-                raise PrinterError(tr("{name}: there is no started SD print to resume – nothing was resumed.",
-                                      name=name))
             try:
-                await self._call_guard(guard, name)
-            except Exception as exc:
-                raise PrinterError(tr("{name}: the print was not resumed – {error}", name=name, error=exc)) from exc
-            self._control_intent = "resume"
+                started = self._sd_print_active or await self._started_print_on_card(generation)
+            except mc.Superseded:
+                return self._superseded_result(kind)
+            except PrinterError as exc:
+                return exc
+            if self._stale(generation, epoched):
+                return self._stale_result(kind, epoch)
+            if not started:
+                return PrinterError(mc.no_print_text(kind, name))
+            if kind == "resume" and not guard_done:
+                try:
+                    await self._call_guard(guard, name)
+                except mc.Superseded:
+                    return self._superseded_result(kind)
+                except Exception as exc:
+                    if self._stale(generation, epoched):
+                        return self._stale_result(kind, epoch)
+                    return PrinterError(tr("{name}: the print was not resumed – {error}", name=name, error=exc))
+                if self._stale(generation, epoched):
+                    return self._stale_result(kind, epoch)
+            self._control_intent = kind
             self._actions_since_m27.clear()
             self._job_state_unknown = True
             self.state.status = "unknown"
-            outcome = await self._send_ordinary("M24", control=True, generation=generation, _lock_held=True)
-            if outcome.outcome != "ok" or self._card_error(outcome.lines):
-                if self._card_error(outcome.lines):
-                    self._drop_listing()
-                    raise self._no_card_error()
+            self._control_stage = "sent"
+            command = mc.COMMANDS[kind]
+            outcome = await self._send_ordinary(command, control=True, generation=generation, _lock_held=True)
+            if outcome.outcome == "superseded":
+                return self._superseded_result(kind)
+            if outcome.outcome == "not_confirmed":
+                # Lost reply. For M524 the _send path already closed with the L2 text (M524 was written).
+                return PrinterError(outcome.error or tr("The printer did not accept M25."))
+            if self._stale(generation, epoched):
+                return self._stale_result(kind, epoch)
+            if self._card_error(outcome.lines):
+                self._drop_listing()
+                card_error = self._no_card_error()
+                if self._control_detached:
+                    self._add_alert("control_unconfirmed", "critical",
+                                    mc.unconfirmed_text(kind, name, str(card_error)))
+                    self.publish()
+                return card_error
+            if outcome.outcome != "ok":
+                if kind == "cancel" and outcome.outcome == "error" and "unknown command" in (outcome.error or "").lower():
+                    self._job_state_unknown = False
+                    self._control_intent = ""
+                    self.state.status = previous
+                    self.publish()
+                    return PrinterError(tr("{name}: the firmware does not know M524 (older firmware): the print was not "
+                                          "stopped. Pause it with M25 and stop it at the printer's display or power switch.",
+                                          name=name))
+                if kind == "cancel":
+                    # M524 was written and answered with an error: never "did not happen" — L2.
+                    text = mc.resync_lost_text(name)
+                    self._lose_link(text)
+                    return PrinterError(text)
                 self._job_state_unknown = False
                 self._control_intent = ""
                 self.state.status = previous
                 self.publish()
-                raise PrinterError(outcome.error or tr("The printer did not accept M24."))
+                fallback = {"M25": tr("The printer did not accept M25."), "M24": tr("The printer did not accept M24."),
+                            "M524": tr("The printer did not accept M524.")}[command]
+                error_text = outcome.error or fallback
+                if self._control_detached:
+                    self._add_alert("control_unconfirmed", "critical", mc.unconfirmed_text(kind, name, error_text))
+                    self.publish()
+                return PrinterError(error_text)
             self.publish()
-            await self._confirm_m27(generation)
+            try:
+                await self._confirm_m27(generation, epoched)
+            except mc.Superseded:
+                return self._superseded_result(kind)
+            except PrinterError as exc:
+                if kind == "cancel" and (self._faulted or not self._connected):
+                    # Confirming M27 lost on the wire after M524 was written: L2, never "did not happen".
+                    text = mc.resync_lost_text(name)
+                    self._lose_link(text)
+                    return PrinterError(text)
+                if self._stale(generation, epoched):
+                    return self._stale_result(kind, epoch)
+                if self._control_detached:
+                    self._add_alert("control_unconfirmed", "critical", mc.unconfirmed_text(kind, name, str(exc)))
+                    self.publish()
+                return exc
+            if self._stale(generation, epoched):
+                return self._stale_result(kind, epoch)
+            self._clear_control_alert()
+            return ControlResult("confirmed")
+        except asyncio.CancelledError:
+            raise
+        except mc.Superseded:
+            return self._superseded_result(kind)
+        except PrinterError as exc:
+            return exc
         finally:
-            self._ordinary_lock.release()
+            if acquired and self._ordinary_lock.locked():
+                self._ordinary_lock.release()
+            if self._control_task is asyncio.current_task():
+                self._control_waiting = False
+                self._control_stage = ""
+                self._control_kind = ""
+                self._control_detached = False
 
-    async def cancel(self) -> None:
-        self._require_sd()
-        self._require_connected()
-        name = self.cfg.get("name") or self.cfg.get("id") or ""
-        if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
-            raise PrinterError(tr("{name}: the print was not cancelled – the printer is busy.", name=name))
-        await self._ordinary_lock.acquire()
+    async def _control_run_ep_cancel(self, generation: int):
+        """Emergency-parser cancel (B3): priority M524 write, then M118-marker resync, then confirming M27.
+        Manages its own ordinary lock; the caller (_control_run) clears the control flags."""
+        name = self._printer_name()
+        lock_held = False
         try:
-            if not self._connected or self._faulted:
-                raise PrinterError(tr("The printer is not connected."))
-            generation = self._generation
-            previous = self.state.status
+            if not self._sd_print_active:
+                while self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
+                    if self._stale(generation):
+                        return PrinterError(tr("The printer is not connected."))
+                    await self._clock.sleep(LOCK_CHUNK_S)
+                await self._ordinary_lock.acquire()
+                lock_held = True
+                if self._stale(generation):
+                    return PrinterError(tr("The printer is not connected."))
+                try:
+                    started = await self._started_print_on_card(generation)
+                except mc.Superseded:
+                    return PrinterError(tr("The printer is not connected."))
+                except PrinterError as exc:
+                    return exc
+                if self._stale(generation):
+                    return PrinterError(tr("The printer is not connected."))
+                if not started:
+                    return PrinterError(mc.no_print_text("cancel", name))
+            self._cancel_epoch += 1
+            epoch = self._cancel_epoch
+            if self._stale(generation):
+                return PrinterError(tr("The printer is not connected."))
+            snapshot = (self.state.status, self._control_intent, self._job_state_unknown,
+                        list(self._actions_since_m27))
             self._control_intent = "cancel"
             self._actions_since_m27.clear()
             self._job_state_unknown = True
             self.state.status = "unknown"
-            outcome = await self._send_ordinary("M524", control=True, generation=generation, _lock_held=True)
-            if outcome.outcome == "error" and "unknown command" in (outcome.error or "").lower():
-                self._job_state_unknown = False
-                self._control_intent = ""
-                self.state.status = previous
-                self.publish()
-                raise PrinterError(tr("{name}: the firmware does not know M524 (older firmware): the print was not "
-                                      "stopped. Pause it with M25 and stop it at the printer's display or power switch.",
-                                      name=name))
-            if outcome.outcome != "ok" or self._card_error(outcome.lines):
-                if self._card_error(outcome.lines):
-                    self._drop_listing()
-                    raise self._no_card_error()
-                self._job_state_unknown = False
-                self._control_intent = ""
-                self.state.status = previous
-                self.publish()
-                raise PrinterError(outcome.error or tr("The printer did not accept M524."))
-            self.publish()
-            await self._confirm_m27(generation)
+            self._control_stage = "sent"
+            now = self._clock.now()
+
+            def _enter_sync() -> None:
+                self._sm.enter_sync(now)
+                if self._pending is not None:
+                    pending, self._pending = self._pending, None
+                    if not pending.future.done():
+                        pending.future.set_result(CommandOutcome("superseded", pending.command,
+                                                                 list(pending.lines), ""))
+
+            try:
+                status = self._priority_write(b"M524\r\n", mid=_enter_sync)
+            except Exception as exc:
+                text = mc.write_failed_text(name, _clean(exc, 160))
+                self._lose_link(text)
+                return PrinterError(text)
+            if status in ("lock_timeout", "closed"):
+                # Nothing was written (W1): the job state is exactly as before the attempt.
+                self.state.status, self._control_intent, self._job_state_unknown, actions = snapshot
+                self._actions_since_m27[:] = actions
+                if status == "lock_timeout":
+                    return PrinterError(mc.write_timeout_text(name))
+                return PrinterError(tr("The printer is not connected."))
+            if not lock_held:
+                while self._ordinary_lock.locked():
+                    halt_text = self._halt_truth()
+                    if halt_text is not None:
+                        return PrinterError(halt_text)
+                    if self._stale(generation):
+                        text = mc.resync_lost_text(name)
+                        if not self._closing and generation == self._generation:
+                            self._lose_link(text)
+                        return PrinterError(text)
+                    if self._sm.check_deadline(self._clock.now()) is not None:
+                        text = mc.resync_lost_text(name)
+                        self._lose_link(text)
+                        return PrinterError(text)
+                    await self._clock.sleep(LOCK_CHUNK_S)
+                await self._ordinary_lock.acquire()
+                lock_held = True
+            synced = False
+            fut = None
+            for n in range(1, mc.RESYNC_MAX_MARKERS + 1):
+                marker = f"AMPI-MARK-{generation}-{n}"
+                fut = asyncio.get_running_loop().create_future()
+                self._sync_future = fut
+                now = self._clock.now()
+                try:
+                    self._sm.expect_marker(marker, now)
+                    self._write_ordinary(f"M118 {marker}")
+                except Exception:
+                    halt_text = self._halt_truth()
+                    if halt_text is not None:
+                        return PrinterError(halt_text)
+                    text = mc.resync_lost_text(name)
+                    self._lose_link(text)
+                    return PrinterError(text)
+                last_write = now
+                while not fut.done():
+                    halt_text = self._halt_truth()
+                    if halt_text is not None:
+                        return PrinterError(halt_text)
+                    if self._stale(generation):
+                        if not self._closing and generation == self._generation:
+                            self._lose_link(mc.resync_lost_text(name))
+                        return PrinterError(mc.resync_lost_text(name))
+                    now = self._clock.now()
+                    if self._sm.check_deadline(now) is not None:
+                        text = mc.resync_lost_text(name)
+                        self._lose_link(text)
+                        return PrinterError(text)
+                    quiet_since = last_write
+                    if self._sm.last_busy_at is not None:
+                        quiet_since = max(quiet_since, self._sm.last_busy_at)
+                    if self._sm.state == mp.SYNC_WAIT and now - quiet_since >= mc.RESYNC_QUIET_S:
+                        break
+                    await self._sleep_or_future(fut)
+                if fut.done() and fut.result() == "synced":
+                    synced = True
+                    break
+                if fut.done():
+                    halt_text = self._halt_truth()
+                    return PrinterError(halt_text if halt_text is not None else mc.resync_lost_text(name))
+                halt_text = self._halt_truth()
+                if halt_text is not None:
+                    return PrinterError(halt_text)
+                if self._stale(generation):
+                    return PrinterError(mc.resync_lost_text(name))
+            if not synced and fut is not None:
+                while not fut.done():
+                    halt_text = self._halt_truth()
+                    if halt_text is not None:
+                        return PrinterError(halt_text)
+                    if self._stale(generation):
+                        if not self._closing and generation == self._generation:
+                            self._lose_link(mc.resync_lost_text(name))
+                        return PrinterError(mc.resync_lost_text(name))
+                    if self._sm.check_deadline(self._clock.now()) is not None:
+                        text = mc.resync_lost_text(name)
+                        self._lose_link(text)
+                        return PrinterError(text)
+                    await self._sleep_or_future(fut)
+                synced = fut.done() and fut.result() == "synced"
+                if fut.done() and not synced:
+                    halt_text = self._halt_truth()
+                    if halt_text is not None:
+                        return PrinterError(halt_text)
+            self._sync_future = None
+            if not synced:
+                halt_text = self._halt_truth()
+                if halt_text is not None:
+                    return PrinterError(halt_text)
+                text = mc.resync_lost_text(name)
+                self._lose_link(text)
+                return PrinterError(text)
+            self._control_stage = "confirm"
+            try:
+                await self._confirm_m27(generation, epoch)
+            except mc.Superseded:
+                return PrinterError(mc.resync_lost_text(name))
+            except PrinterError as exc:
+                halt_text = self._halt_truth()
+                if halt_text is not None:
+                    return PrinterError(halt_text)
+                if self._stale(generation) or self._faulted or not self._connected:
+                    # The confirming M27 was lost after M524 was written: L2 everywhere, never
+                    # "the action did not happen" (state message, alert and result alike).
+                    text = mc.resync_lost_text(name)
+                    self._lose_link(text)
+                    return PrinterError(text)
+                if self._control_detached:
+                    self._add_alert("control_unconfirmed", "critical", mc.unconfirmed_text("cancel", name, str(exc)))
+                    self.publish()
+                return exc
+            halt_text = self._halt_truth()
+            if halt_text is not None:
+                return PrinterError(halt_text)
+            if generation != self._generation:
+                return PrinterError(mc.resync_lost_text(name))
+            self._clear_control_alert()
+            return ControlResult("confirmed")
         finally:
-            self._ordinary_lock.release()
+            self._sync_future = None
+            if lock_held and self._ordinary_lock.locked():
+                self._ordinary_lock.release()
+
+    async def pause(self) -> ControlResult:
+        return await self._start_control("pause")
+
+    async def resume(self, guard=None) -> ControlResult:
+        return await self._start_control("resume", guard)
+
+    async def cancel(self) -> ControlResult:
+        return await self._start_control("cancel")
 
     async def set_temperature(self, heater_id: str, target: float) -> None:
         raise NotSupported(tr("Setting temperatures over USB is not available for this printer yet."))

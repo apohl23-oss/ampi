@@ -85,18 +85,38 @@ checksums and no resend transaction exist in stage 1.
   pending command also passes the 60 s absolute deadline, up to a hard cap `LONG_COMMAND_CAP_S` (20 min);
   without keep-alives the 60 s rule holds unchanged. Connect's `M115` always keeps the 60 s rule
   (`allow_long=False`). A control
-  request (`pause`, `resume`, `cancel`) has its own absolute delivery deadline of 15 s (`CONTROL_DEADLINE_S`);
-  `busy:` never postpones it. `M112` expects no `ok` and has no delivery deadline: its only bound is the 200 ms
+  request (`pause`, `resume`, `cancel`) runs as one driver-owned task (`_control_run`): the **caller** waits
+  at most a 15 s budget (`CONTROL_DEADLINE_S`) and then gets a `ControlResult("sent", …)` — "queued" while
+  the command was not written yet, "sent" once written — with `ok=None`; the task itself is never cancelled
+  by the caller and the state machine applies **no** 15 s deadline to control commands (they follow the
+  ordinary rule above). A second control request while one runs is refused at once ("not sent" texts; a
+  second cancel gets "a cancel is already in progress"); an emergency-parser cancel is the one exception: it
+  supersedes a running pause/resume (their callers get "replaced by the cancel", nothing is published by
+  them). While a control task waits (`_control_waiting`, set synchronously before it starts) the reading
+  pollers start nothing new. If a detached (already answered) control later fails unconfirmed, a critical
+  `control_unconfirmed` alert with the honest text is published; a later confirmed control and Connect clear it. `M112` expects no `ok` and has no delivery deadline: its only bound is the 200 ms
   lock acquisition of the emergency path. **When any command's deadline expires — control commands and
   ordinary commands, polls included — AMPI treats the link as out of step:** it completes that command's future
-  once as "not confirmed" (a control request reports honestly that the action did **not** happen), marks the
+  once as "not confirmed", marks the
   printer offline with a reason (lost reply), closes the port through `close()`, and the user connects again
   explicitly. The one exception is forced by the operating system: when the reader thread does not leave the
   serial driver (join-timeout branch of `close()`), the port cannot be closed under it; the printer is offline
   at once all the same, no command is sent, and Connect is refused with the reason until the port is free. There is no
-  resync barrier, no probe command and no attempt to match a late `ok`: with the port closed a late `ok` cannot
-  reach a later command. No further command is sent until an explicit Connect.
-- **Emergency path (`M112`) is the only priority write.** `M112` (only with `Cap:EMERGENCY_PARSER:1`) is
+  probe command and no attempt to match a late `ok`: with the port closed a late `ok` cannot
+  reach a later command. No further command is sent until an explicit Connect. **One resync exception:**
+  after an emergency-parser `M524` (below) the link is deliberately re-synchronised with `M118` markers
+  (`SYNC_WAIT`/`SYNC_GOT` discard every `ok` until the expected marker and its `ok`); only if that resync
+  fails (deadline, reader fault, disconnect) does the lost-reply close apply, with the text that the print
+  was probably cancelled — never "the action did not happen" once `M524` was written. A non-emergency-parser
+  `M524` that loses its reply closes the port with the "print may have been cancelled" text as well.
+- **Emergency path (`M112`, and EP `M524`) are the only priority writes.** With `Cap:EMERGENCY_PARSER:1`,
+  a cancel of a started SD print is the second priority write: `M524` is written at once under the write
+  lock (no slot wait when the print is known; the pending ordinary command is resolved once as
+  "superseded" and every later caller of it ends without a state change), the abort clears Marlin's queue
+  (the `M524` line and any early `M118` are usually dropped without an ok), and the driver resynchronises
+  by writing `M118 AMPI-MARK-<generation>-<n>` markers (n = 1..5, next one after 3 s without a keep-alive
+  or the marker), accepting only the last written marker; the confirming `M27` then decides. `M524` is
+  never sent without a started SD print (Marlin runs the abort G-code even on an idle printer). `M112` (only with `Cap:EMERGENCY_PARSER:1`) is
   unnumbered, expects no `ok`, and bypasses the ordinary queue. A successful write atomically moves the state
   machine to `HALTED`, completes any pending command as "aborted by emergency stop" (never "confirmed"), clears
   the queue and drains all later lines. **`M112` has no documented acknowledgement**: a successful write is not
@@ -200,7 +220,10 @@ checksums and no resend transaction exist in stage 1.
   `M27` is polled every 5 s while an SD print runs or its state is unknown. Once right after Connect the driver
   asks `M27` once, so a print already running (started at the display, past byte 0) shows as printing; if
   that seed gets no usable SD line, the state stays unknown and the poll retries every 5 s. `M27` is still
-  asked once right after pause, resume or stop to confirm. After `M25`, `M24` (resume) or `M524` the job state is shown as "unknown" until that confirming
+  asked once right after pause, resume or stop to confirm. Pause, resume and (non-EP) cancel wait for the
+  ordinary slot in their control task and confirm through that same `M27`; the caller may already have
+  been answered "sent"/"queued" (hub shows that text, `ControlResult.ok` is `None`, never "Done:").
+  After `M25`, `M24` (resume) or `M524` the job state is shown as "unknown" until that confirming
   `M27` answers, never as confirmed: the command's `ok` and any `//action:` line in between are evidence only.
   When `M27` answers, the state is published from the answer together with that evidence: `Not SD printing` after
   `M524` = stopped; `SD printing byte` after an acknowledged `M25` (or `//action:paused`) = paused; `SD printing
@@ -294,9 +317,10 @@ Versions and options are the documented requirements. Where a firmware does not 
 | `M24` | Start, or resume, the selected SD print | Requires `SDSUPPORT`. |
 | `M25` | Pause an SD print | Requires `SDSUPPORT` (Marlin 1.1.x and 2.x). |
 | `M27` | SD print progress (`SD printing byte a/b`, `Not SD printing`) | Requires `SDSUPPORT`. `M27 S3` autoreport enabled after Connect with `Cap:AUTOREPORT_SD_STATUS:1` (never switched off); polled every 5 s without the cap, and as an 8 s-staleness / after-`Done printing file` fallback with it; asked once right after Connect and once after pause, resume or stop; job state is shown "unknown" until the confirming `M27` answers. `SD printing byte` means active or paused, not distinguishable; `Not SD printing` clears the job. |
-| `M524` | Abort an SD print | Documented for Marlin 2.x with `SDSUPPORT`; not assumed on older firmware. An `Unknown command` answer is reported honestly (use `M25` and stop at the display/power switch). |
+| `M524` | Abort an SD print | Documented for Marlin 2.x with `SDSUPPORT`; not assumed on older firmware. An `Unknown command` answer is reported honestly (use `M25` and stop at the display/power switch). With `Cap:EMERGENCY_PARSER:1` it is the second priority write (see emergency path): no `ok` is expected, the print must be started, and the driver resynchronises with `M118` markers before the confirming `M27`. |
 | `M112` | Emergency stop | Requires `EMERGENCY_PARSER`; gated on `Cap:EMERGENCY_PARSER:1`. Documented for Marlin 2.x and available in older builds only with that option. No `ok`; contract returns `sent` (written, halt unconfirmed) or `failed` (offline, tell user to cut power); no `M524` fallback. |
 | `M155` | Temperature auto-report | **Used in stage 1 when `Cap:AUTOREPORT_TEMP:1`:** `M155 S2` after Connect, never switched off by AMPI. Documented with `AUTO_REPORT_TEMPERATURES`. |
+| `M118` | Echo a marker text (`M118 <text>` replies bare `<text>`, `M118 E1 <text>` replies `echo:<text>`) | Status/echo only. Used in stage 1 solely as the resync marker after an emergency-parser `M524` (`AMPI-MARK-<generation>-<n>`, up to five, re-sent after 3 s of quiet); an ordinary line written while the state machine is in `SYNC_WAIT`, never a resend of a dropped command. |
 | `M999` | Firmware restart after stop | **Not used in stage 1.** AMPI offers no firmware restart and no `M999`; the UI says switch the printer off and on, then Connect. |
 | `M104`/`M140`/`M141` | Heaters off | **Not used in stage 1:** `heaters_off()` raises `NotSupported` (moved to stage 2). No priority-path heater command exists. |
 
@@ -304,12 +328,12 @@ Versions and options are the documented requirements. Where a firmware does not 
 
 | Risk | What happens | What AMPI does |
 |---|---|---|
-| Lost `ok` / stall | Print waits with heaters on; host cannot tell a lost reply from a slow command | Inactivity + absolute deadlines; on any deadline close the port, mark offline with a lost-reply reason, honest "not confirmed", alert; no resync, no probe, no late `ok` matching, no automatic resend, no auto-resume; explicit Connect only |
+| Lost `ok` / stall | Print waits with heaters on; host cannot tell a lost reply from a slow command | Inactivity + absolute deadlines; on any deadline close the port, mark offline with a lost-reply reason, honest "not confirmed", alert; no probe, no late `ok` matching, no automatic resend, no auto-resume; explicit Connect only. One exception: after an EP `M524`, `M118`-marker resync first (see emergency path); on resync failure the same close, with the "probably cancelled" text |
 | Disconnect mid-print | Firmware may keep heaters on or halt | A reader read error marks offline at once and fails every pending command at once; alert, tell the user to check/switch off the printer; no late confirmation, no automatic reopen |
 | Two programs on one port | Interleaved bytes, stolen replies | Tri-state holder check, fail closed; one `marlin` driver per port inside AMPI |
 | Baud mismatch | Garbage or silence | Setup search tries 115200 then 250000 (`usb.BAUD_RATES`) and stores the rate; Connect uses only the stored rate and reports "no answer at <rate> baud" |
 | Emergency stop not confirmed | `M112` has no acknowledgement; the board may not halt | Offer `M112` only with `EMERGENCY_PARSER`; `HALTED` drains all lines without logging raw `M115`; report `sent` ("written, halt unconfirmed") with `ok=None` and always name the power switch; `failed` marks offline, tells the user to cut the power and has no `M524` fallback; after `M112` UI says switch off and on, then Connect |
-| Command stalled by `busy:`/wait | Control request cannot overtake the pending command | Per-command deadlines and 15 s control deadline; on any deadline close the port and go offline with a reason; honest failure naming power switch/display; explicit Connect only |
+| Command stalled by `busy:`/wait | Control request must wait behind the pending command (a 75 s dwell or heat wait) | One driver-owned control task waits for the slot (pollers start nothing new while it waits); the caller gets "queued"/"sent" (`ok=None`) after the 15 s budget and the task still confirms in the background (no state-machine 15 s deadline); a second control is refused at once; an EP cancel supersedes a pause/resume; honest texts name the display; explicit Connect only after a link loss |
 | Wrong or repeated file start | Arbitrary filename or stale selection | Start sequence `M21`, fresh `M20`, exact short-name match, guard, `M23`, guard, `M24`; listing dropped on every mount/card error/reconnect/generation change; short-name validator on the raw name; guard callback reads Hub state at call time |
 | Heater-off offered but not in stage 1 | UI/safety paths call `heaters_off()` although Marlin stage 1 sends no heater-off | Driver raises `NotSupported`; every existing caller (panel button, global/soft stop, automatic reactions, failed-hard-stop fallback) handles it (or is fixed and tested) and says heaters must be switched off at the printer |
 | Reset kills SD print on Connect | Opening the port pulls DTR | No open at startup, no automatic reconnect in stage 1; explicit Connect with reset warning and port check |
@@ -437,7 +461,9 @@ moved there:
   error, `Unknown command` for `M524`, and capability cases. `M155`/`M27 S3` autoreports also during a long
   SD command, an SD print executing a long command (SD dwell or heat wait) with host commands queued behind
   it (busy keep-alives, `W:` heat-wait lines every 1 s, M155 suppressed while heating), both silent and
-  `Not SD printing` idle SD autoreports, and `Done printing file` (no period) at end of file. No network,
+  `Not SD printing` idle SD autoreports, `Done printing file` (no period) at end of file, EP `M524`
+  (flag at receive, abort at the executing command's end dropping every queued host line; idle queue:
+  abort at once then its `ok`; `sd_abort_gcode` lines) and `M118` bare/`E1` echo forms. No network,
   no serial port, no real time.
 - **Protocol unit tests** (no driver): reply state machine (`IDLE`, `WAIT_OK`, `ERROR_SEEN`, `HALTED`);
   `Error:Unknown command`/`echo:Unknown command` followed by `ok` completes once with that error and never
@@ -446,8 +472,11 @@ moved there:
   capability gating, explicit `:0` vs missing; `parse_m115()` caps/area/UUID omission; short-name validator (exact
   8.3 form and raw control chars, `;`, `*`, `/`, `\`, spaces); inactivity vs absolute deadlines; only `busy:`
   (and, while pending, a `W:` heat-wait report) resets inactivity, and keep-alives carry an ordinary command
-  past 60 s up to the 20 min cap while `M115` (`allow_long=False`) and control commands keep their deadlines;
-  any deadline closes the port and marks offline (no resync/probe); software-flow-control refusal.
+  past 60 s up to the 20 min cap while `M115` (`allow_long=False`) keeps the 60 s rule and control commands
+  follow the ordinary rule (no 15 s state-machine deadline); `SYNC_WAIT`/`SYNC_GOT` marker resync after an
+  EP `M524` (discard oks until the expected marker and its `ok`, busy keeps it alive, fatal halts);
+  any deadline closes the port and marks offline (no probe; the one EP-`M524` marker resync excepted);
+  software-flow-control refusal.
 - **Driver tests** against the fake: baud order 115200 then 250000 and "no answer"; resetting and non-resetting
   board; no open at startup and no automatic reopen (offline until explicit Connect); `reconnect` through
   `Hub.perform()` and the real HTTP action route with `LINK` policy (allowed offline and after `STALE_S`, blocked
@@ -460,6 +489,17 @@ moved there:
   and no `firmware_restart`; thermal-risk gate for `start_print`/`resume` in `Hub.perform()` for all sources;
   policy `LINK`/`SAFE`/`START` checks; reader join timeout (`ReaderStuck`, no close under live reader, reaper closes
   after exit); queue overflow observed in reader; UUID never stored/logged; all new texts have German entries.
+  Stage B: pause during short SD dwells confirmed; pause during a 75 s dwell returns "sent" within the
+  15 s caller budget and confirms `paused` in the background; pause queued behind a poll returns "queued"
+  and writes `M25` only after the poll's `ok`; dead link while a control waits gives an honest error;
+  EP cancel during a dwell (priority `M524`, superseded poll, dropped first marker, later marker synced,
+  confirming `M27` = `cancelled`, port open, no `lost_reply` alert) and on an idle queue; stray `ok` after
+  `M524` completes nothing; resync failure and cable pull during resync give the "probably cancelled"
+  text, offline and closed; no `M524` without a started print; non-EP cancel stays ordinary with the
+  lost-reply "may have been cancelled" text; second-control/second-cancel refusals; EP cancel superseding
+  a queued pause; Disconnect/M112 during a background control; `control_unconfirmed` cleared by a later
+  confirmed control and by Connect; hub `perform()`/confirm returning the sent text (event carries it,
+  `ok` is `None`).
 - **Named tests** (each binding rule of stage 1 has at least one):
   1. `test_deadline_lost_reply_closes_port_and_marks_offline` — deadline of `M105`, `M20`, `M23`, `M24` and a
      control command closes the port, marks offline with a lost-reply reason, resolves the pending future "not

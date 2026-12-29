@@ -301,7 +301,9 @@ def test_sd_printing_progress_pause_and_abort(fake):
     assert ask(fake, "M25") == ["//action:pause", "ok P15 B3"]  # pause (F6)
     fake.advance(5)
     assert ask(fake, "M27") == ["SD printing byte 2000/6789", "ok P15 B3"]
-    assert ask(fake, "M524") == ["ok P15 B3"]  # abort
+    # F7 idle queue: the abort runs at once (abort G-code lines), then M524 gets its ok (capture 3).
+    assert ask(fake, "M524") == ['echo:enqueueing "G28XY"',
+                                   "X:0.00 Y:0.00 Z:5.00 E:0.00 Count X:0 Y:0 Z:2000", "ok P15 B3"]
     assert ask(fake, "M27") == ["Not SD printing", "ok P15 B3"]
 
 
@@ -861,3 +863,79 @@ def test_power_cycle_resets_position_mode_and_steps():
     # Steps back to the defaults: X5 at 80 steps/mm is Count X:400, not 500.
     ask(fake, "G1 X5")
     assert "Count X:400" in ask(fake, "M114")[0]
+
+
+# --- stage B: F7 EP-bound M524 deferral and F8 M118 ------------------------------------------------------------------
+
+
+def test_ep_m524_during_sd_dwell_flags_only_and_drops_queued_lines_at_dwell_end():
+    fake = FakeMarlin()
+    ask(fake, "M23 EXAMPLE1.GCO")
+    ask(fake, "M24")
+    fake.begin_sd_dwell(10)
+    fake.write_line("M524")                      # received while the dwell executes: flag only
+    assert lines(fake) == []
+    fake.write_line("M118 AMPI-MARK-1-1")        # queued meanwhile: dropped by the abort's queue clear
+    fake.write_line("M105")
+    fake.advance(10)
+    out = lines(fake)
+    assert out.count("ok P15 B3") == 0           # neither M524 nor the queued lines get an ok
+    assert 'echo:enqueueing "G28XY"' in out
+    assert "X:0.00 Y:0.00 Z:5.00 E:0.00 Count X:0 Y:0 Z:2000" in out
+    assert ask(fake, "M27") == ["Not SD printing", "ok P15 B3"]   # print stopped, file closed
+    assert ask(fake, "M118 AMPI-MARK-1-2") == ["AMPI-MARK-1-2", "ok P15 B3"]  # a later marker survives
+
+
+def test_ep_m524_during_host_dwell_keeps_the_host_commands_own_ok_first():
+    fake = FakeMarlin()
+    ask(fake, "G4 S5")                            # host dwell starts executing (no reply yet)
+    fake.write_line("M524")
+    fake.advance(5)
+    out = [line for line in lines(fake) if not line.startswith("echo:busy")]
+    assert out[0] == "ok P15 B3"                  # the ahead command's ok comes first (VERIFY 1/8)
+    assert out[1] == 'echo:enqueueing "G28XY"'    # then the abort; no M524 ok ever (capture 2)
+
+
+def test_ep_m524_on_idle_queue_aborts_at_once_then_ok():
+    fake = FakeMarlin()
+    assert ask(fake, "M524") == ['echo:enqueueing "G28XY"',
+                                  "X:0.00 Y:0.00 Z:5.00 E:0.00 Count X:0 Y:0 Z:2000", "ok P15 B3"]
+
+
+def test_ep_m524_without_abort_gcode_emits_no_abort_lines():
+    fake = FakeMarlin(sd_abort_gcode=None)
+    assert ask(fake, "M524") == ["ok P15 B3"]
+
+
+def test_m118_bare_and_e1_forms():
+    fake = FakeMarlin()
+    assert ask(fake, "M118 AMPI-MARK-7f3a") == ["AMPI-MARK-7f3a", "ok P15 B3"]
+    assert ask(fake, "M118 E1 AMPI-MARK-7f3b") == ["echo:AMPI-MARK-7f3b", "ok P15 B3"]
+    assert ask(fake, "M118 hello world") == ["hello world", "ok P15 B3"]
+
+
+def test_ep_m524_flag_stops_sd_reports_and_m410_clears_the_flag():
+    for idle in (False, True):
+        fake = FakeMarlin(sd_report_idle=idle)
+        ask(fake, "M27 S3")
+        ask(fake, "M23 EXAMPLE1.GCO")
+        ask(fake, "M24")
+        fake.begin_sd_dwell(10)
+        fake.write_line("M524")                       # flagged only, dwell still executing
+        fake.advance(3)
+        out = lines(fake)
+        assert "Not SD printing" in out               # fetching stopped: no print reported any more
+        assert not any(line.startswith("SD printing byte") for line in out)
+        fake.write_line("M410")                       # clears the pending abort (and the dwell)
+        fake.advance(12)
+        out = lines(fake)
+        assert not any("enqueueing" in line for line in out)   # the abort never runs
+
+
+def test_ep_m524_no_later_ok_for_m524_itself():
+    fake = FakeMarlin()
+    ask(fake, "G4 S5")                                # host dwell executing
+    fake.write_line("M524")
+    fake.advance(10)
+    out = lines(fake)
+    assert out.count("ok P15 B3") == 1                # only the host dwell's own ok; never one for M524

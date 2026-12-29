@@ -14,7 +14,9 @@ from dataclasses import dataclass, field
 INACTIVITY_TIMEOUT_S = 10.0     # only echo:busy: (and a pending command's W: report) resets this
 ABSOLUTE_DEADLINE_S = 60.0      # applies when no keep-alive was ever seen for the pending command
 LONG_COMMAND_CAP_S = 1200.0     # hard cap while keep-alives keep coming (stage A, D2)
-CONTROL_DEADLINE_S = 15.0       # absolute delivery deadline for pause/resume/cancel (unchanged in stage A)
+CONTROL_DEADLINE_S = 15.0       # caller budget for pause/resume/cancel (stage B: no state-machine deadline)
+RESYNC_MAX_MARKERS = 5          # M118 markers written while resynchronising after an EP M524
+RESYNC_QUIET_S = 3.0            # quiet time (no keep-alive, no marker) before the next resync marker
 
 DONE_PRINTING_LINE = "Done printing file"   # STR_FILE_PRINTED, no trailing period (VERIFY 5)
 
@@ -27,6 +29,7 @@ ACTION = "action"
 PROMPT = "prompt"
 TEMPERATURE = "temperature"
 HALT = "halt"
+MARKER = "marker"
 OTHER = "other"
 
 # Error kinds returned by classify_error().
@@ -45,6 +48,7 @@ _M114_TOKEN = re.compile(r"\b([XYZE]):\s*(-?\d+(?:\.\d+)?)")
 _M114_TOKEN_LOOSE = re.compile(r"\b([XYZE]):\s*(\S*)")
 _WAIT_TOKEN = re.compile(r"\bW:\s*(\?|-?\d+(?:\.\d+)?)")
 _SHORT_NAME = re.compile(r"^([^\s;*/\\.]{1,8})\.([^\s;*/\\.]{1,3})$")
+_MARKER = re.compile(r"^(?:echo:)?(AMPI-MARK-\d+-\d+)$")
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,7 @@ class ParsedLine:
     prompt: str | None = None         # prompt line text (without any //action: prefix)
     busy_kind: str | None = None      # "processing" / "paused" / "" after echo:busy:
     echo_text: str | None = None
+    marker: str | None = None         # AMPI-MARK-<digits>-<digits> (M118 reply, bare or echo:)
     error: ErrorInfo | None = None
 
 
@@ -143,6 +148,9 @@ def classify_line(line: str) -> ParsedLine:
         return ParsedLine(OK, raw, temps=parse_temperatures(raw),
                           planner=int(counts.group(1)) if counts else None,
                           buffer=int(counts.group(2)) if counts else None, error=error)
+    marker_match = _MARKER.match(raw)
+    if marker_match:
+        return ParsedLine(MARKER, raw, echo_text=marker_match.group(1), marker=marker_match.group(1))
     if low.startswith("echo:busy:"):
         return ParsedLine(BUSY, raw, busy_kind=raw[len("echo:busy:"):].strip(), echo_text=raw[5:])
     if low.startswith("error:"):
@@ -161,6 +169,8 @@ IDLE = "IDLE"
 WAIT_OK = "WAIT_OK"
 ERROR_SEEN = "ERROR_SEEN"
 HALTED = "HALTED"
+SYNC_WAIT = "SYNC_WAIT"           # after an EP M524: expected M118 marker not seen yet
+SYNC_GOT = "SYNC_GOT"             # expected marker seen, waiting for its ok
 
 
 @dataclass(frozen=True)
@@ -182,7 +192,8 @@ class ReplyStateMachine:
     is drained until reconnect. busy:/T:/echo://action:/prompt lines never complete a command in any state; only
     exact ``echo:busy:`` kinds (and, while pending, a ``T:`` line carrying ``W:``) reset inactivity and count as
     keep-alives. Keep-alives carry an ordinary command past the 60 s deadline up to ``LONG_COMMAND_CAP_S``;
-    control commands keep their 15 s deadline and ``allow_long=False`` (Connect's M115) keeps the 60 s rule."""
+    control commands follow the same rule (stage B: 15 s is only the caller's budget) and
+    ``allow_long=False`` (Connect's M115) keeps the 60 s rule."""
 
     def __init__(self, inactivity_timeout_s: float = INACTIVITY_TIMEOUT_S, absolute_deadline_s: float = ABSOLUTE_DEADLINE_S,
                  control_deadline_s: float = CONTROL_DEADLINE_S, long_command_cap_s: float = LONG_COMMAND_CAP_S):
@@ -198,6 +209,7 @@ class ReplyStateMachine:
         self._control: bool = False
         self._last_busy: float | None = None
         self._allow_long: bool = True
+        self._expected_marker: str | None = None
 
     @property
     def state(self) -> str:
@@ -214,6 +226,10 @@ class ReplyStateMachine:
     @property
     def last_busy_at(self) -> float | None:
         return self._last_busy
+
+    @property
+    def expected_marker(self) -> str | None:
+        return self._expected_marker
 
     def busy_recent(self, now: float) -> bool:
         return (self._pending is not None and self._last_busy is not None
@@ -237,6 +253,27 @@ class ReplyStateMachine:
         self._state = state
         return FeedResult(outcome, state, done, error, resets, line)
 
+    def enter_sync(self, now: float = 0.0) -> FeedResult:
+        """Enter the resync barrier after an emergency-parser M524 was written. A pending ordinary command is
+        resolved once as superseded; later oks are discarded until the expected marker and its ok arrive.
+        Refuses in HALTED (RuntimeError)."""
+        if self._state == HALTED:
+            raise RuntimeError("cannot enter sync in HALTED")
+        result = self._resolve("superseded", None, SYNC_WAIT)
+        self._started = self._last_activity = now
+        self._last_busy = None
+        self._expected_marker = None
+        return result
+
+    def expect_marker(self, marker: str, now: float = 0.0) -> None:
+        """Name the marker whose bare (or echo:) reply ends SYNC_WAIT. Only in SYNC_WAIT; restarts the
+        inactivity window (the driver writes the M118 line right after calling this)."""
+        if self._state != SYNC_WAIT:
+            raise RuntimeError(f"expect_marker only in SYNC_WAIT, not {self._state}")
+        self._expected_marker = marker
+        self._pending = f"M118 {marker}"
+        self._last_activity = now
+
     def feed(self, line: str, now: float = 0.0) -> FeedResult:
         parsed = classify_line(line)
         if self._state == HALTED:
@@ -257,11 +294,25 @@ class ReplyStateMachine:
             self._last_activity = now
             self._last_busy = now
             return FeedResult("ignored", self._state, None, None, True, parsed)
+        if parsed.kind == MARKER:
+            if self._state == SYNC_WAIT and parsed.marker == self._expected_marker:
+                self._state = SYNC_GOT
+                return FeedResult("sync_marker_seen", SYNC_GOT, line=parsed)
+            return FeedResult("ignored", self._state, line=parsed)
         if parsed.kind == OK:
+            if self._state == SYNC_WAIT:
+                return FeedResult("sync_discard_ok", SYNC_WAIT, line=parsed)
+            if self._state == SYNC_GOT:
+                self._expected_marker = None
+                return self._resolve("synced", None, IDLE, parsed)
             if self._state == IDLE:
                 return FeedResult("noise_ok", IDLE, line=parsed)
             error, state = (self._error, IDLE) if self._state == ERROR_SEEN else (None, IDLE)
             return self._resolve("completed", error, state, parsed)
+        if self._state in (SYNC_WAIT, SYNC_GOT):
+            # Error lines here belong to commands dropped by the abort's queue clear; never ERROR_SEEN.
+            return FeedResult("ignored", self._state, None,
+                              parsed.error.message if parsed.error else None, False, parsed)
         if parsed.error is not None:                       # benign per-line error (Unknown command)
             if self._pending is not None:
                 self._state, self._error = ERROR_SEEN, parsed.error.message
@@ -275,15 +326,17 @@ class ReplyStateMachine:
     def check_deadline(self, now: float) -> FeedResult | None:
         """None while in time. On expiry the pending command resolves once as not confirmed and the machine halts
         (the driver closes the port and marks offline; a late ok then owns nothing)."""
-        if self._pending is None or self._started is None:
+        if self._started is None:
+            return None
+        if self._pending is None and self._state not in (SYNC_WAIT, SYNC_GOT):
             return None
         reasons = []
         if self._last_activity is not None and now - self._last_activity > self.inactivity_timeout_s:
             reasons.append("inactivity timeout (lost reply)")
-        # Stage A: a control command keeps today's 15 s state-machine deadline exactly;
-        # an ordinary command with keep-alives passes 60 s up to the long-command cap.
-        if self._control:
-            deadline = self._started + min(self.absolute_deadline_s, self.control_deadline_s)
+        # Stage B: control commands have no 15 s state-machine deadline any more (the 15 s is the
+        # caller's budget in the driver); they follow the ordinary rule.
+        if self._state in (SYNC_WAIT, SYNC_GOT):
+            deadline = self._started + self.long_command_cap_s
         elif self._allow_long and self._last_busy is not None and self._state == WAIT_OK:
             deadline = self._started + self.long_command_cap_s
         else:
