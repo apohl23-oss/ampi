@@ -1292,3 +1292,529 @@ async function renderSettings(reload = true) {
   applySettingsSearch();
   if (S.configFresh) takeConfigBaseline();
 }
+
+/* ---------- Settings: table of contents, search and the "Advanced" part of the system section ----------
+   Only UI state lives here: nothing in this block re-renders the form, so unsaved input survives every click. */
+const SETTINGS_SECTIONS = [
+  { id: "setup", label: "Setup" },
+  { id: "printers", label: "Printers" },
+  { id: "announce", label: "Announcements & voice" },
+  { id: "monitoring", label: "Monitoring & camera" },
+  { id: "ai", label: "AI & speech input" },
+  { id: "materials", label: "Materials & costs" },
+  { id: "system", label: "Notifications & system" },
+  { id: "appearance", label: "Appearance & language" },
+];
+
+// One section: its title and the fieldsets it holds
+const settingsSectionEl = (s) => h("section", { class: "settings-section", id: `settings-${s.id}` },
+  h("h3", { class: "settings-title" }, t(s.label)), ...s.sets);
+
+// True while a building block from outside reports a problem – the Advanced part then starts open
+const pluginProblem = () => ((S.plugins && S.plugins.plugins) || []).some((p) => p.problem || (p.process && p.process.error));
+
+// The sections in their order. The fieldsets are built in renderSettings and handed over as they are
+// (`blocks` is null while the building blocks are not loaded; h() skips it).
+/* ---------- Backup and restore ----------
+   The download holds no access codes, keys or tokens (the server takes them out), and restoring it keeps the ones set
+   here. A restore runs at AMPI's next start, which the server begins at once: the page waits until AMPI has been
+   gone and answers again, then loads itself anew (with a complete backup it may ask for that backup's token). */
+const backupWhen = (b) => (b.created ? fmtDate(Date.parse(b.created) / 1000) : "?");
+const backupSize = (bytes) => (bytes >= 1e5 ? fmtSize(bytes) : `${Math.max(1, Math.round(bytes / 1e3))} kB`);
+
+function backupContents(b) {
+  const s = b.summary || {};
+  const parts = [t("Printers: {n}", { n: s.printers || 0 }), t("Spools: {n}", { n: s.spools || 0 }),
+    t("Prints: {n}", { n: s.jobs || 0 }), t("Events: {n}", { n: s.events || 0 })];
+  if (s.queue) parts.push(t("Queue: {n}", { n: s.queue }));
+  if (s.images) parts.push(t("Camera images: {n}", { n: s.images }));
+  if (s.music) parts.push(t("Light show music"));
+  if (s.plugins) parts.push(t("Own building blocks: {n}", { n: s.plugins }));
+  return parts.join(" · ");
+}
+
+function backupSettings() {
+  const list = h("div", { class: "backup-list" }, h("p", { class: "muted" }, t("Loading …")));
+  loadBackups(list);
+  return h("fieldset", {}, h("legend", {}, t("Backup")),
+    h("p", { class: "hint" }, t("A backup holds the settings, the filament library, the print history and queue, the camera images of events and the light show music. A download here leaves out access codes, keys and tokens; restoring it keeps the ones set now. “ampi backup” on the computer AMPI runs on writes a complete one.")),
+    h("div", { class: "row" },
+      h("button", { class: "plain", type: "button", onclick: downloadBackup }, t("Download backup")),
+      h("button", { class: "plain", type: "button", onclick: chooseBackup }, t("Restore from a file …"))),
+    list);
+}
+
+async function loadBackups(box) {
+  try {
+    const r = await api("/api/backups");
+    const items = r.backups || [];
+    box.replaceChildren(
+      h("p", { class: "hint" }, t("Before every update and every restore AMPI saves a complete backup in its data folder and keeps the last {n}.", { n: r.keep })),
+      items.length
+        ? h("ul", { class: "backup-items" }, items.map((b) => h("li", {},
+          h("span", {}, `${backupWhen(b)} · ${b.reason === "update" ? t("before an update") : b.reason === "setting" ? t("before a setting change") : t("before a restore")} · AMPI ${b.app_version || "?"} · ${backupSize(b.file_size)}`),
+          h("button", { class: "plain", type: "button", onclick: () => restoreDialog({ auto: b.name }) }, t("Restore")))))
+        : h("p", { class: "muted" }, t("No automatic backup yet.")));
+  } catch (e) {
+    box.replaceChildren(h("p", { class: "notice warn" }, e.message));
+  }
+}
+
+async function downloadBackup(ev) {
+  const button = ev.currentTarget;
+  button.disabled = true;
+  try {
+    const res = await api("/api/backup", { raw: true });
+    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "ampi-backup.zip";
+    saveBlob(await res.blob(), name);
+    toast(t("Backup saved as {file}.", { file: name }));
+  } catch (e) {
+    toast(e.message, "warn");
+  }
+  button.disabled = false;
+}
+
+let backupFile = null;       // one hidden file field, kept: a cancelled file picker fires no event to remove it
+function chooseBackup() {
+  if (!backupFile) {
+    backupFile = h("input", { type: "file", accept: ".zip,application/zip", hidden: true });
+    backupFile.addEventListener("change", () => {
+      const chosen = backupFile.files && backupFile.files[0];
+      backupFile.value = "";
+      if (chosen) restoreDialog({ file: chosen });
+    });
+    document.body.append(backupFile);
+  }
+  backupFile.click();
+}
+
+// The server checks the backup first (dry run) and says what it holds; only "Restore" changes anything.
+function restoreDialog(source) {
+  const send = (dry) => api(`/api/backup/restore?${new URLSearchParams({ dry_run: +dry, ...(source.auto ? { auto: source.auto } : {}) })}`,
+    { method: "POST", body: source.file });
+  const result = h("div", { class: "lib-result" }, h("p", { class: "muted" }, t("Checking the backup …")));
+  let readable = false;
+  const form = h("div", {}, h("p", {}, h("b", {}, source.file ? source.file.name : source.auto)), result);
+  spoolDialog(t("Restore backup"), form, async () => {
+    if (!readable) return false;
+    try {
+      toast((await send(false)).message);
+      waitForRestart();
+      return true;
+    } catch (e) {
+      toast(e.message, "warn");
+      return false;
+    }
+  }, t("Restore"));
+  send(true).then((r) => {
+    readable = true;
+    result.replaceChildren(...[
+      h("p", {}, t("Backup of {date}, made by AMPI {version}.", { date: backupWhen(r), version: r.app_version || "?" })),
+      h("p", {}, backupContents(r)),
+      h("p", {}, r.secrets ? t("With access codes, keys and tokens: they replace the ones set now.")
+        : t("Without access codes, keys and tokens: the ones set now are kept.")),
+      r.newer ? h("p", { class: "notice warn" }, t("Made by a newer AMPI than this one: settings this version does not know may be lost.")) : null,
+      h("p", { class: "notice" }, t("Everything changed since then is replaced. AMPI saves the current state as an automatic backup first, then starts again and connects to the printers anew.")),
+    ].filter(Boolean));
+  }).catch((e) => result.replaceChildren(h("p", { class: "notice warn" }, e.message)));
+}
+
+// AMPI goes away for a moment and comes back with the restored data. Reloading while the old process still
+// answers would only meet it once more, so the page waits for the gap first (or gives up waiting for it after 30 s).
+function waitForRestart() {
+  const started = Date.now();
+  let gone = false;
+  const poll = async () => {
+    let up = false;
+    try {
+      up = (await fetch("/api/auth", { cache: "no-store" })).ok;
+    } catch {
+      up = false;
+    }
+    if (!up) gone = true;
+    if (up && (gone || Date.now() - started > 30000)) {
+      location.reload();
+      return;
+    }
+    if (Date.now() - started < 180000) setTimeout(poll, 700);
+  };
+  setTimeout(poll, 700);
+}
+
+function settingsSections(c, sets) {
+  const { wizard, printers, announce, tts, rules, vision, ai, stt, materials, costs, phone, webhooks, updates, backups, server, blocks, look } = sets;
+  const token = !!(getPath(c, "server.access_token") || "").trim();
+  const state = token ? t("Access token set") : t("No access token");
+  const advanced = h("details", { class: "advanced", open: !token || pluginProblem() },
+    h("summary", {}, t("Advanced"), h("span", { class: "advanced-state" }, state)), server, blocks);
+  return [
+    { id: "setup", sets: [wizard] },
+    { id: "printers", sets: [printers] },
+    { id: "announce", sets: [announce, tts] },
+    { id: "monitoring", sets: [rules, vision] },
+    { id: "ai", sets: [ai, stt] },
+    { id: "materials", sets: [materials, costs] },
+    { id: "system", sets: [phone, webhooks, updates, backups, advanced] },
+    { id: "appearance", sets: [look] },
+  ];
+}
+
+const SETTINGS_SEARCH = { input: null, count: null, query: "", timer: null, observer: null, lang: "", shown: "", lockUntil: 0 };
+const foldText = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").toLowerCase();
+
+// What a search term is compared with: the text around the input (label, hint, help), or its config path
+const settingsEntryText = (f) => {
+  const el = f.el;
+  const box = el.closest(".field") || el.closest("tr") || el;
+  return foldText(`${box.textContent} ${el.getAttribute("aria-label") || ""} ${f.path}`);
+};
+
+// The innermost groups a matching entry sits in: fieldset, printer box, advanced part, section
+const settingsContainers = (el) => {
+  const out = [];
+  for (let n = el.parentElement; n; n = n.parentElement) {
+    if (n.matches("fieldset, .printer-box, details, .settings-section")) out.push(n);
+    if (n.classList.contains("settings")) break;
+  }
+  return out;
+};
+
+function settingsFilter(query) {
+  const q = foldText(query.trim());
+  const scope = $("#settings");
+  if (!scope) return;
+  for (const el of scope.querySelectorAll(".search-hide")) el.classList.remove("search-hide");
+  for (const el of scope.querySelectorAll(".search-hit")) el.classList.remove("search-hit");
+  // Parts the search opened close again; parts the user opened stay as they are
+  for (const d of scope.querySelectorAll("details[data-search-opened]")) {
+    d.open = false;
+    delete d.dataset.searchOpened;
+  }
+  const nav = $("#settings-nav");
+  const chips = nav ? [...nav.querySelectorAll(".nav-item")] : [];
+  for (const b of chips) b.classList.remove("empty");
+  if (!q) {
+    if (SETTINGS_SEARCH.count) {
+      SETTINGS_SEARCH.count.textContent = "";
+      SETTINGS_SEARCH.count.hidden = true;
+    }
+    return;
+  }
+  const keep = new Set();
+  let n = 0;
+  for (const f of fields) {
+    if (!f.el.isConnected || !settingsEntryText(f).includes(q)) continue;
+    n++;
+    (f.el.closest(".field") || f.el.closest("tr") || f.el).classList.add("search-hit");
+    for (const c of settingsContainers(f.el)) keep.add(c);
+  }
+  // Every group without a match goes (fieldset, printer box, advanced part, section); a closed part with a match opens
+  for (const el of scope.querySelectorAll("fieldset, .printer-box, details, .settings-section")) {
+    if (!keep.has(el)) el.classList.add("search-hide");
+    else if (el.tagName === "DETAILS" && !el.open) {
+      el.open = true;
+      el.dataset.searchOpened = "true";
+    }
+  }
+  for (const sec of scope.querySelectorAll(".settings-section")) {
+    const chip = chips.find((b) => b.dataset.target === sec.id);
+    if (chip) chip.classList.toggle("empty", !keep.has(sec));
+  }
+  if (SETTINGS_SEARCH.count) {
+    SETTINGS_SEARCH.count.textContent = n ? t("Matches: {n}", { n }) : t("No setting found");
+    SETTINGS_SEARCH.count.hidden = false;
+  }
+}
+
+// The current query again after every renderSettings: the search field itself is not rebuilt
+function applySettingsSearch() {
+  if (SETTINGS_SEARCH.query) settingsFilter(SETTINGS_SEARCH.query);
+}
+
+function settingsScrollTo(id) {
+  const sec = document.getElementById(id);
+  if (!sec) return;
+  // The chosen entry lights up at once and stays while the smooth scroll passes other sections; a short last
+  // section never reaches the middle band of the observer, so it would not light up otherwise
+  markSettingsSection(id);
+  SETTINGS_SEARCH.lockUntil = Date.now() + 1000;
+  sec.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function markSettingsSection(id) {
+  if (SETTINGS_SEARCH.shown === id) return;
+  SETTINGS_SEARCH.shown = id;
+  for (const b of document.querySelectorAll("#settings-nav .nav-item")) {
+    const on = b.dataset.target === id;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "true");
+    else b.removeAttribute("aria-current");
+  }
+}
+
+// Which section is in view. Every section is observed with the band between the header (or the chip row) and the
+// lower part of the screen as root margin; the topmost section that crosses the middle of the screen wins.
+function observeSettingsSections() {
+  if (SETTINGS_SEARCH.observer) SETTINGS_SEARCH.observer.disconnect();
+  if (!("IntersectionObserver" in window)) return;
+  const nav = $("#settings-nav");
+  const visible = {};
+  const pick = () => {
+    if (Date.now() < SETTINGS_SEARCH.lockUntil) return;
+    const ids = SETTINGS_SECTIONS.map((s) => `settings-${s.id}`).filter((id) => visible[id]);
+    if (ids.length) markSettingsSection(ids[0]);
+  };
+  SETTINGS_SEARCH.observer = new IntersectionObserver((entries) => {
+    for (const e of entries) visible[e.target.id] = e.isIntersecting;
+    pick();
+  }, { rootMargin: "-35% 0px -55% 0px", threshold: 0 });
+  for (const s of SETTINGS_SECTIONS) {
+    const el = document.getElementById(`settings-${s.id}`);
+    if (el) SETTINGS_SEARCH.observer.observe(el);
+  }
+  if (nav) nav.dataset.observed = "true";
+}
+
+// Built once and again only when the language changed: the search text stays as it is
+function renderSettingsNav() {
+  const nav = $("#settings-nav");
+  if (!nav) return;
+  if (!SETTINGS_SEARCH.input) {
+    const input = h("input", { type: "search", class: "settings-search-input", id: "settings-search",
+      autocomplete: "off", "aria-controls": "settings", "aria-label": t("Search settings") });
+    const count = h("p", { class: "settings-search-count", role: "status", "aria-live": "polite", hidden: true });
+    SETTINGS_SEARCH.input = input;
+    SETTINGS_SEARCH.count = count;
+    input.value = SETTINGS_SEARCH.query;
+    input.addEventListener("input", () => {
+      clearTimeout(SETTINGS_SEARCH.timer);
+      SETTINGS_SEARCH.timer = setTimeout(() => {
+        SETTINGS_SEARCH.query = input.value;
+        settingsFilter(input.value);
+      }, 120);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        input.value = "";
+        SETTINGS_SEARCH.query = "";
+        clearTimeout(SETTINGS_SEARCH.timer);
+        settingsFilter("");
+      }
+    });
+  }
+  if (SETTINGS_SEARCH.lang !== I18N.lang || !nav.dataset.built) {
+    SETTINGS_SEARCH.lang = I18N.lang;
+    SETTINGS_SEARCH.shown = "";            // new chips: light the current section again
+    SETTINGS_SEARCH.input.placeholder = t("Search settings");
+    SETTINGS_SEARCH.input.setAttribute("aria-label", t("Search settings"));
+    const search = h("div", { class: "settings-search" },
+      h("label", { class: "sr-only", for: "settings-search" }, t("Search settings")), SETTINGS_SEARCH.input,
+      SETTINGS_SEARCH.count);
+    const items = SETTINGS_SECTIONS.map((s) => h("button", { type: "button", class: "nav-item",
+      "data-target": `settings-${s.id}`, onclick: () => settingsScrollTo(`settings-${s.id}`) }, t(s.label)));
+    nav.replaceChildren(search, h("div", { class: "settings-nav-items", role: "group", "aria-label": t("Settings sections") }, items));
+    nav.dataset.built = "true";
+  }
+  observeSettingsSections();
+}
+
+/* ---------- Settings changed elsewhere ----------
+   The server sends {type: "config", revision} after every save. A settings page left open would otherwise save its
+   old copy over what another browser, a voice command or a script saved meanwhile. The page sends back the revision
+   it loaded; the server refuses a stale one (409, code "config_changed"). */
+const configSnapshot = (cfg) => JSON.stringify({ ...cfg, _revision: undefined });
+
+// What the untouched form yields, taken whenever the settings came from the server
+function takeConfigBaseline() {
+  S.configFresh = false;
+  try {
+    S.configBaseline = configSnapshot(collectConfig());
+  } catch {
+    S.configBaseline = null;
+  }
+}
+
+function settingsDirty() {
+  if (S.configBaseline == null) return true;          // unknown: better ask than lose edits
+  try {
+    return configSnapshot(collectConfig()) !== S.configBaseline;
+  } catch {
+    return true;                                       // a field that does not parse is an edit
+  }
+}
+
+async function configChanged(revision) {
+  if (S.tab !== "settings" || !S.config || S.savingConfig || S.config._revision === revision) return;
+  if (settingsDirty()) {
+    showConfigConflict();
+    return;
+  }
+  const y = window.scrollY;
+  await renderSettings(true);                          // nothing typed here: just show what is saved now
+  window.scrollTo(0, y);
+  toast(t("The settings were changed elsewhere and have been loaded again."));
+}
+
+function showConfigConflict() {
+  const box = $("#settings");
+  if (!box || $("#config-conflict")) return;
+  box.prepend(h("div", { class: "notice bad", id: "config-conflict" },
+    t("These settings were changed elsewhere (another browser, a voice command or a script). Saving here would overwrite that, so it waits until you load them again – your unsaved changes on this page are then lost."),
+    " ",
+    h("button", { class: "plain", type: "button", onclick: () => renderSettings(true) }, t("Load settings again"))));
+}
+
+async function saveSettings(quiet = false) {
+  let cfg;
+  try {
+    cfg = collectConfig();
+  } catch (e) {
+    showFieldError(e);
+    return false;
+  }
+  S.savingConfig = true;                 // the server's notice about this very save is no news
+  try {
+    S.config = await api("/api/config", { method: "PUT", body: cfg });
+    S.materials = (S.config.materials && S.config.materials.profiles) || S.materials;
+    if (!quiet) {
+      toast(t("Settings saved."));
+      S.configFresh = true;
+      renderSettings(false);
+    } else {
+      takeConfigBaseline();                // the form shows what was just saved
+    }
+    return true;
+  } catch (e) {
+    toast(e.message, "warn");
+    if (e.code === "config_changed") showConfigConflict();
+    return false;
+  } finally {
+    S.savingConfig = false;
+  }
+}
+
+/* ---------- Model choice ----------
+   The models a provider offered ("Load models", or by itself for a ChatGPT plan), by provider id. They stay while
+   the page is open, so drawing the settings again or saving them does not lose the list. */
+const AI_MODELS = {};
+const AI_MODELS_ASKED = new Set();        // a ChatGPT plan asked by itself once per page, not on every redraw
+const modelLabel = (m) => {
+  const name = m.name && m.name.toLowerCase() !== m.id.toLowerCase() ? `${m.name} · ${m.id}` : m.name || m.id;
+  return m.running ? `${name} (${t("running")})` : name;
+};
+const modelOptions = (models) => models.map((m) => h("option", { value: m.id }, modelLabel(m)));
+
+// A model name with the browser's suggestions and, once the models are loaded, a list to choose from next to it.
+// A name that is not on the list (a new model, an OpenRouter route) can still be typed in.
+function modelField(i, p, placeholder) {
+  const models = AI_MODELS[p.id] || [];
+  const pick = h("select", { class: "model-pick", "data-models-for": String(i), "data-pick": "1", hidden: !models.length,
+    "aria-label": t("Choose a model from the list") }, h("option", { value: "" }, t("Choose from the list …")), modelOptions(models));
+  pick.addEventListener("change", () => {
+    const input = pick.closest(".field").querySelector("input");
+    if (pick.value && input) input.value = pick.value;
+    pick.value = "";
+  });
+  return field(t("Model"), `ai.providers.${i}.model`, "text", { list: `models-${i}`, placeholder, after: pick });
+}
+
+// The ChatGPT plan offers a short, fixed list: a real list to choose from, filled by itself once an account is chosen
+function planModelField(i, p, signedIn) {
+  const models = AI_MODELS[p.id] || [];
+  const current = p.model || "";
+  const options = [["", t("First model of the plan")], ...models.map((m) => [m.id, modelLabel(m)])];
+  if (current && !models.some((m) => m.id === current)) options.push([current, current]);
+  const box = field(t("Model"), `ai.providers.${i}.model`, "select", { options });
+  box.querySelector("select").dataset.modelsFor = String(i);
+  if (p.id && signedIn && !AI_MODELS[p.id] && !AI_MODELS_ASKED.has(p.id)) {
+    AI_MODELS_ASKED.add(p.id);
+    api(`/api/ai/models?provider=${encodeURIComponent(p.id)}`).then((list) => {
+      AI_MODELS[p.id] = list;
+      showModels(i, list);
+    }, () => {});                         // not signed in on the server yet: "Load models" shows why
+  }
+  return box;
+}
+
+// Puts loaded models into a provider's fields: the suggestions, the list next to a text field, or the plan's list
+// (keeping what is chosen there)
+function showModels(i, models) {
+  const list = $(`#models-${i}`);
+  if (list) list.replaceChildren(...modelOptions(models));
+  document.querySelectorAll(`#settings [data-models-for="${i}"]`).forEach((sel) => {
+    if (sel.dataset.pick) {
+      sel.replaceChildren(h("option", { value: "" }, t("Choose from the list …")), ...modelOptions(models));
+      sel.hidden = !models.length;
+      return;
+    }
+    const value = sel.value;
+    const options = [["", t("First model of the plan")], ...models.map((m) => [m.id, modelLabel(m)])];
+    if (value && !models.some((m) => m.id === value)) options.push([value, value]);
+    sel.replaceChildren(...options.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+  });
+}
+
+// New providers only get their id when saved, so save first and then look them up by index.
+async function loadModels(i) {
+  if (!(await saveSettings(true))) return;
+  const out = $(`#ai-result-${i}`);
+  out.textContent = t("Loading …");
+  try {
+    const id = S.config.ai.providers[i].id;
+    const models = await api(`/api/ai/models?provider=${encodeURIComponent(id)}`);
+    AI_MODELS[id] = models;
+    showModels(i, models);
+    out.textContent = t("{count} models – pick one in the “Model” field.", { count: models.length });
+  } catch (e) {
+    out.textContent = e.message;
+  }
+}
+
+async function testAI(i) {
+  if (!(await saveSettings(true))) return;
+  const out = $(`#ai-result-${i}`);
+  out.textContent = t("Testing … (switching models can take a while)");
+  try {
+    const id = S.config.ai.providers[i].id;
+    const r = await api(`/api/ai/test?provider=${encodeURIComponent(id)}`, { method: "POST" });
+    out.textContent = t("{model}: “{reply}” after {seconds} s", { model: r.model, reply: r.reply, seconds: r.seconds });
+  } catch (e) {
+    out.textContent = e.message;
+  }
+}
+
+async function loadVoices() {
+  if (!(await saveSettings(true))) return;
+  const out = $("#tts-result");
+  out.textContent = t("Loading …");
+  try {
+    const voices = await api("/api/tts/voices");
+    $("#eleven-voices").replaceChildren(...voices.map((v) => h("option", { value: v.id }, v.name)));
+    out.textContent = t("{count} voices – pick one in the “Voice” field.", { count: voices.length });
+  } catch (e) {
+    out.textContent = e.message;
+  }
+}
+
+async function testTTS() {
+  if (!(await saveSettings(true))) return;
+  const out = $("#tts-result");
+  out.textContent = t("Generating …");
+  try {
+    const res = await api("/api/tts", { method: "POST", body: {}, raw: true });
+    if ((res.headers.get("content-type") || "").includes("json")) {
+      const d = await res.json();
+      out.textContent = t("Browser voice");
+      await speakBrowser(d.text);
+    } else {
+      const url = URL.createObjectURL(await res.blob());
+      out.textContent = t("Playing …");
+      await playAudio(url);
+      URL.revokeObjectURL(url);
+    }
+    out.textContent = t("Done.");
+  } catch (e) {
+    out.textContent = e.message;
+  }
+}
