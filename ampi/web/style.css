@@ -771,7 +771,7 @@ th .field-help { margin: 0 0 0 6px; }
 td .field-help { margin-left: 6px; }
 /* The label text of a material column header explains the column like the “?” beside it */
 th > label { display: inline-flex; align-items: center; cursor: help; }
-/* One tooltip for the whole page (see app.js): above the sticky save bar and every panel, never a colour of its own */
+/* One tooltip for the whole page (see tooltip.js): above the sticky save bar and every panel, never a colour of its own */
 #tip-layer {
   position: fixed; left: 0; top: 0; z-index: 45; display: none; max-width: min(320px, 90vw);
   padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text);

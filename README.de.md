@@ -1077,7 +1077,7 @@ Windows-Setup lief, und sonst der Systemsprache.
   `<code>.json` kopieren, die Werte übersetzen und den Code in `SUPPORTED` in `ampi/i18n.py` eintragen. Quelltexte
   sind Englisch.
 - **Design hinzufügen:** in `ampi/web/themes.css` einen Block kopieren, neues `[data-theme="…"]` vergeben und in
-  `THEMES` in `ampi/web/app.js` eintragen.
+  `THEMES` in `ampi/web/core-helpers.js` eintragen.
 
 ## Entwicklung
 

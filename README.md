@@ -1020,7 +1020,7 @@ Windows installer ran in, then the system language.
 - **Add a language:** copy `ampi/web/i18n/de.json` (web UI) and `ampi/locales/de.json` (server texts) to
   `<code>.json`, translate the values and add the code to `SUPPORTED` in `ampi/i18n.py`. Source strings are English.
 - **Add a design:** copy a block in `ampi/web/themes.css`, give it a new `[data-theme="…"]` and add it to `THEMES` in
-  `ampi/web/app.js`.
+  `ampi/web/core-helpers.js`.
 
 ## Development
 
@@ -1036,7 +1036,8 @@ Structure: `ampi/printers/` (drivers, pure mapping functions `build_state`/`map_
 `voice.py` (TTS/STT), `records.py` and `db.py` (history in SQLite, maintenance), `vision.py` (image recognition),
 `webhooks.py`, `mcp.py` (MCP server), `metrics.py` (Prometheus), `i18n.py` + `locales/` (server translations),
 `installer.py` (autostart, shortcuts, launcher), `web.py` and `httproutes/` (HTTP API, route modules per area) and `web/`
-(UI without a build step: classic scripts such as `app.js` and `light-show.js`, `style.css`, `themes.css`, `i18n/`).
+(UI without a build step: one classic script per area, such as `core-helpers.js`, `settings.js` and `light-show.js`,
+started by `boot.js`; `style.css`, `themes.css`, `i18n/`).
 
 Build the installers locally with `pip install -e ".[build]"` and `pyinstaller packaging/ampi.spec --noconfirm`
 (Windows installer additionally `iscc packaging\windows\ampi.iss`). Pushing a tag `v*` builds the installers for all

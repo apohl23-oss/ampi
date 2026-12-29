@@ -1,5 +1,5 @@
 /* AMPI designs. Each theme sets the variables used by style.css, plus a few theme-only effects.
-   Add a theme: copy a block, change the selector to [data-theme="yourname"], and add it to THEMES in app.js. */
+   Add a theme: copy a block, change the selector to [data-theme="yourname"], and add it to THEMES in core-helpers.js. */
 
 /* ======================================================================
    INDUSTRIAL (default): brushed steel data plates, green phosphor readouts

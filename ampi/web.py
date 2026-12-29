@@ -136,7 +136,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     app[GUARD] = TokenGuard()
     app[PAIRING] = pairing.Pairing()
     app[SCREEN_SIGNIN] = screen_signin.ScreenSignIn()
-    # With X-Content-Type-Options: nosniff a browser runs app.js only if it comes as JavaScript; aiohttp before 3.10
+    # With X-Content-Type-Options: nosniff a browser runs a script only if it comes as JavaScript; aiohttp before 3.10
     # took the type from the Windows registry, where other programs sometimes enter text/plain for .js
     mimetypes.add_type("text/javascript", ".js")
     mimetypes.add_type("text/css", ".css")
@@ -190,7 +190,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
         await app[HUB].cameras.stop()
 
     async def response_headers(request: web.Request, response: web.StreamResponse) -> None:
-        # Otherwise the browser keeps a stale app.js from its cache after an update
+        # Otherwise the browser keeps stale scripts from its cache after an update
         if request.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache"
         for name, value in SECURITY_HEADERS.items():
