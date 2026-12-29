@@ -252,6 +252,10 @@ class MarlinPrinter(PrinterDriver):
         self._display_text = ""
         self._message_is_display = False
         self._seen_other_actions: set[str] = set()
+        self._prompt_draft: tuple[str, list[str]] | None = None   # prompt_begin text and buttons so far
+        self._prompt_pos: int | None = None     # SD position of the first report after a shown prompt
+        self._prompt_in_print = False
+        self._seen_prompts: set[str] = set()
         self._done_printing_seen = False
         self._adopted_print = False
         self._adopt_name_task = None
@@ -332,6 +336,11 @@ class MarlinPrinter(PrinterDriver):
         self._display_text = ""
         self._message_is_display = False
         self._seen_other_actions.clear()
+        self._prompt_draft = None
+        self._prompt_pos = None
+        self._prompt_in_print = False
+        self._seen_prompts.clear()
+        self._drop_alert("prompt")
         self._done_printing_seen = False
         self._adopted_print = False
         if self._adopt_name_task is not None and not self._adopt_name_task.done():
@@ -567,6 +576,11 @@ class MarlinPrinter(PrinterDriver):
                 alert.level, alert.text, alert.code = level, text, code
                 return
         self.state.alerts.append(Alert(key, level, text, code))
+
+    def _drop_alert(self, key: str) -> bool:
+        before = len(self.state.alerts)
+        self.state.alerts = [a for a in self.state.alerts if a.key != key]
+        return len(self.state.alerts) != before
 
     # --- explicit Connect ----------------------------------------------------------------------------
 
@@ -1032,6 +1046,7 @@ class MarlinPrinter(PrinterDriver):
             return
         report = mp.parse_m27(line)
         if report is not None:
+            self._prompt_after_report(report)
             decision = mr.unsolicited_m27_decision(
                 printing=report.printing, current_bytes=report.current_bytes,
                 sd_print_active=self._sd_print_active, job_state_unknown=self._job_state_unknown,
@@ -1073,6 +1088,7 @@ class MarlinPrinter(PrinterDriver):
         report = mp.parse_m27(line)
         if report is None:
             return None
+        self._prompt_after_report(report)
         actions = [str(a).lower() for a in self._actions_since_m27]
         paused_ev = self._control_intent == "pause" or any(a.startswith("pause") for a in actions)
         resumed_ev = self._control_intent == "resume" or any(a.startswith("resume") for a in actions)
@@ -1181,13 +1197,76 @@ class MarlinPrinter(PrinterDriver):
             log.info("%s: Marlin action %s", name, verb)
 
     def _handle_prompt(self, parsed: mp.ParsedLine) -> None:
+        """Marlin host prompts (B14): prompt_end, prompt_begin <text>, prompt_button <label>...,
+        prompt_show. Shown as one alert at prompt_show; AMPI never answers with M876. Marlin opens
+        a new prompt only while none is pending, and an unanswered one is never ended by the
+        firmware, so the alert also goes when the SD print moves on or ends (_prompt_after_report)."""
         if self.caps.get("PROMPT_SUPPORT") is not True:
             return
-        text = tr("The printer asks at its display: {prompt}. Act at the printer's display; AMPI does not answer.",
-                  prompt=_clean(parsed.prompt or "", 120))
-        self._add_alert("prompt", "warn", text)
         self.state.prompt = None
-        log.info("%s: Marlin prompt shown as alert only", self.cfg.get("name") or self.cfg.get("id"))
+        raw = (parsed.prompt or "").strip()
+        if raw.lower().startswith("echo:"):
+            raw = raw[len("echo:"):].strip()
+        verb, _, rest = raw.partition(" ")
+        verb, rest = verb.lower(), _clean(rest.strip(), 120)
+        if verb == "prompt_end":
+            self._prompt_draft = None
+            if self._drop_alert("prompt"):
+                self.publish()
+            return
+        if verb == "prompt_begin":
+            self._prompt_draft = (rest, [])
+            return
+        if verb in ("prompt_button", "prompt_choice"):
+            text, buttons = self._prompt_draft or ("", [])
+            self._prompt_draft = (text, buttons + [rest] if rest else buttons)
+            return
+        name = self.cfg.get("name") or self.cfg.get("id")
+        if verb == "prompt_show":
+            text, buttons = self._prompt_draft or ("", [])
+            self._prompt_draft = None
+            own_control = self._control_waiting or (self._control_task is not None
+                                                    and not self._control_task.done())
+            info_only = len(buttons) <= 1 and all(b.lower() in ("dismiss", "close", "ok") for b in buttons)
+            if info_only or own_control:
+                # "Resuming SD" after M24, "Pause SD" after AMPI's own M25: nothing to act on.
+                if text and text not in self._seen_prompts:
+                    self._seen_prompts.add(text)
+                    log.info("%s: Marlin prompt %r without alert", name, text)
+                return
+            shown = text or " / ".join(buttons)
+            if text and buttons:
+                shown = f"{text} [{' / '.join(buttons)}]"
+        else:
+            shown = _clean(raw, 120)          # another prompt form: show its text as it came
+        self._add_alert("prompt", "warn", tr(
+            "The printer asks at its display: {prompt}. Act at the printer's display; AMPI does not answer.",
+            prompt=shown))
+        self._prompt_pos = None
+        self._prompt_in_print = self._sd_print_active
+        if shown not in self._seen_prompts:
+            self._seen_prompts.add(shown)
+            log.info("%s: Marlin prompt %r shown as alert only", name, shown)
+        self.publish()
+
+    def _prompt_after_report(self, report) -> None:
+        """Drop a shown prompt's alert once the SD print moved past it or ended: the question was
+        answered at the display or by a resume. The first report after the prompt is the baseline
+        (an older position could be from before the prompt)."""
+        if not any(a.key == "prompt" for a in self.state.alerts):
+            return
+        if not report.printing:
+            if self._prompt_in_print:
+                self._drop_alert("prompt")
+                self._prompt_pos = None
+            return
+        if report.current_bytes is None:
+            return
+        if self._prompt_pos is None:
+            self._prompt_pos = report.current_bytes
+        elif report.current_bytes > self._prompt_pos:
+            self._drop_alert("prompt")
+            self._prompt_pos = None
 
     async def _fetch_current_file(self, generation: int):
         """Ask M27 C once for the running print's file name (B12). Returns the name, "" for no
