@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -319,6 +320,82 @@ def test_remove_gone_refuses_paths_that_leave_the_folder(tmp_path):
     assert up.remove_gone(root, bad) == [] and (tmp_path / "victim.txt").is_file()
     assert up.remove_gone(root, ["ampi/old.py", "ampi/old.py", "ampi/missing.py"]) == ["ampi/old.py"]
     assert not (root / "ampi").exists() and root.is_dir()               # an emptied folder goes, the root stays
+
+
+def test_remove_gone_never_reaches_kept_folders_in_any_spelling(tmp_path):
+    """Windows and macOS do not tell DATA from data; Windows reads "C:data" as a drive and drops a dot or space at
+    the end of a name. None of these may reach data or .git."""
+    root = tmp_path / "root"
+    for name in ("data/config.json", ".git/config", "ampi/x.py"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("x", encoding="utf-8")
+    names = ["DATA/config.json", "Data/config.json", ".GIT/config", "C:data/config.json", "C:/data/config.json",
+             "data /config.json", "data./config.json", "ampi/x.py.", "ampi/x.py ", "ampi/x\x00.py", "a:b/x.py"]
+    assert up.remove_gone(root, names) == []
+    assert all((root / n).is_file() for n in ("data/config.json", ".git/config", "ampi/x.py"))
+
+
+def _link_folder(link: Path, target: Path) -> None:
+    """A folder link: a junction on Windows (no admin rights needed), a symbolic link elsewhere."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_remove_gone_does_not_follow_a_link_on_the_way(tmp_path):
+    """A folder in the path that is a link or junction (into data, or out of the folder): the file is not ours."""
+    root = tmp_path / "root"
+    (root / "data" / "images").mkdir(parents=True)
+    (root / "data" / "images" / "overview.jpg").write_bytes(b"mine")
+    (root / "docs").mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "old.py").write_text("theirs", encoding="utf-8")
+    links = [root / "docs" / "images", root / "ampi"]
+    _link_folder(links[0], root / "data" / "images")
+    _link_folder(links[1], outside)
+    try:
+        assert up.remove_gone(root, ["docs/images/overview.jpg", "ampi/old.py"]) == []
+        assert (root / "data" / "images" / "overview.jpg").read_bytes() == b"mine"
+        assert (outside / "old.py").read_text(encoding="utf-8") == "theirs"
+    finally:
+        for link in links:                       # the link itself, never what it points to
+            os.rmdir(link) if sys.platform == "win32" else link.unlink()
+
+
+def test_source_update_turns_a_package_back_into_a_module(tmp_path, monkeypatch):
+    """Remove first, then copy: copied first, the new pkg.py would land inside the old pkg/ folder. A removed
+    module's compiled copies go too, so its folders can go."""
+    monkeypatch.setattr(_build, "COMMIT", OLD)
+    monkeypatch.delenv("AMPI_DOCKER", raising=False)
+    root = source_folder(tmp_path / "src")
+    for name in ("ampi/pkg/__init__.py", "ampi/pkg/part.py", "ampi/pkg/__pycache__/__init__.cpython-312.pyc",
+                 "ampi/pkg/__pycache__/part.cpython-312.opt-1.pyc", "ampi/old.py", "ampi/__pycache__/old.cpython-312.pyc",
+                 "ampi/kept.py", "ampi/__pycache__/kept.cpython-312.pyc"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("x", encoding="utf-8")
+    archive = tarball(f"ampi-{NEW1}", {"pyproject.toml": (root / "pyproject.toml").read_text(encoding="utf-8"),
+                                       "ampi/__init__.py": 'VERSION = "new"\n', "ampi/pkg.py": "P = 1\n",
+                                       "ampi/kept.py": "K = 1\n"})
+
+    async def scenario():
+        server = TestServer(fake_github(archive=archive))
+        await server.start_server()
+        try:
+            updater = up.Updater(Hub(tmp_path / "data"), root)
+            updater.archive = str(server.make_url("")).rstrip("/") + "/archive/{sha}.tar.gz"
+            monkeypatch.setattr(updater, "restart_soon", lambda **kw: None)
+            updater.status.update(available=True, can_apply=True, target=NEW1,
+                                  removed=["ampi/pkg/__init__.py", "ampi/pkg/part.py", "ampi/old.py"])
+            await updater.apply()
+        finally:
+            await server.close()
+    asyncio.run(scenario())
+    assert (root / "ampi" / "pkg.py").read_text(encoding="utf-8") == "P = 1\n" and not (root / "ampi" / "pkg").exists()
+    assert not (root / "ampi" / "old.py").exists() and not (root / "ampi" / "__pycache__" / "old.cpython-312.pyc").exists()
+    assert (root / "ampi" / "__pycache__" / "kept.cpython-312.pyc").is_file()
 
 
 def test_removed_files_of_a_comparison():

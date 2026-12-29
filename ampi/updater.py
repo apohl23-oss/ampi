@@ -165,37 +165,72 @@ def copy_over(source: Path, root: Path) -> None:
             shutil.copy2(item, dest)
 
 
-def remove_gone(root: Path, paths: Iterable[str], source: Path | None = None) -> list[str]:
+KEEP_FOLDED = frozenset(name.casefold() for name in KEEP)  # Windows and macOS do not tell "Data" from "data"
+# A part of a path no file of the project has and Windows would read otherwise: a drive ("C:"), a stream ("a:b"),
+# characters Windows does not allow, control characters, or a dot or space at its end (Windows drops those)
+UNSAFE_PART = re.compile(r'[\x00-\x1f<>:"|?*\\]|[. ]$')
+
+
+def _safe_relative(name: object) -> PurePosixPath | None:
+    """A relative path as GitHub writes it ("/" between the parts), or None when it could reach anything else."""
+    if not isinstance(name, str):
+        return None
+    rel = PurePosixPath(name)
+    if rel.is_absolute() or not rel.parts or rel.parts[0].casefold() in KEEP_FOLDED:
+        return None
+    if any(part == ".." or UNSAFE_PART.search(part) for part in rel.parts):
+        return None
+    return rel
+
+
+def remove_gone(root: Path, paths: Iterable[object], source: Path | None = None) -> list[str]:
     """Removes files the project no longer has, so a module that became a package or a script that was split does
     not stay behind: copying over adds and replaces, it never removes. `paths` are relative, with "/" as GitHub
-    writes them. A path the new source still has, one that would leave the folder or enter a folder in KEEP, links
-    and folders are left alone; a folder that ends up empty goes too. Returns the paths removed."""
+    writes them. Left alone: a path the new source still has, one into a folder in KEEP (in any case), one with a
+    part Windows would read otherwise, links, folders, and a file whose real place is not its path (a link or
+    junction on the way, into data or out of the folder). After a file its compiled copies go, then each folder
+    left empty. Nothing here stops an update or a start: a file that cannot be removed is logged and stays.
+    Returns the paths removed."""
     base, gone = root.resolve(), []
     for name in paths:
-        rel = PurePosixPath(name) if isinstance(name, str) and "\\" not in name else None
-        if rel is None or rel.is_absolute() or not rel.parts or ".." in rel.parts or rel.parts[0] in KEEP:
+        rel = _safe_relative(name)
+        if rel is None:
             continue
-        if source is not None and source.joinpath(*rel.parts).exists():
-            continue
-        path = root.joinpath(*rel.parts)
+        path = base.joinpath(*rel.parts)
         try:
-            if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(base):
+            if source is not None and source.joinpath(*rel.parts).exists():
+                continue
+            if path.is_symlink() or not path.is_file() or path.resolve(strict=True) != path:
                 continue
             path.unlink()
-        except OSError as exc:
-            log.warning("Could not remove %s, which this version no longer has: %s", name, exc)
+        except (OSError, ValueError, RuntimeError) as exc:
+            log.warning("Could not remove %s, which this version no longer has: %s", rel, exc)
             continue
         gone.append(str(rel))
-        folder = path.parent
-        while folder.resolve() != base:
-            try:
-                folder.rmdir()                       # only an empty folder
-            except OSError:
-                break
-            folder = folder.parent
+        _tidy_after(path, base, module=rel.suffix == ".py")
     if gone:
         log.info("Removed %d file(s) this version no longer has: %s", len(gone), ", ".join(gone))
     return gone
+
+
+def _tidy_after(path: Path, base: Path, module: bool) -> None:
+    """After a removed file: a module's compiled copies in __pycache__, then each folder left empty, up to the root
+    (which stays)."""
+    try:
+        cache = path.parent / "__pycache__"
+        if module and cache.is_dir() and not cache.is_symlink():
+            for item in cache.iterdir():
+                if item.name.startswith(path.stem + ".") and item.suffix == ".pyc" and not item.is_symlink() \
+                        and item.is_file():
+                    item.unlink()
+            if not any(cache.iterdir()):
+                cache.rmdir()
+        folder = path.parent
+        while folder != base and folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+            folder.rmdir()
+            folder = folder.parent
+    except (OSError, ValueError, RuntimeError) as exc:
+        log.info("Tidying up after removing %s stopped: %s", path.name, exc)
 
 
 def removed_in(files: list) -> list[str]:
@@ -236,7 +271,7 @@ class Updater:
         self.root = root
         self.kind = install_kind(root)
         self.commit = installed_commit(self.kind, root)
-        if self.kind == "source":                # once after an update by an updater that only copied over
+        if self.kind == "source":     # at every start; finds what an updater before 0.15.1 left, afterwards nothing
             remove_gone(root, LEFTOVERS)
         self.status = self._base()
         self._next = time.time() + FIRST_CHECK_S
@@ -437,8 +472,10 @@ class Updater:
 
             def install() -> None:
                 top = safe_extract(archive, Path(tmp) / "unpacked")
-                copy_over(top, self.root)
+                # first remove, then copy: a package that becomes a module again (hub/ -> hub.py) would otherwise
+                # be copied into the old folder
                 remove_gone(self.root, removed, source=top)
+                copy_over(top, self.root)
                 if self._dependencies() != before:
                     self._pip_editable()
             await asyncio.to_thread(install)
