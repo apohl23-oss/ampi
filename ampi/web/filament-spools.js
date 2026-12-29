@@ -891,3 +891,46 @@ async function spoolQuestion(q) {
   document.body.append(dialog);
   dialog.showModal();
 }
+
+// Material and colour of a head or tray as the printer stores them: only its own materials, and its palette colours
+// unless it takes any colour (any_color: Bambu AMS)
+async function slotDialog(s, f) {
+  let choices;
+  try {
+    choices = await api(`/api/printers/${encodeURIComponent(s.id)}/slots`);
+  } catch (e) {
+    return toast(e.message, "warn");
+  }
+  const slot = choices.slots.find((x) => x.slot === f.slot) || { material: "", color: "", spool: "" };
+  let color = slot.color;
+  const material = h("select", { "aria-label": t("Material") }, h("option", { value: "" }, t("choose …")),
+    choices.materials.map((m) => h("option", { value: m, selected: m === slot.material }, m)));
+  const swatches = h("div", { class: "pal-swatches", role: "radiogroup", "aria-label": t("Colour") }, choices.colors.map((c) =>
+    h("button", { type: "button", class: "pal-swatch", role: "radio", "aria-checked": String(c.hex === color), title: c.name, "aria-label": c.name,
+      style: `--sw:${c.hex}`, onclick: (e) => {
+        color = c.hex;
+        if (own) own.value = c.hex.toLowerCase();
+        swatches.querySelectorAll(".pal-swatch").forEach((b) => b.setAttribute("aria-checked", String(b === e.currentTarget)));
+      } })));
+  const own = choices.any_color ? h("input", { type: "color", value: (color || "#ffffff").toLowerCase(), "aria-label": t("Other colour"),
+    oninput: (e) => {
+      color = e.target.value.toUpperCase();
+      swatches.querySelectorAll(".pal-swatch").forEach((b) => b.setAttribute("aria-checked", "false"));
+    } }) : null;
+  const save = async () => {
+    if (!material.value || !color) return toast(t("Choose a material and a colour."), "warn");
+    $("#panel-dialog").close();
+    toast(t("Entering it on the printer and reading it back …"));
+    await PANEL.act("set_slot", { slot: f.slot, material: material.value, color })();
+  };
+  openPanelDialog(t("Filament at {slot}", { slot: f.label }), h("div", { class: "slot-form" },
+    h("p", { class: "muted" }, slot.spool ? t("Proposed from the spool “{spool}” of the filament library.", { spool: slot.spool })
+      : t("Proposed from what the printer shows now.")),
+    h("label", {}, t("Material"), material),
+    h("div", {}, h("small", {}, t("Colour")), swatches),
+    own ? h("label", { class: "slot-own" }, t("Other colour"), own) : null,
+    h("p", { class: "muted" }, choices.note || (choices.any_color
+      ? t("The printer stores these materials with Bambu's generic profile and any colour, and confirms the change.")
+      : t("The printer only stores its own materials and these {n} colours. AMPI checks afterwards whether it took them.", { n: choices.colors.length }))),
+    h("div", { class: "row kp-actions" }, h("button", { type: "button", class: "primary", onclick: save }, t("Enter on the printer")))));
+}
