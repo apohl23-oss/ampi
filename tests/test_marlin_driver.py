@@ -1310,8 +1310,21 @@ def test_fatal_line_in_greeting_aborts_connect_before_m115(fatal):
         fake._emit(fatal)                           # arrives as the board's greeting before Connect's M115
         clock = FakeClock()
         driver = make_driver(fake, clock=clock)
+        task = asyncio.create_task(driver.reconnect())
+        # The reader thread hands the line over in real time (it polls the port every 10 ms). Wait for it
+        # before the fake clock moves: a fixed settle() let the greeting window close first on a loaded
+        # machine, and the line then arrived during M115 (seen on Windows with Python 3.11).
+        for _ in range(500):
+            queue = getattr(driver, "_queue", None)
+            if task.done() or driver._faulted or (queue is not None and not queue.empty()):
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError("the reader thread never handed the greeting line over")
+        await clock.advance(3.2)
+        await settle(6)
         with pytest.raises(PrinterError) as caught:
-            await connect(driver, clock)
+            await task
         assert "fatal" in str(caught.value).lower() or "halt" in str(caught.value).lower()
         assert not driver.state.online and driver.state.status in ("offline", "error")
         assert fake.is_open is False
