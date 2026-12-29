@@ -453,6 +453,13 @@ Every kind: `printer`, `ai`, `notify`, `tts`, `stt` and `vision`
   there, otherwise inside AMPI.
 - When `runtime` lists both, the user chooses under **Settings → Building blocks**. AMPI stores the choice next to
   the switch: `"plugins": {"<id>": {"enabled": true, "runtime": "process"}}`.
+- A manifest without `runtime` means `["inprocess"]`. Inside AMPI a block's module is imported once per AMPI
+  process: a change to its code takes effect only after AMPI restarts, and a module that crashes Python or calls
+  `sys.exit()` while it is imported ends AMPI itself.
+
+**Recommended:** list `"process"` in `runtime` (it needs API 1.1), above all while you develop a block. In its own
+process a changed module takes effect after **Search again**, the next time the block is used, and a crash, a hang
+or an exit while it is imported ends only that process.
 
 Under its name the settings page says where a block runs, whether it is contained, its process id and memory
 limit while it runs, and why it stopped when it did.
@@ -527,7 +534,8 @@ internal and may change with the API's minor version.
    a new process with the new code the next time it is used; switching it off and on does the same. Inside AMPI a
    changed module needs a restart of AMPI: Python imports a module only once per process, and switching off and on
    re-checks the manifest and the switch, not the module. A module that failed to load is tried again after
-   **Search again**.
+   **Search again**. The list under **Settings → Building blocks** says both: under a block inside AMPI that a
+   change needs a restart, and under a block whose module could not be loaded why it could not.
 
 A small automated test is a good idea too: `tests/test_plugin_example.py` copies the examples into a temporary
 data folder, discovers them, switches them on and runs a driver, a notification, an announcement, an image check

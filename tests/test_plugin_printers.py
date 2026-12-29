@@ -255,6 +255,34 @@ def test_switching_a_builtin_off_makes_its_printers_unavailable(tmp_path, regist
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("entry, block", [
+    ({"id": "demo-marlin", "name": "Marlin USB (Demo)", "type": "marlin", "port": "/dev/ttyUSB0", "baud": 115200,
+      "demo": True}, "printer.marlin"),
+    ({"id": "demo-octopi", "name": "OctoPi (Demo)", "type": "octoprint", "host": "192.168.1.50", "demo": True},
+     "printer.octoprint"),
+])
+def test_switching_a_builtin_off_takes_its_simulated_printers_offline_too(tmp_path, registry, entry, block):
+    """The demo Marlin and OctoPrint printers are simulated, yet their building block decides as for a real printer
+    (plugin test report of 2026-12-29, B1: switched off, the demo Marlin printer stayed online)."""
+    from ampi.printers.demo import DemoMarlinPrinter, DemoOctoPrintPrinter
+    simulated = DemoMarlinPrinter if entry["type"] == "marlin" else DemoOctoPrintPrinter
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        hub.config.update({"printers": [entry]})
+        await hub.start()
+        assert isinstance(hub.drivers[entry["id"]], simulated)
+        await hub.set_plugin_enabled(block, False)
+        assert isinstance(hub.drivers[entry["id"]], UnavailablePrinter)
+        assert "ausgeschaltet" in hub.states[entry["id"]].message
+        await hub.set_plugin_enabled(block, True)
+        assert isinstance(hub.drivers[entry["id"]], simulated)
+        await settle()
+        await hub.stop()
+
+    asyncio.run(scenario())
+
+
 def test_set_plugin_enabled_refuses_an_unknown_id(tmp_path, registry):
     async def scenario():
         hub = Hub(tmp_path)

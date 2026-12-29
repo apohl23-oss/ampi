@@ -383,6 +383,21 @@ class Plugin:
         """Switched on and nothing in the way. Only a usable plugin's code is ever imported."""
         return bool(self.enabled and not self.problem)
 
+    @property
+    def failure(self) -> str:
+        """Why the last import of the plugin's module failed ("" when it did not fail, or was not tried yet)."""
+        return self._failure
+
+    def refusal(self) -> str:
+        """Why the plugin may not be used now – blocked or switched off – or "". load() refuses with this text;
+        a simulated stand-in (the demo printers) asks it too, so the switch works there as well."""
+        name = _display_name(self)
+        if self.problem:
+            return tr("The building block “{name}” cannot be used: {problem}", name=name, problem=self.problem)
+        if not self.enabled:
+            return tr("The building block “{name}” is switched off.", name=name)
+        return ""
+
     def load(self) -> object:
         """The plugin's entry point object, imported once. PluginError while it is off, blocked or broken – also
         after an earlier load, so switching a building block off always takes effect. A failed import is not tried
@@ -391,12 +406,10 @@ class Plugin:
 
         A block that runs in its own process is never imported here: the answer is a proxy with the same contract,
         which starts the process on its first call."""
+        refusal = self.refusal()
+        if refusal:
+            raise PluginError(refusal)
         name = _display_name(self)
-        if self.problem:
-            raise PluginError(tr("The building block “{name}” cannot be used: {problem}",
-                                 name=name, problem=self.problem))
-        if not self.enabled:
-            raise PluginError(tr("The building block “{name}” is switched off.", name=name))
         if self.runtime == "process":
             if self._proxy is None:
                 from .plugin_process import make_proxy
@@ -511,13 +524,15 @@ class Registry:
         return plugin.load()
 
     def describe(self) -> list[dict]:
-        """The web API's view: the manifest plus source, location, switch state, what blocks it, where it runs
-        ("mode") and, for one in its own process, how that process is doing."""
+        """The web API's view: the manifest plus source, location, switch state, what blocks it, why its module
+        could not be loaded ("failure", once something asked for it), where it runs ("mode") and, for one in its own
+        process, how that process is doing."""
         described: list[dict] = []
         for plugin in self.plugins():
             entry = plugin.manifest.to_dict()
             entry.update(source=plugin.source, location=plugin.location, enabled=plugin.enabled,
-                         usable=plugin.usable, problem=plugin.problem, mode=plugin.runtime, process=None)
+                         usable=plugin.usable, problem=plugin.problem, failure=plugin.failure, mode=plugin.runtime,
+                         process=None)
             if plugin.runtime == "process":
                 from .plugin_process import HOSTS
 

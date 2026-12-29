@@ -470,7 +470,10 @@ async function renderSettings(reload = true) {
   // Where a block runs and how far it is held in, as one line under its name
   const runtimeLine = (p) => {
     if (p.source === "builtin") return null;
-    if (p.mode !== "process") return h("p", { class: "hint" }, t("Runs inside AMPI, with AMPI's rights."));
+    if (p.mode !== "process") {
+      return h("p", { class: "hint" },
+        `${t("Runs inside AMPI, with AMPI's rights.")} ${t("A change to its code takes effect only after AMPI restarts.")}`);
+    }
     const proc = p.process;
     const c = (proc && proc.state === "running" && proc.containment) || null;
     const held = c ? !!c.landlock : contained;
@@ -650,7 +653,11 @@ async function renderSettings(reload = true) {
             ? h("p", { class: "hint" }, t("Permissions: {permissions}", { permissions: p.permissions.join(", ") })) : null,
           runtimeLine(p),
           p.problem ? h("p", { class: "notice" }, p.problem) : null,
-          !p.problem && p.process && p.process.error ? h("p", { class: "notice" }, p.process.error) : null),
+          // Its module failed to import when something asked for it: the list says so, not only the printer card
+          !p.problem && p.failure
+            ? [h("p", { class: "notice" }, p.failure),
+              h("p", { class: "hint" }, t("Fix it, then press “Search again”: AMPI then tries to load it once more."))] : null,
+          !p.problem && !p.failure && p.process && p.process.error ? h("p", { class: "notice" }, p.process.error) : null),
         h("div", { class: "plugin-switches" },
           runtimeChoice(p),
           (() => {

@@ -18,7 +18,7 @@ const settingsSectionEl = (s) => h("section", { class: "settings-section", id: `
   h("h3", { class: "settings-title" }, t(s.label)), ...s.sets);
 
 // True while a building block from outside reports a problem – the Advanced part then starts open
-const pluginProblem = () => ((S.plugins && S.plugins.plugins) || []).some((p) => p.problem || (p.process && p.process.error));
+const pluginProblem = () => ((S.plugins && S.plugins.plugins) || []).some((p) => p.problem || p.failure || (p.process && p.process.error));
 
 // The sections in their order. The fieldsets are built in renderSettings and handed over as they are
 // (`blocks` is null while the building blocks are not loaded; h() skips it).

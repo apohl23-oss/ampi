@@ -51,19 +51,19 @@ def _driver_type(cfg: dict) -> tuple[type | None, str]:
     """The driver class for a printer type, or None plus the reason why there is none. Asking a building block
     loads its module, so this is where the code of a building block runs for the first time – and only here."""
     printer_type = str(cfg.get("type") or "moonraker")      # no type at all still means Moonraker
-    if printer_type == "marlin" and cfg.get("demo"):
-        # The seeded demo Marlin printer: simulated in demo.py, never a real serial port (ampi serve --demo)
-        from .demo import DemoMarlinPrinter
-
-        return DemoMarlinPrinter, ""
-    if printer_type == "octoprint" and cfg.get("demo"):
-        # The OctoPi of the demo search, once paired: simulated, it reaches nothing (ampi serve --demo)
-        from .demo import DemoOctoPrintPrinter
-
-        return DemoOctoPrintPrinter, ""
     plugin = plugins.REGISTRY.find("printer", printer_type)
     if plugin is None:
         return None, tr("No building block for the printer type “{type}”.", type=printer_type)
+    if printer_type in ("marlin", "octoprint") and cfg.get("demo"):
+        # Simulated in demo.py (ampi serve --demo): the seeded Marlin printer, never a real serial port, and the
+        # OctoPi of the demo search once paired, which reaches nothing. Its building block still decides: switched
+        # off, the demo printer goes offline like a real one would, and nothing of the real driver is imported.
+        refusal = plugin.refusal()
+        if refusal:
+            return None, refusal
+        from .demo import DemoMarlinPrinter, DemoOctoPrintPrinter
+
+        return (DemoMarlinPrinter if printer_type == "marlin" else DemoOctoPrintPrinter), ""
     try:
         driver_type = plugin.load()        # switched off, blocked or not importable: the text says which
     except plugins.PluginError as exc:

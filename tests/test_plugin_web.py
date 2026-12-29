@@ -178,6 +178,43 @@ def test_put_config_ignores_the_plugins_section(tmp_path, registry):
     asyncio.run(scenario())
 
 
+def test_the_list_says_why_a_module_could_not_be_loaded_until_a_search_finds_it_fixed(tmp_path, registry,
+                                                                                        plugin_imports):
+    """Plugin test report of 2026-12-29, B2: a module that failed to import left its printer unavailable, while the
+    list of building blocks showed the block as usable without a word. Now it carries the failure; Search again
+    tries the module once more."""
+    folder = write_plugin(tmp_path / "plugins" / "beispiel")
+    module = folder / "beispiel_driver.py"
+    working = module.read_text(encoding="utf-8")
+    module.write_text('raise RuntimeError("kaputt beim Import")\n', encoding="utf-8")
+
+    async def listed(client, resp=None) -> dict:
+        resp = resp or await client.get("/api/plugins")
+        return {p["id"]: p for p in (await resp.json())["plugins"]}
+
+    async def scenario():
+        hub = Hub(tmp_path)
+        async with TestClient(TestServer(create_app(hub))) as client:
+            hub.config.update({"printers": [{"name": "Beispiel", "type": "beispiel", "host": "192.168.1.50"}]})
+            assert (await listed(client))["printer.beispiel"]["failure"] == ""     # nothing asked for it yet
+            assert (await client.put("/api/plugins/printer.beispiel", json={"enabled": True})).status == 200
+            await hub.reload_printers()
+            assert isinstance(hub.drivers["beispiel"], UnavailablePrinter)
+            entry = (await listed(client))["printer.beispiel"]
+            assert entry["usable"] is True and entry["problem"] == ""
+            assert "konnte nicht geladen werden" in entry["failure"] and "kaputt beim Import" in entry["failure"]
+            module.write_text(working, encoding="utf-8")
+            sys.modules.pop("beispiel_driver", None)
+            found = await listed(client, await client.post("/api/plugins/rescan"))
+            assert found["printer.beispiel"]["failure"] == ""
+            await hub.reload_printers()
+            assert not isinstance(hub.drivers["beispiel"], UnavailablePrinter)
+            assert (await listed(client))["printer.beispiel"]["failure"] == ""
+            await asyncio.sleep(0.05)
+
+    asyncio.run(scenario())
+
+
 def test_switching_on_an_unusable_plugin_never_loads_it(tmp_path, registry, plugin_imports):
     folder = write_plugin(tmp_path / "plugins" / "beispiel")
     manifest = json.loads((folder / plugins.PLUGIN_FILE).read_text(encoding="utf-8"))

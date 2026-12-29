@@ -888,6 +888,8 @@
   "Switch on “{name}”? It runs in its own process, and Landlock keeps it away from AMPI's data folder. Only switch on building blocks you trust.": "„{name}“ einschalten? Er läuft in einem eigenen Prozess, und Landlock hält ihn von AMPIs Datenordner fern. Schalte nur Bausteine ein, denen du vertraust.",
   "Switch on “{name}”? It runs in its own process, but this system cannot contain it: it can still read AMPI's settings and access codes. Only switch on building blocks you trust.": "„{name}“ einschalten? Er läuft in einem eigenen Prozess, aber dieses System kann ihn nicht eingrenzen: Er kann AMPIs Einstellungen und Zugangscodes weiterhin lesen. Schalte nur Bausteine ein, denen du vertraust.",
   "Runs inside AMPI, with AMPI's rights.": "Läuft in AMPI, mit AMPIs Rechten.",
+  "A change to its code takes effect only after AMPI restarts.": "Eine Änderung an seinem Code wirkt erst nach einem Neustart von AMPI.",
+  "Fix it, then press “Search again”: AMPI then tries to load it once more.": "Behebe den Fehler und drücke dann „Erneut suchen“: AMPI versucht dann noch einmal, ihn zu laden.",
   "Runs in its own process, contained (Landlock): no access to AMPI's data folder.": "Läuft in einem eigenen Prozess, eingegrenzt (Landlock): kein Zugriff auf AMPIs Datenordner.",
   "Runs in its own process, not contained: it can still read AMPI's settings and access codes.": "Läuft in einem eigenen Prozess, nicht eingegrenzt: Er kann AMPIs Einstellungen und Zugangscodes weiterhin lesen.",
   "No network connections.": "Keine Netzwerkverbindungen.",
