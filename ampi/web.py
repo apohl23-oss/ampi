@@ -29,7 +29,7 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import backups, colour, core, filament, lightshow, page, printers, records, updates
+from .httproutes import backups, colour, core, filament, lightshow, page, printers, queue, records, updates
 from .httproutes.backups import backup_download, backup_list, backup_restore
 from .httproutes.core import _flag, _upload, attachment
 from .httproutes.filament import (_library, catalog_search, materials, read_spool_label, spool_archive, spool_create,
@@ -44,6 +44,7 @@ from .httproutes.lightshow import (lightshow_music, lightshow_music_delete, ligh
 from .httproutes.page import favicon, index, index_file, manifest, service_worker
 from .httproutes.printers import (emergency_stop, job_report, plate_clear, preheat_plan, printer_action, printer_lock,
     printer_send)
+from .httproutes.queue import _entry_id, queue_add, queue_delete, queue_list, queue_move, queue_retry
 from .httproutes.records import events, maintenance, maintenance_items, maintenance_reset, stats
 from .httproutes.updates import update_apply, update_check, update_status
 from .i18n import tr
@@ -815,50 +816,6 @@ async def gcode_analyze(request: web.Request) -> web.Response:
     return web.json_response(hub.with_cost(report))
 
 
-async def queue_list(request: web.Request) -> web.Response:
-    return web.json_response(request.app[HUB].queue_overview())
-
-
-async def queue_add(request: web.Request) -> web.Response:
-    """Adds a file to a printer's queue: the raw file in the body; name, copies, leveling (on unless "0"), flow_cali
-    (off unless "1"), reference (e.g. an order number) and the filament → slot mapping (JSON) as query parameters.
-    Checked now and before every copy."""
-    data = await request.read()
-    query = request.query
-    try:
-        mapping = json.loads(query.get("mapping") or "{}")
-    except ValueError:
-        mapping = None
-    if not isinstance(mapping, dict):
-        raise ValueError(tr("The head assignment could not be read."))
-    entry = await request.app[HUB].enqueue(
-        request.match_info["pid"], query.get("name", ""), data, copies=query.get("copies", "1"), mapping=mapping,
-        leveling=query.get("leveling", "1") != "0", reference=query.get("reference", ""),
-        flow_cali=query.get("flow_cali") == "1")
-    return web.json_response({"entry": entry, "message": tr("Queued: “{file}”, {copies} ×.", file=entry["file"],
-                                                            copies=entry["copies"])})
-
-
-def _entry_id(request: web.Request) -> int:
-    try:
-        return int(request.match_info["qid"])
-    except ValueError:
-        raise ValueError(tr("This queue entry does not exist (any more).")) from None
-
-
-async def queue_delete(request: web.Request) -> web.Response:
-    return web.json_response({"entry": request.app[HUB].queue_remove(_entry_id(request))})
-
-
-async def queue_move(request: web.Request) -> web.Response:
-    step = -1 if request.query.get("step") == "-1" else 1
-    return web.json_response({"entry": request.app[HUB].queue_move(_entry_id(request), step)})
-
-
-async def queue_retry(request: web.Request) -> web.Response:
-    return web.json_response({"entry": await request.app[HUB].queue_retry(_entry_id(request))})
-
-
 async def printer_file_analyze(request: web.Request) -> web.Response:
     data = await request.json()
     hub = request.app[HUB]
@@ -1258,12 +1215,9 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     printers.add_control_routes(app)
     lightshow.add_routes(app)
     printers.add_job_routes(app)
-    r.add_post("/api/printers/{pid}/queue", queue_add)
+    queue.add_printer_routes(app)
     printers.add_plate_routes(app)
-    r.add_get("/api/queue", queue_list)
-    r.add_delete("/api/queue/{qid}", queue_delete)
-    r.add_post("/api/queue/{qid}/move", queue_move)
-    r.add_post("/api/queue/{qid}/retry", queue_retry)
+    queue.add_queue_routes(app)
     printers.add_preheat_routes(app)
     filament.add_library_routes(app)
     colour.add_routes(app)
