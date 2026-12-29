@@ -29,7 +29,7 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import backups, colour, core, filament, page, updates
+from .httproutes import backups, colour, core, filament, page, records, updates
 from .httproutes.backups import backup_download, backup_list, backup_restore
 from .httproutes.core import _flag, _upload, attachment
 from .httproutes.filament import (_library, catalog_search, materials, read_spool_label, spool_archive, spool_create,
@@ -40,6 +40,7 @@ from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL,
                               READ_ONLY_PUSH, SAFE_METHODS, SCREEN_SIGNIN, SECURITY_HEADERS, SESSION_DAYS,
                               WEB_DIR, _REFUSED_ORIGINS)
 from .httproutes.page import favicon, index, index_file, manifest, service_worker
+from .httproutes.records import events, maintenance, maintenance_items, maintenance_reset, stats
 from .httproutes.updates import update_apply, update_check, update_status
 from .i18n import tr
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
@@ -893,35 +894,6 @@ async def chatgpt_logout(request: web.Request) -> web.Response:
         return _chatgpt_error(exc)
 
 
-async def maintenance(request: web.Request) -> web.Response:
-    hub = request.app[HUB]
-    return web.json_response({pid: {"name": s.name, **hub.maintenance.status(pid)} for pid, s in hub.states.items()})
-
-
-async def maintenance_reset(request: web.Request) -> web.Response:
-    hub = request.app[HUB]
-    hub.maintenance.reset(request.match_info["pid"], request.match_info["item"])
-    return web.json_response(hub.maintenance.status(request.match_info["pid"]))
-
-
-async def maintenance_items(request: web.Request) -> web.Response:
-    hub = request.app[HUB]
-    items = await request.json()
-    if not isinstance(items, list):
-        raise ValueError(tr("A list is expected"))
-    hub.maintenance.set_items(request.match_info["pid"], items)
-    return web.json_response(hub.maintenance.status(request.match_info["pid"]))
-
-
-async def stats(request: web.Request) -> web.Response:
-    hub = request.app[HUB]
-    return web.json_response({"totals": hub.jobs.stats(), "recent": hub.jobs.recent(40)})
-
-
-async def events(request: web.Request) -> web.Response:
-    return web.json_response(list(request.app[HUB].events))
-
-
 async def gcode_analyze(request: web.Request) -> web.Response:
     """Raw file in the body (no multipart); name and target printer as query parameters."""
     data = await request.read()
@@ -1448,11 +1420,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/ai/chatgpt/login", chatgpt_login_start)
     r.add_post("/api/ai/chatgpt/cancel", chatgpt_login_cancel)
     r.add_post("/api/ai/chatgpt/logout", chatgpt_logout)
-    r.add_get("/api/maintenance", maintenance)
-    r.add_post("/api/maintenance/{pid}/{item}/reset", maintenance_reset)
-    r.add_put("/api/maintenance/{pid}/items", maintenance_items)
-    r.add_get("/api/stats", stats)
-    r.add_get("/api/events", events)
+    records.add_routes(app)
     r.add_post("/api/gcode/analyze", gcode_analyze)
     r.add_post("/api/printers/{pid}/files/analyze", printer_file_analyze)
     r.add_post("/api/gcode/review", gcode_review)
