@@ -29,7 +29,7 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import access, ai, auth, backups, cameras, colour, core, filament, lightshow, page, phone, printerfiles, printers, queue, records, screensignin, settings, state, updates
+from .httproutes import access, ai, auth, backups, cameras, colour, core, filament, integrations, lightshow, page, phone, printerfiles, printers, queue, records, screensignin, settings, state, updates
 from .httproutes.access import (_checks_token, _client, _from_funnel, _https, _internet_level, _loopback, _matches,
     _mcp_level, _offered, _origin_allowed, _public, _read_only_allowed, _same, _session_value, _set_session, _signs_in,
     _too_many, access_level, auth_middleware, error_middleware)
@@ -44,6 +44,7 @@ from .httproutes.core import _flag, _upload, attachment
 from .httproutes.filament import (_library, catalog_search, materials, read_spool_label, spool_archive, spool_create,
     spool_openspool_payload, spool_openspool_read, spool_question, spool_update, spool_weigh, spools_export,
     spools_import, spools_list)
+from .httproutes.integrations import mcp_endpoint, metrics_endpoint, webhook_test
 from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL, NETWORK, PAIRING,
                               PUBLIC_PATHS, PUBLIC_PREFIXES, READ_ONLY_DENIED, READ_ONLY_DENIED_ENDS,
                               READ_ONLY_PUSH, SAFE_METHODS, SCREEN_SIGNIN, SECURITY_HEADERS, SESSION_DAYS,
@@ -126,42 +127,6 @@ async def costs_estimate(request: web.Request) -> web.Response:
         report, data.get("quantity", 1), currency if isinstance(currency, str) else None, data.get("overrides")))
 
 
-async def metrics_endpoint(request: web.Request) -> web.Response:
-    return web.Response(text=metrics.render(request.app[HUB]), content_type="text/plain",
-                        headers={"X-Content-Type-Version": "0.0.4"})
-
-
-async def mcp_endpoint(request: web.Request) -> web.Response:
-    """MCP over Streamable HTTP: one JSON-RPC message per POST, answered as plain JSON (no SSE stream)."""
-    if request.method != "POST":
-        return web.Response(status=405, headers={"Allow": "POST"})
-    if not _origin_allowed(request):
-        return web.json_response({"jsonrpc": "2.0", "id": None,
-                                  "error": {"code": -32600, "message": "Origin not allowed"}}, status=403)
-    try:
-        message = await request.json()
-    except ValueError:
-        return web.json_response({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
-                                 status=400)
-    # The level auth_middleware worked out, never a second time with other rules: through Tailscale Funnel a
-    # monitoring token stays a monitoring token even when no access token is set.
-    status, body = await mcp_server.handle(request.app[HUB], message, request.get(LEVEL, ""),
-                                           request.headers.get("MCP-Protocol-Version", ""))
-    return web.json_response(body, status=status) if body is not None else web.Response(status=status)
-
-
-async def webhook_test(request: web.Request) -> web.Response:
-    hub = request.app[HUB]
-    hook = next((w for w in hub.config.get("webhooks") or [] if w["id"] == request.match_info["id"]), None)
-    if hook is None:
-        raise ValueError(tr("Unknown webhook – save the settings first."))
-    record = {"printer_id": "", "printer_name": "AMPI", "kind": "test", "severity": "info",
-              "text": tr("Test message from AMPI"), "action": "none"}
-    ok = await hub.webhooks.send(hook, record)
-    status = hub.webhooks.status.get(hook["id"]) or {}
-    return web.json_response({"ok": ok, "error": status.get("error", "")})
-
-
 # --- Signing in a screen (ADR 0008) --------------------------------------------------------------
 def create_app(hub: Hub, network: bool = False) -> web.Application:
     app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=MAX_BYTES + 1024 * 1024)
@@ -205,10 +170,9 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/costs/rates", costs_rates)
     r.add_post("/api/costs/estimate", costs_estimate)
     cameras.add_image_routes(app)
-    r.add_get("/metrics", metrics_endpoint)
-    r.add_route("*", "/mcp", mcp_endpoint)
+    integrations.add_endpoint_routes(app)
     cameras.add_vision_routes(app)
-    r.add_post("/api/webhooks/{id}/test", webhook_test)
+    integrations.add_webhook_routes(app)
     phone.add_pairing_routes(app)
     screensignin.add_routes(app)
     phone.add_push_routes(app)
