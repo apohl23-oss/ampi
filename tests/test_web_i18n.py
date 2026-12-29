@@ -6,10 +6,11 @@ import re
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "ampi" / "web"
+from tests.web_scripts import browser_js
 
 
 def ui_strings() -> list[str]:
-    js = (WEB / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
     page = (WEB / "index.html").read_text(encoding="utf-8")
     strings = re.findall(r'\bt\("((?:[^"\\]|\\.)*)"', js)
     # Tables whose entries are translated later via t(variable)
@@ -29,7 +30,7 @@ def test_german_ui_catalog_is_complete():
 
 
 def test_no_template_literals_in_t():
-    js = (WEB / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
     assert not re.search(r"\bt\(`", js), "t() needs a plain string literal so the catalog check can see it"
 
 

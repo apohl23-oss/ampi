@@ -9,6 +9,7 @@ from ampi.hub import Hub
 from ampi.model import Heater
 from ampi.printers.base import PrinterDriver, PrinterError
 from ampi.web import WEB_DIR, create_app
+from tests.web_scripts import WEB_DIR as WEB_SCRIPTS_DIR, browser_script_paths
 
 
 class FakeDriver(PrinterDriver):
@@ -57,7 +58,12 @@ def test_api_and_token(tmp_path):
         async with TestClient(TestServer(create_app(hub))) as client:
             resp = await client.get("/")
             assert resp.status == 200 and "AMPI" in await resp.text()
-            assert (await client.get("/static/app.js")).status == 200
+            for script in browser_script_paths():
+                # no-cache makes the browser revalidate every script after an update, so it never runs a new
+                # script next to a stale one from its cache (the scripts share one global scope)
+                script_resp = await client.get("/static/" + script.relative_to(WEB_SCRIPTS_DIR).as_posix())
+                assert script_resp.status == 200, script
+                assert script_resp.headers.get("Cache-Control") == "no-cache", script
             assert await (await client.get("/api/state")).json() == []
             async with client.ws_connect("/ws") as ws:
                 hello = await ws.receive_json()

@@ -2,13 +2,12 @@
 EVENT_GROUPS, or goes into the "Other" group, which is what the settings form builds."""
 
 import re
-from pathlib import Path
 
-APP = Path(__file__).resolve().parents[1] / "ampi" / "web" / "app.js"
+from tests.web_scripts import browser_js
 
 
 def _table(name: str, close: str = r"\};") -> str:
-    js = APP.read_text(encoding="utf-8")
+    js = browser_js()
     m = re.search(rf"^const {name} = (.*?)^{close}\n", js, re.S | re.M)
     assert m, f"const {name} not found in app.js"
     return m.group(1)
@@ -50,7 +49,7 @@ def test_every_event_is_grouped_or_in_other():
 
 
 def test_every_switch_is_a_normal_field():
-    js = APP.read_text(encoding="utf-8")
+    js = browser_js()
     m = re.search(r"function eventSwitches\(\).*?\n\}\n", js, re.S)
     assert m, "eventSwitches() not found in app.js"
     body = m.group(0)

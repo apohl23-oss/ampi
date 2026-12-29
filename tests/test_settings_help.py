@@ -10,12 +10,13 @@ from pathlib import Path
 import pytest
 
 WEB = Path(__file__).resolve().parents[1] / "ampi" / "web"
+from tests.web_scripts import browser_js
 ROOT = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
 
 
 def settings_help() -> dict[str, str]:
-    js = (WEB / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
     block = re.search(r"const SETTINGS_HELP = \{(.*?)\n\};", js, re.S)
     assert block, "SETTINGS_HELP not found in app.js"
     entries = re.findall(r'^\s*"([^"]+)": "((?:[^"\\]|\\.)*)",\s*$', block.group(1), re.M)
@@ -23,7 +24,7 @@ def settings_help() -> dict[str, str]:
 
 
 def test_help_keys_are_unique():
-    js = (WEB / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
     block = re.search(r"const SETTINGS_HELP = \{(.*?)\n\};", js, re.S).group(1)
     keys = re.findall(r'^\s*"([^"]+)":', block, re.M)
     assert len(keys) == len(set(keys)), "a help path appears twice in SETTINGS_HELP"
@@ -59,7 +60,7 @@ def test_tooltips_json_covered_when_present():
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_help_is_found_for_list_rows():
     """A row of a list (printers.0.host, ai.providers.2.model) finds the key printers[].host of SETTINGS_HELP."""
-    js = (WEB / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
     table = re.search(r"const SETTINGS_HELP = \{.*?\n\};", js, re.S).group(0)
     lookup = re.search(r"function helpFor\(path\) \{.*?\n\}", js, re.S).group(0)
     paths = ["printers.0.host", "printers.12.camera_url", "ai.providers.1.model", "costs.printers[].power_w"]
@@ -72,6 +73,6 @@ def test_help_is_found_for_list_rows():
 
 def test_help_is_translated():
     """The help texts are kept in English like every source text: helpFor() hands them out through t()."""
-    js = (WEB / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
     lookup = re.search(r"function helpFor\(path\) \{.*?\n\}", js, re.S).group(0)
     assert "return t(SETTINGS_HELP[key])" in lookup

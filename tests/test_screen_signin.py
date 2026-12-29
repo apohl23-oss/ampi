@@ -15,6 +15,7 @@ from ampi.hub import Hub
 from ampi.screen_signin import LIFETIME_S, ScreenSignIn
 from ampi.web import GUARD, HUB, create_app
 from tests.test_token_guard import Clock
+from tests.web_scripts import browser_js
 
 TOKENS = {"access_token": "full-token", "read_token": "read-token"}
 URL = "http://localhost:8770"
@@ -445,7 +446,7 @@ def test_token_qr_needs_an_access_token(tmp_path):
 def test_browser_side_has_the_screen_signin_block_and_opt_out():
     root = Path(__file__).resolve().parents[1] / "ampi" / "web"
     page = (root / "index.html").read_text(encoding="utf-8")
-    js = (root / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
     for name in ("screen-signin", "screen-signin-qr", "screen-signin-line", "screen-signin-code",
                  "screen-signin-status", "screen-signin-start", "screen-signin-cancel"):
         assert f'id="{name}"' in page

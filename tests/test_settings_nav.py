@@ -4,10 +4,11 @@ import re
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "ampi" / "web"
+from tests.web_scripts import browser_js
 
 
 def js() -> str:
-    return (WEB / "app.js").read_text(encoding="utf-8")
+    return browser_js()
 
 
 def settings_sections() -> list[str]:

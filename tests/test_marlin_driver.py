@@ -7,7 +7,6 @@ no real time is used for the protocol; small real yields let the reader thread h
 import asyncio
 import logging
 import time
-from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -22,6 +21,7 @@ from ampi.web import create_app
 from ampi.printers import marlin as marlin_mod
 from ampi.printers.marlin import MarlinPrinter, geometry_area, thermal_warning_text
 from tests.fake_marlin import BlockingFakeMarlin, FakeMarlin, RaisingFakeMarlin, SerialException
+from tests.web_scripts import browser_js
 
 
 class FakeClock:
@@ -774,7 +774,7 @@ def test_after_m112_no_firmware_restart_and_power_cycle_text(tmp_path):
         async with TestClient(TestServer(create_app(hub))) as client:
             resp = await client.post("/api/printers/m1/action", json={"action": "firmware_restart"})
             assert resp.status == 400
-        js = (Path(__file__).resolve().parent.parent / "ampi" / "web" / "app.js").read_text(encoding="utf-8")
+        js = browser_js()
         assert 's.kind !== "marlin"' in js and 'id: "ctl-connect"' in js
         assert "Opening the port may reset the printer" in js
         await driver.close()

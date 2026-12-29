@@ -2,7 +2,6 @@
 behind the Connect / Disconnect / emergency-stop buttons. No serial port is opened anywhere here."""
 
 import asyncio
-from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -14,6 +13,7 @@ from ampi.web import create_app
 from ampi.printers.demo import DEMO_PRINTERS, DemoMarlinPrinter
 from ampi.setup_api import printer_entry
 from ampi.web import ACTIONS  # noqa: E402
+from tests.web_scripts import browser_js
 
 
 def test_setup_entry_stores_the_port_and_baud_from_the_usb_check():
@@ -145,7 +145,7 @@ def test_marlin_emergency_texts_and_invalid_files_in_the_ui(tmp_path):
         await hub.stop()
 
     asyncio.run(scenario())
-    js = (Path(__file__).resolve().parent.parent / "ampi" / "web" / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
     assert "printers.${i}.thermal_risk_accepted" not in js
     assert "f.startable === false || f.valid === false" in js and 't("Not startable")' in js
     assert "hardMarlin" in js and "hardOther.map" in js

@@ -5,7 +5,6 @@ import asyncio
 import json
 
 import pytest
-from pathlib import Path
 from aiohttp.test_utils import TestClient, TestServer
 
 from ampi import camera_advisor
@@ -14,6 +13,7 @@ from ampi.camera_advisor import AREAS, MAX_HINT, MAX_SUMMARY, CHECK_PROMPT, pars
 from ampi.hub import Hub
 from ampi.web import create_app
 from tests.test_server import add_fake_printer
+from tests.web_scripts import browser_js
 
 JPEG = b"\xff\xd8\xff\xe0fake-camera-image\xff\xd9"
 
@@ -481,7 +481,7 @@ def test_reference_save_failure_note_reaches_vision_result_and_assistant_tool(tm
 
 
 def test_web_camera_panel_repaints_after_rerender_and_keeps_read_actions():
-    app_js = (Path(__file__).resolve().parent.parent / "ampi" / "web" / "app.js").read_text(encoding="utf-8")
+    app_js = browser_js()
     # the panel is repainted wherever it currently lives, not only on the originating element
     assert "function repaintCameraChecks(s)" in app_js and "repaintCameraChecks(s)" in app_js
     assert "box.dataset.cameraPrinter = s.id" in app_js

@@ -11,6 +11,7 @@ from ampi.hub import Hub
 from ampi.token_guard import FREE, TokenGuard
 from ampi.web import COOKIE, GUARD, SECURITY_HEADERS, create_app
 from tests.test_token_guard import Clock
+from tests.web_scripts import WEB_DIR, browser_script_paths
 
 TOKENS = {"access_token": "full-token", "read_token": "read-token", "mcp_token": "mcp-token"}
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -207,7 +208,7 @@ def test_a_foreign_web_page_cannot_sign_anybody_out(tmp_path):
 
 
 # --- security headers -----------------------------------------------------------------
-@pytest.mark.parametrize("path", ["/", "/static/app.js", "/api/auth", "/api/state"])
+@pytest.mark.parametrize("path", ["/", *("/static/" + p.relative_to(WEB_DIR).as_posix() for p in browser_script_paths()), "/api/auth", "/api/state"])
 def test_every_answer_carries_the_security_headers(tmp_path, path):
     async def scenario():
         async with TestClient(TestServer(_app(tmp_path))) as client:

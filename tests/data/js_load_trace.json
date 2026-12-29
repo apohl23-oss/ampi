@@ -1,0 +1,564 @@
+{
+  "trace": [
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#theme-select)",
+      "type": "change"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#lang-toggle)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#login-form)",
+      "type": "submit"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#logout)",
+      "type": "click"
+    },
+    {
+      "op": "setInterval",
+      "delay": 25000
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#tabs)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "window",
+      "type": "resize"
+    },
+    {
+      "op": "setInterval",
+      "delay": 5000
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "visibilitychange"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#camera-dialog)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#image-dialog)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#image-dialog)",
+      "type": "close"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#estop)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#control-printer)",
+      "type": "change"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#panel-dialog)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#gcode-file)",
+      "type": "change"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#tab-gcode)",
+      "type": "dragover"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#tab-gcode)",
+      "type": "dragleave"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#tab-gcode)",
+      "type": "drop"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#gcode-run)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#chat-ideas)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#chat-fab)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#chat-drawer-close)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "keydown"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#chat-form)",
+      "type": "submit"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#chat-reset)",
+      "type": "click"
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.body",
+      "args": [
+        "createElement(div)"
+      ]
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "mouseover"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "mouseout"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "keydown"
+    },
+    {
+      "op": "addEventListener",
+      "target": "window",
+      "type": "scroll"
+    },
+    {
+      "op": "addEventListener",
+      "target": "window",
+      "type": "resize"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "pointerdown"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "keydown"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#sound-toggle)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#mic)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "speechSynthesis",
+      "type": "voiceschanged"
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "replaceChildren",
+      "target": "document.querySelector(#chat-ampi)",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "document.createElementNS()",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "replaceChildren",
+      "target": "document.querySelector(#chat-fab .fab-face)",
+      "args": [
+        "document.createElementNS()"
+      ]
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#setup-dialog)",
+      "type": "cancel"
+    },
+    {
+      "op": "addEventListener",
+      "target": "window",
+      "type": "beforeinstallprompt"
+    },
+    {
+      "op": "addEventListener",
+      "target": "navigator.serviceWorker",
+      "type": "message"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#screen-signin-start)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#screen-signin-cancel)",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#login-dialog)",
+      "type": "close"
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Industrial)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Classic dark)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Light)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Terminal)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Neon)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Futuristic AI)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Touchscreen lime)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Touchscreen cobalt)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Slicer light)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "replaceChildren",
+      "target": "document.querySelector(#theme-select)",
+      "args": [
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Industrial)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Classic dark)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Light)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Terminal)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Neon)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Futuristic AI)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Touchscreen lime)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Touchscreen cobalt)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "append",
+      "target": "createElement(option)",
+      "args": [
+        "createTextNode(Slicer light)"
+      ]
+    },
+    {
+      "op": "insert",
+      "method": "replaceChildren",
+      "target": "document.querySelector(#theme-select)",
+      "args": [
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)",
+        "createElement(option)"
+      ]
+    }
+  ],
+  "deferred": [
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "click"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "focusin"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "pointerdown"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document",
+      "type": "keydown"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#osk)",
+      "type": "pointerdown"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#osk)",
+      "type": "pointerup"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#osk)",
+      "type": "pointercancel"
+    },
+    {
+      "op": "addEventListener",
+      "target": "document.querySelector(#osk)",
+      "type": "pointerleave"
+    },
+    {
+      "op": "addEventListener",
+      "target": "window",
+      "type": "pointerup"
+    },
+    {
+      "op": "fetch",
+      "url": "/api/auth"
+    }
+  ]
+}

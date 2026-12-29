@@ -7,6 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from ampi import __main__ as cli
 from ampi.hub import Hub
 from ampi.web import create_app
+from tests.web_scripts import WEB_DIR, browser_script_paths
 
 FUNNEL = {"Tailscale-Funnel-Request": "?1"}
 INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -25,7 +26,8 @@ def test_funnel_requests_reach_only_mcp(tmp_path):
     async def scenario():
         hub = _hub(tmp_path)
         async with TestClient(TestServer(create_app(hub))) as client:
-            paths = ["/", "/api/state", "/static/app.js", "/api/login", "/api/auth", "/manifest.webmanifest",
+            paths = ["/", "/api/state", *("/static/" + p.relative_to(WEB_DIR).as_posix() for p in browser_script_paths()),
+                     "/api/login", "/api/auth", "/manifest.webmanifest",
                      "/metrics", "/vision/frame/x"]
             for path in paths:
                 for token in (None, "mcp-token", "full-token"):

@@ -11,8 +11,10 @@ from ampi.config import THEME_NAMES, Config
 from ampi.hub import Hub
 from ampi.web import create_app
 
+from tests.web_scripts import browser_js
+
 ROOT = Path(__file__).resolve().parent.parent
-APP_JS = (ROOT / "ampi" / "web" / "app.js").read_text(encoding="utf-8")
+APP_JS = browser_js()
 STYLE = (ROOT / "ampi" / "web" / "style.css").read_text(encoding="utf-8")
 INDEX = (ROOT / "ampi" / "web" / "index.html").read_text(encoding="utf-8")
 

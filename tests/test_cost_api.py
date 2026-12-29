@@ -14,6 +14,7 @@ from ampi.printers.moonraker import MoonrakerPrinter
 from ampi.web import create_app
 from tests.test_gcode import GOOD_BODY, orca_file
 from tests.test_server import add_fake_printer
+from tests.web_scripts import browser_js
 
 # Two hours with 50 g PLA on the U1: what a check report gives the cost estimate
 REPORT = {"file": "box.gcode", "printer_id": "u1", "printer_model": "Snapmaker U1", "time_s": 7200, "bed_temp": 60,
@@ -213,11 +214,10 @@ def test_a_partial_costs_section_changes_only_its_keys(tmp_path):
 
 def test_the_page_knows_the_same_currencies_and_steps():
     import re
-    from pathlib import Path
 
     from ampi import costs
 
-    js = (Path(web_module.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    js = browser_js()
 
     def js_list(name):
         return re.search(rf"const {name} = \[(.*?)\];", js).group(1)
