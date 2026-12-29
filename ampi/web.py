@@ -29,11 +29,12 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import colour, updates
+from .httproutes import colour, page, updates
 from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL, NETWORK, PAIRING,
                               PUBLIC_PATHS, PUBLIC_PREFIXES, READ_ONLY_DENIED, READ_ONLY_DENIED_ENDS,
                               READ_ONLY_PUSH, SAFE_METHODS, SCREEN_SIGNIN, SECURITY_HEADERS, SESSION_DAYS,
                               WEB_DIR, _REFUSED_ORIGINS)
+from .httproutes.page import favicon, index, index_file, manifest, service_worker
 from .httproutes.updates import update_apply, update_check, update_status
 from .i18n import tr
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
@@ -263,35 +264,6 @@ async def error_middleware(request: web.Request, handler):
     except Exception as exc:
         log.exception("Unexpected error at %s", request.path)
         return web.json_response({"error": tr("Internal error: {error}", error=exc)}, status=500)
-
-
-async def index(request: web.Request) -> web.Response:
-    """The page carries AMPI's language from the start, so a browser does not offer to translate it."""
-    page = (WEB_DIR / "index.html").read_text(encoding="utf-8")
-    page = page.replace('<html lang="en"', f'<html lang="{i18n.get_language()}"', 1)
-    theme = (request.app[HUB].config.get("web") or {}).get("theme") or ""
-    if theme in THEME_NAMES:                      # validated again: config data is not trusted here
-        page = page.replace('data-theme-default=""', f'data-theme-default="{theme}"', 1)
-    return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-cache"})
-
-
-async def index_file(request: web.Request) -> web.StreamResponse:
-    """The page file is also reachable through the static folder, but only "/" carries AMPI's language."""
-    raise web.HTTPFound("/")
-
-
-async def manifest(request: web.Request) -> web.FileResponse:
-    return web.FileResponse(WEB_DIR / "manifest.webmanifest")
-
-
-async def favicon(request: web.Request) -> web.FileResponse:
-    return web.FileResponse(WEB_DIR / "favicon.svg")
-
-
-async def service_worker(request: web.Request) -> web.Response:
-    """The service worker from the root, so its scope is the whole page; its cache carries AMPI's version."""
-    script = (WEB_DIR / "sw.js").read_text(encoding="utf-8").replace("__AMPI_VERSION__", __version__)
-    return web.Response(text=script, content_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
 async def auth_status(request: web.Request) -> web.Response:
@@ -1654,12 +1626,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     mimetypes.add_type("text/javascript", ".js")
     mimetypes.add_type("text/css", ".css")
     r = app.router
-    r.add_get("/", index)
-    r.add_get("/manifest.webmanifest", manifest)
-    r.add_get("/favicon.svg", favicon)
-    r.add_get("/sw.js", service_worker)
-    r.add_get("/static/index.html", index_file)
-    r.add_static("/static/", WEB_DIR, append_version=True)
+    page.add_routes(app)
     r.add_get("/ws", websocket)
     r.add_get("/api/auth", auth_status)
     r.add_post("/api/login", login)
