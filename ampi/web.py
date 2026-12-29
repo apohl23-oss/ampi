@@ -29,11 +29,12 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import colour
+from .httproutes import colour, updates
 from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL, NETWORK, PAIRING,
                               PUBLIC_PATHS, PUBLIC_PREFIXES, READ_ONLY_DENIED, READ_ONLY_DENIED_ENDS,
                               READ_ONLY_PUSH, SAFE_METHODS, SCREEN_SIGNIN, SECURITY_HEADERS, SESSION_DAYS,
                               WEB_DIR, _REFUSED_ORIGINS)
+from .httproutes.updates import update_apply, update_check, update_status
 from .i18n import tr
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
 from .model import ACTIVE
@@ -786,20 +787,6 @@ async def backup_restore(request: web.Request) -> web.Response:
     finally:
         if not name:
             path.unlink(missing_ok=True)
-
-
-# --- Updates ----------------------------------------------------------------
-async def update_status(request: web.Request) -> web.Response:
-    return web.json_response(request.app[HUB].updater.status)
-
-
-async def update_check(request: web.Request) -> web.Response:
-    return web.json_response(await request.app[HUB].updater.check())
-
-
-async def update_apply(request: web.Request) -> web.Response:
-    """Installs the update and restarts AMPI (a monitoring token never gets here: POST needs full access)."""
-    return web.json_response({"message": await request.app[HUB].updater.apply()})
 
 
 async def read_spool_label(request: web.Request) -> web.Response:
@@ -1716,9 +1703,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/backup", backup_download)
     r.add_get("/api/backups", backup_list)
     r.add_post("/api/backup/restore", backup_restore)
-    r.add_get("/api/update", update_status)
-    r.add_post("/api/update/check", update_check)
-    r.add_post("/api/update/apply", update_apply)
+    updates.add_routes(app)
     r.add_put("/api/spools/{sid}", spool_update)
     r.add_post("/api/spools/{sid}/weigh", spool_weigh)
     r.add_delete("/api/spools/{sid}", spool_archive)
