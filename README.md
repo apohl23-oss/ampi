@@ -1031,11 +1031,12 @@ python -m ampi serve --open
 ```
 
 Structure: `ampi/printers/` (drivers, pure mapping functions `build_state`/`map_report`), `monitor.py` (rules),
-`hub.py` (central state, WebSocket broadcast, announcements, confirmations), `gcode_check.py` (G-code check, one pass,
-no dependencies), `assistant.py` and `llm/` (AI with tools and fallback chain), `voice.py` (TTS/STT), `records.py` and
-`db.py` (history in SQLite, maintenance), `vision.py` (image recognition), `webhooks.py`, `mcp.py` (MCP server),
-`metrics.py` (Prometheus), `i18n.py` + `locales/` (server translations), `installer.py` (autostart, shortcuts, launcher),
-`web.py` (HTTP API) and `web/` (UI without a build step: `app.js`, `style.css`, `themes.css`, `i18n/`).
+`hub/` (central state, WebSocket broadcast, announcements, confirmations; one module per area, such as `queue.py`),
+`gcode_check.py` (G-code check, one pass, no dependencies), `assistant.py` and `llm/` (AI with tools and fallback chain),
+`voice.py` (TTS/STT), `records.py` and `db.py` (history in SQLite, maintenance), `vision.py` (image recognition),
+`webhooks.py`, `mcp.py` (MCP server), `metrics.py` (Prometheus), `i18n.py` + `locales/` (server translations),
+`installer.py` (autostart, shortcuts, launcher), `web.py` and `httproutes/` (HTTP API, route modules per area) and `web/`
+(UI without a build step: classic scripts such as `app.js` and `light-show.js`, `style.css`, `themes.css`, `i18n/`).
 
 Build the installers locally with `pip install -e ".[build]"` and `pyinstaller packaging/ampi.spec --noconfirm`
 (Windows installer additionally `iscc packaging\windows\ampi.iss`). Pushing a tag `v*` builds the installers for all
