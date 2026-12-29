@@ -21,7 +21,6 @@ from urllib.parse import quote, urlparse
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
 from . import __version__, camera_advisor, costs, i18n
-from . import colorimetry
 from . import label as spool_label
 from . import mcp as mcp_server
 from . import backup, metrics, openspool, pairing, plugins, screen_signin, setup_api, spool_io, webpush
@@ -30,6 +29,11 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
+from .httproutes import colour
+from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL, NETWORK, PAIRING,
+                              PUBLIC_PATHS, PUBLIC_PREFIXES, READ_ONLY_DENIED, READ_ONLY_DENIED_ENDS,
+                              READ_ONLY_PUSH, SAFE_METHODS, SCREEN_SIGNIN, SECURITY_HEADERS, SESSION_DAYS,
+                              WEB_DIR, _REFUSED_ORIGINS)
 from .i18n import tr
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
 from .model import ACTIVE
@@ -43,49 +47,6 @@ from .storage import write_json
 from .voice import VoiceError, list_voices, synthesize, transcribe
 
 log = logging.getLogger(__name__)
-WEB_DIR = Path(__file__).resolve().parent / "web"
-COOKIE = "ampi_session"
-PUBLIC_PATHS = {"/", "/api/login", "/api/logout", "/api/auth", "/manifest.webmanifest", "/favicon.svg", "/sw.js",
-                "/api/signin-request", "/api/signin-request/poll", "/api/signin-request/cancel"}
-PUBLIC_PREFIXES = ("/static/", "/vision/frame/")   # frames: random one-time addresses for the Obico ML API
-SESSION_DAYS = 30          # a browser stays signed in this long after its last visit; the page renews it on start
-# Sent with every answer. No foreign page may show AMPI in a frame and trick clicks on it, links to other sites do not
-# tell them AMPI's address, and a file is only ever run as the type it is served as.
-SECURITY_HEADERS = {
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "SAMEORIGIN",
-    "Content-Security-Policy": "frame-ancestors 'self'",
-    "Referrer-Policy": "same-origin",
-    "Permissions-Policy": "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()",
-}
-ACTIONS = ("pause", "resume", "cancel", "heaters_off", "set_temperature", "set_fan", "start_print",
-           "reconnect", "disconnect", "emergency_stop", "jog", "home", "extrude", "set_speed", "set_light", "preheat", "set_z_offset",
-           "set_auto_off", "set_slot", "skip_objects", "firmware_restart", "calibrate", "apply_calibration",
-           "answer_prompt", "run_macro")   # of the device-panel actions the AI only gets the light (at once) and homing (to confirm)
-
-HUB = web.AppKey("hub", Hub)
-NETWORK = web.AppKey("network", bool)          # listening on the network, not only on this computer
-GUARD = web.AppKey("token_guard", TokenGuard)  # slows down guessing a token
-PAIRING = web.AppKey("pairing", pairing.Pairing)   # the code a phone signs in with (ADR 0006)
-SCREEN_SIGNIN = web.AppKey("screen_signin", screen_signin.ScreenSignIn)   # signing in a screen (ADR 0008)
-# GET requests a monitoring token must not make: the config holds keys, the account list shows e-mail addresses
-SAFE_METHODS = ("GET", "HEAD", "OPTIONS")   # what a web page may send to any server, and only reads
-READ_ONLY_DENIED = {"/api/config", "/api/tts/voices", "/api/ai/chatgpt",
-                    "/api/spools/export",     # the whole library with prices and notes: no monitoring download
-                    "/api/backup", "/api/backups",     # all data of this AMPI, and what is kept of it
-                    "/api/setup/check", "/api/setup/jobs",     # the setup assistant: for whoever sets AMPI up
-                    "/api/cameras/local",     # the cameras on AMPI's computer: for whoever sets up a printer
-                    "/api/pair",             # pairing a phone hands out sign-ins: full access only
-                    "/api/signin-requests", "/api/signin-requests/approve", "/api/signin-requests/deny"}
-READ_ONLY_DENIED_ENDS = ("/storage/download",)  # … nor these: the files on the printers stay with full access
-# A phone signed in for monitoring may still get notifications: it manages its own push subscription (ADR 0006)
-READ_ONLY_PUSH = "/api/push/devices"
-# Tailscale Funnel sets this on every request that comes through it and removes client copies of it
-# (tailscale ipn/ipnlocal/serve.go, addTailscaleIdentityHeaders), so it marks an internet request.
-FUNNEL_HEADER = "Tailscale-Funnel-Request"
-# The access level auth_middleware worked out for a request, once: "full", "read" or "" (handlers read only this)
-LEVEL = web.RequestKey("ampi_level", str) if hasattr(web, "RequestKey") else "ampi_level"   # aiohttp < 3.12: a str
-_REFUSED_ORIGINS: set[str] = set()     # foreign web pages already named in the log
 
 
 def _session_value(token: str) -> str:
@@ -743,82 +704,6 @@ async def spool_openspool_payload(request: web.Request) -> web.Response:
     """The OpenSpool object for a library spool: what Web NFC writes onto a blank NTAG215/216 tag."""
     hub = request.app[HUB]
     return web.json_response(openspool.payload(hub.spools.get(int(request.match_info["sid"])), hub.materials))
-
-
-# --- Colour measurement -----------------------------------------------------
-MEASURE_REFLECTANCE = (0.18, 0.9)      # 18 % grey card by default, a white card at 0.9
-MAX_CATALOGUE_BYTES = 1024 * 1024
-CATALOGUE_TYPES = ("text/csv", "application/json", "text/plain", "application/octet-stream",
-                   "application/vnd.ms-excel")      # Windows names a .csv so where Excel is installed
-
-
-def _point(name: str, text: str) -> tuple[float, float]:
-    try:
-        x, y = (float(part) for part in (text or "").split(","))
-    except ValueError:
-        x = y = -1.0
-    if not (0 <= x <= 1 and 0 <= y <= 1):
-        what = tr("the grey card") if name == "card" else tr("the filament")
-        raise ValueError(tr("Tap the photo for {what} again.", what=what))
-    return x, y
-
-
-async def colour_measure(request: web.Request) -> web.Response:
-    """Photo in the body (as for the label); where the grey card and the filament are as query parameters. The Pillow
-    work runs in an executor: a 10 MB photo would otherwise hold up every other request."""
-    hub = request.app[HUB]
-    if request.content_type not in spool_label.IMAGE_TYPES:
-        raise ValueError(tr("Send the photo as JPEG, PNG or WebP."))
-    data = await request.read()
-    if not data or len(data) > spool_label.MAX_IMAGE_BYTES:
-        raise ValueError(tr("The photo is empty or larger than 10 MB."))
-    card = _point("card", request.query.get("card", ""))
-    spot = _point("spot", request.query.get("spot", ""))
-    try:
-        reflectance = float(request.query.get("reflectance", MEASURE_REFLECTANCE[0]))
-    except ValueError:
-        raise ValueError(tr("The reflectance of the card must lie between 0.05 and 0.95.")) from None
-    loop = asyncio.get_running_loop()
-    result = await loop.run_in_executor(None, colorimetry.measure, data, card, spot, reflectance)
-    catalogue = await loop.run_in_executor(None, hub.colours.load)
-    found = colorimetry.nearest(catalogue.entries, result["lab"]) if catalogue.loaded else None
-    return web.json_response({**result, "nearest": found, "catalogue": catalogue.name if catalogue.loaded else None})
-
-
-async def colour_catalogue_get(request: web.Request) -> web.Response:
-    catalogue = await asyncio.get_running_loop().run_in_executor(None, request.app[HUB].colours.load)
-    return web.json_response({"name": catalogue.name or None, "count": catalogue.count()})
-
-
-async def colour_catalogue_put(request: web.Request) -> web.Response:
-    """The user's colour catalogue as text in the body, its file name as a query parameter."""
-    hub = request.app[HUB]
-    name = request.query.get("name", "")[-200:]
-    if request.content_type not in CATALOGUE_TYPES and not request.content_type.endswith(("+json", "csv")):
-        raise ValueError(tr("Send the colour catalogue as CSV or JSON."))
-    if request.content_length and request.content_length > MAX_CATALOGUE_BYTES:
-        raise ValueError(tr("The colour catalogue is larger than 1 MB."))
-    data = await request.read()
-    if not data:
-        raise ValueError(tr("The file is empty."))
-    if len(data) > MAX_CATALOGUE_BYTES:
-        raise ValueError(tr("The colour catalogue is larger than 1 MB."))
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise ValueError(tr("The colour catalogue must be UTF-8 text.")) from None
-    loop = asyncio.get_running_loop()
-    try:
-        entries, skipped = await loop.run_in_executor(None, colorimetry.parse_catalogue, text)
-    except colorimetry.ColourError as exc:          # a text for the user, not the English source of a known error
-        raise ValueError(str(exc)) from None
-    await loop.run_in_executor(None, hub.colours.save, name or "colour-catalogue.csv", entries)
-    return web.json_response({"name": hub.colours.name, "count": len(entries), "skipped": skipped})
-
-
-async def colour_catalogue_delete(request: web.Request) -> web.Response:
-    await asyncio.get_running_loop().run_in_executor(None, request.app[HUB].colours.remove)
-    return web.json_response({"ok": True})
 
 
 # --- Backup and restore (backup.py) --------------------------------------------
@@ -1824,10 +1709,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_get("/api/spools/export", spools_export)
     r.add_post("/api/spools/import", spools_import)
     r.add_post("/api/spools/label", read_spool_label)
-    r.add_post("/api/colour/measure", colour_measure)
-    r.add_get("/api/colour/catalogue", colour_catalogue_get)
-    r.add_put("/api/colour/catalogue", colour_catalogue_put)
-    r.add_delete("/api/colour/catalogue", colour_catalogue_delete)
+    colour.add_routes(app)
     r.add_post("/api/spools/question", spool_question)
     r.add_post("/api/spools/openspool", spool_openspool_read)
     r.add_get("/api/spools/{sid}/openspool", spool_openspool_payload)
