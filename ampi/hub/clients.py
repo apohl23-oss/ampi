@@ -1,4 +1,7 @@
-"""Conversation and browser-client methods of the hub (chat, language, client configuration, broadcast) -- mixin only, no behaviour here. Logs through ampi.hub (see .common)."""
+"""Conversation and browser-client methods of the hub: chat, language, client configuration, broadcast.
+
+Mixin only, no behaviour here. Logs through ampi.hub (see .common).
+"""
 
 from __future__ import annotations
 

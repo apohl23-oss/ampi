@@ -1,4 +1,7 @@
-"""Event, report and announcement methods of the hub -- mixin only, no behaviour here. Logs through ampi.hub (see .common)."""
+"""Event, report and announcement methods of the hub.
+
+Mixin only, no behaviour here. Logs through ampi.hub (see .common).
+"""
 
 from __future__ import annotations
 

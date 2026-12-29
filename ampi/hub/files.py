@@ -1,4 +1,7 @@
-"""File, slot and G-code check methods of the hub -- mixin only, no behaviour here. Logs through ampi.hub (see .common)."""
+"""File, slot and G-code check methods of the hub.
+
+Mixin only, no behaviour here. Logs through ampi.hub (see .common).
+"""
 
 from __future__ import annotations
 
