@@ -528,3 +528,368 @@ function updatePreheat(s) {
     if (!first) plan._refresh?.();
   }
 }
+
+/* ---------- Device panel ----------
+   Laid out like the printers' touchscreens and the slicers' device tab: readouts that open a dialog
+   (keypad, fans, speed modes), a jog ring for X/Y, Z steps, the extruder and the loaded filament. */
+const SPEED_MODES = [[4, "Ludicrous", 166], [3, "Sport", 124], [2, "Standard", 100], [1, "Silent", 50]];
+const KP_HELP = {
+  nozzle: "Target temperature of the nozzle. Extruding needs at least 170 °C.",
+  bed: "The heated bed keeps the first layer stuck to the plate.",
+  chamber: "A warm chamber helps materials that warp, such as ABS and ASA.",
+};
+const PANEL = { fine: false, lock: null };
+const ICONS = {
+  nozzle: "M8 3h8v6H8zM6 9h12v5H6zM10 14h4l-1.2 4h-1.6zM12 20.5v.5",
+  bed: "M3 17h18v3H3zM8 14c-1.2-1.6 1.2-2.6 0-4.5M12 14c-1.2-1.6 1.2-2.6 0-4.5M16 14c-1.2-1.6 1.2-2.6 0-4.5",
+  chamber: "M4 3h16v18H4zM7 6h10v9H7zM8 18h3",
+  fan: "M12 10.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2zM12 10.4C11 6 13.5 3.5 16 5c1.5 1-1 4-4 5.4M13.4 12.8c4 1.8 4.4 5.4 1.6 6.2-1.8.5-3-3.1-3-6.2M10.6 12.8C7 15.5 3.7 14 4.2 11.2c.3-1.8 4-1.8 6.4.4",
+  gauge: "M4 17a8 8 0 1 1 16 0M12 17l4-5M6.5 13l1 .6M12 9v1.2M17.5 13l-1 .6",
+  bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
+  stop: "M8.3 2.5h7.4l5.8 5.8v7.4l-5.8 5.8H8.3l-5.8-5.8V8.3zM12 7v6.5M12 16.6v.4",
+  eye: "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  home: "M4 11l8-7 8 7M6 10v10h12V10M10 20v-5h4v5",
+  zoff: "M3 20h18M12 4v12M8.5 7.5L12 4l3.5 3.5M8.5 12.5L12 16l3.5-3.5",
+  power: "M12 3v8M7 6.6a7.5 7.5 0 1 0 10 0",
+  sd: "M7 3h7l4 4v14H7zM10 6v3M13 6v3",
+  calib: "M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM12 11v2",
+  macro: "M5 4h14v16H5zM8 8.5h8M8 12h8M8 15.5h5",
+  flow: "M3 12h11M10 7.5l4.5 4.5-4.5 4.5M18 5v14M21 8v8",
+  drop: "M12 3c3 4.2 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.8 6-11z",
+  mesh: "M4 4h16v16H4zM4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16",
+  chip: "M7 7h10v10H7zM10 10h4v4h-4zM9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4",
+};
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v);
+  for (const kid of kids) el.append(kid);
+  return el;
+}
+const icon = (name, cls = "ico") => sv("svg", { viewBox: "0 0 24 24", class: cls, "aria-hidden": "true" }, sv("path", { d: ICONS[name] }));
+const heaterIcon = (x) => icon(x.kind === "bed" ? "bed" : x.kind === "chamber" ? "chamber" : "nozzle");
+
+// Why the head cannot be moved now ("" = it can). withLock false: leaves out the user's lock, which holds back
+// heating, moving and starting but not writing a slot's filament
+function motionLock(s, withLock = true) {
+  if (S.access === "read") return t("Signed in with the monitoring token: you can watch, but not control.");
+  if (s.can_control === false) return s.control_note || t("This printer cannot be controlled.");
+  if (withLock && s.locked) return lockedText(s);
+  if (!s.online || s.status === "offline") return t("The printer is offline.");
+  if (ACTIVE.includes(s.status) || s.status === "busy") return t("Moving is locked while the printer prints or is busy.");
+  return "";
+}
+function tempText(x) {
+  const actual = x.actual === null || x.actual === undefined ? "–" : Math.round(x.actual);
+  return x.target === null || x.target === undefined ? `${actual} °C` : `${actual} / ${Math.round(x.target)} °C`;
+}
+// Filaments with several colours: a gradient changes along the filament, "multi" runs its colours side by side
+function colorFill(item) {
+  const many = ((item && item.colors) || []).filter(Boolean);
+  if (many.length > 1) {
+    if (item.color_type === "gradient") return `linear-gradient(90deg, ${many.join(", ")})`;
+    const step = 100 / many.length;
+    return `linear-gradient(90deg, ${many.map((c, i) => `${c} ${(i * step).toFixed(1)}% ${((i + 1) * step).toFixed(1)}%`).join(", ")})`;
+  }
+  return (item && item.color) || "";
+}
+// What a printer slot shows: a several-coloured spool of the library says more than the printer's one colour
+const slotLook = (f) => (f && f.spool && (f.spool.colors || []).length > 1 ? f.spool : f);
+const fillOf = (f) => colorFill(slotLook(f)) || "transparent";
+const inkOf = (f) => { const x = slotLook(f) || {}; return inkFor((x.colors || [])[0] || x.color); };
+const RAINBOW = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#1e88e5", "#8e24aa"];
+
+// Colours of a spool: one, or several as a gradient or side by side
+function colorEditor(start) {
+  let kind = (start.colors || []).length > 1 ? start.color_type || "multi" : "single";
+  let colors = (start.colors || []).length > 1 ? [...start.colors] : [start.color || "#808080"];
+  const box = h("div", { class: "color-editor" });
+  const type = h("select", { "aria-label": t("Colour type") },
+    [["single", t("One colour")], ["gradient", t("Gradient – changes along the filament")], ["multi", t("Several colours side by side")]]
+      .map(([value, label]) => h("option", { value }, label)));
+  const preview = h("i", { class: "color-preview" });
+  const look = () => ({ color: colors[0], colors: kind === "single" ? [] : colors, color_type: kind });
+  const draw = () => {
+    if (kind === "single") colors = colors.slice(0, 1);
+    while (kind !== "single" && colors.length < 2) colors.push(colors.length ? "#ffffff" : "#808080");
+    type.value = kind;
+    preview.style.background = colorFill(look());
+    box.replaceChildren(h("div", { class: "row" }, type, preview),
+      h("div", { class: "color-list" }, colors.map((c, i) => h("span", { class: "color-item" },
+        h("input", { type: "color", value: c.toLowerCase(), "aria-label": t("Colour {n}", { n: i + 1 }),
+          oninput: (e) => { colors[i] = e.target.value; preview.style.background = colorFill(look()); } }),
+        kind !== "single" && colors.length > 2 ? h("button", { type: "button", class: "ghost", "aria-label": t("Remove colour {n}", { n: i + 1 }),
+          onclick: () => { colors.splice(i, 1); draw(); } }, "−") : null)),
+        kind !== "single" && colors.length < 8 ? h("button", { type: "button", class: "ghost", onclick: () => { colors.push(colors[colors.length - 1]); draw(); } }, t("+ colour")) : null,
+        kind === "gradient" ? h("button", { type: "button", class: "ghost", onclick: () => { colors = [...RAINBOW]; draw(); } }, t("Rainbow")) : null));
+  };
+  type.addEventListener("change", () => { kind = type.value; draw(); });
+  draw();
+  return {
+    el: box,
+    set(color, list, ctype) {
+      const many = (list || []).filter(Boolean);
+      kind = many.length > 1 ? (ctype === "gradient" ? "gradient" : "multi") : "single";
+      colors = many.length > 1 ? many.map((c) => c.toLowerCase()) : [(color || colors[0]).toLowerCase()];
+      draw();
+    },
+    value: () => ({ color: colors[0], colors: kind === "single" ? [] : [...colors], color_type: kind }),
+  };
+}
+
+function inkFor(color) {   // readable text on a filament colour
+  const m = /^#?([0-9a-f]{6})/i.exec(color || "");
+  if (!m) return "";
+  const n = parseInt(m[1], 16);
+  return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 150 ? "#15181b" : "#ffffff";
+}
+function fanSummary(s) {
+  const running = s.fans.filter((f) => (f.speed || 0) > 0.01);
+  return running.length ? t("{n} running", { n: running.length }) : t("All off");
+}
+function speedText(s) {
+  const mode = SPEED_MODES.find(([level]) => level === s.speed_level);
+  if (mode) return `${t(mode[1])} · ${mode[2]} %`;
+  return s.speed_factor ? `${Math.round(s.speed_factor * 100)} %` : "–";
+}
+const jogStep = (big) => (PANEL.fine ? (big ? 1 : 0.1) : (big ? 10 : 1));
+const activeNozzle = (s) => {
+  const nozzles = s.heaters.filter((x) => x.kind === "nozzle");
+  return nozzles.find((x) => x.label === s.active_tool) || nozzles[0];
+};
+function slotTag(f) {
+  if (f.slot === "ext") return "Ext";
+  const ams = /^(\d+)-(\d+)$/.exec(f.slot);
+  if (ams) return `${String.fromCharCode(64 + Number(ams[1]))}${ams[2]}`;   // AMS 1 slot 2 → A2
+  return /^\d+$/.test(f.slot) ? String(Number(f.slot) + 1) : f.label;
+}
+
+function polar(r, deg) {
+  const a = (deg * Math.PI) / 180;
+  return [110 + r * Math.cos(a), 110 + r * Math.sin(a)];
+}
+function sector(r0, r1, a0, a1) {
+  const [x0, y0] = polar(r1, a0), [x1, y1] = polar(r1, a1), [x2, y2] = polar(r0, a1), [x3, y3] = polar(r0, a0);
+  return `M${x0} ${y0}A${r1} ${r1} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 0 0 ${x3} ${y3}Z`;
+}
+
+// X/Y ring: inner ring = small step, outer ring = large step, home in the middle
+function jogRing(locked, jog, home) {
+  const R = [34, 67, 106];
+  const svg = sv("svg", { viewBox: "0 0 220 220", class: "jog", role: "group", "aria-label": t("Move X and Y"), "aria-disabled": locked ? "true" : null });
+  const press = (el, fn) => {
+    el.addEventListener("click", () => !locked && fn());
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!locked) fn(); }
+    });
+  };
+  for (const [axis, sign, deg, label] of [["y", 1, -90, "Y"], ["x", 1, 0, "X"], ["y", -1, 90, "−Y"], ["x", -1, 180, "−X"]]) {
+    for (const big of [false, true]) {
+      const seg = sv("path", {
+        d: sector(big ? R[1] : R[0], big ? R[2] : R[1], deg - 45, deg + 45), class: `jog-seg ${big ? "outer" : "inner"}`,
+        role: "button", tabindex: locked ? null : "0",
+        "aria-label": `${label} ${sign > 0 ? "+" : "−"}${jogStep(big)} mm`,
+      });
+      press(seg, () => jog(axis, sign * jogStep(big)));
+      svg.append(seg);
+    }
+    const [x, y] = polar((R[1] + R[2]) / 2, deg);
+    svg.append(sv("text", { x, y, class: "axis" }, label));
+  }
+  // step sizes on the diagonals, as on the touchscreen
+  for (const [deg, sign] of [[-45, "+"], [135, "−"]]) {
+    for (const big of [false, true]) {
+      const [x, y] = polar(big ? (R[1] + R[2]) / 2 + 4 : (R[0] + R[1]) / 2, deg);
+      svg.append(sv("text", { x, y, class: "step" }, `${sign}${jogStep(big)}`));
+    }
+  }
+  const hub = sv("g", { class: "jog-home", role: "button", tabindex: locked ? null : "0", "aria-label": t("Home all axes") },
+    sv("circle", { cx: 110, cy: 110, r: R[0] - 5 }),
+    sv("path", { d: ICONS.home, transform: "translate(95 95) scale(1.25)" }));
+  press(hub, home);
+  svg.append(hub);
+  return svg;
+}
+
+function positionText(s) {
+  const parts = [];
+  if (s.position) parts.push(...["X", "Y", "Z"].map((a, i) => h("span", {}, `${a} `, h("b", {}, s.position[i].toFixed(1)))));
+  if (s.motion && s.homed !== undefined && s.position && s.homed !== "xyz") parts.push(h("span", { class: "chip off" }, t("not homed")));
+  return parts;
+}
+
+function filamentStrip(s) {
+  // Printers that store material and colour per slot (Creator 5, Bambu AMS): a tile opens the dialog while the printer is idle
+  const pick = s.can_set_slots && !motionLock(s, false) && PANEL.act;
+  return h("div", { class: "fil-strip", id: "dev-filaments" }, s.filaments.map((f) => {
+    const [material, ...rest] = (f.material || "").split(" ");
+    const empty = f.present === false || !f.material;
+    return h(pick ? "button" : "div", { class: "fil-tile" + (empty ? " empty" : "") + (s.active_tool && f.label === s.active_tool ? " active" : ""),
+      title: [f.label, f.vendor, f.material].filter(Boolean).join(" · "),
+      type: pick ? "button" : null, onclick: pick ? () => slotDialog(s, f) : null },
+      h("small", {}, slotTag(f)),
+      h("div", { class: "fil-body", style: f.color && !empty ? `--fil:${fillOf(f)};--fil-ink:${inkOf(f)}` : "" }, material || "?"),
+      h("small", { class: "muted" }, f.remaining !== null && f.remaining !== undefined ? `${f.remaining} %` : rest.join(" ")));
+  }));
+}
+
+function buildPanel(s, act) {
+  const ctl = s.can_control !== false && S.access !== "read";
+  const lock = motionLock(s);
+  PANEL.lock = lock;
+  const quiet = (action, params) => act(action, params, "", true)();
+  const nozzle = activeNozzle(s);
+  const nozzles = s.heaters.filter((x) => x.kind === "nozzle");
+
+  // The panel is built once and then only updated: a dialog opened from it reads the printer as it is now
+  const live = () => S.states[s.id] || s;
+  const row = (ico, label, value, onclick, disabled, valueAttrs = {}) => h("button", { class: "dev-row", type: "button", onclick, disabled },
+    ico, h("span", {}, h("small", {}, label), h("b", valueAttrs, value)), h("i", { class: "chev", "aria-hidden": "true" }, "›"));
+  const info = (ico, label, value, id) => h("div", { class: "dev-row" }, ico,      // a value to read, no button
+    h("span", {}, h("small", {}, label), h("b", { id }, value)));
+  const sensor = (x) => h("div", { class: "dev-row" }, heaterIcon(x),     // a plain sensor is no button
+    h("span", {}, h("small", {}, x.label), h("b", { "data-temp": x.id }, tempText(x))));
+  const readouts = h("div", { class: "dev-list" },
+    s.heaters.map((x) => (x.settable ? row(heaterIcon(x), x.label, tempText(x), () => keypad(x, act), !ctl, { "data-temp": x.id }) : sensor(x))),
+    s.fans.length ? row(icon("fan"), t("Fans"), fanSummary(s), () => fanDialog(s, act), !ctl || !s.fans.some((f) => f.settable), { id: "dev-fans" }) : null,
+    s.motion || s.can_speed ? row(icon("gauge"), t("Speed"), speedText(s), () => speedDialog(s, act), !ctl, { id: "dev-speed" }) : null,
+    s.z_offset === null || s.z_offset === undefined ? null
+      : row(icon("zoff"), t("Z offset"), `${fmtZ(s.z_offset)} mm`, () => zDialog(s), !ctl || !s.online, { id: "dev-z" }),
+    s.auto_off ? row(icon("power"), t("Switch off after print"), autoOffText(s), () => autoOffDialog(s, act), !ctl, { id: "dev-auto-off" }) : null,
+    s.flow_mm3s === null || s.flow_mm3s === undefined ? null : info(icon("flow"), t("Flow"), flowText(s), "dev-flow"),
+    s.bed_mesh ? info(icon("mesh"), t("Bed flatness"), meshText(s), "dev-mesh") : null,
+    s.host || s.kind === "moonraker" ? info(icon("chip"), t("Printer computer"), hostText(s), "dev-host") : null,
+    s.ams?.length ? info(icon("drop"), t("AMS humidity"), amsText(s), "dev-ams") : null,
+    s.purifier ? info(icon("fan"), t("Air purifier"), purifierText(s), "dev-purifier") : null,
+    s.can_run_macros ? row(icon("macro"), t("Macros"), t("Choose …"), () => macroDialog(live(), act), !ctl || !!motionLock(s)) : null,
+    hasCalibration(s) ? row(icon("calib"), t("Calibrate"), calibrationText(s), () => calibrationDialog(live(), act), !ctl, { id: "dev-cal" }) : null,
+    s.can_manage_storage ? row(icon("sd"), t("Storage"), storageText(s), () => storageDialog(s), !s.online, { id: "dev-storage" })
+      : s.disk_free_gb === null || s.disk_free_gb === undefined ? null : h("div", { class: "dev-row" }, icon("sd"),
+        h("span", {}, h("small", {}, t("Storage")), h("b", { id: "dev-storage" }, storageText(s)))),
+    s.light === null || s.light === undefined ? null : h("div", { class: "dev-row" }, icon("bulb"),
+      h("span", {}, h("small", {}, t("Lighting")), h("b", { id: "dev-light-text" }, s.light ? t("on") : t("off"))),
+      h("button", { class: "switch", type: "button", role: "switch", id: "dev-light", "aria-checked": String(!!s.light), "aria-label": t("Lighting"), disabled: !ctl,
+        onclick: (e) => quiet("set_light", { on: e.currentTarget.getAttribute("aria-checked") !== "true" }) })));
+
+  const steps = h("div", { class: "seg", role: "group", "aria-label": t("Step size") },
+    [[false, "1 · 10 mm"], [true, "0.1 · 1 mm"]].map(([fine, label]) => h("button", { type: "button", "aria-pressed": String(PANEL.fine === fine),
+      onclick: () => { PANEL.fine = fine; renderControl(); } }, label)));
+  const zcol = h("div", { class: "z-col", role: "group", "aria-label": t("Z axis") }, h("small", {}, "Z"),
+    [[1, true], [1, false], [-1, false], [-1, true]].map(([sign, big]) => h("button", { class: "z-btn", type: "button", disabled: !!lock,
+      onclick: () => quiet("jog", { axis: "z", distance: sign * jogStep(big) }) }, `${sign > 0 ? "↑ +" : "↓ −"}${jogStep(big)}`)));
+  const motion = s.motion ? h("div", { class: "dev-motion" },
+    h("div", { class: "jog-wrap" },
+      jogRing(!!lock, (axis, distance) => quiet("jog", { axis, distance }), act("home", {})), zcol),
+    h("div", { class: "row dev-under" }, steps, h("span", { class: "facts", id: "dev-pos" }, positionText(s))),
+    h("small", { class: "hint" }, t("↑ = more distance between nozzle and bed"))) : null;
+
+  const extruder = s.motion && nozzle ? h("div", { class: "extruder" },
+    nozzles.length > 1 ? h("div", { class: "head-chips" }, nozzles.map((x, i) => {
+      const fil = s.filaments.find((f) => f.label === x.label);
+      return h("button", { type: "button", class: "head-chip" + (x === nozzle ? " active" : ""), title: x.label, disabled: !ctl,
+        style: fil && fil.color ? `--chip:${fillOf(fil)};--chip-ink:${inkOf(fil)}` : "", onclick: () => keypad(x, act) }, String(i + 1));
+    })) : null,
+    h("button", { class: "round-btn ex-btn", type: "button", "aria-label": t("Retract 10 mm"), title: t("Retract 10 mm"),
+      onclick: () => act("extrude", { heater: nozzle.id, length: -10 })() }, "▲"),
+    h("div", { class: "ex-body" }, icon("nozzle", "ico big"), h("small", {}, nozzle.label), h("b", { "data-temp": nozzle.id }, tempText(nozzle))),
+    h("button", { class: "round-btn ex-btn", type: "button", "aria-label": t("Extrude 10 mm"), title: t("Extrude 10 mm"),
+      onclick: () => act("extrude", { heater: nozzle.id, length: 10 })() }, "▼"),
+    h("small", { class: "muted", id: "ex-hint" }),
+    nozzles.length > 1 ? h("small", { class: "muted" }, t("Only the active head can extrude.")) : null) : null;
+
+  PANEL.act = act;           // the filament strip is rebuilt on every update and opens its dialog with it
+  return h("div", { class: "card device" },
+    h("div", { class: "card-head" }, h("h3", {}, t("Device")), lock && s.motion ? h("span", { class: "chip off", title: lock }, t("Movement locked")) : null),
+    h("div", { class: "device-grid" }, readouts, motion, extruder),
+    s.filaments.length ? h("div", {}, h("h4", { class: "dev-sub" }, t("Filament")), filamentStrip(s),
+      s.can_set_slots && !motionLock(s, false) ? h("small", { class: "muted" },
+        s.kind === "bambu" || s.filaments.some((f) => /^(gate\d+|lane:)/.test(f.slot))
+          ? t("Tap a slot to enter its filament on the printer.")
+          : t("Tap a head to enter its filament on the printer.")) : null) : null,
+    s.totals || s.print_hours ? h("p", { class: "muted dev-totals", id: "dev-totals" }, totalsText(s)) : null,
+    lock && s.can_control !== false && s.motion ? h("p", { class: "muted dev-lock" }, lock) : null);
+}
+
+const fmtZ = (v) => (v === null || v === undefined ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(2)}`);
+const autoOffText = (s) => (s.auto_off && s.auto_off.on ? t("after {n} min", { n: s.auto_off.minutes }) : t("off"));
+const fmtHours = (h) => Math.round(h).toLocaleString(locale());
+const fmtDec = (v, digits) => v.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
+// The volume extruded right now (only while a print runs), the loaded bed mesh, the printer's own computer
+const flowText = (s) => (ACTIVE.includes(s.status) && s.flow_mm3s !== null && s.flow_mm3s !== undefined
+  ? t("{flow} mm³/s", { flow: fmtDec(s.flow_mm3s, 1) }) : "–");
+const meshText = (s) => (s.bed_mesh ? t("{range} mm height difference ({points} points)",
+  { range: fmtDec(s.bed_mesh.range_mm, 2), points: s.bed_mesh.points }) : "–");
+// The humidity in each AMS with a sensor, and the drying time left where it dries
+const amsText = (s) => (s.ams || []).map((u) => [
+  t("{label}: {pct} % humidity", { label: u.label, pct: u.humidity_pct }),
+  u.temp_c === null || u.temp_c === undefined ? null : `${fmtDec(u.temp_c, 1)} °C`,
+  u.dry_min ? t("drying, {time} left", { time: fmtDur(u.dry_min * 60) }) : null,
+].filter(Boolean).join(" · ")).join(" | ") || "–";
+const purifierText = (s) => (s.purifier?.hours === null || s.purifier?.hours === undefined ? t("attached")
+  : t("filter fan ran {h} h", { h: fmtDec(s.purifier.hours, 1) }));
+// A fan AMPI cannot set: its speed, and the rpm where it has a tachometer
+const fanInfo = (f) => `${Math.round((f.speed || 0) * 100)} %` + (f.rpm === null || f.rpm === undefined ? ""
+  : ` · ${t("{rpm} rpm", { rpm: Math.round(f.rpm).toLocaleString(locale()) })}`);
+const hostText = (s) => {
+  const x = s.host || {};
+  const parts = [x.cpu_temp === null || x.cpu_temp === undefined ? null : t("CPU {temp} °C", { temp: x.cpu_temp }),
+    x.mem_free_pct === null || x.mem_free_pct === undefined ? null : t("{mem} % memory free", { mem: x.mem_free_pct })];
+  return parts.filter(Boolean).join(" · ") || "–";
+};
+// The printer's own counters if it has them, otherwise the hours entered in the settings plus those AMPI recorded
+const totalsText = (s) => (s.totals
+  ? (s.totals.filament_m == null ? t("Printer total: {h} h of printing", { h: fmtHours(s.totals.print_h) })
+    : t("Printer total: {m} m of filament, {h} h of printing", {
+      m: Math.round(s.totals.filament_m).toLocaleString(locale()), h: fmtHours(s.totals.print_h) }))
+  : t("Print hours: {h} h ({before} h entered, {ampi} h recorded by AMPI)", {
+    h: fmtHours(s.print_hours.entered_h + s.print_hours.recorded_h), before: fmtHours(s.print_hours.entered_h),
+    ampi: fmtHours(s.print_hours.recorded_h) }));
+
+function updatePanel(s) {
+  // Values change all the time; the layout only when the lock changes (and no dialog is open)
+  if (motionLock(s) !== PANEL.lock && !$("#panel-dialog").open && $("#control .device")) return renderControl();
+  for (const el of document.querySelectorAll("[data-temp]")) {
+    const x = s.heaters.find((y) => y.id === el.dataset.temp);
+    if (x) el.textContent = tempText(x);
+  }
+  for (const f of s.fans) {
+    // Number and slider follow what the printer reports, so a value it did not take does not stay on screen;
+    // only a slider that is being dragged right now is left alone
+    const range = document.querySelector(`[data-fan-range="${CSS.escape(f.id)}"]`);
+    if (range?.dataset.dragging) continue;
+    const pct = Math.round((f.speed || 0) * 100);
+    const el = document.querySelector(`[data-fan="${CSS.escape(f.id)}"]`);
+    if (el) el.textContent = `${pct} %`;
+    if (range) range.value = pct;
+    const info = document.querySelector(`[data-fan-info="${CSS.escape(f.id)}"]`);
+    if (info) info.textContent = fanInfo(f);
+  }
+  const set = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
+  set("#dev-fans", fanSummary(s));
+  set("#dev-speed", speedText(s));
+  set("#dev-z", `${fmtZ(s.z_offset)} mm`);
+  set("#z-now", `${fmtZ(s.z_offset)} mm`);
+  set("#dev-auto-off", autoOffText(s));
+  set("#dev-cal", calibrationText(s));
+  if (s.totals || s.print_hours) set("#dev-totals", totalsText(s));
+  set("#dev-flow", flowText(s));
+  set("#dev-mesh", meshText(s));
+  set("#dev-host", hostText(s));
+  set("#dev-ams", amsText(s));
+  set("#dev-purifier", purifierText(s));
+  set("#dev-storage", storageText(s));
+  set("#dev-light-text", s.light ? t("on") : t("off"));
+  $("#dev-light")?.setAttribute("aria-checked", String(!!s.light));
+  $("#dev-pos")?.replaceChildren(...positionText(s));
+  $("#dev-filaments")?.replaceWith(filamentStrip(s));
+  const nozzle = activeNozzle(s);
+  const cold = !nozzle || nozzle.actual === null || nozzle.actual === undefined || nozzle.actual < 170;
+  document.querySelectorAll(".ex-btn").forEach((b) => (b.disabled = !!motionLock(s) || cold));
+  set("#ex-hint", cold ? t("Heat the nozzle to 170 °C to extrude.") : t("10 mm per press"));
+}
+
+/* Dialogs styled like the touchscreen pages */
+$("#panel-dialog").addEventListener("click", (e) => {
+  const d = e.currentTarget, r = d.getBoundingClientRect();     // a click on the backdrop closes it
+  if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
+});
