@@ -14,13 +14,16 @@ from .. import backup, fixes, plugins, policy
 from ..config import MAX_LOCK_REASON
 from ..i18n import tr, tr_marked
 from ..model import ACTIVE, PrintObject, PrinterState, SPEED_MODES, can_heat
+from ..monitor import Event
 from ..preheat import make_plan
 from ..printers import NotSupported, PrinterDriver, PrinterError
-from ..printers.base import (CALIBRATION_READY, calibration_label, calibration_plate, check_auto_off, check_calibration,
-    check_extrude, check_jog, check_level, check_prompt_answer, check_z_offset, plate_label)
+from ..printers.base import (CALIBRATION_READY, EmergencyStopResult, calibration_label, calibration_plate,
+    check_auto_off, check_calibration, check_extrude, check_jog, check_level, check_prompt_answer, check_z_offset,
+    plate_label)
 from ..printqueue import check_copies
 
-from .common import MOTION_ACTIONS, PENDING_TTL, PendingAction, QUEUE_READY, UNDO_S, UNSAFE_OBJECT_ID, upload_name
+from .common import (CheckBlocked, MOTION_ACTIONS, PENDING_TTL, PendingAction, QUEUE_READY, QUIET_ACTIONS, UNDO_S,
+    UNSAFE_OBJECT_ID, upload_name)
 
 
 class _ActionsMixin:
@@ -468,3 +471,160 @@ class _ActionsMixin:
                                       name=name))
             return True
         return guard
+
+    async def perform(self, printer_id: str, action: str, params: dict, source: str = "user",
+                      accept_thermal_risk: bool = False) -> str:
+        driver = self.driver(printer_id)
+        if accept_thermal_risk and (source != "user" or action not in ("start_print", "resume")):
+            raise PrinterError(tr("The thermal risk can only be accepted by the user when starting or resuming a print."))
+        if action in ("reconnect", "disconnect") and source != "user":
+            raise PrinterError(tr("Only the user can connect to the printer."))
+        description = await self.describe(printer_id, action, params)
+        if action == "printer_setting":
+            return await self._apply_setting(printer_id, params, description, source)
+        forced = action == "start_print" and bool(params.get("force")) and source == "user"
+        if action in ("start_print", "resume"):
+            warning = self._thermal_warning(driver, printer_id)
+            if warning:
+                if accept_thermal_risk:
+                    printers = [dict(p, thermal_risk_accepted=True) if p["id"] == printer_id else p
+                                for p in self.config.data["printers"]]
+                    self.config.update({"printers": printers})
+                    setter = getattr(driver, "set_thermal_risk_accepted", None)
+                    if callable(setter):
+                        setter(True)
+                else:
+                    raise CheckBlocked(tr("{name}: {warning}", name=driver.state.name, warning=warning),
+                                       "thermal_warning")
+        if action == "reconnect":
+            await driver.reconnect()
+            await self._action_event(printer_id, driver.state.name, description, source, False)
+            return tr("Done: {action}.", action=description)
+        if action == "disconnect":
+            await driver.close()
+            await self._action_event(printer_id, driver.state.name, description, source, False)
+            return tr("Done: {action}.", action=description)
+        if action == "emergency_stop":
+            await self.preheater.stop(printer_id)
+            result = await driver.emergency_stop()
+            await self._action_event(printer_id, driver.state.name, description, source, False)
+            if isinstance(result, EmergencyStopResult) and result.outcome == "sent":
+                return tr("{name}: emergency stop (M112) was written; the halt is unconfirmed. Check the printer and switch it off at the power switch if it is still moving or heating. Then switch the printer off and on again and Connect.", name=driver.state.name)
+            if isinstance(result, EmergencyStopResult) and result.outcome == "failed":
+                return tr("{name}: the emergency stop failed: {error} Cut the power at the power switch now.", name=driver.state.name, error=result.error)
+            return tr("Done: {action}.", action=description)
+        if action == "pause":
+            await driver.pause()
+        elif action == "resume":
+            guard = self._guard_for(printer_id, driver, "resume", source, params)
+            if self._accepts_guard(driver, "resume"):
+                await driver.resume(guard=guard)
+            else:
+                await driver.resume()
+        elif action == "cancel":
+            await driver.cancel()
+        elif action == "heaters_off":
+            await driver.heaters_off()
+            await self.preheater.stop(printer_id)
+        elif action == "firmware_restart":
+            await driver.firmware_restart()
+        elif action == "preheat":
+            await self.preheater.start(make_plan(driver.state, self.materials, params))
+        elif action == "set_temperature":
+            await driver.set_temperature(params["heater"], float(params["target"]))
+        elif action == "set_fan":
+            await driver.set_fan(params["fan"], float(params["speed"]))
+        elif action == "start_print":
+            # Bambu always; the Snapmaker U1 with a head assignment (the send card for a stored file, start_proposal):
+            # checked with the chosen slots and started with them
+            if driver.start_needs_mapping or (driver.remaps_gcode and isinstance(params.get("mapping"), dict)):
+                words = await self._start_stored(driver, printer_id, params, forced)
+                if words and not params.get("slots"):          # a proposal of start_proposal names them already
+                    description += f" ({', '.join(words)})"
+            else:
+                # Binding check before every print start, whoever asks for it; only a user may skip it.
+                if not forced and driver.provides("start_print"):
+                    await self._check_before_print(driver, printer_id, params["file"])
+                guard = self._guard_for(printer_id, driver, "start_print", source, params)
+                if self._accepts_guard(driver, "start_print"):
+                    await driver.start_print(params["file"], guard=guard)
+                else:
+                    await driver.start_print(params["file"])
+        elif action == "jog":
+            await driver.jog(*check_jog(params["axis"], params["distance"]))
+        elif action == "home":
+            await driver.home()
+        elif action == "extrude":
+            heater, length = check_extrude(driver.state, params.get("heater", ""), params["length"])
+            await driver.extrude(heater.id, length)
+        elif action == "set_speed":
+            await driver.set_speed(check_level(params["level"]))
+        elif action == "set_light":
+            await driver.set_light(bool(params.get("on")))
+        elif action == "set_z_offset":
+            await driver.set_z_offset(check_z_offset(driver.state, params["offset"]))
+        elif action == "set_auto_off":
+            await driver.set_auto_off(*check_auto_off(params.get("on"), params.get("minutes")))
+        elif action == "set_slot":
+            if "material" in params:
+                await driver.set_slot(str(params["slot"]), str(params["material"]), str(params["color"]))
+            if params.get("spool_id") not in (None, ""):    # only after the printer took the filament
+                self.spools.assign(self._spool_number(params["spool_id"]), printer_id, str(params["slot"]))
+                self.spools_changed()
+        elif action == "calibrate":
+            calibration, target = check_calibration(driver.state, params.get("kind"), params.get("target"),
+                                                    params.get("plate_clear"), plate=params.get("plate"))
+            if isinstance(target, list):
+                target_id = ",".join(str(t["id"]) for t in target)
+            elif target is not None:
+                target_id = str(target["id"])
+            else:
+                target_id = ""
+            # The plate is used from the moment the command goes out, not once the printer answered (a Bambu
+            # printer takes up to 15 s): the queue must not start a print on it meanwhile. It stays used when the
+            # printer refuses: confirming it again is safe, guessing it clear is not (a lock or an emergency stop
+            # may have used it in between)
+            if calibration.clear_plate:
+                self.plates[printer_id] = False
+            if calibration.plates:
+                await driver.calibrate(calibration.kind, target_id,
+                                       plate=calibration_plate(calibration, params.get("plate")))
+            else:
+                await driver.calibrate(calibration.kind, target_id)
+        elif action == "apply_calibration":
+            await driver.apply_calibration()
+        elif action == "answer_prompt":
+            await driver.answer_prompt(str(params["id"]),
+                                       check_prompt_answer(driver.state, params.get("id"), params.get("answer")))
+        elif action == "run_macro":
+            await driver.run_macro((await self._listed_macro(printer_id, params.get("macro")))["id"])
+        elif action == "skip_objects":
+            await driver.skip_objects([o.id for o in self.skip_targets(driver.state, params)])
+        elif action == "queue_file":                   # read back from the printer and checked again on queuing
+            name = str(params["file"])
+            await self.enqueue(printer_id, name, await driver.download(name), copies=params.get("copies", 1),
+                               mapping=params.get("mapping"), leveling=bool(params.get("leveling", True)),
+                               flow_cali=bool(params.get("flow_cali")), reference=str(params.get("reference") or ""),
+                               source=source)
+        elif action == "plate_clear":                  # its own action event
+            return await self.confirm_plate_clear(printer_id, source=source)
+        if action in QUIET_ACTIONS and source == "user":   # jogging and the light would flood the event list; what
+            return tr("Done: {action}.", action=description)  # an AI or MCP client switched is listed
+        await self._action_event(printer_id, driver.state.name, description, source, forced)
+        return tr("Done: {action}.", action=description)
+
+    async def _action_event(self, printer_id: str, name: str, description: str, source: str, forced: bool) -> None:
+        if forced:
+            text = tr("Executed (user, G-code check skipped): {action}", action=description)
+        elif source == "user":
+            text = tr("Executed (user): {action}", action=description)
+        elif source == "confirmed":
+            text = tr("Executed (confirmed): {action}", action=description)
+        else:
+            text = tr("Executed ({source}): {action}", source=source, action=description)
+        record = Event(printer_id, name, "action", "info", text)
+        self.events.append(record.to_dict())
+        self.db.add_event(record.to_dict())
+        self.webhooks.dispatch(record.to_dict())
+        self.push.dispatch(record.to_dict())
+        await self.broadcast({"type": "event", "event": record.to_dict()})
