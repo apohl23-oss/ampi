@@ -283,6 +283,8 @@ def test_the_real_manager_attempt_is_started_and_cancelled_in_the_background(tmp
         return {"authorization_endpoint": f"{self.issuer}/authorize", "token_endpoint": f"{self.issuer}/token"}
 
     monkeypatch.setattr(ChatGPTAuth, "_fetch_discovery", discovery)
+    # a free port, as in test_openai_oauth.py: two suites at once (or a sign-in on this computer) hold 1455
+    monkeypatch.setattr(openai_oauth, "DEFAULT_PORT", 0)
 
     async def scenario():
         hub = Hub(tmp_path)
