@@ -71,3 +71,15 @@ def test_uninstall_stops_only_its_own_ampi():
     assert "ExpandConstant('{app}')" in code
     assert "ExecutablePath" in code
     assert "CurUninstallStepChanged" in code
+
+
+def test_an_update_replaces_the_bundle_instead_of_copying_over_it():
+    """Installing over an older AMPI must not keep files the new version no longer has (an old module, library or
+    script of the web UI): the setup empties the bundle folder first, and only that folder, not {app} with the
+    language file and the uninstaller."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert section(text, "InstallDelete") == ['Type: filesandordirs; Name: "{app}\\_internal"']
+    assert text.index("[InstallDelete]") < text.index("[Files]")
+    # PyInstaller's folder of a one-folder build; the spec must not give it another name
+    spec = (SCRIPT.parents[1] / "ampi.spec").read_text(encoding="utf-8")
+    assert "contents_directory" not in spec

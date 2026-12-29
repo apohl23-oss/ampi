@@ -250,7 +250,7 @@ erkennt:
 | Git-Checkout | jedem neuen Commit auf `main` | `git pull --ff-only` – nur bei sauberem Checkout auf `main` |
 | Quellordner (z. B. aus einem GitHub-Archiv entpackt) | jedem neuen Commit auf `main` | entpackt den neuen Stand über den Ordner und entfernt die Dateien, die es darin nicht mehr gibt; `data` bleibt |
 | Python-Paket (pip) | jedem neuen Commit auf `main` | `pip install` des neuen Stands |
-| Windows-Installer | Releases | lädt das Setup, prüft es gegen die `SHA256SUMS` des Releases, installiert still |
+| Windows-Installer | Releases | lädt das Setup, prüft es gegen die `SHA256SUMS` des Releases, installiert still und ersetzt dabei die alten Programmdateien |
 | Linux-Archiv, macOS-App | Releases | Link zum Release |
 | Docker | Releases | zeigt `docker compose pull && docker compose up -d` |
 

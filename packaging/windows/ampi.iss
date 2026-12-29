@@ -44,6 +44,12 @@ german.AmpiLanguage=de
 Name: "autostart"; Description: "{cm:AutostartTask}"; Flags: checkedonce
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: checkedonce
 
+; An update installs over the old version: the bundle is emptied first, so a file the new version no longer has
+; (a module, a library, an old script of the web UI) does not stay behind. Nothing of the user's is in it: the data
+; folder is elsewhere, and ampi-setup.ini and the uninstaller sit beside it in {app}.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "..\..\dist\AMPI\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
