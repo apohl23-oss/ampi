@@ -29,7 +29,7 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import access, ai, auth, backups, cameras, colour, core, filament, lightshow, page, printerfiles, printers, queue, records, updates
+from .httproutes import access, ai, auth, backups, cameras, colour, core, filament, lightshow, page, printerfiles, printers, queue, records, state, updates
 from .httproutes.access import (_checks_token, _client, _from_funnel, _https, _internet_level, _loopback, _matches,
     _mcp_level, _offered, _origin_allowed, _public, _read_only_allowed, _same, _session_value, _set_session, _signs_in,
     _too_many, access_level, auth_middleware, error_middleware)
@@ -58,6 +58,7 @@ from .httproutes.printers import (emergency_stop, job_report, plate_clear, prehe
     printer_send)
 from .httproutes.queue import _entry_id, queue_add, queue_delete, queue_list, queue_move, queue_retry
 from .httproutes.records import events, maintenance, maintenance_items, maintenance_reset, stats
+from .httproutes.state import get_state, websocket
 from .httproutes.updates import update_apply, update_check, update_status
 from .i18n import tr
 from .materials import DEFAULT_HOLD_MIN, DEFAULT_MATERIALS
@@ -72,30 +73,6 @@ from .storage import write_json
 from .voice import VoiceError, list_voices, synthesize, transcribe
 
 log = logging.getLogger(__name__)
-
-
-async def websocket(request: web.Request) -> web.WebSocketResponse:
-    hub = request.app[HUB]
-    if not _origin_allowed(request):
-        return web.json_response({"error": "Origin not allowed"}, status=403)
-    level = request.get(LEVEL, "read")       # a monitoring token gets no chat, no pending actions, no spool questions
-    ws = web.WebSocketResponse(heartbeat=30)
-    await ws.prepare(request)
-    hub.clients[ws] = level
-    try:
-        await ws.send_json(hub.hello(level))
-        async for msg in ws:
-            if msg.type == WSMsgType.TEXT and msg.data == "ping":
-                await ws.send_str("pong")
-            elif msg.type == WSMsgType.ERROR:
-                break
-    finally:
-        hub.clients.pop(ws, None)
-    return ws
-
-
-async def get_state(request: web.Request) -> web.Response:
-    return web.json_response([s.to_dict() for s in request.app[HUB].states.values()])
 
 
 def config_answer(hub, full_revision: bool = False) -> dict:
@@ -528,9 +505,9 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     mimetypes.add_type("text/css", ".css")
     r = app.router
     page.add_routes(app)
-    r.add_get("/ws", websocket)
+    state.add_socket_routes(app)
     auth.add_routes(app)
-    r.add_get("/api/state", get_state)
+    state.add_state_routes(app)
     r.add_get("/api/config", get_config)
     r.add_put("/api/config", put_config)
     r.add_get("/api/plugins", get_plugins)
