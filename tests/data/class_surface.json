@@ -1,0 +1,2501 @@
+{
+  "CheckBlocked": {
+    "attributes": {
+      "__init__": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "message"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "code"
+          }
+        ]
+      }
+    },
+    "eq_is_object": true,
+    "hash_is_object": true,
+    "is_dataclass": false
+  },
+  "Hub": {
+    "attributes": {
+      "__init__": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "data_dir"
+          }
+        ]
+      },
+      "_accepts_guard": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "method"
+          }
+        ]
+      },
+      "_action_event": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "name"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "description"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "forced"
+          }
+        ]
+      },
+      "_apply_setting": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "params"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "description"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          }
+        ]
+      },
+      "_auto_action": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "event"
+          }
+        ]
+      },
+      "_bound_to_print": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "pending"
+          }
+        ]
+      },
+      "_catch_up": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          }
+        ]
+      },
+      "_charged": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "tool"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "share"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "left"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printed"
+          }
+        ]
+      },
+      "_check_before_print": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          }
+        ]
+      },
+      "_config_written": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "_delete_own_upload": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "job"
+          }
+        ]
+      },
+      "_discover_plugins": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "_dispatch": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "_evaluate": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          }
+        ]
+      },
+      "_file_use": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "data"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          }
+        ]
+      },
+      "_finish_chatgpt_login": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "attempt"
+          }
+        ]
+      },
+      "_flush_state": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "_guard_for": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "action"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "params"
+          }
+        ]
+      },
+      "_in_use": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "_job_of": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "_left_out_reported": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "skipped"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "end_layer"
+          }
+        ]
+      },
+      "_listed_macro": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "macro_id"
+          }
+        ]
+      },
+      "_log_left_out": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "skipped"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "left"
+          }
+        ]
+      },
+      "_log_printed": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "end_layer"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printed"
+          }
+        ]
+      },
+      "_named_slots": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "tools"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "slots"
+          }
+        ]
+      },
+      "_note_heads": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "heads"
+          }
+        ]
+      },
+      "_note_print_context": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "report"
+          }
+        ]
+      },
+      "_note_skips": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          }
+        ]
+      },
+      "_on_state": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          }
+        ]
+      },
+      "_plugins_changed": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "_printed_reported": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "end_layer"
+          }
+        ]
+      },
+      "_queue_changed": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "_queue_count": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "event"
+          }
+        ]
+      },
+      "_queue_info": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "entry"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "copy_no"
+          }
+        ]
+      },
+      "_queue_tick": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "now"
+          }
+        ]
+      },
+      "_ref": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "entry"
+          }
+        ]
+      },
+      "_refuse_queue_errors": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "name"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "report"
+          }
+        ]
+      },
+      "_reload_printers": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "_report": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "event"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "job"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          }
+        ]
+      },
+      "_send_pending": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "_send_undo": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "_set_printer_value": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "key"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "value"
+          }
+        ]
+      },
+      "_setting_now": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "cfg"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "key"
+          }
+        ]
+      },
+      "_slot_spool": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "slot_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "spool_id"
+          }
+        ]
+      },
+      "_slots_writable": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          }
+        ]
+      },
+      "_spool_number": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "value"
+          }
+        ]
+      },
+      "_spool_prices": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "report"
+          }
+        ]
+      },
+      "_start_stored": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "params"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "forced"
+          }
+        ]
+      },
+      "_started_heads": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "job"
+          }
+        ]
+      },
+      "_stop_printer": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "hard"
+          }
+        ]
+      },
+      "_storage_tick": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "now"
+          }
+        ]
+      },
+      "_thermal_warning": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "driver"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "_ticker": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "_tidy_cache": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "days"
+          }
+        ]
+      },
+      "_use_filament": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "job"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "share"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "slots"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "skipped"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "end_layer"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "heads"
+          }
+        ]
+      },
+      "_use_per_tool": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "tools"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "tool_slots"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "spools"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "share"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "left"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printed"
+          }
+        ]
+      },
+      "analyze_gcode": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "data"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "heads"
+          }
+        ]
+      },
+      "analyze_printer_file": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "data"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "heads"
+          }
+        ]
+      },
+      "broadcast": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "message"
+          }
+        ]
+      },
+      "cancel_chatgpt_login": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "capture": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "chat": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "text"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "speak"
+          }
+        ]
+      },
+      "chatgpt_login_status": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "chatgpt_logout": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "profile_id"
+          }
+        ]
+      },
+      "client_config": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "confirm": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "pending_id"
+          }
+        ]
+      },
+      "confirm_plate_clear": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          }
+        ]
+      },
+      "cost_estimate": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "report"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "quantity"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "currency"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "overrides"
+          }
+        ]
+      },
+      "cost_info": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "delete_storage": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "paths"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          }
+        ]
+      },
+      "describe": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "action"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "params"
+          }
+        ]
+      },
+      "driver": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "emergency_stop": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "hard"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          }
+        ]
+      },
+      "enqueue": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "data"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "copies"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "mapping"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "leveling"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "reference"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "source"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "flow_cali"
+          }
+        ]
+      },
+      "gcode_target": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "heads"
+          }
+        ]
+      },
+      "handle_event": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "event"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          }
+        ]
+      },
+      "hello": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "level"
+          }
+        ]
+      },
+      "image_dir": {
+        "kind": "property",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "list_files": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "list_macros": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "lock_of": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "materials": {
+        "kind": "property",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "perform": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "action"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "params"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "accept_thermal_risk"
+          }
+        ]
+      },
+      "plugins_overview": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "priced_spool": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "data"
+          }
+        ]
+      },
+      "print_context": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "print_hours": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "probe_ai": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "propose": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "action"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "params"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "turn"
+          }
+        ]
+      },
+      "queue_move": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "entry_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "step"
+          }
+        ]
+      },
+      "queue_overview": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "queue_proposal": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "copies"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "reference"
+          }
+        ]
+      },
+      "queue_remove": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "entry_id"
+          }
+        ]
+      },
+      "queue_retry": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "entry_id"
+          }
+        ]
+      },
+      "refresh_state": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "reject": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "pending_id"
+          }
+        ]
+      },
+      "reload_printers": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "rescan_plugins": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "review_gcode": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "report"
+          }
+        ]
+      },
+      "say": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "text"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "severity"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "kind"
+          }
+        ]
+      },
+      "send_file": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "data"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "start"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "mapping"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "leveling"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "force"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "source"
+          },
+          {
+            "has_default": true,
+            "kind": "KEYWORD_ONLY",
+            "name": "flow_cali"
+          }
+        ]
+      },
+      "set_language": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "setting"
+          }
+        ]
+      },
+      "set_lock": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "locked"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "reason"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          }
+        ]
+      },
+      "set_plugin": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "plugin_id"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "enabled"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "runtime"
+          }
+        ]
+      },
+      "set_plugin_enabled": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "plugin_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "enabled"
+          }
+        ]
+      },
+      "set_storage_settings": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "settings"
+          }
+        ]
+      },
+      "should_announce": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "event"
+          }
+        ]
+      },
+      "skip_targets": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "state"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "params"
+          }
+        ]
+      },
+      "slot_choices": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "slot_request": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "slot"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "material"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "color"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "spool"
+          }
+        ]
+      },
+      "spools_changed": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "start": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "start_chatgpt_login": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "profile_id"
+          }
+        ]
+      },
+      "start_proposal": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "filename"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "slots"
+          }
+        ]
+      },
+      "stop": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "storage_file": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "path"
+          }
+        ]
+      },
+      "storage_overview": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "storage_settings": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          }
+        ]
+      },
+      "store_image": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "body"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "content_type"
+          }
+        ]
+      },
+      "undo_list": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "undo_setting": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "undo_id"
+          }
+        ]
+      },
+      "visible": {
+        "kind": "staticmethod",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "message"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "level"
+          }
+        ]
+      },
+      "with_cost": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "report"
+          }
+        ]
+      }
+    },
+    "eq_is_object": true,
+    "hash_is_object": true,
+    "is_dataclass": false
+  },
+  "PendingAction": {
+    "attributes": {
+      "__dataclass_fields__": {
+        "kind": "data",
+        "signature": null
+      },
+      "__dataclass_params__": {
+        "kind": "data",
+        "signature": null
+      },
+      "__eq__": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "other"
+          }
+        ]
+      },
+      "__hash__": {
+        "kind": "data",
+        "signature": null
+      },
+      "__init__": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_id"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "printer_name"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "action"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "params"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "description"
+          },
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "source"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "created"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "turn"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "expires"
+          },
+          {
+            "has_default": true,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "job"
+          }
+        ]
+      },
+      "__match_args__": {
+        "kind": "data",
+        "signature": null
+      },
+      "__repr__": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "expires": {
+        "kind": "data",
+        "signature": null
+      },
+      "job": {
+        "kind": "data",
+        "signature": null
+      },
+      "to_dict": {
+        "kind": "function",
+        "signature": [
+          {
+            "has_default": false,
+            "kind": "POSITIONAL_OR_KEYWORD",
+            "name": "self"
+          }
+        ]
+      },
+      "turn": {
+        "kind": "data",
+        "signature": null
+      }
+    },
+    "eq_is_object": false,
+    "hash_is_object": false,
+    "is_dataclass": true
+  }
+}

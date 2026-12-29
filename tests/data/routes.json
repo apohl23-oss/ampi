@@ -1,0 +1,969 @@
+{
+  "middlewares": [
+    "error_middleware",
+    "auth_middleware"
+  ],
+  "on_cleanup": [
+    "_on_cleanup",
+    "_pairing_sweep_stop",
+    "on_cleanup"
+  ],
+  "on_response_prepare": [
+    "response_headers"
+  ],
+  "on_shutdown": [
+    "on_shutdown"
+  ],
+  "on_startup": [
+    "_on_startup",
+    "_pairing_sweep_start",
+    "on_startup"
+  ],
+  "routes": [
+    {
+      "handler": "index",
+      "method": "HEAD",
+      "path": "/"
+    },
+    {
+      "handler": "index",
+      "method": "GET",
+      "path": "/"
+    },
+    {
+      "handler": "manifest",
+      "method": "HEAD",
+      "path": "/manifest.webmanifest"
+    },
+    {
+      "handler": "manifest",
+      "method": "GET",
+      "path": "/manifest.webmanifest"
+    },
+    {
+      "handler": "favicon",
+      "method": "HEAD",
+      "path": "/favicon.svg"
+    },
+    {
+      "handler": "favicon",
+      "method": "GET",
+      "path": "/favicon.svg"
+    },
+    {
+      "handler": "service_worker",
+      "method": "HEAD",
+      "path": "/sw.js"
+    },
+    {
+      "handler": "service_worker",
+      "method": "GET",
+      "path": "/sw.js"
+    },
+    {
+      "handler": "index_file",
+      "method": "HEAD",
+      "path": "/static/index.html"
+    },
+    {
+      "handler": "index_file",
+      "method": "GET",
+      "path": "/static/index.html"
+    },
+    {
+      "handler": "_handle",
+      "method": "GET",
+      "path": "/static"
+    },
+    {
+      "handler": "_handle",
+      "method": "HEAD",
+      "path": "/static"
+    },
+    {
+      "handler": "websocket",
+      "method": "HEAD",
+      "path": "/ws"
+    },
+    {
+      "handler": "websocket",
+      "method": "GET",
+      "path": "/ws"
+    },
+    {
+      "handler": "auth_status",
+      "method": "HEAD",
+      "path": "/api/auth"
+    },
+    {
+      "handler": "auth_status",
+      "method": "GET",
+      "path": "/api/auth"
+    },
+    {
+      "handler": "login",
+      "method": "POST",
+      "path": "/api/login"
+    },
+    {
+      "handler": "logout",
+      "method": "POST",
+      "path": "/api/logout"
+    },
+    {
+      "handler": "get_state",
+      "method": "HEAD",
+      "path": "/api/state"
+    },
+    {
+      "handler": "get_state",
+      "method": "GET",
+      "path": "/api/state"
+    },
+    {
+      "handler": "get_config",
+      "method": "HEAD",
+      "path": "/api/config"
+    },
+    {
+      "handler": "get_config",
+      "method": "GET",
+      "path": "/api/config"
+    },
+    {
+      "handler": "put_config",
+      "method": "PUT",
+      "path": "/api/config"
+    },
+    {
+      "handler": "get_plugins",
+      "method": "HEAD",
+      "path": "/api/plugins"
+    },
+    {
+      "handler": "get_plugins",
+      "method": "GET",
+      "path": "/api/plugins"
+    },
+    {
+      "handler": "put_plugin",
+      "method": "PUT",
+      "path": "/api/plugins/{id}"
+    },
+    {
+      "handler": "rescan_plugins",
+      "method": "POST",
+      "path": "/api/plugins/rescan"
+    },
+    {
+      "handler": "set_language",
+      "method": "POST",
+      "path": "/api/language"
+    },
+    {
+      "handler": "try_printer",
+      "method": "POST",
+      "path": "/api/printer-test"
+    },
+    {
+      "handler": "printer_action",
+      "method": "POST",
+      "path": "/api/printers/{pid}/action"
+    },
+    {
+      "handler": "emergency_stop",
+      "method": "POST",
+      "path": "/api/emergency-stop"
+    },
+    {
+      "handler": "lightshow_start",
+      "method": "POST",
+      "path": "/api/lightshow/start"
+    },
+    {
+      "handler": "lightshow_stop",
+      "method": "POST",
+      "path": "/api/lightshow/stop"
+    },
+    {
+      "handler": "lightshow_settings",
+      "method": "POST",
+      "path": "/api/lightshow/settings"
+    },
+    {
+      "handler": "lightshow_music",
+      "method": "HEAD",
+      "path": "/api/lightshow/music"
+    },
+    {
+      "handler": "lightshow_music",
+      "method": "GET",
+      "path": "/api/lightshow/music"
+    },
+    {
+      "handler": "lightshow_music_upload",
+      "method": "POST",
+      "path": "/api/lightshow/music"
+    },
+    {
+      "handler": "lightshow_music_delete",
+      "method": "DELETE",
+      "path": "/api/lightshow/music"
+    },
+    {
+      "handler": "job_report",
+      "method": "HEAD",
+      "path": "/api/jobs/{uid}/report"
+    },
+    {
+      "handler": "job_report",
+      "method": "GET",
+      "path": "/api/jobs/{uid}/report"
+    },
+    {
+      "handler": "printer_send",
+      "method": "POST",
+      "path": "/api/printers/{pid}/send"
+    },
+    {
+      "handler": "queue_add",
+      "method": "POST",
+      "path": "/api/printers/{pid}/queue"
+    },
+    {
+      "handler": "plate_clear",
+      "method": "POST",
+      "path": "/api/printers/{pid}/plate-clear"
+    },
+    {
+      "handler": "printer_lock",
+      "method": "POST",
+      "path": "/api/printers/{pid}/lock"
+    },
+    {
+      "handler": "queue_list",
+      "method": "HEAD",
+      "path": "/api/queue"
+    },
+    {
+      "handler": "queue_list",
+      "method": "GET",
+      "path": "/api/queue"
+    },
+    {
+      "handler": "queue_delete",
+      "method": "DELETE",
+      "path": "/api/queue/{qid}"
+    },
+    {
+      "handler": "queue_move",
+      "method": "POST",
+      "path": "/api/queue/{qid}/move"
+    },
+    {
+      "handler": "queue_retry",
+      "method": "POST",
+      "path": "/api/queue/{qid}/retry"
+    },
+    {
+      "handler": "preheat_plan",
+      "method": "POST",
+      "path": "/api/printers/{pid}/preheat-plan"
+    },
+    {
+      "handler": "materials",
+      "method": "HEAD",
+      "path": "/api/materials"
+    },
+    {
+      "handler": "materials",
+      "method": "GET",
+      "path": "/api/materials"
+    },
+    {
+      "handler": "spools_list",
+      "method": "HEAD",
+      "path": "/api/spools"
+    },
+    {
+      "handler": "spools_list",
+      "method": "GET",
+      "path": "/api/spools"
+    },
+    {
+      "handler": "spool_create",
+      "method": "POST",
+      "path": "/api/spools"
+    },
+    {
+      "handler": "spools_export",
+      "method": "HEAD",
+      "path": "/api/spools/export"
+    },
+    {
+      "handler": "spools_export",
+      "method": "GET",
+      "path": "/api/spools/export"
+    },
+    {
+      "handler": "spools_import",
+      "method": "POST",
+      "path": "/api/spools/import"
+    },
+    {
+      "handler": "read_spool_label",
+      "method": "POST",
+      "path": "/api/spools/label"
+    },
+    {
+      "handler": "colour_measure",
+      "method": "POST",
+      "path": "/api/colour/measure"
+    },
+    {
+      "handler": "colour_catalogue_get",
+      "method": "HEAD",
+      "path": "/api/colour/catalogue"
+    },
+    {
+      "handler": "colour_catalogue_get",
+      "method": "GET",
+      "path": "/api/colour/catalogue"
+    },
+    {
+      "handler": "colour_catalogue_put",
+      "method": "PUT",
+      "path": "/api/colour/catalogue"
+    },
+    {
+      "handler": "colour_catalogue_delete",
+      "method": "DELETE",
+      "path": "/api/colour/catalogue"
+    },
+    {
+      "handler": "spool_question",
+      "method": "POST",
+      "path": "/api/spools/question"
+    },
+    {
+      "handler": "spool_openspool_read",
+      "method": "POST",
+      "path": "/api/spools/openspool"
+    },
+    {
+      "handler": "spool_openspool_payload",
+      "method": "HEAD",
+      "path": "/api/spools/{sid}/openspool"
+    },
+    {
+      "handler": "spool_openspool_payload",
+      "method": "GET",
+      "path": "/api/spools/{sid}/openspool"
+    },
+    {
+      "handler": "backup_download",
+      "method": "HEAD",
+      "path": "/api/backup"
+    },
+    {
+      "handler": "backup_download",
+      "method": "GET",
+      "path": "/api/backup"
+    },
+    {
+      "handler": "backup_list",
+      "method": "HEAD",
+      "path": "/api/backups"
+    },
+    {
+      "handler": "backup_list",
+      "method": "GET",
+      "path": "/api/backups"
+    },
+    {
+      "handler": "backup_restore",
+      "method": "POST",
+      "path": "/api/backup/restore"
+    },
+    {
+      "handler": "update_status",
+      "method": "HEAD",
+      "path": "/api/update"
+    },
+    {
+      "handler": "update_status",
+      "method": "GET",
+      "path": "/api/update"
+    },
+    {
+      "handler": "update_check",
+      "method": "POST",
+      "path": "/api/update/check"
+    },
+    {
+      "handler": "update_apply",
+      "method": "POST",
+      "path": "/api/update/apply"
+    },
+    {
+      "handler": "spool_update",
+      "method": "PUT",
+      "path": "/api/spools/{sid}"
+    },
+    {
+      "handler": "spool_weigh",
+      "method": "POST",
+      "path": "/api/spools/{sid}/weigh"
+    },
+    {
+      "handler": "spool_archive",
+      "method": "DELETE",
+      "path": "/api/spools/{sid}"
+    },
+    {
+      "handler": "catalog_search",
+      "method": "HEAD",
+      "path": "/api/catalog"
+    },
+    {
+      "handler": "catalog_search",
+      "method": "GET",
+      "path": "/api/catalog"
+    },
+    {
+      "handler": "catalog_update",
+      "method": "POST",
+      "path": "/api/catalog/update"
+    },
+    {
+      "handler": "printer_files",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/files"
+    },
+    {
+      "handler": "printer_files",
+      "method": "GET",
+      "path": "/api/printers/{pid}/files"
+    },
+    {
+      "handler": "printer_thumbnail",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/thumbnail"
+    },
+    {
+      "handler": "printer_thumbnail",
+      "method": "GET",
+      "path": "/api/printers/{pid}/thumbnail"
+    },
+    {
+      "handler": "printer_macros",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/macros"
+    },
+    {
+      "handler": "printer_macros",
+      "method": "GET",
+      "path": "/api/printers/{pid}/macros"
+    },
+    {
+      "handler": "printer_calibrations",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/calibrations"
+    },
+    {
+      "handler": "printer_calibrations",
+      "method": "GET",
+      "path": "/api/printers/{pid}/calibrations"
+    },
+    {
+      "handler": "printer_slots",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/slots"
+    },
+    {
+      "handler": "printer_slots",
+      "method": "GET",
+      "path": "/api/printers/{pid}/slots"
+    },
+    {
+      "handler": "storage_list",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/storage"
+    },
+    {
+      "handler": "storage_list",
+      "method": "GET",
+      "path": "/api/printers/{pid}/storage"
+    },
+    {
+      "handler": "storage_delete",
+      "method": "POST",
+      "path": "/api/printers/{pid}/storage/delete"
+    },
+    {
+      "handler": "storage_download",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/storage/download"
+    },
+    {
+      "handler": "storage_download",
+      "method": "GET",
+      "path": "/api/printers/{pid}/storage/download"
+    },
+    {
+      "handler": "storage_settings",
+      "method": "PUT",
+      "path": "/api/printers/{pid}/storage/settings"
+    },
+    {
+      "handler": "printer_snapshot",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/snapshot"
+    },
+    {
+      "handler": "printer_snapshot",
+      "method": "GET",
+      "path": "/api/printers/{pid}/snapshot"
+    },
+    {
+      "handler": "printer_stream",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/stream"
+    },
+    {
+      "handler": "printer_stream",
+      "method": "GET",
+      "path": "/api/printers/{pid}/stream"
+    },
+    {
+      "handler": "printer_report",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/report"
+    },
+    {
+      "handler": "printer_report",
+      "method": "GET",
+      "path": "/api/printers/{pid}/report"
+    },
+    {
+      "handler": "chat",
+      "method": "POST",
+      "path": "/api/chat"
+    },
+    {
+      "handler": "chat_reset",
+      "method": "POST",
+      "path": "/api/chat/reset"
+    },
+    {
+      "handler": "pending_confirm",
+      "method": "POST",
+      "path": "/api/pending/{id}/confirm"
+    },
+    {
+      "handler": "pending_reject",
+      "method": "POST",
+      "path": "/api/pending/{id}/reject"
+    },
+    {
+      "handler": "undo_setting",
+      "method": "POST",
+      "path": "/api/undo/{id}"
+    },
+    {
+      "handler": "stt",
+      "method": "POST",
+      "path": "/api/stt"
+    },
+    {
+      "handler": "tts_test",
+      "method": "POST",
+      "path": "/api/tts"
+    },
+    {
+      "handler": "tts_voices",
+      "method": "HEAD",
+      "path": "/api/tts/voices"
+    },
+    {
+      "handler": "tts_voices",
+      "method": "GET",
+      "path": "/api/tts/voices"
+    },
+    {
+      "handler": "audio",
+      "method": "HEAD",
+      "path": "/api/audio/{id}"
+    },
+    {
+      "handler": "audio",
+      "method": "GET",
+      "path": "/api/audio/{id}"
+    },
+    {
+      "handler": "ai_models",
+      "method": "HEAD",
+      "path": "/api/ai/models"
+    },
+    {
+      "handler": "ai_models",
+      "method": "GET",
+      "path": "/api/ai/models"
+    },
+    {
+      "handler": "ai_test",
+      "method": "POST",
+      "path": "/api/ai/test"
+    },
+    {
+      "handler": "chatgpt_status",
+      "method": "HEAD",
+      "path": "/api/ai/chatgpt"
+    },
+    {
+      "handler": "chatgpt_status",
+      "method": "GET",
+      "path": "/api/ai/chatgpt"
+    },
+    {
+      "handler": "chatgpt_login_start",
+      "method": "POST",
+      "path": "/api/ai/chatgpt/login"
+    },
+    {
+      "handler": "chatgpt_login_cancel",
+      "method": "POST",
+      "path": "/api/ai/chatgpt/cancel"
+    },
+    {
+      "handler": "chatgpt_logout",
+      "method": "POST",
+      "path": "/api/ai/chatgpt/logout"
+    },
+    {
+      "handler": "maintenance",
+      "method": "HEAD",
+      "path": "/api/maintenance"
+    },
+    {
+      "handler": "maintenance",
+      "method": "GET",
+      "path": "/api/maintenance"
+    },
+    {
+      "handler": "maintenance_reset",
+      "method": "POST",
+      "path": "/api/maintenance/{pid}/{item}/reset"
+    },
+    {
+      "handler": "maintenance_items",
+      "method": "PUT",
+      "path": "/api/maintenance/{pid}/items"
+    },
+    {
+      "handler": "stats",
+      "method": "HEAD",
+      "path": "/api/stats"
+    },
+    {
+      "handler": "stats",
+      "method": "GET",
+      "path": "/api/stats"
+    },
+    {
+      "handler": "events",
+      "method": "HEAD",
+      "path": "/api/events"
+    },
+    {
+      "handler": "events",
+      "method": "GET",
+      "path": "/api/events"
+    },
+    {
+      "handler": "gcode_analyze",
+      "method": "POST",
+      "path": "/api/gcode/analyze"
+    },
+    {
+      "handler": "printer_file_analyze",
+      "method": "POST",
+      "path": "/api/printers/{pid}/files/analyze"
+    },
+    {
+      "handler": "gcode_review",
+      "method": "POST",
+      "path": "/api/gcode/review"
+    },
+    {
+      "handler": "costs_info",
+      "method": "HEAD",
+      "path": "/api/costs"
+    },
+    {
+      "handler": "costs_info",
+      "method": "GET",
+      "path": "/api/costs"
+    },
+    {
+      "handler": "costs_demo",
+      "method": "HEAD",
+      "path": "/api/costs/demo"
+    },
+    {
+      "handler": "costs_demo",
+      "method": "GET",
+      "path": "/api/costs/demo"
+    },
+    {
+      "handler": "costs_rates",
+      "method": "POST",
+      "path": "/api/costs/rates"
+    },
+    {
+      "handler": "costs_estimate",
+      "method": "POST",
+      "path": "/api/costs/estimate"
+    },
+    {
+      "handler": "image",
+      "method": "HEAD",
+      "path": "/api/images/{name}"
+    },
+    {
+      "handler": "image",
+      "method": "GET",
+      "path": "/api/images/{name}"
+    },
+    {
+      "handler": "metrics_endpoint",
+      "method": "HEAD",
+      "path": "/metrics"
+    },
+    {
+      "handler": "metrics_endpoint",
+      "method": "GET",
+      "path": "/metrics"
+    },
+    {
+      "handler": "mcp_endpoint",
+      "method": "*",
+      "path": "/mcp"
+    },
+    {
+      "handler": "vision_frame",
+      "method": "HEAD",
+      "path": "/vision/frame/{token}"
+    },
+    {
+      "handler": "vision_frame",
+      "method": "GET",
+      "path": "/vision/frame/{token}"
+    },
+    {
+      "handler": "vision_test",
+      "method": "POST",
+      "path": "/api/vision/{pid}/test"
+    },
+    {
+      "handler": "camera_check",
+      "method": "POST",
+      "path": "/api/printers/{pid}/camera-check"
+    },
+    {
+      "handler": "camera_reference",
+      "method": "HEAD",
+      "path": "/api/printers/{pid}/camera-reference"
+    },
+    {
+      "handler": "camera_reference",
+      "method": "GET",
+      "path": "/api/printers/{pid}/camera-reference"
+    },
+    {
+      "handler": "webhook_test",
+      "method": "POST",
+      "path": "/api/webhooks/{id}/test"
+    },
+    {
+      "handler": "pair_info",
+      "method": "HEAD",
+      "path": "/api/pair"
+    },
+    {
+      "handler": "pair_info",
+      "method": "GET",
+      "path": "/api/pair"
+    },
+    {
+      "handler": "pair_create",
+      "method": "POST",
+      "path": "/api/pair"
+    },
+    {
+      "handler": "pair_cancel",
+      "method": "DELETE",
+      "path": "/api/pair"
+    },
+    {
+      "handler": "signin_request_create",
+      "method": "POST",
+      "path": "/api/signin-request"
+    },
+    {
+      "handler": "signin_request_poll",
+      "method": "POST",
+      "path": "/api/signin-request/poll"
+    },
+    {
+      "handler": "signin_request_cancel",
+      "method": "POST",
+      "path": "/api/signin-request/cancel"
+    },
+    {
+      "handler": "signin_requests_list",
+      "method": "HEAD",
+      "path": "/api/signin-requests"
+    },
+    {
+      "handler": "signin_requests_list",
+      "method": "GET",
+      "path": "/api/signin-requests"
+    },
+    {
+      "handler": "signin_request_approve",
+      "method": "POST",
+      "path": "/api/signin-requests/approve"
+    },
+    {
+      "handler": "signin_request_deny",
+      "method": "POST",
+      "path": "/api/signin-requests/deny"
+    },
+    {
+      "handler": "push_info",
+      "method": "HEAD",
+      "path": "/api/push"
+    },
+    {
+      "handler": "push_info",
+      "method": "GET",
+      "path": "/api/push"
+    },
+    {
+      "handler": "push_add",
+      "method": "POST",
+      "path": "/api/push/devices"
+    },
+    {
+      "handler": "push_change",
+      "method": "PATCH",
+      "path": "/api/push/devices/{id}"
+    },
+    {
+      "handler": "push_remove",
+      "method": "DELETE",
+      "path": "/api/push/devices/{id}"
+    },
+    {
+      "handler": "push_test",
+      "method": "POST",
+      "path": "/api/push/devices/{id}/test"
+    },
+    {
+      "handler": "check",
+      "method": "HEAD",
+      "path": "/api/setup/check"
+    },
+    {
+      "handler": "check",
+      "method": "GET",
+      "path": "/api/setup/check"
+    },
+    {
+      "handler": "discover",
+      "method": "POST",
+      "path": "/api/setup/discover"
+    },
+    {
+      "handler": "usb_check",
+      "method": "POST",
+      "path": "/api/setup/usb-check"
+    },
+    {
+      "handler": "local_cameras",
+      "method": "HEAD",
+      "path": "/api/cameras/local"
+    },
+    {
+      "handler": "local_cameras",
+      "method": "GET",
+      "path": "/api/cameras/local"
+    },
+    {
+      "handler": "local_camera_preview",
+      "method": "POST",
+      "path": "/api/cameras/local/preview"
+    },
+    {
+      "handler": "network_cameras",
+      "method": "POST",
+      "path": "/api/cameras/network/search"
+    },
+    {
+      "handler": "network_camera_streams",
+      "method": "POST",
+      "path": "/api/cameras/network/streams"
+    },
+    {
+      "handler": "network_camera_preview",
+      "method": "POST",
+      "path": "/api/cameras/network/preview"
+    },
+    {
+      "handler": "install",
+      "method": "POST",
+      "path": "/api/setup/install"
+    },
+    {
+      "handler": "jobs",
+      "method": "HEAD",
+      "path": "/api/setup/jobs"
+    },
+    {
+      "handler": "jobs",
+      "method": "GET",
+      "path": "/api/setup/jobs"
+    },
+    {
+      "handler": "octoprint_pair_start",
+      "method": "POST",
+      "path": "/api/setup/octoprint/pair-start"
+    },
+    {
+      "handler": "octoprint_pair_poll",
+      "method": "POST",
+      "path": "/api/setup/octoprint/pair-poll"
+    },
+    {
+      "handler": "octoprint_pair_cancel",
+      "method": "POST",
+      "path": "/api/setup/octoprint/pair-cancel"
+    },
+    {
+      "handler": "add_printer",
+      "method": "POST",
+      "path": "/api/setup/printer"
+    },
+    {
+      "handler": "choose_ai",
+      "method": "POST",
+      "path": "/api/setup/ai"
+    },
+    {
+      "handler": "finish",
+      "method": "POST",
+      "path": "/api/setup/finish"
+    }
+  ]
+}

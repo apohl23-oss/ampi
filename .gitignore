@@ -5,6 +5,9 @@
 # and run `python contrib/check_private.py` before every push.
 # ---------------------------------------------------------------------------
 data/
+# Golden test data is not private runtime data (step-0 safety nets):
+!/tests/data/
+!/tests/data/*.json
 /config.json
 config.local.json
 events.jsonl
