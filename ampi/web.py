@@ -29,7 +29,8 @@ from .config import OWN_ROUTE_SECTIONS, THEME_NAMES, normalize_printer, restore_
 from .cost_presets import ECB_URL
 from .gcode_check import MAX_BYTES
 from .hub import CheckBlocked, Hub
-from .httproutes import colour, core, page, updates
+from .httproutes import backups, colour, core, page, updates
+from .httproutes.backups import backup_download, backup_list, backup_restore
 from .httproutes.core import _flag, _upload, attachment
 from .httproutes.keys import (ACTIONS, COOKIE, FUNNEL_HEADER, GUARD, HUB, LEVEL, NETWORK, PAIRING,
                               PUBLIC_PATHS, PUBLIC_PREFIXES, READ_ONLY_DENIED, READ_ONLY_DENIED_ENDS,
@@ -674,70 +675,6 @@ async def spool_openspool_payload(request: web.Request) -> web.Response:
     """The OpenSpool object for a library spool: what Web NFC writes onto a blank NTAG215/216 tag."""
     hub = request.app[HUB]
     return web.json_response(openspool.payload(hub.spools.get(int(request.match_info["sid"])), hub.materials))
-
-
-# --- Backup and restore (backup.py) --------------------------------------------
-async def backup_download(request: web.Request) -> web.StreamResponse:
-    """A backup of all data without secrets, as a download: the web UI never hands out access codes, keys or
-    tokens (`ampi backup` on the computer itself writes one with them). Built in a file first, so a failure is an
-    error message and not half a download."""
-    hub = request.app[HUB]
-    loop = asyncio.get_running_loop()
-    tmp = hub.data_dir / backup.BACKUP_DIR / f".download-{os.urandom(6).hex()}.zip"
-    try:
-        await loop.run_in_executor(None, functools.partial(backup.create, hub.data_dir, tmp, secrets=False,
-                                                           reason="download"))
-        name = f"ampi-backup-{time.strftime('%Y%m%d-%H%M%S')}.zip"
-        resp = web.StreamResponse(headers={"Content-Disposition": attachment(name), "Cache-Control": "no-store"})
-        resp.content_type = "application/zip"
-        resp.content_length = tmp.stat().st_size
-        await resp.prepare(request)
-        try:
-            with tmp.open("rb") as fh:
-                while block := await loop.run_in_executor(None, fh.read, 256 * 1024):
-                    await resp.write(block)
-            await resp.write_eof()
-        except Exception as exc:             # after prepare() there is no other answer than closing
-            log.info("Download of the backup broken off: %s", exc)
-            if request.transport is not None:
-                request.transport.close()
-        return resp
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-async def backup_list(request: web.Request) -> web.Response:
-    """The automatic backups AMPI keeps (before updates and restores), newest first."""
-    hub = request.app[HUB]
-    items = await asyncio.get_running_loop().run_in_executor(None, backup.list_auto, hub.data_dir)
-    return web.json_response({"backups": items, "keep": backup.KEEP_AUTO})
-
-
-async def backup_restore(request: web.Request) -> web.Response:
-    """Restores a backup sent in the body, or an automatic one (?auto=name). ?dry_run=1 only checks it and says
-    what it holds. Otherwise AMPI leaves it for its next start and restarts: the restore runs before anything
-    opens the data, after a backup of the state before. Never while a printer prints or preheats."""
-    hub = request.app[HUB]
-    loop = asyncio.get_running_loop()
-    name = request.query.get("auto")
-    path = backup.auto_path(hub.data_dir, name) if name else await _upload(request, hub.data_dir / backup.BACKUP_DIR)
-    try:
-        answer = backup.describe(await loop.run_in_executor(None, backup.inspect, path))
-        if _flag(request, "dry_run"):
-            return web.json_response({**answer, "dry_run": True})
-        busy = [s.name for s in hub.states.values() if s.status in ACTIVE]
-        if busy:
-            raise ValueError(tr("Not while {names} is printing. Restore the backup after the print.",
-                                names=", ".join(busy)))
-        if hub.preheater.active:
-            raise ValueError(tr("Not while a printer is preheating."))
-        await loop.run_in_executor(None, functools.partial(backup.stage, hub.data_dir, path, move=not name))
-        hub.updater.restart_soon()
-        return web.json_response({**answer, "message": tr(
-            "AMPI starts again and restores the backup first; the page reloads by itself.")})
-    finally:
-        if not name:
-            path.unlink(missing_ok=True)
 
 
 async def read_spool_label(request: web.Request) -> web.Response:
@@ -1640,9 +1577,7 @@ def create_app(hub: Hub, network: bool = False) -> web.Application:
     r.add_post("/api/spools/question", spool_question)
     r.add_post("/api/spools/openspool", spool_openspool_read)
     r.add_get("/api/spools/{sid}/openspool", spool_openspool_payload)
-    r.add_get("/api/backup", backup_download)
-    r.add_get("/api/backups", backup_list)
-    r.add_post("/api/backup/restore", backup_restore)
+    backups.add_routes(app)
     updates.add_routes(app)
     r.add_put("/api/spools/{sid}", spool_update)
     r.add_post("/api/spools/{sid}/weigh", spool_weigh)
