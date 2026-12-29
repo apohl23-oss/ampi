@@ -67,10 +67,11 @@ def make_driver(fake, *, cfg=None, clock=None, opener=None, port=None):
 async def opened(driver, task):
     """Wait in real time until the driver's new connection has its port open. The port is opened on a thread of its
     own (usb.call_bounded), so a fixed settle() could let the fake clock move before the greeting window starts."""
-    before = driver.generation           # the task has not run yet: a reader of a later generation is the new one
+    # The task has not run yet. Right after a successful open the driver makes a new line queue (and never drops it),
+    # before its greeting window starts: a reader thread would not do, one whose first read fails is gone at once.
+    before = driver._queue
     for _ in range(500):
-        reader = driver._reader_thread
-        if task.done() or (reader is not None and int(reader.name.rsplit("-", 1)[1]) > before):
+        if task.done() or driver._queue is not before:
             return
         await asyncio.sleep(0.01)
     raise AssertionError("the driver never opened the port")
