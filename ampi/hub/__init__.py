@@ -68,9 +68,10 @@ from .common import (
 from .queue import _QueueMixin
 from .printcosts import _PrintCostsMixin
 from .files import _FilesMixin
+from .events import _EventsMixin
 
 
-class Hub(_QueueMixin, _PrintCostsMixin, _FilesMixin):
+class Hub(_QueueMixin, _PrintCostsMixin, _FilesMixin, _EventsMixin):
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
         # Sign in with ChatGPT: the saved accounts live next to the configuration, in auth/chatgpt/
@@ -522,29 +523,6 @@ class Hub(_QueueMixin, _PrintCostsMixin, _FilesMixin):
                      state.name, filename, end_layer, exc)
             return {}
         return self._log_printed(state, filename, end_layer, printed)
-
-    @staticmethod
-    async def _file_use(state: PrinterState, data: bytes, filename: str) -> ObjectUse | None:
-        """What each object and layer of the print's file takes (a second pass, only after a skip or a cancel)."""
-        try:
-            return await asyncio.to_thread(gcode_check.object_use, data, filename)
-        except Exception as exc:
-            log.info("%s: %s: the objects and layers of the file are unknown: %s", state.name, filename, exc)
-            return None
-
-    @staticmethod
-    def _log_left_out(state: PrinterState, filename: str, skipped: dict[str, int | None],
-                      left: dict[int, float]) -> dict[int, float]:
-        log.info("%s: %s: objects %s skipped (from layer), share not used per filament %s", state.name, filename,
-                 skipped, {index + 1: round(part, 3) for index, part in sorted(left.items())})
-        return left
-
-    @staticmethod
-    def _log_printed(state: PrinterState, filename: str, end_layer: int,
-                     printed: dict[int, float]) -> dict[int, float]:
-        log.info("%s: %s: stopped at layer %s, share used per filament %s", state.name, filename, end_layer,
-                 {index + 1: round(part, 3) for index, part in sorted(printed.items())})
-        return printed
 
     @staticmethod
     def _use_per_tool(tools: list[dict], tool_slots: dict[int, str], spools: dict[str, int],
