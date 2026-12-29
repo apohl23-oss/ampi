@@ -89,12 +89,16 @@ and 3.13, and with the Python 3.12 of the Docker image.
 
 ## Consequences
 
-- A change in one area touches one module of a few hundred lines; the largest left are `settings.js` (about
-  1,800 lines) and `printer-control.js` (about 1,250).
+- A change in one area touches one module of a few hundred lines. In 0.15.1 `settings.js` gave its fields
+  (`settings-fields.js`), its table of contents and search (`settings-nav.js`), backup and restore
+  (`backup-restore.js`) and the model choice (`settings-models.js`) their own scripts, loaded right after it:
+  they only declare, so the load trace stayed the same. The largest left are `printer-control.js` (about 1,250
+  lines) and `settings.js` (about 1,240), most of which is `renderSettings`, one function of about 1,000 lines.
 - The updater of a source-folder install copied new and changed files but left removed ones in place until 0.15.0,
   so an old `ampi/hub.py` stayed beside the package and an old `ampi/web/app.js` in the static folder. Neither was
   used: Python imports the package, and `index.html` no longer loads `app.js`. Since 0.15.1 the updater removes the
   files git removed (GitHub's comparison names them), and the first start of a source folder removes the files of
   earlier releases (`LEFTOVERS` in `updater.py`). Installs by pip, pipx, Docker and the installers replace the
   files completely.
-- Splitting `settings.js` and `printer-control.js` further is possible with the same rules.
+- Splitting `printer-control.js` further is possible with the same rules. `renderSettings` cannot be split by
+  moving: it needs its sections turned into functions of their own, a change of code with tests of its own.
