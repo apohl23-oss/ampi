@@ -893,3 +893,361 @@ $("#panel-dialog").addEventListener("click", (e) => {
   const d = e.currentTarget, r = d.getBoundingClientRect();     // a click on the backdrop closes it
   if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
 });
+
+function openPanelDialog(title, ...body) {
+  const d = $("#panel-dialog");
+  d.onkeydown = null;
+  d.replaceChildren(h("div", { class: "pd-head" }, h("h2", {}, title),
+    h("button", { type: "button", class: "ghost pd-close", "aria-label": t("Close"), onclick: () => d.close() }, "✕")), ...body);
+  d.showModal();
+  return d;
+}
+
+function keypad(heater, act) {
+  const max = heater.kind === "bed" ? 130 : heater.kind === "chamber" ? 80 : 350;
+  let value = "";
+  const display = h("output", { class: "kp-display" });
+  const show = () => (display.textContent = `${value || "–"} °C`);
+  const press = (k) => {
+    value = k === "del" ? value.slice(0, -1) : value.length < 3 ? (value + k).replace(/^0+(?=\d)/, "") : value;
+    show();
+  };
+  const send = async (target) => {
+    if (target > max) return toast(t("At most {max} °C.", { max }), "warn");
+    $("#panel-dialog").close();
+    await act("set_temperature", { heater: heater.id, target })();
+  };
+  const key = (label, k, cls = "") => h("button", { type: "button", class: `kp-key ${cls}`, onclick: () => press(k) }, label);
+  show();
+  const d = openPanelDialog(heater.label,
+    h("div", { class: "kp" },
+      h("div", { class: "kp-info" }, heaterIcon(heater), h("p", {}, t("Now"), " ", h("b", { "data-temp": heater.id }, tempText(heater))),
+        h("p", { class: "muted" }, t(KP_HELP[heater.kind] || KP_HELP.nozzle))),
+      h("div", { class: "kp-pad" }, display,
+        h("div", { class: "kp-grid" }, ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((n) => key(n, n)),
+          h("span"), key("0", "0"), key("⌫", "del", "kp-del")),
+        h("div", { class: "row kp-actions" },
+          h("button", { type: "button", class: "ghost", onclick: () => send(0) }, t("Switch off")),
+          h("button", { type: "button", class: "primary", onclick: () => value && send(Number(value)) }, t("Confirm"))))));
+  d.onkeydown = (e) => {
+    if (/^\d$/.test(e.key)) press(e.key);
+    else if (e.key === "Backspace") press("del");
+    else if (e.key === "Enter" && value) { e.preventDefault(); send(Number(value)); }
+  };
+}
+
+function fanDialog(s, act) {
+  openPanelDialog(t("Fans"), h("div", { class: "fan-list" }, s.fans.filter((f) => f.settable).map((f) => {
+    const pct = Math.round((f.speed || 0) * 100);
+    const out = h("b", { "data-fan": f.id }, `${pct} %`);
+    const setTo = (v) => { range.value = v; out.textContent = `${v} %`; act("set_fan", { fan: f.id, speed: v / 100 }, "", true)(); };
+    const range = h("input", { type: "range", min: 0, max: 100, step: 10, value: pct, "aria-label": f.label, "data-fan-range": f.id,
+      oninput: () => { range.dataset.dragging = "1"; out.textContent = `${range.value} %`; },
+      onchange: () => { delete range.dataset.dragging; setTo(Number(range.value)); },
+      onblur: () => delete range.dataset.dragging });       // let go on the old value: no change event
+    return h("div", { class: "fan-item" }, icon("fan"), h("span", {}, f.label), out, range,
+      h("div", { class: "seg" }, [0, 50, 100].map((v) => h("button", { type: "button", onclick: () => setTo(v) }, v ? `${v} %` : t("Off")))));
+  }), s.fans.filter((f) => !f.settable).map((f) =>     // switched by the printer itself (Klipper [heater_fan])
+    h("div", { class: "fan-item" }, icon("fan"), h("span", {}, f.label), h("b", { "data-fan-info": f.id }, fanInfo(f))))));
+}
+
+function speedDialog(s, act) {
+  openPanelDialog(t("Speed"), h("div", { class: "modes" },
+    SPEED_MODES.map(([level, label, pct]) => h("button", { type: "button", class: "mode" + (level === s.speed_level ? " selected" : ""),
+      "aria-pressed": String(level === s.speed_level),
+      onclick: async () => { $("#panel-dialog").close(); await act("set_speed", { level })(); } }, `${t(label)} (${pct} %)`)),
+    h("p", { class: "muted" }, t("Standard is recommended. Sport and Ludicrous are faster but can cost print quality."))));
+}
+
+// Z offset in small steps. The dialog counts from its own target, so quick presses add up before the printer's
+// next report; the server refuses steps that move too far from what the printer reports.
+function zDialog(s) {
+  let target = s.z_offset;
+  const out = h("output", { class: "kp-display" });
+  const show = () => (out.textContent = `${fmtZ(target)} mm`);
+  const send = async (value) => {
+    const next = Math.round(value * 100) / 100;
+    try {
+      await api(`/api/printers/${encodeURIComponent(s.id)}/action`, { method: "POST", body: { action: "set_z_offset", params: { offset: next } } });
+      target = next;
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+    show();
+  };
+  show();
+  openPanelDialog(t("Z offset"), h("div", { class: "zoff" },
+    out,
+    h("p", { class: "muted" }, t("The printer reports"), " ", h("b", { id: "z-now" }, `${fmtZ(s.z_offset)} mm`)),
+    h("div", { class: "seg" }, [-0.05, -0.01, 0.01, 0.05].map((d) =>
+      h("button", { type: "button", onclick: () => send(target + d) }, `${d > 0 ? "+" : "−"}${Math.abs(d).toFixed(2)}`))),
+    h("button", { type: "button", class: "ghost", onclick: () => send(0) }, t("Back to 0")),
+    h("p", { class: "muted" }, t("+ = more distance between nozzle and bed. Change it in small steps, best while the first layer prints."))));
+}
+
+function autoOffDialog(s, act) {
+  const now = s.auto_off || { on: false, minutes: 0 };
+  const choose = async (on, minutes) => { $("#panel-dialog").close(); await act("set_auto_off", { on, minutes })(); };
+  const mode = (selected, label, on, minutes) => h("button", { type: "button", class: "mode" + (selected ? " selected" : ""),
+    "aria-pressed": String(selected), onclick: () => choose(on, minutes) }, label);
+  openPanelDialog(t("Switch off after print"), h("div", { class: "modes" },
+    mode(!now.on, t("Stay on"), false, 0),
+    [10, 30, 60].map((m) => mode(now.on && now.minutes === m, t("Switch off {n} min after the print", { n: m }), true, m)),
+    h("p", { class: "muted" }, t("The printer switches itself off. AMPI then shows it as offline until it is switched on again."))));
+}
+
+// The printer's own macros (ADR 0005): listed when the dialog opens, each started after a confirmation
+async function macroDialog(s, act) {
+  const list = h("div", { class: "modes" }, h("p", { class: "muted" }, t("Loading …")));
+  openPanelDialog(t("Macros"), list,
+    h("p", { class: "muted" }, t("AMPI cannot see inside a macro: it may heat and move the printer.")));
+  let macros;
+  try {
+    macros = await api(`/api/printers/${encodeURIComponent(s.id)}/macros`);
+  } catch (e) {
+    return list.replaceChildren(h("p", { class: "muted" }, e.message));
+  }
+  if (!macros.length) return list.replaceChildren(h("p", { class: "muted" }, t("The printer has no macros.")));
+  list.replaceChildren(...macros.map((m) => h("button", { type: "button", class: "mode", onclick: async () => {
+    $("#panel-dialog").close();
+    await act("run_macro", { macro: m.id }, t("{name}: run the macro “{macro}”? It may heat and move the printer.", { name: s.name, macro: m.label }))();
+  } }, m.label)));
+}
+
+// Calibrations the printer runs itself (ADR 0004): the routines it offers, the run in progress, the last result and
+// the values AMPI saved (kept across restarts, with the filament a flow calibration measured)
+const hasCalibration = (s) => !!((s.calibrations && s.calibrations.length) || s.calibration || s.calibration_result
+  || (s.calibration_saved && s.calibration_saved.length));
+const calibrationWhat = (c) => [c.label, c.target_label].filter(Boolean).join(" – ");
+const calibrationDay = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: "numeric", month: "numeric", year: "numeric" });
+const calibrationFilament = (f) => (f ? f.spool || [f.vendor, f.material].filter(Boolean).join(" ") : "");
+function calibrationText(s) {
+  const run = s.calibration, last = s.calibration_result, saved = (s.calibration_saved || [])[0];
+  if (run) return t("running: {calibration}", { calibration: run.label });
+  if (last) {
+    const value = last.ok ? last.value || t("done") : t("failed");
+    return last.applyable && !last.applied ? t("{value} – not kept yet", { value }) : value;
+  }
+  if (saved) return t("{target}: {value} · {date}", { target: saved.target_label || saved.label,
+    value: saved.value || t("done"), date: calibrationDay(saved.at) });
+  return t("{n} routines", { n: (s.calibrations || []).filter((c) => c.available).length });
+}
+// One saved or past result: what, the value (or why it failed), when and with which filament
+function calibrationRow(c) {
+  const f = c.filament;
+  const facts = [calibrationDay(c.at), c.plate_label ? t("on {plate}", { plate: c.plate_label }) : "",
+    calibrationFilament(f) ? t("measured with {filament}", { filament: calibrationFilament(f) }) : ""]
+    .filter(Boolean).join(" · ");
+  return h("li", {},
+    f && f.color ? h("i", { class: "swatch", style: `background:${colorFill(f) || "transparent"}` }) : null,
+    h("b", {}, calibrationWhat(c)), ": ", c.ok ? c.value || t("done") : `${t("failed")} – ${c.text || ""}`,
+    c.ok && c.applyable && !c.applied ? h("span", { class: "chip" }, t("not kept on the printer")) : null,
+    c.ok && c.text ? h("span", { class: "chip warn" }, c.text) : null,
+    h("br"), h("small", { class: "muted" }, facts));
+}
+// The saved values, and every result (failed ones too) loaded when the list is opened
+function calibrationSaved(s) {
+  const saved = s.calibration_saved || [];
+  const list = h("ul", {});
+  const all = h("details", {}, h("summary", {}, t("All results")), list);
+  all.addEventListener("toggle", async () => {
+    if (!all.open || list.dataset.loaded) return;
+    list.dataset.loaded = "1";
+    fill(list, h("li", { class: "muted" }, t("Loading …")));
+    try {
+      const rows = await api(`/api/printers/${encodeURIComponent(s.id)}/calibrations`);
+      fill(list, rows.length ? rows.map(calibrationRow) : h("li", { class: "muted" }, t("No results yet.")));
+    } catch (e) {
+      delete list.dataset.loaded;
+      fill(list, h("li", { class: "muted" }, e.message));
+    }
+  });
+  return h("div", { class: "cal-saved" },
+    saved.length ? [h("small", {}, t("Saved values")), h("ul", {}, saved.map(calibrationRow))] : null, all);
+}
+function calibrationDialog(s, act) {
+  const ctl = s.can_control !== false && S.access !== "read";
+  const blocked = motionLock(s) || (s.preheat ? t("Preheating is running; stop it before calibrating.") : "");
+  const run = s.calibration, last = s.calibration_result;
+  const close = () => $("#panel-dialog").close();
+  const parts = [];
+  if (run) parts.push(h("p", { class: "cal-run" }, h("b", {}, t("running: {calibration}", {
+    calibration: [run.label, run.target_label].filter(Boolean).join(" – ") })), run.text ? ` – ${run.text}` : ""));
+  if (last) {
+    // A result with rows (several targets) names each target in its own row: the heading names only the routine
+    // and the plate, so no target and no value shows twice
+    const rowList = Array.isArray(last.rows) && last.rows.length ? last.rows : null;
+    const what = [last.label, rowList ? "" : last.target_label].filter(Boolean).join(" – ");
+    const failed = (text) => text ? `${t("failed")} – ${text}` : t("failed");
+    const keep = last.applyable && !last.applied && last.ok;
+    const rows = rowList ? h("ul", {}, rowList.map((r) =>
+      h("li", {}, `${r.target_label || r.target}: `, r.ok ? (r.value || t("done")) : failed(r.text),
+        r.ok && r.text ? h("span", { class: "chip warn" }, r.text) : null))) : null;
+    const kept = rowList ? rowList.filter((r) => r.ok).map((r) => `${r.target_label || r.target}: ${r.value || t("done")}`).join(" · ")
+      : (last.value || "");
+    parts.push(h("div", { class: "cal-result" },
+      h("p", {}, h("small", {}, t("Last result")), h("br"), h("b", {}, what),
+        rowList ? [last.plate_label ? ` ${t("on {plate}", { plate: last.plate_label })}` : "", last.ok ? "" : `: ${failed(last.text)}`]
+          : [": ", last.ok ? (last.value || t("done")) : failed(last.text)],
+        last.applied ? h("span", { class: "chip" }, t("kept")) : null), rows,
+      keep ? h("button", { class: "plain", type: "button", disabled: !ctl || !!run,
+        onclick: async () => { close(); await act("apply_calibration", {}, t("{name}: keep {value} from {calibration} on the printer?",
+          { name: s.name, value: kept, calibration: what }))(); } }, rowList ? t("Keep results") : t("Keep result")) : null));
+  }
+  parts.push(calibrationSaved(s));
+  for (const c of s.calibrations || []) {
+    const multiBoxes = c.multi && c.targets && c.targets.length ? c.targets.map((x) => {
+      const box = h("input", { type: "checkbox", value: x.id });
+      return { id: x.id, label: x.label, box, control: h("label", { class: "check" }, box, h("span", {}, x.label)) };
+    }) : null;
+    const target = !c.multi && c.targets && c.targets.length > 1 ? h("select", { "aria-label": t("Target") },
+      c.targets.map((x) => h("option", { value: x.id }, x.label))) : null;
+    const plate = c.clear_plate ? h("input", { type: "checkbox" }) : null;
+    const savedPlate = (s.calibration_saved || []).find((x) => x.kind === c.kind && x.plate);
+    const plateChoice = c.plates && c.plates.length ? h("select", { "aria-label": t("Build plate") },
+      c.plates.map((x) => h("option", { value: x.id, selected: x.id === (savedPlate ? savedPlate.plate : c.plate_default) }, x.label))) : null;
+    const facts = [c.heats ? t("heats") : "", c.moves ? t("moves") : "", c.clear_plate ? t("uses the build plate") : "",
+      c.minutes ? t("about {n} min", { n: c.minutes }) : ""].filter(Boolean).join(" · ");
+    const start = h("button", { class: "plain", type: "button", disabled: true }, t("Start"));
+    const updateStart = () => {
+      start.disabled = !ctl || !c.available || !!blocked || !!run || (plate ? !plate.checked : false)
+        || (multiBoxes ? !multiBoxes.some((x) => x.box.checked) : false);
+    };
+    if (plate) plate.addEventListener("change", updateStart);
+    if (multiBoxes) multiBoxes.forEach((x) => x.box.addEventListener("change", updateStart));
+    updateStart();
+    start.addEventListener("click", async () => {
+      const chosenList = multiBoxes ? c.targets.filter((x) => multiBoxes.some((b) => b.id === x.id && b.box.checked)) : null;
+      const chosen = target ? c.targets.find((x) => x.id === target.value) : (c.targets || [])[0];
+      const ids = chosenList ? chosenList.map((x) => x.id) : null;
+      let what = [c.label, chosenList ? chosenList.map((x) => x.label).join(", ") : (chosen ? chosen.label : "")].filter(Boolean).join(" – ");
+      if (plateChoice) {
+        const plateLabel = c.plates.find((x) => x.id === plateChoice.value);
+        if (plateLabel) what += ` ${t("on {plate}", { plate: plateLabel.label })}`;
+      }
+      close();
+      const does = c.heats && c.moves ? t("The printer heats and moves.") : c.heats ? t("The printer heats; nothing moves.")
+        : c.moves ? t("The printer moves.") : "";
+      const question = [t("{name}: start {calibration}?", { name: s.name, calibration: what }), does,
+        c.minutes ? t("It takes about {n} min.", { n: c.minutes }) : ""].filter(Boolean).join(" ");
+      await act("calibrate", { kind: c.kind, target: ids ? ids.join(",") : (chosen ? chosen.id : ""), plate_clear: plate ? plate.checked : false,
+        plate: plateChoice ? plateChoice.value : "" }, question)();
+    });
+    parts.push(h("div", { class: "cal-item" + (c.available ? "" : " off") },
+      h("h4", {}, c.label), facts ? h("small", { class: "muted" }, facts) : null,
+      c.note ? h("p", { class: "muted" }, c.note) : null,
+      c.available ? h("div", { class: "row" }, multiBoxes ? multiBoxes.map((x) => x.control) : target,
+        plateChoice ? h("label", { class: "check" }, h("span", {}, t("Build plate")), plateChoice) : null,
+        plate ? h("label", { class: "check" }, plate, h("span", {}, t("The build plate is clear and empty"))) : null, start) : null));
+  }
+  if (blocked && !run) parts.push(h("p", { class: "muted" }, blocked));
+  openPanelDialog(t("Calibrate"), h("div", { class: "cal-list" }, parts));
+}
+
+// A file of the printer's storage as a download: a quick look first, so a file that has gone or a printer that is off
+// shows a message instead of a failed download; then the browser downloads it directly (with progress, any size)
+async function downloadStored(pid, path) {
+  const url = `/api/printers/${encodeURIComponent(pid)}/storage/download?path=${encodeURIComponent(path)}`;
+  try {
+    await api(`${url}&check=1`);
+  } catch (e) {
+    return toast(e.message, "warn");
+  }
+  const a = h("a", { href: url, download: path.split("/").pop() });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+const fmtSize = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toLocaleString(locale(), { maximumFractionDigits: 1 })} GB`
+  : `${(bytes / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`);
+const storageText = (s) => (s.disk_free_gb === null || s.disk_free_gb === undefined ? t("Files on the printer")
+  : t("{n} GB free", { n: s.disk_free_gb.toLocaleString(locale(), { maximumFractionDigits: 1 }) }));
+
+// Files in the printer's storage: what takes room, which AMPI sent, and how AMPI tidies up by itself
+function storageDialog(s) {
+  const pid = encodeURIComponent(s.id);
+  const write = S.access !== "read";
+  const box = h("div", { class: "storage" });
+  const d = openPanelDialog(t("Storage of {name}", { name: s.name }), box);
+
+  async function saveRules(own, days) {
+    try {
+      await api(`/api/printers/${pid}/storage/settings`, { method: "PUT", body: { own_uploads: own.checked, cache_days: Number(days.value) } });
+      toast(t("Saved."));
+    } catch (e) {
+      toast(e.message, "warn");
+    }
+  }
+
+  async function load() {
+    box.replaceChildren(h("p", { class: "muted" }, t("Reading the printer's storage …")));
+    let data;
+    try {
+      data = await api(`/api/printers/${pid}/storage`);
+    } catch (e) {
+      return box.replaceChildren(h("p", { class: "muted" }, e.message));
+    }
+    if (!d.open) return;
+    const chosen = new Map();                 // path → size
+    const del = h("button", { type: "button", class: "danger", disabled: true, onclick: () => remove() }, t("Delete selected"));
+    const tally = () => {
+      const size = [...chosen.values()].reduce((a, b) => a + b, 0);
+      del.disabled = !chosen.size;
+      del.textContent = chosen.size ? t("Delete {n} file(s), {size}", { n: chosen.size, size: fmtSize(size) }) : t("Delete selected");
+    };
+    const pick = (f, on) => { if (on) chosen.set(f.path, f.size); else chosen.delete(f.path); };
+    const folder = (dir) => {
+      const boxes = [];
+      const rows = dir.files.map((f) => {
+        const cb = h("input", { type: "checkbox", disabled: !write || f.in_use, "aria-label": f.name,
+          onchange: (e) => { pick(f, e.target.checked); tally(); } });
+        boxes.push([cb, f]);
+        return h("label", { class: "st-file" + (f.in_use ? " in-use" : "") }, cb,
+          h("span", { class: "st-name", title: f.name }, f.name),
+          f.own ? h("span", { class: "chip on" }, t("sent by AMPI")) : null,
+          f.in_use ? h("span", { class: "chip warn" }, t("running print")) : null,
+          h("small", { class: "muted" }, f.modified ? new Date(f.modified * 1000).toLocaleDateString(locale()) : "–"),
+          h("small", { class: "st-size" }, fmtSize(f.size)),
+          write ? h("button", { type: "button", class: "ghost st-get", title: t("Download"), "aria-label": t("Download {file}", { file: f.name }),
+            onclick: (e) => { e.preventDefault(); downloadStored(s.id, f.path); } }, "⤓") : null);
+      });
+      const all = h("input", { type: "checkbox", disabled: !write || !dir.files.some((f) => !f.in_use),
+        "aria-label": t("Select all in “{folder}”", { folder: dir.label }), onchange: (e) => {
+          for (const [cb, f] of boxes) if (!cb.disabled) { cb.checked = e.target.checked; pick(f, cb.checked); }
+          tally();
+        } });
+      return h("section", { class: "st-folder" },
+        h("div", { class: "st-head" }, all, h("b", {}, dir.label),
+          h("span", { class: "muted" }, t("{n} file(s) · {size}", { n: dir.files.length, size: fmtSize(dir.total) }))),
+        dir.files.length ? h("div", { class: "st-files" }, rows) : h("p", { class: "muted" }, t("No files.")));
+    };
+    async function remove() {
+      const n = chosen.size;
+      if (!n || !(await confirmBox(t("Delete {n} file(s) on {name}? They cannot be restored.", { n, name: s.name }), t("Delete")))) return;
+      try {
+        const res = await api(`/api/printers/${pid}/storage/delete`, { method: "POST", body: { paths: [...chosen.keys()] } });
+        toast(t("{n} file(s) deleted.", { n: res.deleted.length }));
+      } catch (e) {
+        toast(e.message, "warn");
+      }
+      if (d.open) load();
+    }
+    const total = data.folders.reduce((a, dir) => a + dir.total, 0);
+    const own = h("input", { type: "checkbox", checked: data.settings.own_uploads, disabled: !write, onchange: () => saveRules(own, days) });
+    const choices = [...new Set([0, 7, 14, 30, 60, 90, data.settings.cache_days])].sort((a, b) => a - b);
+    const days = h("select", { disabled: !write, onchange: () => saveRules(own, days) },
+      choices.map((n) => h("option", { value: n, selected: n === data.settings.cache_days }, n ? t("older than {n} days", { n }) : t("keep"))));
+    fill(box,
+      h("p", { class: "muted" }, data.free_gb === null || data.free_gb === undefined
+        ? t("These folders hold {size}. The printer does not report how much room is left on its card.", { size: fmtSize(total) })
+        : t("These folders hold {size}; {free} GB free.", { size: fmtSize(total), free: data.free_gb })),
+      ...data.folders.map(folder),
+      write ? h("div", { class: "row kp-actions" }, del) : h("p", { class: "muted" }, t("Deleting needs the full access token.")),
+      h("h4", { class: "dev-sub" }, t("Tidy up automatically")),
+      h("div", { class: "field check" }, own, h("label", { for: own.id = `fld-${++fieldHelpSeq}` }, h("span", {}, t("Delete a file AMPI sent once its print has finished")))),
+      data.cache_folder ? h("div", { class: "field" }, labeledField(t("Delete files in the cache"), days)) : null,
+      h("p", { class: "muted" }, t("Bambu Studio leaves every print it sends in the cache. AMPI looks every 6 hours, never during a print, and keeps files without a date and those of the running print.")));
+  }
+  load();
+}
