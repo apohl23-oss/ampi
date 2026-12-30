@@ -7,6 +7,8 @@ container network's gateway address only, accepts clients from that network only
   POST /ollama/api/chat              the local model (Ollama), models from an allow-list (bridge token)
   POST /slice                        builds a name tag and slices it for a printer (bridge token)
   GET  /jobs/<job>/<file>            a sliced file (bridge token)
+  PUT  /orders/<number>              keeps an order's customer data for the status mails (bridge token)
+  GET  /orders/<number>              reads it back (bridge token)
   *    /ampi/<path>                  passed through to AMPI unchanged; AMPI checks the client's own token
 
 Settings: the file named by AMPI_N8N_CONFIG, else ~/.config/ampi-n8n/config.json (see bridge.example.json).
@@ -22,6 +24,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -37,12 +40,17 @@ CONFIG = Path(os.environ.get("AMPI_N8N_CONFIG") or Path.home() / ".config/ampi-n
 MAX_BODY = 64 * 1024 * 1024
 JOB_RE = re.compile(r"^[a-z0-9-]{6,64}$")
 FILE_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}\.gcode(\.3mf)?$")
+ORDER_RE = re.compile(r"^[A-Za-z0-9-]{1,40}$")
+AMPI_TIMEOUT = 900                     # seconds
+# One slicer run at a time: two orders that arrive together would otherwise start two slicers at once.
+SLICE_LOCK = threading.Lock()
 
 
 def load_config() -> dict:
     cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
     cfg["network"] = ipaddress.ip_network(cfg["allowed_client_network"])
     cfg["jobs"] = Path(cfg.get("jobs_dir") or "~/ampi-n8n/jobs").expanduser()
+    cfg["orders"] = Path(cfg.get("orders_dir") or "~/ampi-n8n/orders").expanduser()
     return cfg
 
 
@@ -97,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._slice()
             if method == "GET" and path.startswith("/jobs/"):
                 return self._job_file(path)
+            if method in ("GET", "PUT") and path.startswith("/orders/"):
+                return self._order(method, path)
         except (ValueError, KeyError, FileNotFoundError) as exc:
             return self._json(400, {"error": str(exc)})
         except Exception as exc:  # the n8n run shows the reason
@@ -109,6 +119,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._handle("POST")
+
+    def do_PUT(self):
+        self._handle("PUT")
 
     def do_DELETE(self):
         self._handle("DELETE")
@@ -135,13 +148,36 @@ class Handler(BaseHTTPRequestHandler):
         folder = self.cfg["jobs"] / job
         reference = re.sub(r"[^A-Za-z0-9-]", "", str(order.get("order") or ""))[:24] or "auftrag"
         stl = folder / f"namensschild-{reference}.stl"
-        model = nametag.build(text, stl)
+        copies = max(1, int(order.get("copies") or 1))
+        # all tags of an order on as few plates as possible; the queue prints the plate as many times as needed
+        on_plate = nametag.per_plate(copies, nametag.measure(text))
+        model = nametag.build(text, stl, copies=on_plate)
         preset = slicer.filament_preset(printer, str(order.get("spool_name") or ""), str(order.get("material") or "PLA"))
-        sliced = slicer.slice_stl(stl, printer, preset, folder, colour=str(order.get("colour") or ""))
+        with SLICE_LOCK:
+            sliced = slicer.slice_stl(stl, printer, preset, folder, colour=str(order.get("colour") or ""))
         name = Path(sliced["file"]).name
         self._json(200, {"job": job, "file": name, "download": f"/jobs/{job}/{name}", "filament_preset": preset,
                          "model": model, "print_minutes": sliced["print_minutes"],
-                         "filament_g": sliced["filament_g"], "size": sliced["size"]})
+                         "filament_g": sliced["filament_g"], "size": sliced["size"], "copies": copies,
+                         "per_plate": on_plate, "plates": copies // on_plate,
+                         "bed_type": sliced.get("bed_type"), "bed_temp": sliced.get("bed_temp"),
+                         "nozzle_temp": sliced.get("nozzle_temp")})
+
+    def _order(self, method: str, path: str) -> None:
+        number = path.split("/", 2)[2]
+        if not ORDER_RE.match(number):
+            raise ValueError("bad order number")
+        target = self.cfg["orders"] / f"{number}.json"
+        if method == "GET":
+            return self._json(200, json.loads(target.read_text(encoding="utf-8")))
+        data = json.loads(self._body() or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("an order is a JSON object")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_suffix(".part")
+        part.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        part.replace(target)                           # whole or not at all, also when n8n asks at the same moment
+        self._json(200, {"ok": True, "order": number})
 
     def _job_file(self, path: str) -> None:
         parts = path.split("/")
@@ -162,10 +198,16 @@ class Handler(BaseHTTPRequestHandler):
         data = self._body() if method != "GET" else None
         req = urllib.request.Request(target, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            # AMPI up to 0.15.3 answers a queued file only once its announcement is spoken, and all printers share
+            # one voice: with a voice on another computer and several orders at once the last answer takes minutes
+            with urllib.request.urlopen(req, timeout=AMPI_TIMEOUT) as resp:
                 status, body, ctype = resp.status, resp.read(), resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as err:
             status, body, ctype = err.code, err.read(), err.headers.get("Content-Type", "")
+        except (OSError, TimeoutError) as exc:   # an answer, never a dropped connection: the request may have worked
+            log.warning("AMPI did not answer %s %s: %s", method, self.path.split("?", 1)[0], exc)
+            return self._json(502, {"error": f"AMPI did not answer in time ({exc}); check its queue before you "
+                                             "send the same request again"})
         self.send_response(status)
         self.send_header("Content-Type", ctype or "application/octet-stream")
         self.send_header("Content-Length", str(len(body)))

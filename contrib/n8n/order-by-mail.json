@@ -1,670 +1,922 @@
 {
-  "name": "AMPI – Bestellung per E-Mail drucken",
-  "nodes": [
-    {
-      "id": "f3992961-e811-4fd7-a8e9-fc0210aedab7",
-      "name": "Hinweis",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        -460,
-        -300
-      ],
-      "parameters": {
-        "content": "## AMPI – Bestellung per E-Mail drucken\n\nEine Bestell-Mail kommt herein, das **lokale Modell** liest Artikel, Text, Farbe und Menge heraus. n8n fragt AMPI nach einem freien Drucker mit passendem Filament, lässt das Namensschild **slicen** und stellt die Datei mit der Bestellnummer in **AMPIs Warteschlange**. AMPI meldet Start und Ende per **Webhook** zurück, n8n schreibt der Kundin.",
-        "width": 520,
-        "height": 230,
-        "color": 7
-      }
-    },
-    {
-      "id": "d376f9cd-54e2-4685-af5f-2773634301a6",
-      "name": "E-Mail-Bestellung empfangen",
-      "webhookId": "af6f92a0-137d-4734-bf90-0b7bd454c8a5",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2,
-      "position": [
-        -460,
-        0
-      ],
-      "parameters": {
-        "httpMethod": "POST",
-        "path": "ampi-bestellung",
-        "responseMode": "onReceived",
-        "options": {}
-      }
-    },
-    {
-      "id": "6ce201a9-c9ec-4e93-9277-6f98cfc23837",
-      "name": "Einstellungen",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "position": [
-        -240,
-        0
-      ],
-      "parameters": {
-        "includeOtherFields": true,
-        "assignments": {
-          "assignments": [
-            {
-              "id": "ab8c7bd6-ea38-46c7-9115-0ea24aff9b2e",
-              "name": "bruecke",
-              "value": "http://host.docker.internal:18870",
-              "type": "string"
-            },
-            {
-              "id": "2e415ee5-bb70-4eab-b73a-1010e6c6e8c7",
-              "name": "drucker_erlaubt",
-              "value": "u1,x1c",
-              "type": "string"
-            },
-            {
-              "id": "301615d4-f363-477c-b936-fe43e0d187bf",
-              "name": "modell",
-              "value": "qwen3.5:4b",
-              "type": "string"
-            },
-            {
-              "id": "bade6a53-80dc-4d47-bd77-48ca5e7f401e",
-              "name": "absender",
-              "value": "Druckerei <bestellung@druckerei.example>",
-              "type": "string"
-            }
-          ]
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "c350f499-b299-4451-a225-3fdda7ab516a",
-      "name": "Lokales Modell: Bestellung lesen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        -20,
-        0
-      ],
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $json.bruecke }}/ollama/api/chat",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {
-          "timeout": 300000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: $json.modell, stream: false, think: false, options: { temperature: 0 }, format: {\"type\": \"object\", \"properties\": {\"artikel\": {\"type\": \"string\"}, \"text\": {\"type\": \"string\"}, \"farbe\": {\"type\": \"string\"}, \"material\": {\"type\": \"string\"}, \"anzahl\": {\"type\": \"integer\"}, \"kunde\": {\"type\": \"string\"}, \"bestellnummer\": {\"type\": \"string\"} }, \"required\": [\"artikel\", \"text\", \"farbe\", \"material\", \"anzahl\", \"kunde\", \"bestellnummer\"]}, messages: [ { role: 'system', content: \"Du liest Bestell-Mails einer kleinen 3D-Druckerei und gibst nur JSON zurück. artikel: \\\"namensschild\\\", wenn ein Namensschild oder Schlüsselanhänger mit Text bestellt wird, sonst \\\"unbekannt\\\". text: der gewünschte Aufdruck, genau wie geschrieben. farbe: die gewünschte Farbe auf Deutsch. material: PLA oder PETG (ohne Angabe PLA). anzahl: Stückzahl (ohne Angabe 1). kunde: Name der bestellenden Person. bestellnummer: Nummer aus Betreff oder Text, sonst leer.\" }, { role: 'user', content: 'Betreff: ' + $json.body.subject + '\\n\\n' + $json.body.text } ] }) }}"
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "name": "AMPI-Brücke (Modell, Slicer)"
-        }
-      }
-    },
-    {
-      "id": "169e8f60-101d-4b0f-bf67-89bf3273e539",
-      "name": "Bestellung prüfen",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        200,
-        0
-      ],
-      "parameters": {
-        "jsCode": "const mail = $('E-Mail-Bestellung empfangen').first().json.body;\nlet order;\ntry {\n  order = JSON.parse($input.first().json.message.content);\n} catch (error) {\n  throw new Error('Das Modell hat kein JSON geliefert: ' + JSON.stringify($input.first().json.message || {}));\n}\nconst artikel = String(order.artikel || '').toLowerCase();\nconst text = String(order.text || '').trim().slice(0, 14);\nconst material = String(order.material || 'PLA').toUpperCase().includes('PETG') ? 'PETG' : 'PLA';\nconst anzahl = Math.min(Math.max(parseInt(order.anzahl || 1, 10) || 1, 1), 3);\nconst from = String(mail.from || '');\nconst kundeMail = ((from.match(/<([^>]+)>/) || [null, from])[1] || '').trim();\nconst nummer = String(order.bestellnummer || '').replace(/[^A-Za-z0-9-]/g, '') || ('M' + Date.now());\nreturn [{ json: {\n  artikel, text, farbe: String(order.farbe || '').trim(), material, anzahl,\n  kunde: String(order.kunde || '').trim(), kunde_mail: kundeMail, bestellnummer: nummer,\n  betreff: mail.subject, gueltig: artikel.includes('namensschild') && text.length > 0,\n  modell_sekunden: $input.first().json.bridge_seconds,\n} }];\n"
-      }
-    },
-    {
-      "id": "67f2a152-1d38-4317-9f6b-cbffa4400796",
-      "name": "AMPI: Drucker abfragen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        420,
-        0
-      ],
-      "parameters": {
-        "method": "GET",
-        "url": "={{ $('Einstellungen').first().json.bruecke }}/ampi/api/state",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {
-          "timeout": 300000
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "name": "AMPI Vollzugriff"
-        }
-      }
-    },
-    {
-      "id": "6fd304f6-6f74-4013-adec-a522b466e860",
-      "name": "Freien Drucker zuordnen",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        640,
-        0
-      ],
-      "parameters": {
-        "jsCode": "const order = $('Bestellung prüfen').first().json;\nconst allowed = $('Einstellungen').first().json.drucker_erlaubt.split(',').map(s => s.trim());\nlet printers = $input.all().map(item => item.json);\nif (printers.length === 1 && Array.isArray(printers[0].data)) printers = printers[0].data;\nconst ready = ['standby', 'complete', 'cancelled'];           // AMPI starts a queued copy only from these\nconst colours = { lila: '#A03CF7', violett: '#A03CF7', schwarz: '#000000', weiss: '#FFFFFF', 'weiß': '#FFFFFF',\n  rot: '#E53935', blau: '#1E88E5', 'grün': '#43A047', gruen: '#43A047', gelb: '#FDD835', orange: '#FB8C00',\n  grau: '#808080', pink: '#D81B60', magenta: '#D81B60', rosa: '#F06292' };\n// words that name the same colour; English words count in spool names only\nconst same = { violett: 'lila', weiss: 'weiß', gruen: 'grün', magenta: 'pink' };\nconst english = { red: 'rot', black: 'schwarz', white: 'weiß', blue: 'blau', green: 'grün', yellow: 'gelb',\n  orange: 'orange', grey: 'grau', gray: 'grau', purple: 'lila', violet: 'lila', pink: 'pink', magenta: 'pink' };\nconst colourWord = w => same[w] || w;\nconst rgb = hex => { const h = String(hex || '').replace('#', '').slice(0, 6); return /^[0-9a-f]{6}$/i.test(h) ? [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)) : null; };\nconst gap = (a, b) => Math.round(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));\n// A spool is the colour its name says (\"Feuerrot\" ends in \"rot\", \"Matte Red\" is red); a spool whose name has no\n// colour word is the colour of the table nearest to its RGB value. Only this name is compared with the order,\n// so a red spool never prints a pink order however close the two RGB values are.\nconst words = Object.keys(colours).sort((a, b) => b.length - a.length);\nconst colourName = (label, hex) => {\n  for (const token of String(label || '').toLowerCase().split(/[^a-zäöüß]+/).filter(Boolean)) {\n    if (english[token]) return english[token];\n    const w = words.find(w => token.endsWith(w));\n    if (w) return colourWord(w);\n  }\n  const c = rgb(hex);\n  if (!c) return null;\n  let near = null;\n  for (const [w, h] of Object.entries(colours)) { const d = gap(c, rgb(h)); if (!near || d < near.d) near = { w, d }; }\n  return colourWord(near.w);\n};\nconst wish = String(order.farbe || '').toLowerCase();\nconst want = rgb(colours[wish]);\nif (!order.gueltig) return [{ json: { ...order, gefunden: false, grund: 'Diesen Artikel können wir automatisch nicht fertigen.' } }];\nif (!want) return [{ json: { ...order, gefunden: false, grund: 'Die Farbe ' + order.farbe + ' führen wir nicht.' } }];\nlet best = null, loaded = false;\nfor (const p of printers) {\n  if (!allowed.includes(p.id) || !p.online) continue;\n  for (const f of p.filaments || []) {\n    // the family: \"PLA Matte\" and \"PLA Silk\" are PLA (the U1 names the finish, Bambu does not)\n    if (!f.present || String(f.material || '').toUpperCase().split(/\\s+/)[0] !== order.material) continue;\n    loaded = true;\n    const colour = (f.spool && f.spool.color) || f.color;\n    const spool_name = (f.spool && f.spool.name) || '';\n    const farbname = colourName(spool_name, colour);\n    if (farbname !== colourWord(wish)) continue;\n    const c = rgb(colour);\n    const distance = c ? gap(want, c) : 999;\n    const free = ready.includes(p.status);\n    const score = (free ? 0 : 1000) + distance;\n    if (!best || score < best.score) best = { score, printer: p.id, printer_name: p.name, status: p.status, free,\n      slot: f.slot, slot_label: f.label, colour, spool_name, farbname, distance,\n      // AMPI's queue takes a Bambu slot as \"1-4\", a U1 head as its number 1-4 (slot \"3\" is head 4)\n      mapping_value: p.kind === 'moonraker' && /^\\d+$/.test(String(f.slot)) ? String(Number(f.slot) + 1) : f.slot };\n  }\n}\nif (!loaded) return [{ json: { ...order, gefunden: false, grund: 'Kein freigegebener Drucker hat ' + order.material + ' geladen.' } }];\nif (!best) return [{ json: { ...order, gefunden: false, grund: 'Die Farbe ' + order.farbe + ' ist gerade nicht vorrätig.' } }];\nreturn [{ json: { ...order, ...best, gefunden: true } }];\n"
-      }
-    },
-    {
-      "id": "a1f25317-6912-45e8-a8e2-9bfcd4605d34",
-      "name": "Drucker gefunden?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        860,
-        0
-      ],
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "a84261b4-bb6a-444d-bf4a-cd00db208cf2",
-              "leftValue": "={{ $json.gefunden }}",
-              "rightValue": true,
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "5b3de8d4-2bc2-48f2-b308-2baf7868e8ed",
-      "name": "Slicer: Namensschild slicen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1080,
-        -100
-      ],
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $('Einstellungen').first().json.bruecke }}/slice",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {
-          "timeout": 900000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ printer: $json.printer, text: $json.text, material: $json.material, colour: $json.colour, spool_name: $json.spool_name, order: $json.bestellnummer }) }}"
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "name": "AMPI-Brücke (Modell, Slicer)"
-        }
-      }
-    },
-    {
-      "id": "a5f6a00a-14ff-49e6-962f-0b84cc910b06",
-      "name": "Druckdatei holen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1300,
-        -100
-      ],
-      "parameters": {
-        "method": "GET",
-        "url": "={{ $('Einstellungen').first().json.bruecke }}{{ $json.download }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {
-          "timeout": 300000,
-          "response": {
-            "response": {
-              "responseFormat": "file",
-              "outputPropertyName": "data"
-            }
-          }
-        }
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "name": "AMPI-Brücke (Modell, Slicer)"
-        }
-      }
-    },
-    {
-      "id": "9ecb128c-a4c7-4e00-bd0c-d9340e4bd8e2",
-      "name": "AMPI: in Warteschlange stellen",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1520,
-        -100
-      ],
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $('Einstellungen').first().json.bruecke }}/ampi/api/printers/{{ $('Freien Drucker zuordnen').first().json.printer }}/queue",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {
-          "timeout": 300000
-        },
-        "sendQuery": true,
-        "queryParameters": {
-          "parameters": [
-            {
-              "name": "name",
-              "value": "={{ $('Slicer: Namensschild slicen').first().json.file }}"
-            },
-            {
-              "name": "copies",
-              "value": "={{ $('Freien Drucker zuordnen').first().json.anzahl }}"
-            },
-            {
-              "name": "reference",
-              "value": "=Bestellung {{ $('Freien Drucker zuordnen').first().json.bestellnummer }}"
-            },
-            {
-              "name": "mapping",
-              "value": "={{ JSON.stringify({ '0': $('Freien Drucker zuordnen').first().json.mapping_value }) }}"
-            },
-            {
-              "name": "leveling",
-              "value": "1"
-            }
-          ]
-        },
-        "sendBody": true,
-        "contentType": "binaryData",
-        "inputDataFieldName": "data"
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "name": "AMPI Vollzugriff"
-        }
-      }
-    },
-    {
-      "id": "8b3afcfc-28c0-4813-9877-6a658d5928c2",
-      "name": "Auftrag merken",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        1740,
-        -100
-      ],
-      "parameters": {
-        "jsCode": "const o = $('Freien Drucker zuordnen').first().json;\nconst s = $('Slicer: Namensschild slicen').first().json;\nconst store = $getWorkflowStaticData('global');\nstore.orders = store.orders || {};\nstore.orders[o.bestellnummer] = { bestellnummer: o.bestellnummer, kunde: o.kunde, kunde_mail: o.kunde_mail,\n  text: o.text, farbe: o.farbe, drucker: o.printer_name };\nreturn [{ json: { bestellnummer: o.bestellnummer, kunde: o.kunde, kunde_mail: o.kunde_mail, aufdruck: o.text,\n  farbe: o.farbe, material: o.material, anzahl: o.anzahl, drucker: o.printer_name, ams_platz: o.slot_label,\n  spule: o.spool_name, druckzeit_minuten: s.print_minutes, filament_gramm: s.filament_g,\n  warteschlange: $input.first().json.message || '' } }];\n"
-      }
-    },
-    {
-      "id": "76e99f15-535e-4fe5-b32c-2feb47603d86",
-      "name": "Lokales Modell: Antwort schreiben",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1960,
-        -100
-      ],
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $('Einstellungen').first().json.bruecke }}/ollama/api/chat",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "options": {
-          "timeout": 300000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ model: $('Einstellungen').first().json.modell, stream: false, think: false, options: { temperature: 0.3 }, messages: [ { role: 'system', content: \"Du schreibst für eine kleine 3D-Druckerei kurze, freundliche Bestätigungsmails auf Deutsch. Der Auftrag ist angenommen und steht in der Druckwarteschlange, er ist noch NICHT gedruckt. Aufbau: Anrede mit dem Namen. Ein Satz Dank. Dann Bestellnummer, Aufdruck, Farbe und Material, auf welchem Drucker gedruckt wird und wie lange der Druck etwa dauert. Zum Schluss der Hinweis, dass eine weitere Mail kommt, sobald der Druck fertig ist. Höchstens sechs Sätze, Absätze durch Leerzeilen. Erfinde keine Preise, Liefertermine oder Versandarten. Keine Platzhalter in eckigen Klammern. Unterschreibe mit: Ihre Druckerei (automatisch erstellt mit AMPI und n8n)\" }, { role: 'user', content: 'Schreibe die Bestätigung für diesen Auftrag (druckzeit_minuten ist die reine Druckzeit laut Slicer): ' + JSON.stringify({ bestellnummer: $json.bestellnummer, kunde: $json.kunde, aufdruck: $json.aufdruck, farbe: $json.farbe, material: $json.material, anzahl: $json.anzahl, drucker: $json.drucker, druckzeit_minuten: $json.druckzeit_minuten }) } ] }) }}"
-      },
-      "credentials": {
-        "httpHeaderAuth": {
-          "name": "AMPI-Brücke (Modell, Slicer)"
-        }
-      }
-    },
-    {
-      "id": "104daf98-7f05-402e-832c-95c46ee43563",
-      "name": "Bestätigung senden",
-      "type": "n8n-nodes-base.emailSend",
-      "typeVersion": 2.1,
-      "position": [
-        2180,
-        -100
-      ],
-      "parameters": {
-        "fromEmail": "={{ $('Einstellungen').first().json.absender }}",
-        "toEmail": "={{ $('Auftrag merken').first().json.kunde_mail }}",
-        "subject": "=Ihre Bestellung {{ $('Auftrag merken').first().json.bestellnummer }} ist in Arbeit",
-        "emailFormat": "text",
-        "text": "={{ $json.message.content }}",
-        "options": {
-          "appendAttribution": false
-        }
-      },
-      "credentials": {
-        "smtp": {
-          "name": "Demo-Postfach (lokal)"
-        }
-      },
-      "webhookId": "6ce61fb0-9e36-4903-aae5-ffdf0b76018e"
-    },
-    {
-      "id": "1bf6c1a6-78d3-4cd4-b784-d4657da15f22",
-      "name": "Absage senden",
-      "type": "n8n-nodes-base.emailSend",
-      "typeVersion": 2.1,
-      "position": [
-        1080,
-        160
-      ],
-      "parameters": {
-        "fromEmail": "={{ $('Einstellungen').first().json.absender }}",
-        "toEmail": "={{ $json.kunde_mail }}",
-        "subject": "=Ihre Bestellung {{ $json.bestellnummer }}",
-        "emailFormat": "text",
-        "text": "=Guten Tag {{ $json.kunde }},\n\nvielen Dank für Ihre Bestellung. {{ $json.grund }} Wir melden uns persönlich bei Ihnen.\n\nIhre Druckerei (automatisch erstellt mit AMPI und n8n)",
-        "options": {
-          "appendAttribution": false
-        }
-      },
-      "credentials": {
-        "smtp": {
-          "name": "Demo-Postfach (lokal)"
-        }
-      },
-      "webhookId": "4edf8653-0264-46dd-bb5b-bea19bc97e5f"
-    },
-    {
-      "id": "e21ec070-d7eb-47b6-a816-77e76dcd89aa",
-      "name": "Hinweis Status",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        -460,
-        300
-      ],
-      "parameters": {
-        "content": "### Rückmeldung von AMPI\nAMPI ruft diesen Webhook bei **queue_started**, **queue_done** und **queue_failed** auf (Einstellungen → Webhooks, Auswahl *Druckaufträge*). Die Bestellnummer steht in `queue.reference`.",
-        "width": 520,
-        "height": 170,
-        "color": 5
-      }
-    },
-    {
-      "id": "b2754c18-d65a-470f-8e75-7d03a6239959",
-      "name": "AMPI meldet Druckstatus",
-      "webhookId": "2a54f787-f1ad-4542-b23d-240ec6bdf131",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2,
-      "position": [
-        -460,
-        520
-      ],
-      "parameters": {
-        "httpMethod": "POST",
-        "path": "ampi-ereignis",
-        "responseMode": "onReceived",
-        "options": {}
-      }
-    },
-    {
-      "id": "55a9c582-34ac-45bf-8d91-b812002e7f9a",
-      "name": "Meldung zuordnen",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        -240,
-        520
-      ],
-      "parameters": {
-        "jsCode": "const event = $input.first().json.body || {};\nconst words = { queue_started: 'gestartet', queue_done: 'fertig', queue_failed: 'nicht gelungen' };\nif (!words[event.event]) return [];\nconst reference = (event.queue && event.queue.reference) || '';\nconst number = reference.replace(/^Bestellung\\s*/, '');\nconst order = (($getWorkflowStaticData('global').orders) || {})[number];\nif (!order) return [];\nreturn [{ json: { ...order, ereignis: event.event, wort: words[event.event], ampi_text: event.text,\n  drucker: event.printer || order.drucker } }];\n"
-      }
-    },
-    {
-      "id": "fa62c110-1325-4687-9e5e-971c7715a1b6",
-      "name": "Absender (Status)",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
-      "position": [
-        -20,
-        520
-      ],
-      "parameters": {
-        "includeOtherFields": true,
-        "assignments": {
-          "assignments": [
-            {
-              "id": "d3c40f40-d895-4691-869a-3433b74ea6af",
-              "name": "absender",
-              "value": "Druckerei <bestellung@druckerei.example>",
-              "type": "string"
-            }
-          ]
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "5f577b12-babe-4d45-8939-7baf3f5c9271",
-      "name": "Statusmail senden",
-      "type": "n8n-nodes-base.emailSend",
-      "typeVersion": 2.1,
-      "position": [
-        200,
-        520
-      ],
-      "parameters": {
-        "fromEmail": "={{ $json.absender }}",
-        "toEmail": "={{ $json.kunde_mail }}",
-        "subject": "=Ihre Bestellung {{ $json.bestellnummer }}: Druck {{ $json.wort }}",
-        "emailFormat": "text",
-        "text": "=Guten Tag {{ $json.kunde }},\n\n{{ $json.ereignis === 'queue_done' ? 'Ihr Namensschild „' + $json.text + '“ ist fertig gedruckt und liegt zur Abholung bereit.' : ($json.ereignis === 'queue_started' ? 'Ihr Namensschild „' + $json.text + '“ wird jetzt auf dem ' + $json.drucker + ' gedruckt.' : 'Beim Druck Ihres Namensschilds gab es ein Problem. Wir kümmern uns darum und melden uns.') }}\n\nIhre Druckerei (automatisch erstellt mit AMPI und n8n)",
-        "options": {
-          "appendAttribution": false
-        }
-      },
-      "credentials": {
-        "smtp": {
-          "name": "Demo-Postfach (lokal)"
-        }
-      },
-      "webhookId": "713f956b-9948-40f5-bf5a-26d4d521084f"
-    }
-  ],
-  "connections": {
-    "E-Mail-Bestellung empfangen": {
-      "main": [
-        [
-          {
-            "node": "Einstellungen",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Einstellungen": {
-      "main": [
-        [
-          {
-            "node": "Lokales Modell: Bestellung lesen",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Lokales Modell: Bestellung lesen": {
-      "main": [
-        [
-          {
-            "node": "Bestellung prüfen",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Bestellung prüfen": {
-      "main": [
-        [
-          {
-            "node": "AMPI: Drucker abfragen",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "AMPI: Drucker abfragen": {
-      "main": [
-        [
-          {
-            "node": "Freien Drucker zuordnen",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Freien Drucker zuordnen": {
-      "main": [
-        [
-          {
-            "node": "Drucker gefunden?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Slicer: Namensschild slicen": {
-      "main": [
-        [
-          {
-            "node": "Druckdatei holen",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Druckdatei holen": {
-      "main": [
-        [
-          {
-            "node": "AMPI: in Warteschlange stellen",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "AMPI: in Warteschlange stellen": {
-      "main": [
-        [
-          {
-            "node": "Auftrag merken",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Auftrag merken": {
-      "main": [
-        [
-          {
-            "node": "Lokales Modell: Antwort schreiben",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Lokales Modell: Antwort schreiben": {
-      "main": [
-        [
-          {
-            "node": "Bestätigung senden",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "AMPI meldet Druckstatus": {
-      "main": [
-        [
-          {
-            "node": "Meldung zuordnen",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Meldung zuordnen": {
-      "main": [
-        [
-          {
-            "node": "Absender (Status)",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Absender (Status)": {
-      "main": [
-        [
-          {
-            "node": "Statusmail senden",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Drucker gefunden?": {
-      "main": [
-        [
-          {
-            "node": "Slicer: Namensschild slicen",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Absage senden",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    }
+ "name": "AMPI – Bestellung per E-Mail drucken",
+ "nodes": [
+  {
+   "id": "5df48d08-e6e8-4a41-b62d-2c60a6971bdb",
+   "name": "Hinweis",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -460,
+    -340
+   ],
+   "parameters": {
+    "content": "## AMPI – Bestellung per E-Mail drucken\n\nEine Bestell-Mail kommt herein, das **lokale Modell** liest jede Position heraus (Aufdruck, Farbe, Material, Menge). n8n fragt AMPI nach den Druckern und ihrer Warteschlange, verteilt die Positionen auf freie Drucker mit **passender Farbe**, lässt jede Position mit allen Stück auf einer Platte **slicen** und stellt sie in **AMPIs Warteschlange** (Bett vermessen, Fluss kalibrieren). AMPI meldet Start und Ende per **Webhook**, n8n schreibt dem Kunden.",
+    "width": 560,
+    "height": 250,
+    "color": 7
+   }
   },
-  "settings": {
-    "saveManualExecutions": true,
-    "saveDataErrorExecution": "all",
-    "saveDataSuccessExecution": "all",
-    "timezone": "Europe/Berlin",
-    "executionOrder": "v1"
+  {
+   "id": "d8dbddea-a2de-4ca8-9840-364432c1bb3b",
+   "name": "E-Mail-Bestellung empfangen",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    -460,
+    0
+   ],
+   "webhookId": "f8ba1c70-fb10-4995-84d5-5fe9191fc864",
+   "parameters": {
+    "httpMethod": "POST",
+    "path": "ampi-bestellung",
+    "responseMode": "onReceived",
+    "options": {}
+   }
   },
-  "pinData": {}
+  {
+   "id": "9257838a-52e1-4bf1-bac5-2cfb8b709e1b",
+   "name": "Einstellungen",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.4,
+   "position": [
+    -240,
+    0
+   ],
+   "parameters": {
+    "includeOtherFields": true,
+    "assignments": {
+     "assignments": [
+      {
+       "id": "630affb1-7b46-46fa-ac71-1beaeacc9fb3",
+       "name": "bruecke",
+       "value": "http://host.docker.internal:18870",
+       "type": "string"
+      },
+      {
+       "id": "b1101203-fd67-4792-a8e2-0d1581f8904e",
+       "name": "drucker_erlaubt",
+       "value": "u1,x1c",
+       "type": "string"
+      },
+      {
+       "id": "9891d23f-bf0e-41a4-9689-9417d0d03a78",
+       "name": "modell",
+       "value": "qwen3.5:4b",
+       "type": "string"
+      },
+      {
+       "id": "e8cf4b02-5790-4bc2-9185-8b8ec50aacdd",
+       "name": "absender",
+       "value": "Druckerei <bestellung@druckerei.example>",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "14da6844-e2c0-4282-91f5-25be656a622c",
+   "name": "Lokales Modell: Bestellung lesen",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    -20,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $json.bruecke }}/ollama/api/chat",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ model: $json.modell, stream: false, think: false, options: { temperature: 0 }, format: {\"type\": \"object\", \"properties\": {\"kunde\": {\"type\": \"string\"}, \"bestellnummer\": {\"type\": \"string\"}, \"positionen\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"properties\": {\"artikel\": {\"type\": \"string\"}, \"text\": {\"type\": \"string\"}, \"farbe\": {\"type\": \"string\"}, \"material\": {\"type\": \"string\"}, \"anzahl\": {\"type\": \"integer\"} }, \"required\": [\"artikel\", \"text\", \"farbe\", \"material\", \"anzahl\"]} } }, \"required\": [\"kunde\", \"bestellnummer\", \"positionen\"]}, messages: [ { role: 'system', content: \"Du liest Bestell-Mails einer kleinen 3D-Druckerei und gibst nur JSON zurück. kunde: Name der bestellenden Person oder Firma. bestellnummer: Nummer aus Betreff oder Text, sonst leer. positionen: eine Zeile je bestelltem Artikel, in der Reihenfolge der Mail. artikel: \\\"namensschild\\\", wenn ein Namensschild oder Schlüsselanhänger mit Text bestellt wird, sonst \\\"unbekannt\\\". text: der gewünschte Aufdruck, genau wie geschrieben. farbe: die gewünschte Farbe auf Deutsch, so wie sie in der Mail steht (zum Beispiel Rot, Lila, Gold, Transparent). material: PLA, PETG oder TPU (TPU auch bei flexibel oder gummiartig; ohne Angabe PLA). anzahl: Stückzahl dieser Zeile (ohne Angabe 1).\" }, { role: 'user', content: 'Betreff: ' + $json.body.subject + '\\n\\n' + $json.body.text } ] }) }}"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI-Brücke (Modell, Slicer)"
+    }
+   }
+  },
+  {
+   "id": "a9edec17-d25d-4c99-ba91-7a10ad5dfc81",
+   "name": "Bestellung prüfen",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    200,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const mail = $('E-Mail-Bestellung empfangen').first().json.body;\nlet order;\ntry {\n  order = JSON.parse($input.first().json.message.content);\n} catch (error) {\n  throw new Error('Das Modell hat kein JSON geliefert: ' + JSON.stringify($input.first().json.message || {}));\n}\nconst material = m => { const u = String(m || 'PLA').toUpperCase(); return u.includes('PETG') ? 'PETG' : (u.includes('TPU') ? 'TPU' : 'PLA'); };\nconst positionen = (Array.isArray(order.positionen) ? order.positionen : []).slice(0, 8).map((p, i) => {\n  const artikel = String(p.artikel || '').toLowerCase();\n  const text = String(p.text || '').trim().slice(0, 14);\n  return { pos: i + 1, artikel, text, farbe: String(p.farbe || '').trim(), material: material(p.material),\n    anzahl: Math.min(Math.max(parseInt(p.anzahl || 1, 10) || 1, 1), 6),\n    gueltig: artikel.includes('namensschild') && text.length > 0 };\n});\nconst from = String(mail.from || '');\nconst kundeMail = ((from.match(/<([^>]+)>/) || [null, from])[1] || '').trim();\nconst nummer = String(order.bestellnummer || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 40) || ('M' + Date.now());\nreturn [{ json: { kunde: String(order.kunde || '').trim(), kunde_mail: kundeMail, bestellnummer: nummer,\n  betreff: mail.subject, positionen, modell_sekunden: $input.first().json.bridge_seconds } }];\n"
+   }
+  },
+  {
+   "id": "ef6694b7-b6a7-4c5f-8fdd-2168dedfc74f",
+   "name": "AMPI: Drucker abfragen",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    420,
+    0
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "={{ $('Einstellungen').first().json.bruecke }}/ampi/api/state",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI Vollzugriff"
+    }
+   }
+  },
+  {
+   "id": "4badbc2f-605a-47bf-8d4a-9ff8676b3400",
+   "name": "AMPI: Warteschlange abfragen",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    640,
+    0
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "={{ $('Einstellungen').first().json.bruecke }}/ampi/api/queue",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI Vollzugriff"
+    }
+   },
+   "executeOnce": true
+  },
+  {
+   "id": "37463078-37fc-4c41-befc-c8d10e633185",
+   "name": "Positionen zuordnen",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    860,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const order = $('Bestellung prüfen').first().json;\nconst allowed = $('Einstellungen').first().json.drucker_erlaubt.split(',').map(s => s.trim());\nlet printers = $('AMPI: Drucker abfragen').all().map(item => item.json);\nif (printers.length === 1 && Array.isArray(printers[0].data)) printers = printers[0].data;\nconst ready = ['standby', 'complete', 'cancelled'];           // AMPI starts a queued copy only from these\n// what each printer already has to do: open queue entries, then the items of this order given to it\nconst load = {};\nconst plates = $input.first().json.plates || {};             // false: AMPI waits until the plate is cleared\nfor (const e of ($input.first().json.entries || [])) if (['waiting', 'printing', 'failed'].includes(e.status)) load[e.printer_id] = (load[e.printer_id] || 0) + 1;\n// colour words; null: a colour told by the spool's name only (never guessed from an RGB value)\nconst colours = { lila: '#A03CF7', violett: '#A03CF7', schwarz: '#000000', weiss: '#FFFFFF', 'weiß': '#FFFFFF',\n  rot: '#E53935', blau: '#1E88E5', 'grün': '#43A047', gruen: '#43A047', gelb: '#FDD835', orange: '#FB8C00',\n  grau: '#808080', pink: '#D81B60', magenta: '#D81B60', rosa: '#F06292', gold: '#D4AF37', silber: '#C0C0C0',\n  transparent: null, klar: null, regenbogen: null };\nconst same = { violett: 'lila', weiss: 'weiß', gruen: 'grün', magenta: 'pink', klar: 'transparent' };\n// English words in spool names (\"Matte Red\", \"PETG Translucent\", \"Silk Rainbow\")\nconst english = { red: 'rot', black: 'schwarz', white: 'weiß', blue: 'blau', green: 'grün', yellow: 'gelb',\n  orange: 'orange', grey: 'grau', gray: 'grau', purple: 'lila', violet: 'lila', pink: 'pink', magenta: 'pink',\n  gold: 'gold', silver: 'silber', translucent: 'transparent', transparent: 'transparent', clear: 'transparent',\n  rainbow: 'regenbogen' };\nconst colourWord = w => same[w] || w;\nconst rgb = hex => { const h = String(hex || '').replace('#', '').slice(0, 6); return /^[0-9a-f]{6}$/i.test(h) ? [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)) : null; };\nconst gap = (a, b) => Math.round(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));\nconst words = Object.keys(colours).sort((a, b) => b.length - a.length);\nconst named = label => {\n  for (const token of String(label || '').toLowerCase().split(/[^a-zäöüß]+/).filter(Boolean)) {\n    if (english[token]) return english[token];\n    const w = words.find(w => token.endsWith(w));\n    if (w) return colourWord(w);\n  }\n  return null;\n};\n// A spool is the colour its name says (\"Feuerrot\" ends in \"rot\", \"Matte Red\" is red); a spool whose name has no\n// colour word is the colour of the table nearest to its RGB value. Only this name is compared with the order, so a\n// red spool never prints a pink order however close the two RGB values are.\nconst spoolColour = (label, hex) => {\n  const w = named(label);\n  if (w) return w;\n  const c = rgb(hex);\n  if (!c) return null;\n  let near = null;\n  for (const [w, h] of Object.entries(colours)) { if (!h) continue; const d = gap(c, rgb(h)); if (!near || d < near.d) near = { w, d }; }\n  return colourWord(near.w);\n};\nconst title = w => w ? w.charAt(0).toUpperCase() + w.slice(1) : '';\nconst zuordnung = [];\nfor (const pos of order.positionen) {\n  const no = (grund) => zuordnung.push({ ...pos, gefunden: false, grund });\n  if (!pos.gueltig) { no('Diesen Artikel können wir automatisch nicht fertigen.'); continue; }\n  const wish = named(pos.farbe);\n  if (!wish) { no('Die Farbe ' + pos.farbe + ' führen wir nicht.'); continue; }\n  const want = rgb(colours[wish]);\n  let best = null, loaded = false;\n  for (const p of printers) {\n    if (!allowed.includes(p.id) || !p.online) continue;\n    for (const f of p.filaments || []) {\n      // the family: \"PLA Matte\" and \"PLA Silk\" are PLA (the U1 names the finish, Bambu does not)\n      if (!f.present || String(f.material || '').toUpperCase().split(/\\s+/)[0] !== pos.material) continue;\n      loaded = true;\n      const colour = (f.spool && f.spool.color) || f.color;\n      const spool_name = (f.spool && f.spool.name) || '';\n      const farbname = spoolColour(spool_name, colour);\n      if (farbname !== wish) continue;\n      const c = rgb(colour);\n      const distance = want && c ? gap(want, c) : 0;\n      const free = ready.includes(p.status) && plates[p.id] !== false;\n      const score = (free ? 0 : 1000) + 400 * (load[p.id] || 0) + distance;\n      if (!best || score < best.score) best = { score, printer: p.id, printer_name: p.name, status: p.status, free,\n        before: load[p.id] || 0,\n        slot: f.slot, slot_label: f.label, colour: String(colour || '').toUpperCase().slice(0, 7), spool_name,\n        farbname, farbe_ist: title(farbname), distance,\n        // AMPI's queue takes a Bambu slot as \"1-4\" or \"ext\", a U1 head as its number 1-4 (slot \"3\" is head 4)\n        mapping_value: p.kind === 'moonraker' && /^\\d+$/.test(String(f.slot)) ? String(Number(f.slot) + 1) : f.slot };\n    }\n  }\n  if (!loaded) { no('Kein freigegebener Drucker hat ' + pos.material + ' geladen.'); continue; }\n  if (!best) { no('Die Farbe ' + pos.farbe + ' in ' + pos.material + ' ist gerade nicht vorrätig.'); continue; }\n  load[best.printer] = (load[best.printer] || 0) + 1;    // the next item of this order prefers another printer\n  zuordnung.push({ ...pos, ...best, gefunden: true });\n}\nconst angenommen = zuordnung.filter(z => z.gefunden).length;\nconst absage = zuordnung.filter(z => !z.gefunden).map(z => '- ' + (z.text ? '„' + z.text + '“' : 'Position ' + z.pos) + (z.farbe ? ' in ' + z.farbe : '') + ': ' + z.grund).join('\\n');\nreturn [{ json: { ...order, zuordnung, angenommen, druckbar: angenommen > 0, absage_text: absage } }];\n"
+   }
+  },
+  {
+   "id": "338c6065-7486-4d36-a164-1392da64975e",
+   "name": "Etwas druckbar?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "position": [
+    1080,
+    0
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "c39abadd-e40a-40b2-a821-e57dfd2e53e4",
+       "leftValue": "={{ $json.druckbar }}",
+       "rightValue": true,
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "8637c8eb-6442-4d14-b253-b65b713d46e1",
+   "name": "Positionen aufteilen",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1300,
+    -100
+   ],
+   "parameters": {
+    "jsCode": "const o = $input.first().json;\nreturn o.zuordnung.filter(z => z.gefunden).map(z => ({ json: { ...z, bestellnummer: o.bestellnummer, kunde: o.kunde } }));\n"
+   }
+  },
+  {
+   "id": "4d65d872-1a91-4b3d-b427-2e93e338e6ca",
+   "name": "Slicer: Namensschild slicen",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1520,
+    -100
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $('Einstellungen').first().json.bruecke }}/slice",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 900000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ printer: $json.printer, text: $json.text, material: $json.material, colour: $json.colour, spool_name: $json.spool_name, copies: $json.anzahl, order: $json.bestellnummer + '-' + $json.pos }) }}"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI-Brücke (Modell, Slicer)"
+    }
+   }
+  },
+  {
+   "id": "0667fedf-1e8a-42d6-8ac4-81130693132c",
+   "name": "Auftrag merken",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1740,
+    -100
+   ],
+   "parameters": {
+    "jsCode": "const o = $('Positionen zuordnen').first().json;\nconst items = $('Positionen aufteilen').all().map(i => i.json);\nconst sliced = $input.all().map(i => i.json);\nconst positionen = items.map((p, i) => ({ pos: p.pos, text: p.text, anzahl: p.anzahl, material: p.material,\n  farbe: p.farbe_ist, farbe_bestellt: p.farbe, spule: p.spool_name, farbcode: p.colour, drucker: p.printer_name,\n  drucker_id: p.printer, platz: p.slot_label, je_platte: sliced[i].per_plate, platten: sliced[i].plates,\n  minuten: sliced[i].print_minutes * sliced[i].plates, gramm: Math.round(sliced[i].filament_g * sliced[i].plates * 10) / 10,\n  wartet: !p.free || p.before > 0 }));\nconst abgelehnt = o.zuordnung.filter(z => !z.gefunden).map(z => ({ pos: z.pos, text: z.text, farbe: z.farbe, grund: z.grund }));\nreturn [{ json: { bestellnummer: o.bestellnummer, kunde: o.kunde, kunde_mail: o.kunde_mail, positionen, abgelehnt,\n  absage_text: o.absage_text, drucker_anzahl: new Set(positionen.map(p => p.drucker_id)).size,\n  angenommen_um: new Date().toISOString() } }];\n"
+   }
+  },
+  {
+   "id": "41512e61-98d9-4f37-be62-576ade5553bc",
+   "name": "Bestellung speichern",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1960,
+    -100
+   ],
+   "parameters": {
+    "method": "PUT",
+    "url": "={{ $('Einstellungen').first().json.bruecke }}/orders/{{ $json.bestellnummer }}",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify($json) }}"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI-Brücke (Modell, Slicer)"
+    }
+   }
+  },
+  {
+   "id": "09b884bc-539c-4359-84dd-d7f77d58ba06",
+   "name": "Lokales Modell: Antwort schreiben",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    2180,
+    -100
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $('Einstellungen').first().json.bruecke }}/ollama/api/chat",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ model: $('Einstellungen').first().json.modell, stream: false, think: false, options: { temperature: 0.2 }, messages: [ { role: 'system', content: \"Du schreibst für eine kleine 3D-Druckerei ein bis zwei freundliche Sätze auf Deutsch, die in einer Bestätigungsmail nach der Anrede stehen: Dank für die Bestellung und dass sie angenommen ist. Schreibe nichts über Druckzeiten, Drucker, den Stand des Drucks, Positionen, Farben, Preise oder Liefertermine. Keine Anrede, keine Grußformel, keine Unterschrift, keine Platzhalter in eckigen Klammern.\" }, { role: 'user', content: 'Bestellung ' + $('Auftrag merken').first().json.bestellnummer + ': ' + $('Auftrag merken').first().json.positionen.length + ' Positionen auf ' + $('Auftrag merken').first().json.drucker_anzahl + ' Druckern.' } ] }) }}"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI-Brücke (Modell, Slicer)"
+    }
+   }
+  },
+  {
+   "id": "cb59a702-89b4-44b0-b7e9-7de726f08877",
+   "name": "Mail zusammensetzen",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2400,
+    -100
+   ],
+   "parameters": {
+    "jsCode": "const r = $('Auftrag merken').first().json;\nlet intro = String(($input.first().json.message || {}).content || '').replace(/<think>[\\s\\S]*?<\\/think>/g, '').trim()\n  .replace(/^(liebe[rs]?|hallo|guten tag|sehr geehrte[rs]?)\\b[^,.!]*[,.!]\\s*/i, '');\nintro = intro.charAt(0).toUpperCase() + intro.slice(1);\nif (!intro || intro.length > 400 || /gedruckt|drucken|drucker\\b|druckzeit|position|liefer|preis|veröffentlich|halten sie|beachten sie|[\\[\\]]/i.test(intro))\n  intro = \"Vielen Dank für Ihre Bestellung, wir haben sie angenommen.\";\nconst wait = r.positionen.filter(p => p.wartet).length, now = r.positionen.length - wait, n = r.drucker_anzahl;\nconst status = wait === 0\n  ? (now > 1 ? 'Alle ' + now + ' Positionen gehen jetzt ' + (n > 1 ? 'auf ' + n + ' Druckern gleichzeitig ' : '') + 'in den Druck.' : 'Ihre Position geht jetzt in den Druck.')\n  : now === 0\n    ? (wait > 1 ? 'Die Positionen warten auf einen freien Drucker und starten, sobald er frei ist.' : 'Ihre Position wartet auf einen freien Drucker und startet, sobald er frei ist.')\n    : now + (now > 1 ? ' Positionen gehen' : ' Position geht') + ' jetzt in den Druck, ' + wait + (wait > 1 ? ' warten auf einen freien Drucker und starten' : ' wartet auf einen freien Drucker und startet') + ', sobald er frei ist.';\nconst plate = p => p.je_platte > 1 ? (p.platten > 1 ? ', ' + p.platten + ' Platten zu je ' + p.je_platte : ', alle auf einer Platte') : (p.platten > 1 ? ', nacheinander' : '');\nconst lines = r.positionen.map(p => p.pos + '. Namensschild „' + p.text + '“, ' + p.anzahl + ' Stück' + plate(p) + '\\n'\n  + '   Farbe: ' + p.farbe + ', ' + p.material + ' (' + (p.spule && p.spule.toUpperCase() !== p.material ? 'Spule ' + p.spule + ', ' : '') + 'Farbcode ' + p.farbcode + ')\\n'\n  + '   Drucker: ' + p.drucker + ', ' + p.platz + ', reine Druckzeit etwa ' + p.minuten + ' Minuten'\n  + (p.wartet ? '\\n   Startet, sobald der Drucker frei ist.' : ''));\nlet text = 'Guten Tag ' + (r.kunde || '') + ',\\n\\n' + intro + ' ' + status + '\\n\\nIhre Bestellung ' + r.bestellnummer + ':\\n\\n' + lines.join('\\n\\n');\nif (r.abgelehnt.length) text += '\\n\\nNicht automatisch fertigen konnten wir:\\n' + r.absage_text + '\\nDazu melden wir uns persönlich.';\ntext += '\\n\\nVor jedem Druck vermisst der Drucker sein Bett und kalibriert den Materialfluss. Das dauert ein paar Minuten '\n  + 'länger, macht die Teile aber sauberer. Sobald etwas fertig ist, bekommen Sie eine Mail.\\n\\n' + \"Ihre Druckerei (automatisch erstellt mit AMPI und n8n)\";\nreturn [{ json: { kunde_mail: r.kunde_mail, bestellnummer: r.bestellnummer, text } }];\n"
+   }
+  },
+  {
+   "id": "c8cf00eb-d35f-4e70-90db-653d669a1bde",
+   "name": "Bestätigung senden",
+   "type": "n8n-nodes-base.emailSend",
+   "typeVersion": 2.1,
+   "position": [
+    2620,
+    -100
+   ],
+   "credentials": {
+    "smtp": {
+     "name": "Demo-Postfach (lokal)"
+    }
+   },
+   "parameters": {
+    "fromEmail": "={{ $('Einstellungen').first().json.absender }}",
+    "toEmail": "={{ $json.kunde_mail }}",
+    "subject": "=Ihre Bestellung {{ $json.bestellnummer }} ist in Arbeit",
+    "emailFormat": "text",
+    "text": "={{ $json.text }}",
+    "options": {
+     "appendAttribution": false
+    }
+   }
+  },
+  {
+   "id": "a0b20e57-bae3-4350-800a-07b6e5138785",
+   "name": "Druckaufträge aufteilen",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2840,
+    -100
+   ],
+   "parameters": {
+    "jsCode": "const items = $('Positionen aufteilen').all().map(i => i.json);\nconst sliced = $('Slicer: Namensschild slicen').all().map(i => i.json);\nreturn items.map((p, i) => ({ json: { printer: p.printer, bestellnummer: p.bestellnummer, pos: p.pos,\n  mapping_value: p.mapping_value, file: sliced[i].file, download: sliced[i].download, plates: sliced[i].plates } }));\n"
+   }
+  },
+  {
+   "id": "333e20cb-8f0d-403f-a11e-e5f3396728a3",
+   "name": "Druckdatei holen",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    3060,
+    -100
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "={{ $('Einstellungen').first().json.bruecke }}{{ $json.download }}",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000,
+     "response": {
+      "response": {
+       "responseFormat": "file",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI-Brücke (Modell, Slicer)"
+    }
+   }
+  },
+  {
+   "id": "d8082d1f-bc74-43f4-a750-bae37d016429",
+   "name": "AMPI: in Warteschlange stellen",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    3280,
+    -100
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $('Einstellungen').first().json.bruecke }}/ampi/api/printers/{{ $('Druckaufträge aufteilen').item.json.printer }}/queue",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 900000
+    },
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "name",
+       "value": "={{ $('Druckaufträge aufteilen').item.json.file }}"
+      },
+      {
+       "name": "copies",
+       "value": "={{ $('Druckaufträge aufteilen').item.json.plates }}"
+      },
+      {
+       "name": "reference",
+       "value": "=Bestellung {{ $('Druckaufträge aufteilen').item.json.bestellnummer }}/{{ $('Druckaufträge aufteilen').item.json.pos }}"
+      },
+      {
+       "name": "mapping",
+       "value": "={{ JSON.stringify({ '0': $('Druckaufträge aufteilen').item.json.mapping_value }) }}"
+      },
+      {
+       "name": "leveling",
+       "value": "1"
+      },
+      {
+       "name": "flow_cali",
+       "value": "1"
+      }
+     ]
+    },
+    "sendBody": true,
+    "contentType": "binaryData",
+    "inputDataFieldName": "data"
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI Vollzugriff"
+    }
+   }
+  },
+  {
+   "id": "0fb32f9c-f06b-45f6-9a07-47356b789c6b",
+   "name": "Absage senden",
+   "type": "n8n-nodes-base.emailSend",
+   "typeVersion": 2.1,
+   "position": [
+    1300,
+    160
+   ],
+   "credentials": {
+    "smtp": {
+     "name": "Demo-Postfach (lokal)"
+    }
+   },
+   "parameters": {
+    "fromEmail": "={{ $('Einstellungen').first().json.absender }}",
+    "toEmail": "={{ $json.kunde_mail }}",
+    "subject": "=Ihre Bestellung {{ $json.bestellnummer }}",
+    "emailFormat": "text",
+    "text": "=Guten Tag {{ $json.kunde }},\n\nvielen Dank für Ihre Bestellung {{ $json.bestellnummer }}. Automatisch fertigen können wir sie leider nicht:\n{{ $json.absage_text }}\n\nWir melden uns persönlich bei Ihnen.\n\nIhre Druckerei (automatisch erstellt mit AMPI und n8n)",
+    "options": {
+     "appendAttribution": false
+    }
+   }
+  },
+  {
+   "id": "195d412c-d16f-42a4-a9d3-7ba1f5757327",
+   "name": "Hinweis Status",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -460,
+    300
+   ],
+   "parameters": {
+    "content": "### Rückmeldung von AMPI\nAMPI ruft diesen Webhook bei **queue_started**, **queue_done** und **queue_failed** auf (Einstellungen → Webhooks, Auswahl *Druckaufträge*). In `queue.reference` steht *Bestellung Nummer/Position*. Die Kundendaten hält die Brücke, den Fortschritt liest n8n aus AMPIs Warteschlange: die letzte fertige Position meldet die ganze Bestellung.",
+    "width": 560,
+    "height": 200,
+    "color": 5
+   }
+  },
+  {
+   "id": "f0953744-b93d-4d41-b52d-51e0d3757cbc",
+   "name": "AMPI meldet Druckstatus",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    -460,
+    560
+   ],
+   "webhookId": "92aa36f7-ebbe-4c76-ab8c-4e33bf3b5cff",
+   "parameters": {
+    "httpMethod": "POST",
+    "path": "ampi-ereignis",
+    "responseMode": "onReceived",
+    "options": {}
+   }
+  },
+  {
+   "id": "b31b1aa1-2585-482f-923a-d7edeb34163e",
+   "name": "Meldung zuordnen",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    -240,
+    560
+   ],
+   "parameters": {
+    "jsCode": "const event = $input.first().json.body || {};\nif (!['queue_started', 'queue_done', 'queue_failed'].includes(event.event)) return [];\nconst reference = String((event.queue && event.queue.reference) || '');\nconst m = reference.match(/^Bestellung\\s+([A-Za-z0-9-]{1,40})(?:\\/(\\d+))?$/);\nif (!m) return [];\nreturn [{ json: { nummer: m[1], pos: Number(m[2] || 1), ereignis: event.event, ampi_text: event.text || '',\n  drucker: event.printer || '' } }];\n"
+   }
+  },
+  {
+   "id": "aa7e4e12-f472-4887-84d2-04039b0244e2",
+   "name": "Einstellungen (Status)",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.4,
+   "position": [
+    -20,
+    560
+   ],
+   "parameters": {
+    "includeOtherFields": true,
+    "assignments": {
+     "assignments": [
+      {
+       "id": "ee5bbfef-0258-4a8d-81df-fdb81743a8ab",
+       "name": "bruecke",
+       "value": "http://host.docker.internal:18870",
+       "type": "string"
+      },
+      {
+       "id": "9bc95a25-089b-4b16-a9c6-202070e2088a",
+       "name": "absender",
+       "value": "Druckerei <bestellung@druckerei.example>",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "b05c1c64-9856-42b4-868f-f33002be4a73",
+   "name": "Bestellung nachschlagen",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    200,
+    560
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "={{ $json.bruecke }}/orders/{{ $json.nummer }}",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000,
+     "response": {
+      "response": {
+       "neverError": true
+      }
+     }
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI-Brücke (Modell, Slicer)"
+    }
+   }
+  },
+  {
+   "id": "237f7e0a-715d-4655-9e49-e676d8a48d68",
+   "name": "AMPI: Warteschlange lesen",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    420,
+    560
+   ],
+   "parameters": {
+    "method": "GET",
+    "url": "={{ $('Einstellungen (Status)').first().json.bruecke }}/ampi/api/queue",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "options": {
+     "timeout": 300000
+    }
+   },
+   "credentials": {
+    "httpHeaderAuth": {
+     "name": "AMPI Vollzugriff"
+    }
+   }
+  },
+  {
+   "id": "4b7c013d-a550-48ed-92a0-cbaf361caf61",
+   "name": "Statusmail vorbereiten",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    640,
+    560
+   ],
+   "parameters": {
+    "jsCode": "const m = $('Meldung zuordnen').first().json;\nconst order = $('Bestellung nachschlagen').first().json;\nif (!order || !order.bestellnummer || !Array.isArray(order.positionen)) return [];   // not an order of this workflow\nconst mine = ($input.first().json.entries || []).filter(e => {\n  const r = String(e.reference || '');\n  return r === 'Bestellung ' + m.nummer || r.startsWith('Bestellung ' + m.nummer + '/');\n});\nconst posOf = e => { const x = String(e.reference).match(/\\/(\\d+)$/); return x ? Number(x[1]) : 1; };\nconst p = order.positionen.find(x => x.pos === m.pos) || order.positionen[0];\nconst total = order.positionen.length;\nconst done = mine.filter(e => e.status === 'done').map(posOf);\nconst what = x => '„' + x.text + '“, ' + x.anzahl + ' Stück in ' + x.farbe + ' (' + x.material + ', ' + x.drucker + ')';\nlet subject, body;\nif (m.ereignis === 'queue_started') {\n  // one mail per order: the item with the lowest number among those printing, while nothing is finished yet\n  const printing = mine.filter(e => e.status === 'printing').map(posOf);\n  if (done.length || (printing.length && Math.min(...printing) !== m.pos)) return [];\n  subject = 'Druck gestartet';\n  body = total > 1\n    ? 'Ihre Bestellung ' + order.bestellnummer + ' ist im Druck. Gerade läuft unter anderem Position ' + p.pos + ': ' + what(p) + '. Insgesamt sind es ' + total + ' Positionen auf ' + order.drucker_anzahl + ' Druckern.'\n    : 'Ihr Namensschild ' + what(p) + ' wird jetzt gedruckt.';\n} else if (m.ereignis === 'queue_done') {\n  const all = done.length >= total;\n  subject = all ? 'komplett fertig' : 'Position ' + p.pos + ' von ' + total + ' fertig';\n  body = all\n    ? 'Ihre Bestellung ' + order.bestellnummer + ' ist komplett fertig gedruckt und liegt zur Abholung bereit:\\n\\n' + order.positionen.map(x => x.pos + '. ' + what(x)).join('\\n')\n    : 'Position ' + p.pos + ' Ihrer Bestellung ' + order.bestellnummer + ' ist fertig: ' + what(p) + '. Noch in Arbeit: ' + (total - done.length) + ' von ' + total + ' Positionen.';\n} else {\n  subject = 'Problem bei Position ' + p.pos;\n  body = 'Beim Druck von Position ' + p.pos + ' (' + what(p) + ') gab es ein Problem. Wir kümmern uns darum und melden uns.';\n}\nreturn [{ json: { kunde_mail: order.kunde_mail, bestellnummer: order.bestellnummer, betreff: subject,\n  text: 'Guten Tag ' + (order.kunde || '') + ',\\n\\n' + body + '\\n\\n' + \"Ihre Druckerei (automatisch erstellt mit AMPI und n8n)\" } }];\n"
+   }
+  },
+  {
+   "id": "ba1d37ce-e9f4-406e-9211-6ae2d888c99c",
+   "name": "Statusmail senden",
+   "type": "n8n-nodes-base.emailSend",
+   "typeVersion": 2.1,
+   "position": [
+    860,
+    560
+   ],
+   "credentials": {
+    "smtp": {
+     "name": "Demo-Postfach (lokal)"
+    }
+   },
+   "parameters": {
+    "fromEmail": "={{ $('Einstellungen (Status)').first().json.absender }}",
+    "toEmail": "={{ $json.kunde_mail }}",
+    "subject": "=Ihre Bestellung {{ $json.bestellnummer }}: {{ $json.betreff }}",
+    "emailFormat": "text",
+    "text": "={{ $json.text }}",
+    "options": {
+     "appendAttribution": false
+    }
+   }
+  }
+ ],
+ "connections": {
+  "E-Mail-Bestellung empfangen": {
+   "main": [
+    [
+     {
+      "node": "Einstellungen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Einstellungen": {
+   "main": [
+    [
+     {
+      "node": "Lokales Modell: Bestellung lesen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Lokales Modell: Bestellung lesen": {
+   "main": [
+    [
+     {
+      "node": "Bestellung prüfen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Bestellung prüfen": {
+   "main": [
+    [
+     {
+      "node": "AMPI: Drucker abfragen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "AMPI: Drucker abfragen": {
+   "main": [
+    [
+     {
+      "node": "AMPI: Warteschlange abfragen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "AMPI: Warteschlange abfragen": {
+   "main": [
+    [
+     {
+      "node": "Positionen zuordnen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Positionen zuordnen": {
+   "main": [
+    [
+     {
+      "node": "Etwas druckbar?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Positionen aufteilen": {
+   "main": [
+    [
+     {
+      "node": "Slicer: Namensschild slicen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Slicer: Namensschild slicen": {
+   "main": [
+    [
+     {
+      "node": "Auftrag merken",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Auftrag merken": {
+   "main": [
+    [
+     {
+      "node": "Bestellung speichern",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Bestellung speichern": {
+   "main": [
+    [
+     {
+      "node": "Lokales Modell: Antwort schreiben",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Lokales Modell: Antwort schreiben": {
+   "main": [
+    [
+     {
+      "node": "Mail zusammensetzen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Mail zusammensetzen": {
+   "main": [
+    [
+     {
+      "node": "Bestätigung senden",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Bestätigung senden": {
+   "main": [
+    [
+     {
+      "node": "Druckaufträge aufteilen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Druckaufträge aufteilen": {
+   "main": [
+    [
+     {
+      "node": "Druckdatei holen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Druckdatei holen": {
+   "main": [
+    [
+     {
+      "node": "AMPI: in Warteschlange stellen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "AMPI meldet Druckstatus": {
+   "main": [
+    [
+     {
+      "node": "Meldung zuordnen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Meldung zuordnen": {
+   "main": [
+    [
+     {
+      "node": "Einstellungen (Status)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Einstellungen (Status)": {
+   "main": [
+    [
+     {
+      "node": "Bestellung nachschlagen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Bestellung nachschlagen": {
+   "main": [
+    [
+     {
+      "node": "AMPI: Warteschlange lesen",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "AMPI: Warteschlange lesen": {
+   "main": [
+    [
+     {
+      "node": "Statusmail vorbereiten",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Statusmail vorbereiten": {
+   "main": [
+    [
+     {
+      "node": "Statusmail senden",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Etwas druckbar?": {
+   "main": [
+    [
+     {
+      "node": "Positionen aufteilen",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Absage senden",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "saveManualExecutions": true,
+  "saveDataSuccessExecution": "all",
+  "saveDataErrorExecution": "all",
+  "timezone": "Europe/Berlin"
+ },
+ "pinData": {}
 }

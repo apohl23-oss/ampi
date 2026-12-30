@@ -4,14 +4,21 @@
 
 Ein [n8n](https://n8n.io)-Workflow, der aus einer Bestell-Mail einen Druck macht, durchgehend und ohne Cloud:
 
-1. Eine Bestell-Mail kommt herein („ein Namensschild mit dem Text AMPI in Lila, aus PLA, ein Stück“).
-2. Ein **lokales Modell** (Ollama) liest daraus Artikel, Text, Farbe, Material, Anzahl und Bestellnummer.
-3. n8n fragt **AMPI** nach den Druckern und wählt einen freien mit passendem Filament (dieselbe Farbe dem Namen nach).
-4. Eine kleine **Brücke** auf dem AMPI-Rechner baut das Namensschild (STL) und **slict** es für diesen Drucker.
-5. n8n stellt die Datei mit Bestellnummer, Fach bzw. Kopf und Bettvermessung in **AMPIs Druckwarteschlange**. AMPI
-   startet sie, sobald die Platte als frei bestätigt ist.
-6. Das lokale Modell schreibt die Bestätigungsmail. AMPIs **Webhook** meldet Start und Ende, n8n schreibt der Kundin
-   jeweils wieder („Druck gestartet“, „Druck fertig“).
+1. Eine Bestell-Mail kommt herein, mit einer Position oder mehreren („3 Namensschilder AMPI in Lila, 2 ANNA in Rot,
+   1 LEA in Gold aus TPU“).
+2. Ein **lokales Modell** (Ollama) liest daraus jede Position (Artikel, Text, Farbe, Material, Anzahl) und die
+   Bestellnummer.
+3. n8n fragt **AMPI** nach den Druckern und ihrer Warteschlange und gibt jeder Position einen freien Drucker, der ihr
+   Material in ihrer Farbe geladen hat (dieselbe Farbe dem Namen nach). Die Positionen einer Bestellung verteilen sich
+   auf mehrere Drucker.
+4. Eine kleine **Brücke** auf dem AMPI-Rechner baut das Namensschild (STL) mit allen Stück einer Position auf einer
+   Platte, so viele dort Platz haben, und **slict** es für diesen Drucker.
+5. n8n stellt jede Datei mit Bestellnummer, Fach bzw. Kopf, Bettvermessung und Flusskalibrierung in **AMPIs
+   Druckwarteschlange**. AMPI startet sie, sobald die Platte als frei bestätigt ist.
+6. n8n schickt die Bestätigung: Den Dank schreibt das lokale Modell, die Liste der Positionen (Spule, Farbcode,
+   Drucker, Druckzeit, ob eine Position auf ihren Drucker wartet) kommt aus den Daten. AMPIs **Webhook** meldet jeden
+   Start und jedes Ende, n8n schreibt der Kundin jeweils wieder („Druck gestartet“, „Position 2 von 4 fertig“,
+   „komplett fertig“).
 
 Workflow, Prompts, Mails und Knotennamen sind deutsch (eine kleine deutsche Druckerei), der Code in diesem Ordner ist
 englisch.
@@ -21,7 +28,7 @@ englisch.
 | Datei | Aufgabe |
 |---|---|
 | `order-by-mail.json` | Der n8n-Workflow (in n8n importieren). Zugänge stehen nur mit ihrem Namen darin |
-| `bridge.py` | HTTP-Brücke zwischen dem n8n-Container und dem AMPI-Rechner: lokales Modell, Slicen, geslicte Dateien, Durchreichen an AMPI |
+| `bridge.py` | HTTP-Brücke zwischen dem n8n-Container und dem AMPI-Rechner: lokales Modell, Slicen, geslicte Dateien, die Aufträge für die Statusmails, Durchreichen an AMPI |
 | `slicer.py` | Slict ein STL je Drucker: Bambu-Studio-Befehlszeile für Bambu-Drucker, OrcaSlicer mit den U1-Profilen von Snapmaker Orca für den Snapmaker U1 |
 | `metadata.py` | Ergänzt, was die Bambu-Studio-Befehlszeile im 3MF weglässt (Modellkennung, Zeit der ersten Schicht, Plattenbilder), damit Display und Startprüfung des Druckers es annehmen |
 | `nametag.py` | Baut das Namensschild: abgerundete Platte mit Schlüsselring-Loch, Text erhaben obendrauf |
@@ -98,7 +105,8 @@ in `~/ampi-n8n/mail/`. In AMPI bestätigen, dass die Platte frei ist: Der Druck 
 
 ## Grenzen
 
-- Ein Artikel: ein Namensschild mit bis zu 14 Zeichen, höchstens 3 Stück.
+- Nur Namensschilder: bis zu 8 Positionen je Mail, je Position bis zu 14 Zeichen und 6 Stück. Die Stück einer
+  Position teilen sich eine Platte, solange sie Platz haben; der Rest kommt auf weitere Platten, nacheinander gedruckt.
 - Die Slicer-Profile liegen an Linux-Flatpak-Pfaden. Den Snapmaker U1 slict OrcaSlicer mit den flach aufgelösten
   U1-Profilen von Snapmaker Orca, weil dessen eigene Befehlszeile (2.4.0) beim Laden eines Prozessprofils abstürzte.
   Die eine Einstellung, die OrcaSlicer nicht kennt, `chamber_cooling_mode` (der Luftreiniger des U1), ist auf starke
@@ -106,19 +114,28 @@ in `~/ampi-n8n/mail/`. In AMPI bestätigen, dass die Platte frei ist: Der Druck 
 - Die Farbe wird über ihren Namen verglichen: Eine Spule, deren Name ein Farbwort enthält („Feuerrot“ endet auf
   „rot“, „Matte Red“), hat diese Farbe; jede andere Spule und jedes Fach bekommt die Farbe der Tabelle im Workflow,
   die ihrem RGB-Wert am nächsten liegt. Angenommen wird nur derselbe Name, eine rote Spule druckt also nie eine
-  pinke Bestellung, wie nah die RGB-Werte auch liegen. Ist die Farbe nicht geladen, sagt der Workflow per Mail ab;
-  weitere Farben gehören in die Tabelle im Knoten *Freien Drucker zuordnen*.
+  pinke Bestellung, wie nah die RGB-Werte auch liegen. Ist die Farbe nicht geladen, sagt die Bestätigung das ab;
+  weitere Farben gehören in die Tabelle im Knoten *Positionen zuordnen*.
 - Bambu-Drucker werden für den Plattentyp `BED_TYPE` in `slicer.py` geslict oder für den, den ein Drucker in
   `PRINTERS` nennt (`"bed_type": "High Temp Plate"` für eine glatte PEI-Platte), mit der Betttemperatur, die eine
   Platte je Material braucht (`"bed_temps": {"PLA": 65}`). Trag die Platte ein, die wirklich im Drucker liegt: Der
   X1 Carbon liest sie über einen kleinen QR-Code und hält beim Start an („erkannte Druckplatte stimmt nicht mit der
-  Gcode-Datei überein“), wenn die Datei eine andere nennt.
-- Ein kleines Modell kann die Druckzeit in der Bestätigung falsch umrechnen (gesehen: 6 Minuten als „ca. 1 Stunde“).
-  Wem das wichtig ist, bildet den Satz im Knoten *Auftrag merken* und lässt das Modell ihn übernehmen.
-- Die Aufträge stehen in den statischen Daten des Workflows; Statusmails gibt es für Aufträge, die dieser Workflow
-  angenommen hat.
+  Gcode-Datei überein“), wenn die Datei eine andere nennt. Die Werte in `slicer.py` sind die des Prüfstands: glatte
+  PEI-Platten mit PLA bei 65 °C und PETG bei 75 °C, dazu eine TPU-Spule für 205–230 °C. Bambus Startcode spült am
+  oberen Ende des Spulenbereichs; eine Spule, die tiefer liegt als das Profil, nennt ihren Bereich in `nozzle_ranges`.
+- Das lokale Modell schreibt nur den Dank in der Bestätigung. Alles mit Zahlen (Positionen, Druckzeiten, welche
+  Position wartet) setzt der Knoten *Mail zusammensetzen* zusammen: Ein 4B-Modell, das den Stand des Drucks schildern
+  sollte, gab seine Anweisungen an die Kundin weiter. Eine Antwort mit eigener Anrede oder mit Aussagen zum Druck
+  ersetzt ein fester Satz.
+- Eine Position wartet in AMPIs Warteschlange, solange ihr Drucker belegt oder seine Platte nicht als frei bestätigt
+  ist; die Bestätigung sagt das, und die Startmail folgt, wenn sie startet.
+- Die Brücke legt jeden Auftrag für die Statusmails als Datei unter `orders_dir` ab: n8ns statische Daten sind eine
+  Momentaufnahme je Ausführung, und zwei gleichzeitig eingehende Bestellungen überschrieben sich gegenseitig. Die Brücke
+  slict einen Auftrag nach dem anderen, und der Workflow gibt AMPIs Warteschlangen-Aufruf bis zu 15 Minuten, weil AMPI
+  womöglich erst nach seiner gesprochenen Ansage antwortet.
 - Für den echten Einsatz Webhook-Auslöser und Demo-Postfach durch n8ns IMAP-Auslöser und den SMTP-Server der Druckerei
   ersetzen.
 
-Getestet am 30.12.2026 mit AMPI 0.15.3, n8n 2.x in Podman, Ollama `qwen3.5:4b`, einem Bambu Lab X1 Carbon (Bambu Studio
-2.9.2) und einem Snapmaker U1 (OrcaSlicer 2.5.5 mit den Profilen von Snapmaker Orca 2.4.0).
+Getestet am 30.12.2026 mit AMPI 0.15.3, n8n 2.x in Podman und Ollama `qwen3.5:4b`, mit einer Bestellung über fünf
+Positionen, gedruckt auf vier Druckern gleichzeitig: einem Bambu Lab X1 Carbon und zwei A1 mini (Bambu Studio 2.9.2)
+sowie einem Snapmaker U1 (OrcaSlicer 2.5.5 mit den Profilen von Snapmaker Orca 2.4.0).

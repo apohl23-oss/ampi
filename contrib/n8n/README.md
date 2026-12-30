@@ -4,14 +4,17 @@
 
 An [n8n](https://n8n.io) workflow that turns an order mail into a print, end to end and without the cloud:
 
-1. An order mail comes in ("a name tag with the text AMPI in purple, PLA, one piece").
-2. A **local model** (Ollama) reads article, text, colour, material, count and order number from it.
-3. n8n asks **AMPI** for its printers and picks a free one that has a matching filament loaded (the same colour by name).
-4. A small **bridge** on the AMPI computer builds the name tag (STL) and **slices** it for that printer.
-5. n8n puts the file into **AMPI's print queue** with the order number, the slot or head to print with, and bed
-   levelling. AMPI starts it once the plate is confirmed clear.
-6. The local model writes the confirmation mail. AMPI's **webhook** reports start and end, and n8n mails the customer
-   again ("print started", "print finished").
+1. An order mail comes in, with one item or several ("3 name tags AMPI in purple, 2 ANNA in red, 1 LEA in gold TPU").
+2. A **local model** (Ollama) reads every item from it (article, text, colour, material, count) and the order number.
+3. n8n asks **AMPI** for its printers and their queue and gives every item a free printer that has its material loaded
+   in its colour (the same colour by name). The items of one order spread over several printers.
+4. A small **bridge** on the AMPI computer builds the name tag (STL) with all copies of an item on one plate, as many
+   as fit, and **slices** it for that printer.
+5. n8n puts every file into **AMPI's print queue** with the order number, the slot or head to print with, bed
+   levelling and flow calibration. AMPI starts it once the plate is confirmed clear.
+6. n8n mails the confirmation: the local model writes the thank-you, the list of items (spool, colour code, printer,
+   print time, whether an item waits for its printer) comes from the data. AMPI's **webhook** reports every start and
+   end, and n8n mails the customer again ("Druck gestartet", "Position 2 von 4 fertig", "komplett fertig").
 
 The workflow, its prompts and the mails are German (a small German print shop); node names too. Everything else in this
 folder is English.
@@ -21,7 +24,7 @@ folder is English.
 | File | What it does |
 |---|---|
 | `order-by-mail.json` | The n8n workflow (import it in n8n). Credentials are referenced by name only |
-| `bridge.py` | HTTP bridge between the n8n container and the AMPI computer: local model, slicing, sliced files, AMPI pass-through |
+| `bridge.py` | HTTP bridge between the n8n container and the AMPI computer: local model, slicing, sliced files, the orders for the status mails, AMPI pass-through |
 | `slicer.py` | Slices one STL per printer: Bambu Studio's command line for Bambu printers, OrcaSlicer with Snapmaker Orca's U1 profiles for the Snapmaker U1 |
 | `metadata.py` | Fills in what Bambu Studio's command line leaves out of a 3MF (model id, first layer time, plate pictures), so the printer's screen and start checks accept it |
 | `nametag.py` | Builds the name tag: a rounded plate with a keyring hole and the text raised on top |
@@ -94,23 +97,34 @@ Within a minute the queue entry "Bestellung 2026-0001" appears in AMPI and the c
 
 ## Limits
 
-- One article: a name tag with up to 14 characters, at most 3 pieces.
+- Name tags only: up to 8 items per mail, up to 14 characters and 6 pieces per item. The copies of an item share a
+  plate as long as they fit; the rest goes on further plates, printed one after the other.
 - The slicer profiles are Linux Flatpak paths. The Snapmaker U1 is sliced by OrcaSlicer with Snapmaker Orca's flattened
   U1 presets, because Snapmaker Orca's own command line (2.4.0) crashed while loading a process preset. The one
   setting OrcaSlicer does not know, `chamber_cooling_mode` (the U1's air purifier), is fixed to strong cooling.
 - The colour is matched by name: a spool whose name holds a colour word ("Feuerrot" ends in "rot", "Matte Red")
   is that colour, any other spool or slot is the colour of the workflow's table nearest to its RGB value. Only the
   same name is accepted, so a red spool never prints a pink order however close the two RGB values are. An order for
-  a colour that is not loaded is declined with a mail; extend the table in the node *Freien Drucker zuordnen* for
-  more colours.
+  a colour that is not loaded is declined in the confirmation; extend the table in the node *Positionen zuordnen*
+  for more colours.
 - Bambu printers are sliced for the plate type `BED_TYPE` in `slicer.py`, or the one a printer names in `PRINTERS`
   (`"bed_type": "High Temp Plate"` for a smooth PEI plate), with the bed temperature a plate needs per material
   (`"bed_temps": {"PLA": 65}`). Name the plate that is really in the printer: the X1 Carbon reads it from a small QR
   code and pauses at the start ("the detected build plate does not match the G-code") when the file names another.
-- A small model may get the print time wrong in the confirmation mail (seen: 6 minutes written as "about an hour").
-  Work the sentence out in the node *Auftrag merken* and let the model copy it, if that matters.
-- The orders are kept in the workflow's static data, so the status mails work for orders this workflow took.
+  The values in `slicer.py` are those of the test bench: smooth PEI plates with PLA at 65 °C and PETG at 75 °C, and a
+  TPU spool rated 205–230 °C. Bambu's start code purges at the top of the spool's range, so a spool rated lower than
+  the preset must give its range in `nozzle_ranges`.
+- The local model writes only the thank-you of the confirmation. Everything with numbers (items, print times, which
+  item waits) is put together by the node *Mail zusammensetzen*: a 4B model asked to say how far the print is
+  repeated its instructions to the customer. A reply that greets on its own or talks about printing is replaced by a
+  fixed sentence.
+- An item waits in AMPI's queue while its printer is busy or its plate is not confirmed clear; the confirmation says
+  so, and the start mail follows when it starts.
+- The bridge keeps every order in a file under `orders_dir` for the status mails: n8n's static data is a snapshot per
+  execution, and two orders arriving together overwrote each other's. The bridge slices one job at a time, and the
+  workflow gives AMPI's queue call up to 15 minutes, because AMPI may answer only after its spoken announcement.
 - For real use replace the webhook trigger and the demo inbox with n8n's IMAP trigger and the shop's SMTP server.
 
-Tested on 2026-12-30 with AMPI 0.15.3, n8n 2.x in Podman, Ollama `qwen3.5:4b`, a Bambu Lab X1 Carbon (Bambu Studio
-2.9.2) and a Snapmaker U1 (OrcaSlicer 2.5.5 with Snapmaker Orca 2.4.0 profiles).
+Tested on 2026-12-30 with AMPI 0.15.3, n8n 2.x in Podman and Ollama `qwen3.5:4b`, with one order of five items
+printed on four printers at the same time: a Bambu Lab X1 Carbon and two A1 mini (Bambu Studio 2.9.2) and a Snapmaker
+U1 (OrcaSlicer 2.5.5 with Snapmaker Orca 2.4.0 profiles).

@@ -9,5 +9,6 @@
   "models": [
     "qwen3.5:4b"
   ],
-  "jobs_dir": "~/ampi-n8n/jobs"
+  "jobs_dir": "~/ampi-n8n/jobs",
+  "orders_dir": "~/ampi-n8n/orders"
 }

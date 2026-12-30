@@ -50,20 +50,27 @@ def system_for(printer: str) -> Path:
 # Edit these two tables for your printers. Printer id in AMPI -> machine and process preset (the names of the
 # slicer's system presets). Only printers listed here are sliced for. Optional for Bambu printers: "bed_type", the
 # plate type the file is sliced for (default BED_TYPE), and "bed_temps", the bed temperature in °C per material
-# where the plate wants another than the filament preset's (a third-party plate, say). The X1 Carbon reads the
-# plate's type from a small QR code on it and pauses at the start when the file names another one.
+# where the plate wants another than the filament preset's (a third-party plate, say), "nozzle_temps", the same for
+# the nozzle, and "nozzle_ranges", the spool's rated range (Bambu's start code purges at the top of the range, so a
+# spool rated lower than the preset must say so). The X1 Carbon reads the plate's type from a small QR
+# code on it and pauses at the start when the file names another one. The values below are those of the test bench:
+# smooth PEI plates with PLA at 65 °C and PETG at 75 °C, a TPU spool rated 205-230 °C.
+SMOOTH_PEI = {"bed_type": "High Temp Plate", "bed_temps": {"PLA": 65, "PETG": 75}}
 PRINTERS = {
     "x1c": {"machine": "Bambu Lab X1 Carbon 0.6 nozzle", "process": "0.24mm Standard @BBL X1C 0.6 nozzle",
-            "bed_type": "High Temp Plate", "bed_temps": {"PLA": 65}},   # a smooth PEI plate, PLA at 65 °C
-    "a1-mini-1": {"machine": "Bambu Lab A1 mini 0.4 nozzle", "process": "0.20mm Standard @BBL A1M"},
+            **SMOOTH_PEI},
+    "a1-mini-1": {"machine": "Bambu Lab A1 mini 0.4 nozzle", "process": "0.20mm Standard @BBL A1M", **SMOOTH_PEI},
+    "a1-mini-2": {"machine": "Bambu Lab A1 mini 0.4 nozzle", "process": "0.20mm Standard @BBL A1M", **SMOOTH_PEI,
+                  "nozzle_temps": {"TPU": 225}, "nozzle_ranges": {"TPU": (205, 230)}},
     "u1": {"machine": "Snapmaker U1 (0.4 nozzle)", "process": "0.20mm Standard @Snapmaker U1 (0.4 nozzle)",
            "slicer": "orca"},
 }
 # Filament preset per printer and spool type (vendor and material as AMPI reports them).
 FILAMENTS = {
     "x1c": {"bambu pla matte": "Bambu PLA Matte @BBL X1C 0.6 nozzle", "pla": "Generic PLA",
-            "petg": "Generic PETG"},
-    "a1-mini-1": {"pla": "Generic PLA @BBL A1M"},
+            "petg": "Generic PETG", "tpu": "Generic TPU"},
+    "a1-mini-1": {"pla": "Generic PLA @BBL A1M", "petg": "Generic PETG @BBL A1M", "tpu": "Generic TPU @BBL A1M"},
+    "a1-mini-2": {"pla": "Generic PLA @BBL A1M", "petg": "Generic PETG @BBL A1M", "tpu": "Generic TPU @BBL A1M"},
     "u1": {"pla silk": "Generic PLA Silk @U1 base", "pla": "Snapmaker PLA Basic @U1", "petg": "Generic PETG @U1 base"},
 }
 
@@ -130,17 +137,22 @@ BED_KEYS = {"Cool Plate": "cool_plate_temp", "Engineering Plate": "eng_plate_tem
             "Textured Cool Plate": "textured_cool_plate_temp"}
 
 
-def _bed_temperature(printer: str, fil: dict, bed_type: str) -> int | None:
-    """Puts the bed temperature PRINTERS[printer]["bed_temps"] names for this material into the filament preset."""
+def _temperatures(printer: str, fil: dict, bed_type: str) -> tuple[int | None, int | None]:
+    """Puts the bed and nozzle temperatures PRINTERS[printer] names for this material into the filament preset."""
     material = str((fil.get("filament_type") or [""])[0]).upper()
-    temp = PRINTERS[printer].get("bed_temps", {}).get(material)
-    key = BED_KEYS.get(bed_type)
-    if temp is None:
-        return None
-    if key is None:
-        raise ValueError(f"unknown bed type {bed_type!r}: one of {', '.join(BED_KEYS)}")
-    fil[key] = fil[f"{key}_initial_layer"] = [str(temp)]
-    return temp
+    bed = PRINTERS[printer].get("bed_temps", {}).get(material)
+    nozzle = PRINTERS[printer].get("nozzle_temps", {}).get(material)
+    if bed is not None:
+        key = BED_KEYS.get(bed_type)
+        if key is None:
+            raise ValueError(f"unknown bed type {bed_type!r}: one of {', '.join(BED_KEYS)}")
+        fil[key] = fil[f"{key}_initial_layer"] = [str(bed)]
+    if nozzle is not None:
+        fil["nozzle_temperature"] = fil["nozzle_temperature_initial_layer"] = [str(nozzle)]
+    rated = PRINTERS[printer].get("nozzle_ranges", {}).get(material)
+    if rated is not None:
+        fil["nozzle_temperature_range_low"], fil["nozzle_temperature_range_high"] = [str(rated[0])], [str(rated[1])]
+    return bed, nozzle
 
 
 def slice_stl(stl: Path, printer: str, filament: str, out_dir: Path, colour: str = "", timeout: int = 600) -> dict:
@@ -156,7 +168,7 @@ def slice_stl(stl: Path, printer: str, filament: str, out_dir: Path, colour: str
     fil = resolve("filament", filament)
     bed_type = presets.get("bed_type", BED_TYPE)
     process["curr_bed_type"] = bed_type
-    bed_temp = _bed_temperature(printer, fil, bed_type)
+    bed_temp, nozzle_temp = _temperatures(printer, fil, bed_type)
     if colour:
         fil["filament_colour"] = [colour]
     files = {}
@@ -182,7 +194,7 @@ def slice_stl(stl: Path, printer: str, filament: str, out_dir: Path, colour: str
                               load_time=float(machine.get("machine_load_filament_time") or 0),
                               colour=colour or (fil.get("filament_colour") or [""])[0])
     return {"file": str(target), "size": target.stat().st_size, "completed": fixed, "bed_type": bed_type,
-            "bed_temp": bed_temp, **stats(target)}
+            "bed_temp": bed_temp, "nozzle_temp": nozzle_temp, **stats(target)}
 
 
 def slice_orca(stl: Path, printer: str, filament: str, out_dir: Path, colour: str = "", timeout: int = 600) -> dict:

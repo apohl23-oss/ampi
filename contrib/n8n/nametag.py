@@ -17,6 +17,9 @@ HOLE = 5.0                    # keyring hole diameter in mm
 RADIUS = 4.0                  # corner radius in mm
 MARGIN = 3.0                  # text margin in mm
 CAP = 11.0                    # target height of capital letters in mm
+GAP = 6.0                     # space between copies on one plate in mm
+FIELD = 150.0                 # copies are laid out within this square (fits a 180 mm bed with room to spare)
+MAX_COPIES = 6
 FONT_CANDIDATES = (
     "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
@@ -102,15 +105,56 @@ def _box_triangles(x0, y0, x1, y1, z0, z1):
     return [(v[a], v[b], v[c]) for a, b, c in faces]
 
 
-def build(text: str, out: Path) -> dict:
+def measure(text: str) -> float:
+    """Width of the tag for this text in mm."""
+    return round(_rasters(clean_text(text))[0].size[0] * PX, 1)
+
+
+def capacity(width: float) -> int:
+    """How many tags of this width fit on one plate (at most MAX_COPIES); 0 when not even one fits."""
+    if width > FIELD:
+        return 0
+    columns = int((FIELD + GAP) // (width + GAP))
+    rows = int((FIELD + GAP) // (HEIGHT + GAP))
+    return min(MAX_COPIES, columns * rows)
+
+
+def per_plate(copies: int, width: float) -> int:
+    """Tags per plate for an order of copies tags: the largest number that fits on one plate and divides the order,
+    so every plate of the series is the same file and no tag is printed too many."""
+    fit = capacity(width)
+    if fit < 1:
+        raise ValueError(f"a tag of {width:.0f} mm does not fit on one plate")
+    return max(n for n in range(1, min(fit, copies) + 1) if copies % n == 0)
+
+
+def layout(width: float, copies: int) -> tuple[int, int]:
+    """Columns and rows for copies of a tag width mm wide, inside FIELD; ValueError when they do not fit."""
+    if not 1 <= copies <= MAX_COPIES:
+        raise ValueError(f"copies must be 1 to {MAX_COPIES}")
+    columns = max(1, min(copies, int((FIELD + GAP) // (width + GAP))))
+    rows = -(-copies // columns)
+    if width > FIELD or rows * (HEIGHT + GAP) - GAP > FIELD:
+        raise ValueError(f"{copies} tags of {width:.0f} mm do not fit on one plate")
+    return columns, rows
+
+
+def build(text: str, out: Path, copies: int = 1) -> dict:
+    """Writes the tag as a binary STL; several copies lie side by side in a grid, as one object on one plate."""
     text = clean_text(text)
     plate, letters = _rasters(text)
     w, h = plate.size
-    triangles = []
+    columns, rows = layout(w * PX, copies)
+    tag = []
     for layer, (z0, z1) in ((plate, (0.0, BASE)), (letters, (BASE, BASE + RAISE))):
         for bx0, by0, bx1, by1 in _boxes(layer):
             # image rows grow downwards; flip so the text reads correctly from above
-            triangles += _box_triangles(bx0 * PX, (h - by1) * PX, bx1 * PX, (h - by0) * PX, z0, z1)
+            tag.append((bx0 * PX, (h - by1) * PX, bx1 * PX, (h - by0) * PX, z0, z1))
+    triangles = []
+    for n in range(copies):
+        dx, dy = (n % columns) * (w * PX + GAP), (rows - 1 - n // columns) * (HEIGHT + GAP)
+        for x0, y0, x1, y1, z0, z1 in tag:
+            triangles += _box_triangles(x0 + dx, y0 + dy, x1 + dx, y1 + dy, z0, z1)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("wb") as fh:
         fh.write(b"AMPI name tag".ljust(80, b" "))
@@ -120,11 +164,11 @@ def build(text: str, out: Path) -> dict:
             for vertex in tri:
                 fh.write(struct.pack("<3f", *vertex))
             fh.write(b"\0\0")
-    return {"text": text, "width_mm": round(w * PX, 1), "height_mm": HEIGHT, "thickness_mm": BASE + RAISE,
-            "triangles": len(triangles), "stl": str(out)}
+    return {"text": text, "copies": copies, "width_mm": round(w * PX, 1), "height_mm": HEIGHT,
+            "thickness_mm": BASE + RAISE, "layout": [columns, rows], "triangles": len(triangles), "stl": str(out)}
 
 
 if __name__ == "__main__":
     import json
     import sys
-    print(json.dumps(build(sys.argv[1], Path(sys.argv[2]))))
+    print(json.dumps(build(sys.argv[1], Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 1)))
