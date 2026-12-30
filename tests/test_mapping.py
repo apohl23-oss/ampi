@@ -210,6 +210,35 @@ def test_bambu_a_cancel_with_its_error_code_is_a_cancel_not_a_fault():
         assert (state.status, state.error, state.alerts) == ("standby", "", [])
 
 
+def test_bambu_finish_counts_only_a_print_that_got_its_layers():
+    # Seen on an X1C (01.12.01.00): stuck in stg_cur 77 (preparing the AMS), stopped, then reported FINISH at layer 0
+    # of 13 with 0500_40C0 (AMS communication fault) and mc_percent 100. Nothing was printed.
+    stuck = {"gcode_state": "FINISH", "layer_num": 0, "total_layer_num": 13, "mc_percent": 100,
+             "print_error": 0x050040C0, "stg_cur": -1}
+    state = PrinterState("x1", "X1C", "bambu")
+    map_report(state, stuck, "x1")
+    assert state.status == "error" and [a.code for a in state.alerts] == ["0500_40C0"]
+    assert state.progress is None
+    map_report(state, {**stuck, "print_error": 0}, "x1")          # the same end without a fault: stopped, not done
+    assert (state.status, state.alerts) == ("cancelled", [])
+    map_report(state, {**stuck, "layer_num": 9}, "x1")            # a fault after some of the layers
+    assert state.status == "error"
+    for done in ({"layer_num": 13, "total_layer_num": 13, "print_error": 0},
+                 {"layer_num": 13, "total_layer_num": 13, "print_error": 0x050040C0},  # a fault after its last layer
+                 {"print_error": 0},             # a FINISH that names no layers, as a calibration's end
+                 {"total_layer_num": 13, "print_error": 0x050040C0}):  # no layer reported: nothing known of them
+        map_report(state, {"gcode_state": "FINISH", "mc_percent": 100, **done}, "x1")
+        assert (state.status, state.progress) == ("complete", 1.0), done
+
+
+def test_bambu_names_the_newer_preparation_stages():
+    state = PrinterState("x1", "X1C", "bambu")
+    map_report(state, {"gcode_state": "RUNNING", "stg_cur": 77, "layer_num": 0, "total_layer_num": 13}, "x1")
+    assert (state.status, state.message) == ("printing", "AMS wird vorbereitet")
+    map_report(state, {"gcode_state": "RUNNING", "stg_cur": 82}, "x1")
+    assert state.message == "Betttemperatur stabilisiert sich"
+
+
 def test_u1_exceptions_and_detection():
     from ampi.model import PrinterState
     status = u1_status(

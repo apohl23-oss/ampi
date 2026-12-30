@@ -488,7 +488,8 @@ class DemoPrinter(PrinterDriver):
             "mc_percent": 100 if self.finished else round(progress * 100),
             "mc_remaining_time": 0 if self.finished else round((1 - progress) * self.total_s / 60),
             "gcode_start_time": str(int(time.time() - progress * self.total_s)),
-            "layer_num": int(progress * 180), "total_layer_num": 180,
+            # A finished print stays at its last layer, as a real Bambu printer's FINISH report does
+            "layer_num": 180 if self.finished else int(progress * 180), "total_layer_num": 180,
             "nozzle_temper": self._temp(nozzle), "nozzle_target_temper": nozzle,
             "bed_temper": self._temp(bed, phase=1), "bed_target_temper": bed, "chamber_temper": 31,
             "cooling_fan_speed": str(round(self.fans.get("part", 0.7 if self.active else 0) * 15)),

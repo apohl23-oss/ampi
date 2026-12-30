@@ -189,6 +189,8 @@ STAGES = {
     74: N_("Checking the bed for foreign objects"),
     75: N_("Checking under the bed for foreign objects"),
     76: N_("Pre-extruding before the print"),
+    77: N_("Preparing the AMS"),
+    82: N_("Letting the bed temperature settle"),
 }
 XCAM_FLAGS = (("spaghetti_detector", N_("Spaghetti")), ("first_layer_inspector", N_("First layer")),
               ("buildplate_marker_detector", N_("Detect build plate")), ("print_halt", N_("Halt on error")))
@@ -576,6 +578,18 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
         "RUNNING": "printing", "PAUSE": "paused", "FINISH": "complete",
         "FAILED": "error" if error_code else "cancelled",
     }.get(gcode_state, "standby")
+    layer, total = store.get("layer_num"), store.get("total_layer_num")
+    if state.status == "complete":
+        # A real end has layer_num == total_layer_num (tests/fixtures/printers/bambu-*finished.json). The X1C (01.12)
+        # also ends a print it never began as FINISH at layer 0: one stuck while it prepared the AMS and then stopped,
+        # with the AMS fault in print_error. Only a print that got its layers counts as done; a report that names no
+        # layer says nothing about them, so it ends as before.
+        printed = None if layer in (None, "") else int(_num(layer, 0) or 0)
+        planned = int(_num(total, 0) or 0)
+        if printed == 0 and (error_code or planned > 0):
+            state.status = "error" if error_code else "cancelled"
+        elif error_code and printed is not None and printed < planned:
+            state.status = "error"
 
     state.filename = str(store.get("subtask_name") or store.get("gcode_file") or "")
     percent = _num(store.get("mc_percent"))
@@ -589,8 +603,7 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
         state.progress, state.remaining_s = 1.0, 0.0
     else:
         state.progress, state.remaining_s, state.elapsed_s = None, None, None
-    layer, total = store.get("layer_num"), store.get("total_layer_num")
-    state.layer = int(layer) if layer not in (None, "") else None
+    state.layer =int(layer) if layer not in (None, "") else None
     state.total_layers = int(total) if total else None
 
     device = store.get("device") or {}

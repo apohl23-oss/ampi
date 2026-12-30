@@ -691,6 +691,8 @@
   "Checking the bed for foreign objects": "Bett wird auf Fremdkörper geprüft",
   "Checking under the bed for foreign objects": "Unter dem Bett wird auf Fremdkörper geprüft",
   "Pre-extruding before the print": "Vorextrusion vor dem Druck",
+  "Preparing the AMS": "AMS wird vorbereitet",
+  "Letting the bed temperature settle": "Betttemperatur stabilisiert sich",
   "- Only a tool call prepares an action. Never say that you have paused, started or changed something: say what you have prepared and that it waits for the user's confirmation.": "- Nur ein Werkzeugaufruf bereitet eine Aktion vor. Sage nie, du hättest etwas pausiert, gestartet oder geändert: Sage, was du vorbereitet hast und dass es auf die Bestätigung des Nutzers wartet.",
   "Nothing has happened yet. Tell the user what you have prepared and that it takes effect only once they confirm; do not say it is done.": "Noch ist nichts geschehen. Sage dem Nutzer, was du vorbereitet hast und dass es erst mit seiner Bestätigung wirkt; sage nicht, es sei erledigt.",
   "Start prints on Bambu printers from the G-code check: there you choose the AMS slots, and AMPI knows the plate.": "Drucke auf Bambu-Druckern bitte aus der G-Code-Prüfung starten: Dort wählst du die AMS-Plätze, und AMPI kennt die Druckplatte.",
