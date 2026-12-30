@@ -16,6 +16,7 @@ import contextlib
 import inspect
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -28,7 +29,9 @@ from . import marlin_actions as ma
 from . import marlin_control as mc
 from . import marlin_halt as mh
 from . import marlin_reports as mr
-from .base import (ControlResult, EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, UnsafeFilename)
+from . import marlin_terminal as mterm
+from .base import (ControlResult, EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, TerminalInfo,
+                   TerminalReply, UnsafeFilename)
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +141,11 @@ class _Pending:
     lines: list[str] = field(default_factory=list)
     control: bool = False
     timeout_reason: str = ""
+    source: str = "ampi-poll"          # terminal log source: manual | ampi-poll (ADR 0010)
+    command_id: str = ""               # hub terminal command id; "" for internal commands
+    deadline_overrides: dict | None = None  # per-pending SM overrides (step 5/6)
+    expect_extra_ok: bool = False      # M999-style second ok owed after this command's ok
+    truncated: bool = False            # reply hit the line cap (terminal.reply_truncated)
 
 
 def geometry_area(area) -> list[float] | None:
@@ -260,6 +268,11 @@ class MarlinPrinter(PrinterDriver):
         self._adopted_print = False
         self._adopt_name_task = None
         self._name_pending = False
+        self._terminal_busy = False    # atomic gate, set before any await (D5)
+        self._terminal_quarantined = False
+        self._terminal_stopped_flag = False  # Marlin 1.0 old-form stopped state (D2)
+        self._old_block: list[str] = []
+        self._drain_command = ""       # command whose extra-ok drain is running (M999 clears stopped)
         self._listing: list[dict] = []
         self._listing_generation = 0
         self._last_pos_poll = 0.0
@@ -279,6 +292,40 @@ class MarlinPrinter(PrinterDriver):
     @property
     def wedged(self) -> bool:
         return self._wedged
+
+    @property
+    def terminal_quarantined(self) -> bool:
+        return self._terminal_quarantined
+
+    @property
+    def terminal_stopped(self) -> bool:
+        """Marlin 1.0 old-form stopped state (D2), distinct from the _fatal_halt link halt."""
+        return self._terminal_stopped_flag
+
+    @property
+    def terminal_waiting(self) -> bool:
+        """The board waits in M0/M1/M43 W (a pending such command, or a live prompt):
+        the hub may then let an exact M108 through as a priority write."""
+        if self._pending is not None and mterm.is_waiting_token(self._pending.command):
+            return True
+        return self._prompt_draft is not None
+
+    def terminal_info(self) -> TerminalInfo:
+        # From the M115 caps: keepalive/emergency_parser/marlin_1x are None when unknown,
+        # never inferred from a merely non-empty caps dict (D4/S4). A caps-less board
+        # (Marlin 1.0) therefore reports keepalive=None and 1.x-line-number=None.
+        caps = self.caps or {}
+        known = bool(caps)
+        # No Cap: line proves busy keep-alive, so it stays unknown (never inferred from a
+        # non-empty caps dict) until bench/observed evidence proves it (D4).
+        keepalive = None
+        emergency = caps.get("EMERGENCY_PARSER") if known else None
+        return TerminalInfo(family="marlin", transport="usb", keepalive=keepalive,
+                            emergency_parser=emergency, marlin_1x_line_number=None if not known else False,
+                            multi_line=True, max_line_length=255, max_reply_lines=500)
+
+    async def send_terminal(self, line: str, *, command_id: str, timeout=None, recheck=None) -> TerminalReply:
+        return await mterm.send_terminal(self, line, command_id=command_id, timeout=timeout, recheck=recheck)
 
     @property
     def connected(self) -> bool:
@@ -347,6 +394,9 @@ class MarlinPrinter(PrinterDriver):
             self._adopt_name_task.cancel()
         self._adopt_name_task = None
         self._name_pending = False
+        self._terminal_stopped_flag = False   # a reconnect is fresh evidence (rule c)
+        self._old_block = []
+        self._drain_command = ""
         self.state.filename = ""
         self.state.progress = None
 
@@ -843,6 +893,7 @@ class MarlinPrinter(PrinterDriver):
                   rate=self.baud)
 
     def _apply_m115(self, info: dict) -> None:
+        self._terminal_quarantined = False   # a successful Connect is fresh evidence (rule c)
         self.firmware = {k: info.get(k) for k in ("name", "version", "machine", "family")}
         self.caps = dict(info.get("caps") or {})
         self.area = info.get("area")
@@ -982,14 +1033,58 @@ class MarlinPrinter(PrinterDriver):
         except asyncio.CancelledError:
             raise
 
+    def _terminal_source_for(self, line: str, pending) -> str:
+        if pending is not None:
+            return pending.source
+        parsed = mp.classify_line(line)
+        if parsed.kind in (mp.TEMPERATURE,) or mp.parse_m27(line) is not None:
+            return "autoreport"
+        if parsed.kind in (mp.ERROR, mp.HALT, mp.ACTION, mp.PROMPT):
+            return "firmware-event"
+        return "unattributed"
+
+    def _old_block_line(self, line: str) -> bool:
+        # Only the bench Marlin 1.0 block (ADR D2): a bare Error:0, the switched-off
+        # MINTEMP line, or the stopped line. Any other Error:<n> stays on the fatal
+        # _fatal_halt path and must never be swallowed here.
+        low = line.strip().lower()
+        return bool(re.fullmatch(r"error:\s*0", low)
+                    or "switched off. mintemp triggered" in low
+                    or "printer stopped due to errors" in low)
+
     def _handle_line(self, line: str) -> None:
+        pending = self._pending
+        self._terminal_emit("received", line, self._terminal_source_for(line, pending),
+                            pending.command_id if pending else "")
         if self._sm.state == mp.HALTED:
             self._feed_halt_refinement(line)  # drain only; never log raw lines
             return
+        # Marlin 1.0 old-form stopped block (D2): distinct from _fatal_halt. While
+        # connected the port stays open and reads/M999 keep working; during the
+        # greeting the existing fatal-halt path below still applies (boot block).
+        if self._old_block_line(line):
+            if re.fullmatch(r"error:\s*0", line.strip().lower()):
+                self._old_block = []          # a fresh block starts; never accumulate stale lines
+            self._old_block.append(line)
+            if "printer stopped due to errors" in line.lower():
+                self._terminal_stopped_flag = True
+                reason = mh.classify(self._old_block)
+                self.state.error = _clean(reason.raw or line, 200)
+                self.state.message = mh.message(reason)
+                self._message_is_display = False
+                self.publish()
+            if self._connected and not self._greeting_active:
+                if self._pending is not None:
+                    p_lines = list(self._pending.lines)
+                    self._resolve_pending(CommandOutcome("halted", self._pending.command if self._pending else "",
+                                                           p_lines, line))
+                return
         now = self._clock.now()
         pending = self._pending
         if pending is not None and len(pending.lines) < mp_max_lines():
             pending.lines.append(line)
+        elif pending is not None:
+            pending.truncated = True
         result = self._sm.feed(line, now)
         parsed = result.line
         if parsed is not None:
@@ -1001,6 +1096,13 @@ class MarlinPrinter(PrinterDriver):
             elif parsed.kind == mp.PROMPT:
                 self._handle_prompt(parsed)
         self._handle_unsolicited(line, now)
+        if result.outcome == "drained" and result.state == mp.IDLE:
+            # A drained M999 is the only in-session way out of the stopped state (D2).
+            if mterm.command_token(self._drain_command) == "M999":
+                self._terminal_stopped_flag = False
+            self._drain_command = ""
+            self.publish()
+            return
         if result.outcome in ("sync_discard_ok", "sync_marker_seen"):
             return
         if result.outcome == "synced":
@@ -1013,6 +1115,12 @@ class MarlinPrinter(PrinterDriver):
             self.publish()
             return
         if result.outcome in ("completed", "halted"):
+            if result.outcome == "completed" and pending is not None:
+                if result.state == mp.DRAIN:
+                    self._drain_command = pending.command
+                if pending.truncated:
+                    self._terminal_emit("system", "terminal.reply_truncated", pending.source,
+                                        pending.command_id)
             if result.outcome == "completed":
                 if result.error:
                     self._resolve_pending(CommandOutcome("error", result.completed_command,
@@ -1410,7 +1518,9 @@ class MarlinPrinter(PrinterDriver):
 
     async def _send_ordinary(self, command: str, *, control: bool = False, timeout_reason: str = "",
                              generation: int | None = None, _lock_held: bool = False,
-                             allow_long: bool = True) -> CommandOutcome:
+                             allow_long: bool = True, source: str = "ampi-poll", command_id: str = "",
+                             deadline_overrides: dict | None = None, expect_extra_ok: bool = False,
+                             before_write=None) -> CommandOutcome:
         if not self._connected and self._port is None or self._faulted or self._closing or not self._accept_writes:
             return CommandOutcome("disconnected", command, [], tr("The printer is not connected."))
         if generation is None:
@@ -1418,17 +1528,30 @@ class MarlinPrinter(PrinterDriver):
         if not _lock_held:
             await self._ordinary_lock.acquire()
         try:
+            if self._sm.state == mp.DRAIN and self._sm.check_deadline(self._clock.now()) is not None:
+                self._drain_lost(command, tr("No reply in time (lost reply): the command {command} was not "
+                                            "confirmed. The connection was closed; connect again explicitly.",
+                                            command=command))
+                return CommandOutcome("disconnected", command, [], tr("The command slot is not free."))
             if self._sm.state != mp.IDLE or self._pending is not None:
                 return CommandOutcome("disconnected", command, [], tr("The command slot is not free."))
             now = self._clock.now()
             try:
-                self._sm.begin(command, now, control=control, allow_long=allow_long)
+                self._sm.begin(command, now, control=control, allow_long=allow_long,
+                               expect_extra_ok=expect_extra_ok, **(deadline_overrides or {}))
             except RuntimeError:
                 return CommandOutcome("disconnected", command, [], tr("The command slot is not free."))
             loop = asyncio.get_running_loop()
             fut = loop.create_future()
-            pending = _Pending(command, fut, [], control, timeout_reason)
+            pending = _Pending(command, fut, [], control, timeout_reason, source, command_id,
+                               deadline_overrides, expect_extra_ok)
             self._pending = pending
+            if before_write is not None:
+                refused = before_write()
+                if refused:
+                    self._sm.abort_pending(self._clock.now())
+                    self._resolve_pending(CommandOutcome("aborted", command, [], refused))
+                    return fut.result()
             try:
                 self._write_ordinary(command)
             except Exception as exc:
@@ -1476,10 +1599,34 @@ class MarlinPrinter(PrinterDriver):
                     sleeper.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await sleeper
-            return fut.result() if fut.done() else CommandOutcome("disconnected", command, [], "")
+            result = fut.result() if fut.done() else CommandOutcome("disconnected", command, [], "")
+            # Extra-ok drain (D1): hold the slot until every owed ok is consumed, so no
+            # poll or control sequence can slip between a command's two oks (X38).
+            while self._sm.state == mp.DRAIN:
+                expired = self._sm.check_deadline(self._clock.now())
+                if expired is not None:
+                    reason = tr("No reply in time (lost reply): the command {command} was not "
+                                "confirmed. The connection was closed; connect again explicitly.",
+                                command=command)
+                    self._drain_lost(command, reason)
+                    return CommandOutcome("not_confirmed", command, list(pending.lines), reason)
+                await asyncio.sleep(0.01)   # event-driven: the owed ok wakes via the line loop
+            return result
         finally:
             if not _lock_held:
                 self._ordinary_lock.release()
+
+    def _drain_lost(self, command: str, reason: str) -> None:
+        """The owed extra ok never came: same ADR 0007 close as a lost reply."""
+        self._faulted = True
+        self._connected = False
+        self._accept_writes = False
+        self.state.online = False
+        self.state.status = "offline"
+        self.state.message = reason
+        self._add_alert("lost_reply", "critical", reason)
+        self.publish()
+        self._schedule_close()
 
     def _write_ordinary(self, command: str) -> None:
         if not self._accept_writes or self._port is None:
@@ -1489,6 +1636,10 @@ class MarlinPrinter(PrinterDriver):
             if not self._accept_writes or self._port is None:
                 raise OSError(tr("The port is not open."))
             self._port.write(payload)
+        pending = self._pending
+        self._terminal_emit("sent", command.rstrip("\r\n"),
+                            pending.source if pending else "ampi-poll",
+                            pending.command_id if pending else "")
 
     # --- reading polls -------------------------------------------------------------------------------
 
@@ -1503,6 +1654,13 @@ class MarlinPrinter(PrinterDriver):
                 # Refresh clock and flags immediately before each decision: an awaited poll must
                 # never feed stale flags (e.g. print just became known) into the next decision.
                 now = self._clock.now()
+                if self._sm.state == mp.DRAIN and self._sm.check_deadline(now) is not None:
+                    # A drain nobody is waiting in (e.g. M108 on a firmware-side prompt)
+                    # must not block every writer forever: ADR 0007 close instead.
+                    self._drain_lost("drain", tr("No reply in time (lost reply): the command {command} was not "
+                                                  "confirmed. The connection was closed; connect again explicitly.",
+                                                  command="drain"))
+                    break
                 if now >= next_temp:
                     interval = mr.temp_poll_interval(self._report_flags(), TEMP_POLL_S, now,
                                                      self._last_temp_report_at)
@@ -1530,7 +1688,7 @@ class MarlinPrinter(PrinterDriver):
     # nothing waits on this lock while the pollers run: every caller checks locked() first and answers "busy", and
     # the one blocking caller (M115 in connect) runs before the pollers start.
     async def _poll_temp(self, generation: int) -> None:
-        if self._control_waiting:
+        if self._control_waiting or self._terminal_busy or self._terminal_stopped_flag:
             return
         if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
             return
@@ -1550,7 +1708,7 @@ class MarlinPrinter(PrinterDriver):
             self._ordinary_lock.release()
 
     async def _poll_position(self, generation: int) -> None:
-        if self._control_waiting:
+        if self._control_waiting or self._terminal_busy or self._terminal_stopped_flag:
             return
         if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
             return
@@ -1568,8 +1726,20 @@ class MarlinPrinter(PrinterDriver):
         finally:
             self._ordinary_lock.release()
 
+    def _apply_m27_lines(self, lines) -> bool:
+        """Shared M27 application (D17): the sequenced report application the poll uses,
+        also applied for a manual M27. True when a usable SD state line was found."""
+        for line in lines or []:
+            if self._application_m27(line) is not None:
+                return True
+        return False
+
+    def _apply_manual_m27(self, lines) -> None:
+        if self._apply_m27_lines(lines):
+            self._publish_or_name(self._generation)
+
     async def _poll_m27(self, generation: int) -> None:
-        if self._control_waiting:
+        if self._control_waiting or self._terminal_busy or self._terminal_stopped_flag:
             return
         if self._ordinary_lock.locked() or self._pending is not None or self._sm.state != mp.IDLE:
             return
@@ -1611,11 +1781,7 @@ class MarlinPrinter(PrinterDriver):
                 return
             if self._unsolicited_sd_seq != sd_seq:
                 return                      # a fresher unsolicited report already decided; the ok still counts
-            found = False
-            for line in outcome.lines:
-                if self._application_m27(line) is not None:
-                    found = True
-                    break
+            found = self._apply_m27_lines(outcome.lines)
             if found:
                 self._publish_or_name(generation)   # the poll may be the first to see an adopted print (B15)
             else:

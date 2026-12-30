@@ -50,6 +50,16 @@ receive-buffer model, so P/B must never be read as flow-control space.
 Per ADR-0007 a driver keeps at most one ordinary command in flight and
 parses ``ok P.. B..`` as a plain ok.
 
+Terminal extensions (ADR 0010 step 6, bench-faithful): M0/M1/M43 W wait
+until M108, which then answers with TWO oks (the wait's and M108's own);
+M999 answers ``Resend: 1`` plus two oks; ``firmware_1x=True`` models the
+Marlin 1.0 Creality board (no Cap: lines, plain ok, no busy keep-alive,
+M112 answers ok only, any capital N is a line-number error with a Resend
+triple); ``trigger_old_mintemp_block()`` emits the old-form MINTEMP
+stopped block, after which only reads and M999 answer until M999 (which
+re-emits the block unless ``mintemp_fixed`` is set). M108 breaking a
+heat-wait keeps its single-ok ASSUMPTION above.
+
 Line endings on the wire are CRLF, as a real Marlin board sends them.
 
 Round-4 test controls (review N1-N5): per-instance ``caps`` (explicit
@@ -181,6 +191,14 @@ M503_LINES = (
     "echo:  M301 P22.20 I1.08 D114.00",
 )
 
+# The Marlin 1.0 old-form stopped block (bench capture, Creality board).
+OLD_MINTEMP_BLOCK = (
+    "Error:0",
+    ": Extruder switched off. MINTEMP triggered !",
+    "Error:Printer stopped due to errors. Fix the error and use M999 to restart. "
+    "(Temperature is reset. Set it after restarting)",
+)
+
 HALT_LINES = (
     "Error:Heating failed, system stopped! Heater_ID: 0",
     "Error:Printer halted. kill() called!",
@@ -229,7 +247,7 @@ class FakeMarlin:
                  bed_ambient=None, advanced_ok=True, port="FAKE", baudrate=115200,
                  caps=None, m524_supported=True, block_readline=False,
                  read_error=None, m20_hook=None, sd_report_idle=False, heat_busy=True,
-                 sd_abort_gcode="G28XY"):
+                 sd_abort_gcode="G28XY", firmware_1x=False, mintemp_fixed=False):
         if files is None:
             files = [("EXAMPLE1.GCO", 12345), ("EXAMPLE2.GCO", 6789)]
         if isinstance(files, dict):
@@ -291,6 +309,9 @@ class FakeMarlin:
         self.sd_report_idle = bool(sd_report_idle)
         self.heat_busy = bool(heat_busy)
         self.sd_abort_gcode = sd_abort_gcode   # EVENT_GCODE_SD_ABORT lines on an EP M524 abort; None for none
+        self.firmware_1x = bool(firmware_1x)   # Marlin 1.0 board shape (ADR 0010 step 6)
+        self.mintemp_fixed = bool(mintemp_fixed)  # True: an M999 in the old stopped state recovers for good
+        self._old_stopped = False              # old-form MINTEMP block active: reads + M999 only
         self._sd_abort_pending = False         # EP M524 flagged at receive, abort runs at the executing command's end
         self.received: list[str] = []    # every complete host line, in order (F9)
 
@@ -495,6 +516,7 @@ class FakeMarlin:
         recovery after M112 -- not an M999 the driver sends). Clears the halt
         and print state like a reboot; port open/connected state is kept."""
         self._halted = False
+        self._old_stopped = False
         self._pending = None
         self._busy_at = None
         self._sd_abort_pending = False
@@ -541,8 +563,24 @@ class FakeMarlin:
             self._tx += (text + "\r\n").encode()
             self._read_wake.set()
 
+    @property
+    def old_stopped(self) -> bool:
+        """True while the old-form MINTEMP stopped block is active (reads + M999 only)."""
+        return self._old_stopped
+
+    @property
+    def waiting(self) -> bool:
+        """True while an M0/M1/M43 W wait is open (M108 releases it with two oks)."""
+        return self._pending is not None and self._pending.get("kind") == "wait"
+
+    def trigger_old_mintemp_block(self) -> None:
+        """Test control: emit the Marlin 1.0 old-form MINTEMP stopped block now."""
+        self._old_stopped = True
+        for line in OLD_MINTEMP_BLOCK:
+            self._emit(line)
+
     def _ok(self) -> str:
-        if not self.advanced_ok:
+        if self.firmware_1x or not self.advanced_ok:
             return "ok"
         # Decorative captured shape only: no planner/receive-buffer model
         # exists here, so P/B deliberately do NOT track _queue occupancy.
@@ -586,6 +624,16 @@ class FakeMarlin:
             return int(float(match.group(2)))
         return None
 
+    _READ_CODES = (105, 114, 115, 119, 503, 211, 27)
+
+    def _is_read_line(self, line: str) -> bool:
+        body = line.split(";", 1)[0].split("*", 1)[0].strip()
+        numbered = _NUMBERED.match(body)
+        if numbered:
+            body = numbered.group(2).strip()
+        match = _WORD.match(body)
+        return bool(match and match.group(1).upper() == "M" and int(float(match.group(2))) in self._READ_CODES)
+
     def _receive(self, raw: str) -> None:
         line = raw.strip()
         if not line or line.startswith(";"):
@@ -593,20 +641,46 @@ class FakeMarlin:
         self.received.append(line)
         if self._halted:
             return  # dropped, never queued: a halted printer stays silent
+        if self._old_stopped:
+            # Marlin 1.0 stopped state: reads keep working, M999 recovers (bench);
+            # everything else is dropped without an answer.
+            body = line.split(";", 1)[0].strip()
+            match = _WORD.match(body)
+            is_m999 = bool(match and match.group(1).upper() == "M" and float(match.group(2)) == 999.0)
+            if is_m999:
+                if self.mintemp_fixed:
+                    self._old_stopped = False
+                    self._execute_m(999, {}, "", body)
+                else:
+                    self._execute_m(999, {}, "", body)   # answers, then the block returns (cause not fixed)
+                return
+            if not self._is_read_line(line):
+                return
+            self._process(line)
+            return
         # Emergency parsing exists only with Cap:EMERGENCY_PARSER:1; without
         # it M112/M108/M410 are ordinary (here: unknown) commands, so a
         # driver test can prove it never relies on them (review N1).
         emergency = self._emergency_code(line) if self.cap("EMERGENCY_PARSER") is True else None
+        if emergency == 112 and self.firmware_1x:
+            self._process(line)      # 1.0: M112 answers ok only, no halt (bench)
+            return
         if emergency == 112:
             # EMERGENCY_PARSER: halt now, ahead of any pending command.
             self._emit_halt(("Error:Printer halted. kill() called!",))
             return
         if emergency == 108:
-            # EMERGENCY_PARSER: M108 breaks a pending temperature wait at
-            # once (ahead of the queue). The terminated wait answers with
-            # its single ok; M108 gets no second ok (ASSUMPTION, see module
-            # docstring). With no heat-wait pending M108 is not emergency
-            # action: it is queued/processed like an ordinary command.
+            # EMERGENCY_PARSER: M108 breaks a pending M0/M43 W wait at once (bench:
+            # two oks arrive -- the wait's own, then M108's). A pending temperature
+            # wait keeps its single-ok ASSUMPTION (see module docstring). With no
+            # wait pending M108 is not emergency action: it is an ordinary command.
+            if self._pending is not None and self._pending["kind"] == "wait" and not self.firmware_1x:
+                self._pending = None
+                self._busy_at = None
+                self._emit(self._ok())
+                self._emit(self._ok())
+                self._drain_queue()
+                return
             if self._pending is not None and self._pending["kind"] == "heat_wait":
                 self._pending = None
                 self._busy_at = None
@@ -694,6 +768,10 @@ class FakeMarlin:
         body = body.split(";", 1)[0].strip()
         if not body:
             return
+        if self.firmware_1x and "N" in body:
+            # Marlin 1.0: ANY capital N is a line number (bench: M118 AMPI-...).
+            self._resend_triple(f"Error:Line Number is not Last Line Number+1, Last Line: {self._last_line}")
+            return
         self._execute(body)
 
     def _drain_queue(self) -> None:
@@ -736,7 +814,11 @@ class FakeMarlin:
     def _fire_events_at(self, when: float) -> None:
         if self._pending is not None and self._busy_at is not None and when >= self._busy_at \
                 and when < self._pending["end"]:
-            if not (self._pending.get("heat") and not self.heat_busy):
+            if self.firmware_1x:
+                pass                                     # Marlin 1.0 sends no busy keep-alive (bench)
+            elif self._pending.get("kind") == "wait":
+                self._emit("echo:busy: paused for user")
+            elif not (self._pending.get("heat") and not self.heat_busy):
                 self._emit("echo:busy: processing")
             self._busy_at = when + self.busy_interval_s if self.busy_interval_s > 0 else None
         if self._next_heat_report is not None and when >= self._next_heat_report:
@@ -882,13 +964,43 @@ class FakeMarlin:
         self._emit(self._ok())
 
     def _m115_lines(self):
+        if self.firmware_1x:
+            # Marlin 1.0 Creality board: no Cap: lines at all (bench).
+            return ["FIRMWARE_NAME:Marlin V1; Sprinter/grbl mashup for gen6 "
+                    "PROTOCOL_VERSION:1.0 MACHINE_TYPE:Example Cartesian Printer EXTRUDER_COUNT:1"]
         lines = [_M115_FIRST_LINE]
         lines += [f"Cap:{name}:{1 if value else 0}" for name, value in self.caps.items()]
         lines.append(_M115_AREA_LINE)
         return lines
 
     def _execute_m(self, code, params, rest, body) -> None:
+        if code == 999:
+            # Bench, both boards: Resend: 1 then TWO oks; the second must never
+            # complete the next command. In the old stopped state with the cause
+            # unfixed the MINTEMP block follows again (bench).
+            self._emit("Resend: 1")
+            self._emit(self._ok())
+            self._emit(self._ok())
+            if self._old_stopped and not self.mintemp_fixed:
+                for line in OLD_MINTEMP_BLOCK:
+                    self._emit(line)
+            return
+        if code in (0, 1):
+            # M0/M1: wait for M108 (prompt on 2.1 when capped); no ok until released.
+            if self.cap("PROMPT_SUPPORT") is True and not self.firmware_1x:
+                self._emit(f"//action:prompt_begin {rest.strip()}")
+                self._emit("//action:prompt_button Continue")
+                self._emit("//action:prompt_show")
+            self._start_pending("wait", float("inf"))
+            return
+        if code == 43 and re.search(r"(?<![A-Za-z])W(?![A-Za-z0-9])", rest):
+            self._emit("PIN: 0")
+            self._start_pending("wait", float("inf"))
+            return
         if code == 112:
+            if self.firmware_1x:
+                self._emit(self._ok())     # Marlin 1.0: M112 answers ok only, no halt (bench)
+                return
             if self.cap("EMERGENCY_PARSER") is True:
                 self._emit_halt(("Error:Printer halted. kill() called!",))
             else:
