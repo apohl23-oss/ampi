@@ -89,3 +89,15 @@ def test_known_details_of_the_maintainers_printers():
                                                        ("PETG", "#1B1B1B"), ("PETG", "#FFFFFF")]
     c5_state = diagnose.replay(load(next(p for p in FIXTURES if p.stem == "flashforge-creator5pro")))
     assert c5_state.disk_free_gb == 4.01 and not c5_state.can_manage_storage     # free space, but no delete command
+    # The colleague's Creator 5 Pro on firmware 2.0.2 after a 6-hour print: "completed" with printProgress 0.0 and
+    # layer 1000 of 1000 is a finished print at 100 %
+    c5_done = by_name["flashforge-creator5pro-complete"]
+    assert c5_done["status"] == "complete" and c5_done["active_head"] == "" and c5_done["alerts"] == []
+    done_state = diagnose.replay(load(next(p for p in FIXTURES if p.stem == "flashforge-creator5pro-complete")))
+    assert done_state.progress == 1.0 and done_state.remaining_s == 0.0 and done_state.elapsed_s == 21553
+    # The next print, layer 2: head 3 prints at 245 °C while head 1 warms up to 170 °C for its turn; the active head is
+    # the one in currentSlot (3), not the one with a target
+    c5_next = by_name["flashforge-creator5pro-preheat"]
+    assert c5_next["status"] == "printing" and c5_next["active_head"] == "T2"
+    next_state = diagnose.replay(load(next(p for p in FIXTURES if p.stem == "flashforge-creator5pro-preheat")))
+    assert [h.target for h in next_state.heaters if h.kind == "nozzle"] == [170, 0, 245, 0]

@@ -1,0 +1,199 @@
+{
+ "ampi_diagnose": 1,
+ "ampi_version": "0.15.1",
+ "created": "2026-12-30",
+ "kind": "flashforge",
+ "model": "creator5pro",
+ "printer": "Creator 5",
+ "software": {
+  "firmware": "2.0.2"
+ },
+ "files": 10,
+ "detail": {
+  "autoShutdown": "close",
+  "autoShutdownTime": 0,
+  "camera": 1,
+  "cameraStreamUrl": "<redacted>",
+  "chamberFanSpeed": 0,
+  "chamberTargetTemp": 0,
+  "chamberTemp": 21,
+  "coolingFanSpeed": 0,
+  "cumulativeFilament": 1251.4000244140625,
+  "cumulativePrintTime": 10239,
+  "currentPrintSpeed": 50,
+  "doorStatus": "close",
+  "errorCode": "",
+  "estimatedLeftLen": 0,
+  "estimatedLeftWeight": 0.0,
+  "estimatedRightLen": 0,
+  "estimatedRightWeight": 0.0,
+  "estimatedTime": 36216,
+  "externalFanStatus": "close",
+  "fillAmount": 0,
+  "firmwareVersion": "2.0.2",
+  "flashRegisterCode": "",
+  "internalFanStatus": "close",
+  "ipAddr": "<redacted>",
+  "leftFilamentType": "",
+  "leftTargetTemp": 0,
+  "leftTemp": 29,
+  "lidar": 1,
+  "lightStatus": "open",
+  "location": "<redacted>",
+  "macAddr": "<redacted>",
+  "matlStationInfo": {
+   "currentLoadSlot": 0,
+   "currentSlot": 3,
+   "slotCnt": 4,
+   "slotInfos": [
+    {
+     "hasFilament": true,
+     "materialColor": "#BEBEBE",
+     "materialName": "PETG",
+     "slotId": 1
+    },
+    {
+     "hasFilament": true,
+     "materialColor": "#F82D29",
+     "materialName": "PETG",
+     "slotId": 2
+    },
+    {
+     "hasFilament": true,
+     "materialColor": "#1B1B1B",
+     "materialName": "PETG",
+     "slotId": 3
+    },
+    {
+     "hasFilament": true,
+     "materialColor": "#FFFFFF",
+     "materialName": "PETG",
+     "slotId": 4
+    }
+   ],
+   "stateAction": 4,
+   "stateStep": 0
+  },
+  "measure": "256X256X256",
+  "model": "Creator 5 Pro",
+  "name": "Creator 5 Pro",
+  "nozzleCnt": 4,
+  "nozzleModel": "0.4mm;0.4mm;0.4mm;0.4mm",
+  "nozzleStyle": 0,
+  "nozzleTargetTemps": [
+   170,
+   0,
+   245,
+   0
+  ],
+  "nozzleTemps": [
+   202,
+   29,
+   244,
+   27
+  ],
+  "pid": 41,
+  "platTargetTemp": 70,
+  "platTemp": 70,
+  "polarRegisterCode": "",
+  "printDuration": 742,
+  "printFileName": "print-job.gcode",
+  "printFileThumbUrl": "<redacted>",
+  "printLayer": 2,
+  "printProgress": 0.005412576254457235,
+  "printSpeedAdjust": 100,
+  "remainingDiskSpace": 3.7418746948242188,
+  "rightFilamentType": "",
+  "rightTargetTemp": 170,
+  "rightTemp": 202,
+  "status": "printing",
+  "targetPrintLayer": 1160,
+  "tvoc": 0,
+  "zAxisCompensation": 0.0
+ },
+ "runtime": {
+  "system": "linux",
+  "installer": false,
+  "container": false,
+  "ffmpeg": true,
+  "camera": {
+   "shown": true,
+   "note": false
+  }
+ },
+ "expected": {
+  "status": "printing",
+  "model": "creator5pro",
+  "heaters": [
+   [
+    "T0",
+    "nozzle",
+    true
+   ],
+   [
+    "T1",
+    "nozzle",
+    true
+   ],
+   [
+    "T2",
+    "nozzle",
+    true
+   ],
+   [
+    "T3",
+    "nozzle",
+    true
+   ],
+   [
+    "bed",
+    "bed",
+    true
+   ],
+   [
+    "chamber",
+    "chamber",
+    true
+   ]
+  ],
+  "fans": [
+   [
+    "part",
+    false
+   ],
+   [
+    "chamber",
+    false
+   ]
+  ],
+  "filaments": [
+   [
+    "0",
+    "PETG",
+    "#BEBEBE"
+   ],
+   [
+    "1",
+    "PETG",
+    "#F82D29"
+   ],
+   [
+    "2",
+    "PETG",
+    "#1B1B1B"
+   ],
+   [
+    "3",
+    "PETG",
+    "#FFFFFF"
+   ]
+  ],
+  "active_head": "T2",
+  "alerts": [],
+  "detection_flags": 0,
+  "motion": false,
+  "position": false,
+  "speed_level": 2,
+  "light": true
+ }
+}
