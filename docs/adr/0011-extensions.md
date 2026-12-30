@@ -142,9 +142,13 @@ the settings. The host does not retry until the next switch or rescan.
 - `driver_removed` runs before each old driver's `stop()`;
 - `driver_added` runs after each new driver's successful `start()`.
 
-`Hub.stop()` calls `await self.extensions.stop_all()` before cameras and drivers stop. Driver state that outlives an
-extension instance, such as a quarantined terminal command, stays in the driver. A new instance reads it there; it
-does not assume a driver is idle.
+`Hub.stop()` calls `await self.extensions.stop_all()` before cameras and drivers stop. It takes
+`_reload_lock` too, but waits for a reload in progress at most 10 s: a reload that hangs must not keep AMPI
+from stopping or from restarting after an update. A flag set first keeps that reload from starting anything
+new.
+
+Driver state that outlives an extension instance, such as a quarantined terminal command, stays in the
+driver. A new instance reads it there; it does not assume a driver is idle.
 
 **Routes.** `ampi/web.py` registers, with one line (`extensions.add_routes(app)`), two handlers:
 - `extension_dispatch` for `/api/ext/{key}/{tail:.*}` and every method;
@@ -197,6 +201,15 @@ keys match `KEY_PATTERN` and are portable folder names. Files an extension creat
 A backup without secrets contains only the folders of built-in extensions (`BUILTIN_KEYS`). These are reviewed to
 hold no secrets. The folders of folder and package extensions go only into backups with secrets. A restore from a
 backup without secrets keeps the folders of those extensions that are on the system, as it keeps `SECRET_FOLDERS`.
+
+The same rule holds for the database: an extension's tables live in AMPI's database, and a folder or package
+extension may keep a secret there.
+- A backup without secrets drops every `ext_<key>_*` table and index whose key is not in `BUILTIN_KEYS` from its
+  copy of the database.
+- If that copy cannot be cleaned, the backup fails and writes no archive. It never falls back to the uncleaned
+  database.
+- A restore from a backup without secrets keeps the system's own tables of those extensions.
+- A backup with secrets carries every table.
 
 **Packaging.** The PyInstaller spec and the package data include `ampi/extensions/*/web/*`. Entry modules of built-in
 extensions are hidden imports (`tests/test_packaging.py` checks this).

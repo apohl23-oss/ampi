@@ -32,9 +32,16 @@ Recorded on two Marlin boards (2.1 and 1.0) before this decision:
   (ADR 0007).
 - Marlin 1.0 sends no `Cap:` lines and no busy keep-alive, so a long `G28` or `G4` is silent until its `ok`. It
   treats **any capital `N`** in a line as a line number, also inside the text of `M117`/`M118`.
-- On Marlin 1.0, `M112` only answers `ok` and does not halt. `M999` and `M0` followed by `M108` produce two `ok`s.
+- On Marlin 1.0, `M112` only answers `ok` and does not halt. `M108` does not exist there either: it is answered
+  `ok` and does nothing, so an `M0` without a time-out ends only by the click on the printer's display or a reset,
+  and every later line waits behind it. On Marlin 2.1, `M0` followed by `M108` produces two `ok`s; an `M0` that
+  ends by its own time-out sends its `ok` without `prompt_end`.
+- `M999` on Marlin 1.0 answers `Resend: 1` and two `ok`s, and it empties the receive buffer: a line that arrives
+  before those answers is lost or cut short.
 - The old-form MINTEMP halt of Marlin 1.0 (`Error:0`, `: Extruder switched off. MINTEMP triggered !`,
-  `Error:Printer stopped due to errors…`) keeps answering reads until `M999`.
+  `Error:Printer stopped due to errors…`) keeps answering reads until `M999`. It refuses `G0`–`G3` with the same
+  stop text without the `Error:` prefix, plus `ok`. Other commands keep running: a command that runs when the halt
+  fires still sends its `ok` at its normal end (bench test of 2026-12-31).
 - `M501` without stored settings silently resets the RAM settings to the firmware defaults. `G29` on 2.1 stores the
   mesh by itself.
 
@@ -232,12 +239,15 @@ reply or busy line on.
 - The reply state machine takes a time-out per command. The defaults are 10 s of silence, 60 s overall and a 20-minute
   ceiling. Homing, levelling, probing and `M600` have long rows, and heat waits and `M303` up to 30 minutes. Without
   a known busy keep-alive, the long commands get silent rows of 10 to 15 minutes.
-- Where the firmware sends an extra `ok` (after `M999`, after `M108` ends a wait, after `Resend:`), the slot drains it.
-  Every writer waits until the expected acknowledgements are consumed, polls and control sequences included. There is
-  no timer for this: a late duplicate `ok` must never complete the next command.
+- Where the firmware sends an extra `ok` (after `M999`, after `M108` ends a wait), the slot drains it. The `ok` that
+  follows `Resend:` closes the rejected line itself. Every writer waits until the expected acknowledgements are
+  consumed, polls and control sequences included. There is no timer for this: a late duplicate `ok` must never
+  complete the next command.
 - The Marlin 1.0 old-form halt sets `terminal_stopped`. The port stays open, reads and the `M999` recovery remain
-  possible, and the flag clears only after a drained `M999` or a reconnect. The generic link halt of ADR 0007 is
-  unchanged.
+  possible, and the flag clears only after a drained `M999` or a reconnect. A command that was running when the halt
+  fired is reported as halted at once, but the slot stays owned until its `ok` arrives, bounded by that command's
+  own time-out row; reads and `M999` work once it has ended. If that row expires, the reply is lost like any other.
+  The generic link halt of ADR 0007 is unchanged.
 - A lost reply stays ADR 0007: the port is closed, the printer goes offline, nothing is resent.
 - A manual `M27` applies its report the way the poll does.
 
