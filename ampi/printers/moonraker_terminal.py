@@ -10,10 +10,11 @@ that arrives with no owner is ``unattributed`` -- never silently guessed.
 
 After a lost connection the reply is recovered from Moonraker's gcode store
 by the position captured before sending: only responses after that one
-command entry are taken, and only when the boundary is unambiguous (the store
-prefix still matches and the sent line appears exactly once after it). An
-identical repeated command or a truncated/shifted store reports the recovery
-uncertain and merges nothing.
+command entry are taken, and only when the boundary is unambiguous (the
+captured prefix still aligns with the refetched window -- by suffix overlap,
+so a full 500-entry store sliding forward still aligns, F5 -- and the sent
+line appears exactly once after it). An identical repeated command or a
+store that does not align reports the recovery uncertain and merges nothing.
 
 The driver never produces user-facing prose here: ``TerminalReply.error`` and
 system log entries carry ``terminal.*`` keys (see TERMINAL_KEYS, translated by
@@ -46,7 +47,6 @@ TERMINAL_KEYS = (
     "terminal.reply_truncated",
     "terminal.recovery_uncertain",
     "terminal.macros_unavailable",
-    "terminal.not_confirmed",
 )
 
 MAX_REPLY_LINES = 200
@@ -86,7 +86,7 @@ def command_timeout(line: str, timeout: float | None = None) -> float:
 @dataclass(frozen=True)
 class StorePosition:
     """Where the gcode store was before a send: its length and the entries seen,
-    so a later fetch can prove nothing was truncated or shifted meanwhile."""
+    so a later fetch can align the captured window (F5) and prove the boundary."""
 
     index: int
     prefix: tuple[tuple[str, str], ...]
@@ -98,13 +98,41 @@ def _entry_parts(entry: dict) -> tuple[str, str]:
 
 def recover_store_lines(entries: list[dict], position: StorePosition | None, line: str) -> list[str] | None:
     """The response lines after our one command in a fetched store, or None when
-    the boundary is ambiguous (no position, truncated/shifted store, our line
-    absent or repeated) -- the caller then reports the recovery uncertain."""
-    if position is None or len(entries) < position.index:
+    the boundary is ambiguous (no position, store does not align, our line absent
+    or repeated) -- the caller then reports the recovery uncertain.
+
+    F5: alignment is by suffix overlap, not absolute index. A fetch returns the
+    last STORE_COUNT entries, so on a long-running Moonraker the window slides
+    forward between the two fetches; the old end of the captured prefix then sits
+    at the head of the refetched list, shifted by the new entries. The largest
+    such overlap is the boundary -- but only when it covers more than half of
+    the smaller window (self-review round 1): between two fetches seconds apart
+    the shift is our command plus its responses, while a 1-entry seam match on
+    a generic entry ("ok") could fake a boundary in a replaced store. No
+    credible overlap means the store was replaced/truncated beyond alignment
+    and nothing is merged (fail-safe: recovery uncertain, quarantine).
+
+    F8 residual (accepted, documented): entries carry only type/message -- no
+    authorship and no timestamp in the shape used here -- so an external client
+    sending the identical line after our position is indistinguishable from ours
+    by the store alone. The exactly-one-command check bounds that window; it
+    cannot prove authorship, and no merge happens when the boundary is ambiguous."""
+    if position is None:
         return None
-    if tuple(_entry_parts(e) for e in entries[:position.index]) != position.prefix:
-        return None                      # the store was truncated or shifted: boundary unproven
-    tail = entries[position.index:]
+    parts = [_entry_parts(e) for e in entries]
+    prefix = list(position.prefix)
+    if not prefix:
+        boundary = 0
+    else:
+        boundary = None
+        credible = min(len(prefix), len(parts)) // 2      # overlap must exceed half the smaller window
+        for overlap in range(min(len(prefix), len(parts)), credible, -1):
+            if parts[:overlap] == prefix[len(prefix) - overlap:]:
+                boundary = overlap       # the captured window ends this far into the new window
+                break
+        if boundary is None:
+            return None                  # the store was truncated or replaced: boundary unproven
+    tail = entries[boundary:]
     starts = [i for i, entry in enumerate(tail)
               if _entry_parts(entry)[0] == "command" and _entry_parts(entry)[1].strip() == line.strip()]
     if len(starts) != 1:
@@ -127,6 +155,7 @@ class _Window:
     lines: list[str] = field(default_factory=list)
     nbytes: int = 0
     truncated: bool = False
+    written: bool = False          # the script POST was dispatched (R4: only then can a late reply arrive)
 
 
 class MoonrakerTerminal:
@@ -150,8 +179,15 @@ class MoonrakerTerminal:
     def quarantined(self) -> bool:
         return self._quarantined
 
+    def quarantine(self) -> None:
+        """Marks the lost-reply quarantine (F3/F7): a script may still run server-side, so
+        nothing new may be attributed until the quarantine clears (module docstring, D7)."""
+        self._quarantined = True
+
     def clear_quarantine(self) -> None:
-        """A reconnect establishes a new generation: an old lost reply can no longer arrive (D7)."""
+        """A new Klippy generation (shutdown/disconnected -> ready): an old lost reply can
+        no longer arrive (D7). A mere WebSocket reconnect to the same Klippy must not
+        call this (F4) -- _wait_klippy_ready decides."""
         self._quarantined = False
 
     @property
@@ -181,6 +217,8 @@ class MoonrakerTerminal:
         try:
             data = await self.driver._request("GET", "/printer/objects/list")
             objects = data["result"]["objects"]
+        except asyncio.CancelledError:
+            raise                        # F7: a cancelled caller must never be served a stale list
         except Exception as exc:
             log.debug("%s: macro list not readable: %s", self.driver.cfg.get("name", "?"), exc)
             self.driver._terminal_emit("system", "terminal.macros_unavailable", "system")
@@ -206,13 +244,17 @@ class MoonrakerTerminal:
             for text in texts:
                 self._collect(owner, text)
             return
-        if owner is not None or getattr(self.driver, "_flow_run", None) is not None:
-            run = self.driver._flow_run
+        # F2: attribution follows the window owner, never the mere presence of a
+        # pending _flow_run (UI state): only a flow-owned window feeds the flow
+        # result, an internal window is ampi-poll, no owner is unattributed.
+        if owner is not None and owner.kind == "flow":
+            run = getattr(self.driver, "_flow_run", None)
             if run is not None:
                 collected = run["lines"]
                 collected.extend(texts)
                 if len(collected) > 200:      # FLOW_LINES in moonraker.py
                     del collected[:-200]
+        if owner is not None:
             for text in texts:
                 self.driver._terminal_emit("received", text, "ampi-poll")
             return
@@ -242,6 +284,8 @@ class MoonrakerTerminal:
         try:
             data = await self.driver._request("GET", f"/server/gcode_store?count={STORE_COUNT}")
             entries = data["result"]["gcode_store"]
+        except asyncio.CancelledError:
+            raise                        # F7: never swallow a cancellation and let the send write
         except Exception as exc:
             log.debug("%s: gcode store not readable: %s", self.driver.cfg.get("name", "?"), exc)
             return None
@@ -264,41 +308,68 @@ class MoonrakerTerminal:
 
     async def send(self, line: str, *, command_id: str, timeout: float | None = None, recheck=None) -> TerminalReply:
         """One normalised line: busy at once while any window is owned, otherwise the
-        serialised window under the shared lock, never resent after a timeout/drop."""
+        serialised window under the shared lock, never resent after a timeout/drop.
+        The one exception: an exact M112/EMERGENCY_STOP line stops at once (F1)."""
         started = time.monotonic()
+        text = str(line).strip()
+        if text.upper() in _EMERGENCY:
+            # F1: the exact escape never queues behind a running manual command (or the
+            # quarantine): it calls the driver's emergency stop directly, with no lock and
+            # no script endpoint. Checked before the _manual busy gate on purpose.
+            return await self._emergency(text, command_id, started)
         if self._manual is not None:
             return TerminalReply("busy", error="terminal.busy", elapsed_s=time.monotonic() - started)
         window = _Window("manual", command_id)
         self._manual = window                      # before the first await: a concurrent call is busy at once
         try:
             return await self._send(window, line, timeout, recheck, started)
+        except asyncio.CancelledError:
+            if window.written:                     # F7/R4: only a dispatched script can still arrive
+                self._quarantined = True
+            raise
         finally:
             if self._manual is window:
                 self._manual = None
 
+    async def _emergency(self, text: str, command_id: str, started: float) -> TerminalReply:
+        """An exact M112/EMERGENCY_STOP line: the driver's stop at once, never the script endpoint."""
+        try:
+            await self.driver.emergency_stop()
+        except asyncio.CancelledError:
+            self._quarantined = True               # the stop may still land server-side (F7)
+            raise
+        except Exception as exc:
+            log.debug("%s: emergency stop not sent: %s", self.driver.cfg.get("name", "?"), exc)
+            return TerminalReply("disconnected", [], "terminal.disconnected", time.monotonic() - started)
+        # Logged as sent only once the stop request went out; the same key as the Marlin
+        # escape, so the page shows one honest "sent, not confirmed" note for every family.
+        self.driver._terminal_emit("sent", text, "manual", command_id)
+        return TerminalReply("not_confirmed", [], "safety.emergency_unconfirmed", time.monotonic() - started)
+
     async def _send(self, window: _Window, line: str, timeout, recheck, started: float) -> TerminalReply:
         driver = self.driver
         text = str(line).strip()
-        if text.upper() in _EMERGENCY:
-            driver._terminal_emit("sent", text, "manual", window.command_id)
-            try:
-                await driver.emergency_stop()
-            except Exception as exc:
-                log.debug("%s: emergency stop not sent: %s", driver.cfg.get("name", "?"), exc)
-                return TerminalReply("disconnected", window.lines, "terminal.disconnected",
-                                     time.monotonic() - started)
-            return TerminalReply("not_confirmed", window.lines, "terminal.not_confirmed",
-                                 time.monotonic() - started)
         if self._quarantined:
             return TerminalReply("busy", error="terminal.quarantined", elapsed_s=time.monotonic() - started)
         if (self._owner is not None and self._owner is not window) or \
                 getattr(driver, "_flow_run", None) is not None:
             return TerminalReply("busy", error="terminal.busy", elapsed_s=time.monotonic() - started)
         await self.macros()                        # >60 s old at send time: refetch (keeps the last list on failure)
+        # F6 + R1: an internal caller may have owned the window during the macros() await
+        # -- and timed out there, setting the quarantine (F3). Owner, flow and quarantine
+        # are all rechecked here; the documented answer is busy at once, never a queue.
+        if self._quarantined:
+            return TerminalReply("busy", error="terminal.quarantined", elapsed_s=time.monotonic() - started)
+        if (self._owner is not None and self._owner is not window) or \
+                getattr(driver, "_flow_run", None) is not None:
+            return TerminalReply("busy", error="terminal.busy", elapsed_s=time.monotonic() - started)
         effective = command_timeout(text, timeout)
         async with self._lock:
             previous, self._owner = self._owner, window
             try:
+                if self._quarantined:    # R1: last recheck inside the lock, before any fetch/write
+                    return TerminalReply("busy", error="terminal.quarantined",
+                                         elapsed_s=time.monotonic() - started)
                 entries = await self._store()
                 position = (StorePosition(len(entries), tuple(_entry_parts(e) for e in entries))
                             if entries is not None else None)
@@ -307,10 +378,15 @@ class MoonrakerTerminal:
                     if key:
                         return TerminalReply("aborted", error=str(key), elapsed_s=time.monotonic() - started)
                 driver._terminal_emit("sent", text, "manual", window.command_id)
+                window.written = True              # R4: from here on a cancellation must quarantine
                 try:
                     await asyncio.wait_for(
                         driver._request("POST", "/printer/gcode/script", params={"script": text},
                                         timeout=aiohttp.ClientTimeout(total=effective)), effective)
+                except asyncio.CancelledError:
+                    if window.written:
+                        self._quarantined = True   # F7: never swallowed as a command error
+                    raise
                 except (asyncio.TimeoutError, TimeoutError):
                     self._quarantined = True
                     return TerminalReply("timeout", window.lines, "terminal.timeout",

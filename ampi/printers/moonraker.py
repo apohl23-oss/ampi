@@ -917,6 +917,7 @@ class MoonrakerPrinter(PrinterDriver):
         self._totals_task: asyncio.Task | None = None
         self._job_state = ""                          # print_stats.state of the last report, to see a print end
         self._term = MoonrakerTerminal(self)        # manual terminal: shared ownership lock, attribution, store
+        self._klippy_restarted = False              # _listen saw klippy disconnected/shutdown (R5)
 
     @property
     def _headers(self) -> dict:
@@ -986,6 +987,7 @@ class MoonrakerPrinter(PrinterDriver):
             await self._detect_camera()
             if not await self._subscribe(select_objects(objects)):
                 return
+            self._klippy_restarted = True   # _listen ended on klippy disconnected/shutdown: new generation (R5)
 
     async def _read_machine(self, objects: list[str]) -> None:
         """Model, build volume and nozzle size for the G-code check (once per connection)."""
@@ -1064,10 +1066,22 @@ class MoonrakerPrinter(PrinterDriver):
         self._totals_task = loop.create_task(self._load_totals(TOTALS_DELAY_S))
 
     async def _wait_klippy_ready(self) -> None:
+        saw_shutdown = False
         while True:
             info = (await self._request("GET", "/server/info")).get("result", {})
             if info.get("klippy_state") == "ready":
+                # F4/R5 (ADR 0010 section 1 / D7, "new generation"): quarantine clears only
+                # on evidence Klippy actually restarted -- a shutdown poll, or _listen's
+                # klippy disconnected/shutdown notify (the flag run() sets afterwards).
+                # A bare disconnected poll is link state (the process may be alive and
+                # still executing) and a WebSocket flap to an already-ready Klippy proves
+                # nothing; both keep the quarantine (fail-safe).
+                if saw_shutdown or self._klippy_restarted:
+                    self._term.clear_quarantine()
+                self._klippy_restarted = False
                 return
+            if info.get("klippy_state") == "shutdown":
+                saw_shutdown = True
             self.state.online = True
             self.state.status = "error" if info.get("klippy_state") in ("error", "shutdown") else "busy"
             self.state.message = f"Klipper: {info.get('klippy_state', tr('unknown'))}"
@@ -1079,7 +1093,6 @@ class MoonrakerPrinter(PrinterDriver):
         session = await self._ensure_session()
         async with session.ws_connect(self.ws_url, headers=self._headers, heartbeat=30) as ws:
             self._ws = ws
-            self._term.clear_quarantine()           # a reconnect is a new generation (D7)
             try:
                 return await self._listen(ws, objects)
             finally:
@@ -1291,6 +1304,8 @@ class MoonrakerPrinter(PrinterDriver):
         name = self.state.name
         if self._term.manual_running:
             raise PrinterError(tr("{name}: a calibration is running already.", name=name))   # existing catalogued text (no new tr in this step)
+        if self._term.quarantined:      # F3: a lost terminal reply may still be running server-side
+            raise PrinterError(tr("The printer is busy; nothing was sent."))   # existing catalogued text
         if kind != "flow_dynamics":
             raise PrinterError(tr("{name} offers no such calibration. Offered: {offered}", name=name,
                                   offered=calibration_label("flow_dynamics")))
@@ -1323,7 +1338,7 @@ class MoonrakerPrinter(PrinterDriver):
             if not self._flow_ready():        # checked again: a print or a routine may have started meanwhile
                 raise PrinterError(tr("{name}: a calibration can only start while the printer is ready.", name=name))
             log.info("%s: flow calibration of %s: %s", name, run["target"], script.replace("\n", " / "))
-            await self.gcode(script, timeout=FLOW_TIMEOUT_S)
+            await self.gcode(script, timeout=FLOW_TIMEOUT_S, kind="flow")   # F2: the caller names its window kind
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1488,16 +1503,36 @@ class MoonrakerPrinter(PrinterDriver):
             log.debug("Camera could not be put to sleep: %s", exc)
 
     # --- Commands -----------------------------------------------------
-    async def gcode(self, script: str, timeout: float = GCODE_TIMEOUT_S) -> None:
+    async def gcode(self, script: str, timeout: float = GCODE_TIMEOUT_S, kind: str = "internal") -> None:
         # Moonraker answers only when the G-code has finished, so the limit has to cover its run time.
         # Every internal caller takes the shared ownership lock (D6), so its responses are attributed
-        # to it and never mix with a manual terminal command's.
-        async with self._term.owned("flow" if self._flow_run is not None else "internal"):
+        # to it and never mix with a manual terminal command's. The window kind comes from the caller
+        # (F2): only the flow calibration passes "flow"; a pending _flow_run alone claims nothing.
+        # F3: the terminal quarantine binds internal callers too (print-control and the
+        # emergency stop do not funnel through gcode() and stay exempt). Checked again
+        # inside the lock: a waiter must not slip in behind a command that just timed out.
+        if self._term.quarantined:
+            raise PrinterError(tr("The printer is busy; nothing was sent."))   # existing catalogued text
+        async with self._term.owned(kind):
+            if self._term.quarantined:
+                raise PrinterError(tr("The printer is busy; nothing was sent."))   # existing catalogued text
             for script_line in str(script).splitlines():
                 if script_line.strip():
                     self._terminal_emit("sent", script_line.strip(), "ampi-poll")
-            await self._request("POST", "/printer/gcode/script", params={"script": script},
-                                timeout=aiohttp.ClientTimeout(total=timeout))
+            try:
+                await self._request("POST", "/printer/gcode/script", params={"script": script},
+                                    timeout=aiohttp.ClientTimeout(total=timeout))
+            except asyncio.CancelledError:
+                self._term.quarantine()      # cancelled in flight: may still run server-side (F7)
+                raise
+            except (TimeoutError, asyncio.TimeoutError):
+                self._term.quarantine()      # F3 reverse: an internal timeout quarantines too
+                raise
+            except (aiohttp.ClientError, ConnectionError, OSError):
+                # R3: a dropped connection may leave the script running server-side,
+                # like a timeout. An HTTP PrinterError stays exempt (rejected).
+                self._term.quarantine()
+                raise
 
     # --- Manual G-code terminal (ADR 0010 section 3; logic in moonraker_terminal.py) -------------------
     def terminal_info(self) -> TerminalInfo | None:
@@ -1790,23 +1825,36 @@ class MoonrakerPrinter(PrinterDriver):
         The options become SDCARD_PRINT_FILE_WITH_PARAMETERS' parameters (u1-klipper print_task_config): with
         FLOW_CALIBRATE=1 the firmware calibrates each head the first time it prints (flow_calibrator.py), so only the
         heads the print uses; the setting ends with the print."""
+        # F9: a print start executes file G-code on the same untagged response stream, so it
+        # takes the shared window too: refused while a manual command runs, a flow run is
+        # pending, or a lost reply is quarantined -- the start-ack window is internal-owned
+        # and the file's own lines after it are unattributed, never a manual command's.
+        if self._term.manual_running or self._term.quarantined or self._flow_run is not None:
+            raise PrinterError(tr("{name}: {file} was not started – the printer is busy.",
+                                  name=self.state.name, file=filename))   # existing catalogued text
         if self.state.status in ACTIVE:
             raise PrinterError(tr("The printer is already printing."))
-        if not (self.is_u1 and mappings is not None):
-            await self._request("POST", "/printer/print/start", params={"filename": filename})
-            return
-        options = {"map_table": json.dumps(mappings, separators=(",", ":")),     # no spaces inside the parameter
-                   "bed_level": 1 if leveling else 0, "flow_calibrate": 1 if flow_cali else 0}
-        log.info("%s: start %s with %s", self.state.name, filename, options)
-        try:
-            answer = await self._call("server.files.start_local_print", {"path": filename, "options": options},
-                                      timeout=U1_START_TIMEOUT_S)
-        except (ConnectionError, asyncio.TimeoutError) as exc:
-            raise PrinterError(tr("The printer did not confirm the print start: {error}",
-                                  error=exc or type(exc).__name__)) from exc
-        if not isinstance(answer, dict) or answer.get("state") != "success":
-            reason = (answer or {}).get("message") if isinstance(answer, dict) else answer
-            raise PrinterError(tr("The printer did not start the print: {reason}", reason=reason or "?"))
+        async with self._term.owned("internal"):
+            if self._term.manual_running or self._term.quarantined or self._flow_run is not None:
+                # R2: rechecked on acquire -- queued behind a caller that timed out
+                # (quarantine) or a flow/manual start, the gate must hold here too.
+                raise PrinterError(tr("{name}: {file} was not started – the printer is busy.",
+                                      name=self.state.name, file=filename))   # existing catalogued text
+            if not (self.is_u1 and mappings is not None):
+                await self._request("POST", "/printer/print/start", params={"filename": filename})
+                return
+            options = {"map_table": json.dumps(mappings, separators=(",", ":")),  # no spaces inside the parameter
+                       "bed_level": 1 if leveling else 0, "flow_calibrate": 1 if flow_cali else 0}
+            log.info("%s: start %s with %s", self.state.name, filename, options)
+            try:
+                answer = await self._call("server.files.start_local_print", {"path": filename, "options": options},
+                                          timeout=U1_START_TIMEOUT_S)
+            except (ConnectionError, asyncio.TimeoutError) as exc:
+                raise PrinterError(tr("The printer did not confirm the print start: {error}",
+                                      error=exc or type(exc).__name__)) from exc
+            if not isinstance(answer, dict) or answer.get("state") != "success":
+                reason = (answer or {}).get("message") if isinstance(answer, dict) else answer
+                raise PrinterError(tr("The printer did not start the print: {reason}", reason=reason or "?"))
 
     async def download(self, filename: str) -> bytes:
         """Downloads a print file from the printer (for the G-code check)."""

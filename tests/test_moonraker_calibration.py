@@ -50,13 +50,15 @@ def u1(report=None, commands=None, model="u1", state="standby") -> MoonrakerPrin
     driver.release = asyncio.Event()
     driver.error = None
 
-    async def gcode(script, timeout=60):
-        driver.scripts.append((script, timeout))
-        await driver.release.wait()
-        if driver._flow_run is not None:
-            driver._flow_run["lines"].extend(driver.say)
-        if driver.error is not None:
-            raise PrinterError(driver.error)
+    async def gcode(script, timeout=60, kind="internal"):
+        assert kind == "flow"      # F2: the flow calibration names its window kind explicitly
+        async with driver._term.owned(kind):   # the real gcode() opens exactly this window
+            driver.scripts.append((script, timeout))
+            await driver.release.wait()
+            if driver._flow_run is not None:
+                driver._flow_run["lines"].extend(driver.say)
+            if driver.error is not None:
+                raise PrinterError(driver.error)
 
     async def request(method, path, **kwargs):
         driver.paths.append(path)
@@ -334,6 +336,7 @@ def test_the_printers_responses_are_collected_only_during_a_run():
         line = {"jsonrpc": "2.0", "method": "notify_gcode_response", "params": ["// Got pressure advance: 0.0199"]}
         await driver._listen(Socket([line]), [])
         await driver.calibrate("flow_dynamics", "extruder2")
+        await asyncio.sleep(0)     # the flow task runs and opens its flow-owned window (F2)
         await driver._listen(Socket([line]), [])
         assert driver._flow_run["lines"] == ["// Got pressure advance: 0.0199"]
         driver.release.set()
