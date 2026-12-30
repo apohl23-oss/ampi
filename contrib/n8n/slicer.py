@@ -8,7 +8,11 @@ chamber_cooling_mode (the U1's air purifier): the branch for strong cooling is p
 wrote for PLA have it.
 
 System presets inherit from each other by name; the command line wants complete files, so the chain is resolved
-here and the flattened presets are written next to the job."""
+here and the flattened presets are written next to the job. Bambu Studio 2.x keeps a printer's G-code (start, end,
+filament change, layer change, timelapse) in files of their own, "<preset> template <key>.json", which no "inherits"
+names: they are applied at each step of the chain, so a printer's own template wins over its parent's.
+
+A sliced file that loads no filament (no T0..T254) is refused: a printer would run it through without extruding."""
 
 from __future__ import annotations
 
@@ -44,9 +48,13 @@ def system_for(printer: str) -> Path:
     return _SYSTEMS["orca"]
 
 # Edit these two tables for your printers. Printer id in AMPI -> machine and process preset (the names of the
-# slicer's system presets). Only printers listed here are sliced for.
+# slicer's system presets). Only printers listed here are sliced for. Optional for Bambu printers: "bed_type", the
+# plate type the file is sliced for (default BED_TYPE), and "bed_temps", the bed temperature in °C per material
+# where the plate wants another than the filament preset's (a third-party plate, say). The X1 Carbon reads the
+# plate's type from a small QR code on it and pauses at the start when the file names another one.
 PRINTERS = {
-    "x1c": {"machine": "Bambu Lab X1 Carbon 0.6 nozzle", "process": "0.24mm Standard @BBL X1C 0.6 nozzle"},
+    "x1c": {"machine": "Bambu Lab X1 Carbon 0.6 nozzle", "process": "0.24mm Standard @BBL X1C 0.6 nozzle",
+            "bed_type": "High Temp Plate", "bed_temps": {"PLA": 65}},   # a smooth PEI plate, PLA at 65 °C
     "a1-mini-1": {"machine": "Bambu Lab A1 mini 0.4 nozzle", "process": "0.20mm Standard @BBL A1M"},
     "u1": {"machine": "Snapmaker U1 (0.4 nozzle)", "process": "0.20mm Standard @Snapmaker U1 (0.4 nozzle)",
            "slicer": "orca"},
@@ -67,6 +75,19 @@ def _find(kind: str, name: str, system: Path = SYSTEM) -> Path:
     return path
 
 
+def _templates(kind: str, name: str, system: Path) -> dict:
+    """The G-code templates Bambu Studio 2.x keeps beside a preset: "<name> template <key>.json" holds <key>."""
+    found = {}
+    prefix = f"{name} template "
+    for path in sorted((system / kind).glob("* template *.json")):
+        if path.stem.startswith(prefix):
+            key = path.stem[len(prefix):]
+            value = json.loads(path.read_text(encoding="utf-8")).get(key)
+            if value is not None:
+                found[key] = value
+    return found
+
+
 def resolve(kind: str, name: str, system: Path = SYSTEM) -> dict:
     data = json.loads(_find(kind, name, system).read_text(encoding="utf-8"))
     parent = data.get("inherits")
@@ -74,8 +95,15 @@ def resolve(kind: str, name: str, system: Path = SYSTEM) -> dict:
         merged = resolve(kind, parent, system)
         merged.update(data)
         data = merged
+    data.update(_templates(kind, name, system))
     data.pop("inherits", None)
     return data
+
+
+def _check_loads_filament(gcode: str) -> None:
+    """Refuses a file whose G-code never selects a filament (T255 only unloads)."""
+    if not re.search(r"^\s*T(?:25[0-4]|2[0-4]\d|1?\d?\d)\b", gcode, re.M):
+        raise RuntimeError("the sliced file loads no filament (no T0..T254): the start G-code is not the printer's own")
 
 
 def filament_preset(printer: str, spool_name: str, material: str) -> str:
@@ -96,6 +124,23 @@ def _exists(kind: str, name: str, system: Path = SYSTEM) -> bool:
 
 
 BED_TYPE = "Textured PEI Plate"   # the plate in the printers (Bambu Studio: last used bed type 4)
+# the filament setting that holds the bed temperature for each plate type (plus the same with "_initial_layer")
+BED_KEYS = {"Cool Plate": "cool_plate_temp", "Engineering Plate": "eng_plate_temp", "High Temp Plate": "hot_plate_temp",
+            "Textured PEI Plate": "textured_plate_temp", "Supertack Plate": "supertack_plate_temp",
+            "Textured Cool Plate": "textured_cool_plate_temp"}
+
+
+def _bed_temperature(printer: str, fil: dict, bed_type: str) -> int | None:
+    """Puts the bed temperature PRINTERS[printer]["bed_temps"] names for this material into the filament preset."""
+    material = str((fil.get("filament_type") or [""])[0]).upper()
+    temp = PRINTERS[printer].get("bed_temps", {}).get(material)
+    key = BED_KEYS.get(bed_type)
+    if temp is None:
+        return None
+    if key is None:
+        raise ValueError(f"unknown bed type {bed_type!r}: one of {', '.join(BED_KEYS)}")
+    fil[key] = fil[f"{key}_initial_layer"] = [str(temp)]
+    return temp
 
 
 def slice_stl(stl: Path, printer: str, filament: str, out_dir: Path, colour: str = "", timeout: int = 600) -> dict:
@@ -109,7 +154,9 @@ def slice_stl(stl: Path, printer: str, filament: str, out_dir: Path, colour: str
     machine = resolve("machine", presets["machine"])
     process = resolve("process", presets["process"])
     fil = resolve("filament", filament)
-    process["curr_bed_type"] = BED_TYPE
+    bed_type = presets.get("bed_type", BED_TYPE)
+    process["curr_bed_type"] = bed_type
+    bed_temp = _bed_temperature(printer, fil, bed_type)
     if colour:
         fil["filament_colour"] = [colour]
     files = {}
@@ -129,10 +176,13 @@ def slice_stl(stl: Path, printer: str, filament: str, out_dir: Path, colour: str
     (out_dir / "slicer.log").write_text(run.stdout + "\n--- stderr ---\n" + run.stderr, encoding="utf-8")
     if run.returncode != 0 or not target.exists():
         raise RuntimeError(f"slicer failed ({run.returncode}): {(run.stderr or run.stdout)[-600:]}")
+    with zipfile.ZipFile(target) as zf:
+        _check_loads_filament(zf.read("Metadata/plate_1.gcode").decode("utf-8", "replace"))
     fixed = metadata.complete(target, stl=stl, model=metadata.model_id(SYSTEM, machine),
                               load_time=float(machine.get("machine_load_filament_time") or 0),
                               colour=colour or (fil.get("filament_colour") or [""])[0])
-    return {"file": str(target), "size": target.stat().st_size, "completed": fixed, **stats(target)}
+    return {"file": str(target), "size": target.stat().st_size, "completed": fixed, "bed_type": bed_type,
+            "bed_temp": bed_temp, **stats(target)}
 
 
 def slice_orca(stl: Path, printer: str, filament: str, out_dir: Path, colour: str = "", timeout: int = 600) -> dict:
@@ -168,6 +218,7 @@ def slice_orca(stl: Path, printer: str, filament: str, out_dir: Path, colour: st
         raise RuntimeError(f"slicer failed ({run.returncode}): {(run.stderr or run.stdout)[-600:]}")
     target = out_dir / (stl.stem + ".gcode")
     made[-1].replace(target)
+    _check_loads_filament(target.read_text(encoding="utf-8", errors="replace"))
     return {"file": str(target), "size": target.stat().st_size, "completed": {}, **gcode_stats(target)}
 
 

@@ -6,7 +6,7 @@ Ein [n8n](https://n8n.io)-Workflow, der aus einer Bestell-Mail einen Druck macht
 
 1. Eine Bestell-Mail kommt herein („ein Namensschild mit dem Text AMPI in Lila, aus PLA, ein Stück“).
 2. Ein **lokales Modell** (Ollama) liest daraus Artikel, Text, Farbe, Material, Anzahl und Bestellnummer.
-3. n8n fragt **AMPI** nach den Druckern und wählt einen freien mit passendem Filament (nächstliegende Farbe).
+3. n8n fragt **AMPI** nach den Druckern und wählt einen freien mit passendem Filament (dieselbe Farbe dem Namen nach).
 4. Eine kleine **Brücke** auf dem AMPI-Rechner baut das Namensschild (STL) und **slict** es für diesen Drucker.
 5. n8n stellt die Datei mit Bestellnummer, Fach bzw. Kopf und Bettvermessung in **AMPIs Druckwarteschlange**. AMPI
    startet sie, sobald die Platte als frei bestätigt ist.
@@ -103,8 +103,16 @@ in `~/ampi-n8n/mail/`. In AMPI bestätigen, dass die Platte frei ist: Der Druck 
   U1-Profilen von Snapmaker Orca, weil dessen eigene Befehlszeile (2.4.0) beim Laden eines Prozessprofils abstürzte.
   Die eine Einstellung, die OrcaSlicer nicht kennt, `chamber_cooling_mode` (der Luftreiniger des U1), ist auf starke
   Kühlung festgelegt.
-- Die Farbe wird zuerst mit der Spule verglichen, die AMPI dem Fach zugeordnet hat, sonst mit der Farbe des Fachs.
-  Liegt sie weiter als 120 (RGB-Abstand) weg, sagt der Workflow per Mail ab.
+- Die Farbe wird über ihren Namen verglichen: Eine Spule, deren Name ein Farbwort enthält („Feuerrot“ endet auf
+  „rot“, „Matte Red“), hat diese Farbe; jede andere Spule und jedes Fach bekommt die Farbe der Tabelle im Workflow,
+  die ihrem RGB-Wert am nächsten liegt. Angenommen wird nur derselbe Name, eine rote Spule druckt also nie eine
+  pinke Bestellung, wie nah die RGB-Werte auch liegen. Ist die Farbe nicht geladen, sagt der Workflow per Mail ab;
+  weitere Farben gehören in die Tabelle im Knoten *Freien Drucker zuordnen*.
+- Bambu-Drucker werden für den Plattentyp `BED_TYPE` in `slicer.py` geslict oder für den, den ein Drucker in
+  `PRINTERS` nennt (`"bed_type": "High Temp Plate"` für eine glatte PEI-Platte), mit der Betttemperatur, die eine
+  Platte je Material braucht (`"bed_temps": {"PLA": 65}`). Trag die Platte ein, die wirklich im Drucker liegt: Der
+  X1 Carbon liest sie über einen kleinen QR-Code und hält beim Start an („erkannte Druckplatte stimmt nicht mit der
+  Gcode-Datei überein“), wenn die Datei eine andere nennt.
 - Ein kleines Modell kann die Druckzeit in der Bestätigung falsch umrechnen (gesehen: 6 Minuten als „ca. 1 Stunde“).
   Wem das wichtig ist, bildet den Satz im Knoten *Auftrag merken* und lässt das Modell ihn übernehmen.
 - Die Aufträge stehen in den statischen Daten des Workflows; Statusmails gibt es für Aufträge, die dieser Workflow

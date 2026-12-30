@@ -6,7 +6,7 @@ An [n8n](https://n8n.io) workflow that turns an order mail into a print, end to 
 
 1. An order mail comes in ("a name tag with the text AMPI in purple, PLA, one piece").
 2. A **local model** (Ollama) reads article, text, colour, material, count and order number from it.
-3. n8n asks **AMPI** for its printers and picks a free one that has a matching filament loaded (closest colour).
+3. n8n asks **AMPI** for its printers and picks a free one that has a matching filament loaded (the same colour by name).
 4. A small **bridge** on the AMPI computer builds the name tag (STL) and **slices** it for that printer.
 5. n8n puts the file into **AMPI's print queue** with the order number, the slot or head to print with, and bed
    levelling. AMPI starts it once the plate is confirmed clear.
@@ -98,8 +98,15 @@ Within a minute the queue entry "Bestellung 2026-0001" appears in AMPI and the c
 - The slicer profiles are Linux Flatpak paths. The Snapmaker U1 is sliced by OrcaSlicer with Snapmaker Orca's flattened
   U1 presets, because Snapmaker Orca's own command line (2.4.0) crashed while loading a process preset. The one
   setting OrcaSlicer does not know, `chamber_cooling_mode` (the U1's air purifier), is fixed to strong cooling.
-- The colour is matched against the spool AMPI assigned to a slot first, then against the slot's own colour.
-  An order whose colour is further away than 120 (RGB distance) is declined with a mail.
+- The colour is matched by name: a spool whose name holds a colour word ("Feuerrot" ends in "rot", "Matte Red")
+  is that colour, any other spool or slot is the colour of the workflow's table nearest to its RGB value. Only the
+  same name is accepted, so a red spool never prints a pink order however close the two RGB values are. An order for
+  a colour that is not loaded is declined with a mail; extend the table in the node *Freien Drucker zuordnen* for
+  more colours.
+- Bambu printers are sliced for the plate type `BED_TYPE` in `slicer.py`, or the one a printer names in `PRINTERS`
+  (`"bed_type": "High Temp Plate"` for a smooth PEI plate), with the bed temperature a plate needs per material
+  (`"bed_temps": {"PLA": 65}`). Name the plate that is really in the printer: the X1 Carbon reads it from a small QR
+  code and pauses at the start ("the detected build plate does not match the G-code") when the file names another.
 - A small model may get the print time wrong in the confirmation mail (seen: 6 minutes written as "about an hour").
   Work the sentence out in the node *Auftrag merken* and let the model copy it, if that matters.
 - The orders are kept in the workflow's static data, so the status mails work for orders this workflow took.
