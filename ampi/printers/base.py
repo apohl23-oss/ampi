@@ -7,7 +7,7 @@ import logging
 import math
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable
 
 import aiohttp
@@ -67,6 +67,49 @@ class ControlResult:
         self.ok = True if self.outcome == "confirmed" else None
 
 
+@dataclass(frozen=True)
+class TerminalInfo:
+    """What a driver's manual G-code terminal can do (ADR 0010 §1); ``terminal_info()`` returning None
+    means the printer has no terminal page. ``keepalive``/``emergency_parser``/``marlin_1x_line_number``
+    are None when unknown -- never inferred from a merely non-empty caps dict (D4); an unknown
+    ``marlin_1x_line_number`` is treated as Marlin 1.x by the safety classifier (S4)."""
+
+    family: str  # "marlin" | "klipper" | "reprap"
+    transport: str  # "usb" | "moonraker" | "rrf-http" | "rrf-sbc" | "demo"
+    keepalive: bool | None
+    emergency_parser: bool | None
+    marlin_1x_line_number: bool | None
+    multi_line: bool
+    max_line_length: int
+    max_reply_lines: int
+    simulated: bool = False
+
+
+_TERMINAL_OUTCOMES = ("ok", "error", "timeout", "not_confirmed", "disconnected", "busy", "halted",
+                    "aborted", "superseded")
+
+
+@dataclass
+class TerminalReply:
+    """The outcome of one ``send_terminal`` call (ADR 0010 §1). ``queued`` is a display state only
+    (D21), never an outcome here; ``aborted``/``superseded`` are end-to-end outcomes (D16). A typed
+    emergency stop that was only queued/written maps to ``not_confirmed`` via ``error``, never ``ok``
+    from queueing alone (D19)."""
+
+    outcome: str
+    lines: list[str] = field(default_factory=list)  # every reply line, in wire order
+    error: str = ""  # text for non-ok outcomes (translated by the caller where it owns the wording)
+    elapsed_s: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.outcome not in _TERMINAL_OUTCOMES:
+            raise ValueError(f"outcome must be one of {_TERMINAL_OUTCOMES}")
+
+
+# The terminal extension's sink: direction, text, source, command id, time (ADR 0010 §1, ADR 0011).
+TerminalSink = Callable[[str, str, str, str, float], None]
+
+
 class PrinterDriver(ABC):
     kind = "base"
 
@@ -79,6 +122,22 @@ class PrinterDriver(ABC):
         # Set by snapshot(): when the camera served an old image (e.g. it is asleep), the time it was
         # taken (epoch seconds); None for a live image or when the camera does not tell.
         self.stale_image_time: float | None = None
+        # Manual G-code terminal (ADR 0010 §1, ADR 0011): the terminal extension installs terminal_sink while it
+        # runs, and every line a terminal-capable driver sends or receives goes through _terminal_emit to it. A
+        # driver keeps no terminal log of its own.
+        self.terminal_sink: TerminalSink | None = None
+
+    def _terminal_emit(self, direction: str, text: str, source: str, command_id: str = "") -> None:
+        """Hands one line to terminal_sink(direction, text, source, command_id, time). Returns at once while no
+        sink is installed (the terminal extension is off). Sink exceptions are logged only: a dead browser or
+        extension callback must never break a driver."""
+        sink = self.terminal_sink
+        if sink is None:
+            return
+        try:
+            sink(direction, text, source, command_id, time.time())
+        except Exception:
+            log.exception("%s: terminal sink failed", self.cfg.get("name", "?"))
 
     # --- Lifecycle ----------------------------------------------------
     async def start(self) -> None:
@@ -157,6 +216,45 @@ class PrinterDriver(ABC):
 
     @abstractmethod
     async def heaters_off(self) -> None: ...
+
+    def terminal_info(self) -> TerminalInfo | None:
+        """Terminal descriptor, or None = this printer has no manual G-code terminal (ADR 0010 §1)."""
+        return None
+
+    async def send_terminal(self, line: str, *, command_id: str, timeout: float | None = None,
+                            recheck: Callable[[], str] | None = None) -> TerminalReply:
+        """Sends ONE line the hub took from a safety verdict's normalised_lines (never a blob) and collects
+        every reply line until the command completes (ADR 0010 §1); timeout=None means the driver's
+        per-command table. A second call while one runs returns outcome "busy" at once, before any await
+        (D5). recheck: the driver calls it after it holds its slot or lock and right before it writes; a
+        non-empty result (a "safety.*" or "terminal.*" key) means write nothing and return "aborted" with
+        that key as error (§3 rule b). Drivers and the hub put keys, never prose, into error and into
+        system log entries; the route and the page translate them. Raises NotSupported by default; the
+        text carries no tr() yet on purpose (steps 1-4 add no catalog entries, F1)."""
+        raise NotSupported("This printer has no manual G-code terminal.")
+
+    @property
+    def terminal_quarantined(self) -> bool:
+        """True while an earlier terminal command timed out or lost its reply and nothing has proven yet
+        that it finished (ADR 0010 §3 rule c): send_terminal then refuses new lines with "busy" and the
+        error "terminal.quarantined". Cleared by fresh evidence (reply drained, idle state) or a reconnect."""
+        return False
+
+    @property
+    def terminal_stopped(self) -> bool:
+        """True while a Marlin 1.0 board sits in its old-form stopped state (ADR 0010 §3, D2): only reads
+        and the M999 recovery may be sent. The hub maps it to the classifier state "stopped"."""
+        return False
+
+    def terminal_commands(self) -> frozenset[str] | None:
+        """Upper-case command names the firmware reported (Klipper gcode/commands); None = not known."""
+        return None
+
+    async def terminal_macros(self, max_age_s: float = 60.0) -> frozenset[str] | None:
+        """Upper-case names of user macros that run instead of a built-in command of the same name
+        (Klipper gcode_macro objects, S1), fetched again when the cached list is older than max_age_s; a
+        failed fetch keeps the last list. None = this firmware has no such macros or they are not known."""
+        return None
 
     async def emergency_stop(self) -> EmergencyStopResult:
         """Stops motors and heaters at once (M112), without parking; the firmware needs a restart afterwards.
