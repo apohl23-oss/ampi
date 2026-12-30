@@ -1200,6 +1200,7 @@
   "Export filament library": "Filamentbibliothek exportieren",
   "Filament library saved as {file}.": "Filamentbibliothek gespeichert als {file}.",
   "Export": "Exportieren",
+  "Extension failed to load: {file}": "Erweiterung konnte nicht geladen werden: {file}",
   "{new} new, {updated} updated": "{new} neu, {updated} aktualisiert",
   "{skipped} skipped": "{skipped} übersprungen",
   "material profiles: {materials_new} new, {materials_updated} changed": "Materialprofile: {materials_new} neu, {materials_updated} geändert",

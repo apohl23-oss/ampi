@@ -104,7 +104,8 @@ function renderChat() {
       m.role === "assistant" && m.provider ? h("small", { class: "via" }, m.provider) : null);
     if (m.role !== "assistant") return bubble;
     const row = h("div", { class: "chat-row" }, ampiFigure(m.ok === false ? "bad" : "ok", 34, { face: true, label: false }), bubble);
-    const cards = [m.setup && m.setup.length ? chatSetupCards(m) : null, m.issue ? chatIssueCard(m.issue) : null];
+    const cards = [m.setup && m.setup.length ? chatSetupCards(m) : null, m.issue ? chatIssueCard(m.issue) : null,
+      ...(m.cards || []).map(extCard).filter(Boolean)];   // extension cards (ADR 0011): inactive ones are dropped by extCard
     // Only the latest answer keeps its buttons: once anything follows, the question is answered or overtaken
     const choices = m === last && m.choices ? choiceButtons(m.choices) : null;
     return choices || cards.some(Boolean) ? h("div", { class: "chat-ask" }, row, cards, choices) : row;

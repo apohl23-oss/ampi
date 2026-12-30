@@ -69,11 +69,28 @@ def test_script_tags_keep_document_order():
     assert loaded == external, "browser_scripts() order differs from the tag order in index.html"
 
 
-def test_every_browser_script_starts_with_use_strict():
-    files = sorted(p for p in WEB.rglob("*.js") if p.name != "sw.js")
-    assert files, "no browser script files found"
+def test_every_extension_web_script_wraps_its_code_in_one_iife():
+    # An extension switched off and on again without a page reload loads its scripts a second time;
+    # a top-level const/let/class would throw "already declared" then. So every script of a built-in
+    # extension (ampi/extensions/*/web/*.js) is "use strict"; + blank line + one IIFE: (() => { ... })();
+    files = sorted((WEB.parent / "extensions").glob("*/web/*.js"))
     for path in files:
         text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        assert text.startswith(_STRICT), f"{path.relative_to(WEB.parent.parent).as_posix()}: missing prologue"
+        body = text[len(_STRICT):].strip()
+        assert body.startswith("(() => {") and body.endswith("})();"), (
+            f"{path.relative_to(WEB.parent.parent).as_posix()}: wrap the whole file in one "
+            "IIFE after the '\"use strict\";' prologue: (() => { ... })();")
+
+
+def test_every_browser_script_starts_with_use_strict():
+    files = sorted(p for p in WEB.rglob("*.js") if p.name != "sw.js")
+    # Built-in extensions (ADR 0011): their web/ scripts are page scripts too, loaded later by extensions.js
+    ext_files = sorted((WEB.parent / "extensions").glob("*/web/*.js"))
+    assert files, "no browser script files found"
+    for path in files + ext_files:
+        text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        where = path.relative_to(WEB.parent.parent)
         assert text.startswith(_STRICT), (
-            f"{path.relative_to(WEB).as_posix()}: first line must be '\"use strict\";' "
+            f"{where.as_posix()}: first line must be '\"use strict\";' "
             "followed by one blank line, like app.js (D6)")

@@ -78,6 +78,7 @@ function handle(m) {
       reloadAfterUpdate(m.update);
       S.update = m.update;
       S.lightshow = { ...(m.lightshow || {}), running: !!(m.lightshow && m.lightshow.running) };
+      extensionsMessage(m.extensions || []);   // the list in hello: fresh load, and reconcile after a reconnect
       renderAll();
       lightshowResume();
       renderUpdate();
@@ -165,6 +166,12 @@ function handle(m) {
     case "config":
       configChanged(m.revision);
       break;
+    case "extensions":
+      extensionsMessage(m.extensions);
+      break;
+    case "ext":
+      extMessage(m.key, m.data);
+      break;
   }
 }
 
@@ -217,7 +224,7 @@ async function installUpdate() {
 /* ---------- Sections ---------- */
 const TABS =["overview", "control", "filament", "gcode", "assistant", "care", "events", "settings"];
 function switchTab(tab) {
-  S.tab = TABS.includes(tab) ? tab : "overview";
+  S.tab = TABS.includes(tab) || extByTab(tab) ? tab : "overview";      // ext-<key> tabs of active extensions (extensions.js)
   if (S.chatgpt && S.tab !== "settings") S.chatgpt.stop = true;      // leave the settings: stop polling the sign-in
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === S.tab));
   document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("active", s.id === `tab-${S.tab}`));
@@ -232,6 +239,7 @@ function switchTab(tab) {
     renderChat();
     $("#chat-input").focus();
   }
+  extShow(S.tab);
   renderFab();
   requestAnimationFrame(refreshVisibleCams);          // the images of the tab now on screen, without waiting
   history.replaceState(null, "", `#${S.tab}`);
