@@ -82,9 +82,10 @@ def _refused_reason(text: str) -> str:
 
 @dataclass(frozen=True)
 class TerminalEntry:
-    """One terminal log line (ADR 0010 §1, the single definition; ``ampi.printers.base`` re-exports
-    it): primitives only, so ``dataclasses.asdict()`` and ``to_dict()`` both cross the plugin/JSON
-    boundary unchanged. Ambiguous Klipper/RRF-standalone lines use source "unattributed" (D6/D9)."""
+    """One terminal log line (ADR 0010 §1, the single definition). Drivers never import it: they
+    hand the raw fields to their sink (ADR 0011). Primitives only, so ``dataclasses.asdict()`` and
+    ``to_dict()`` both cross the plugin/JSON boundary unchanged. Ambiguous Klipper/RRF-standalone
+    lines use source "unattributed" (D6/D9)."""
 
     seq: int
     time: float
