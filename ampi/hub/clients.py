@@ -26,15 +26,18 @@ class _ClientsMixin:
                 reply, provider, ok = result["text"], result["provider"], True
                 images, choices = result.get("images") or [], result.get("choices")
                 cards = {k: result[k] for k in ("setup", "issue") if result.get(k)}
+                ext_cards = result.get("cards") or []      # extension cards of this answer (ADR 0011)
             except Exception as exc:
                 reply, provider, ok = tr("The AI is not reachable right now: {error}", error=exc), "", False
-                images, choices, cards = [], None, {}
+                images, choices, cards, ext_cards = [], None, {}, []
         answer = {"role": "assistant", "text": reply, "ts": time.time(), "ok": ok, "provider": provider}
         if images:                                # camera images the assistant looked at, shown with its answer
             answer["images"] = images
         if choices:                               # its question (ask_user): the chat shows the answers as buttons
             answer["choices"] = choices
         answer.update(cards)                      # setup cards and a GitHub draft, shown under the answer
+        if ext_cards:                             # extension cards: the page hands each to its extension
+            answer["cards"] = ext_cards
         self.chat_log.append(answer)
         await self.broadcast({"type": "chat", "message": answer})
         if ok and speak and reply and self.config.get("announce", "speak_chat_replies"):
@@ -81,14 +84,18 @@ class _ClientsMixin:
         for state in self.states.values():
             state.job = (self.jobs.current(state.id) or {}).get("uid", "")
         full = level == "full"
-        return {"type": "hello", "states": [s.to_dict() for s in self.states.values()],
-                "events": list(self.events)[-80:], "chat": list(self.chat_log) if full else [],
-                "pending": [p.to_dict() for p in self.pending.values()] if full else [],
-                "undo": self.undo_list() if full else [],
-                "client": self.client_config(),
-                "spool_questions": self.spool_watch.list() if full else [],
-                "lightshow": self.lightshow.status(),
-                "update": self.updater.status}
+        hello = {"type": "hello", "states": [s.to_dict() for s in self.states.values()],
+                 "events": list(self.events)[-80:], "chat": list(self.chat_log) if full else [],
+                 "pending": [p.to_dict() for p in self.pending.values()] if full else [],
+                 "undo": self.undo_list() if full else [],
+                 "client": self.client_config(),
+                 "spool_questions": self.spool_watch.list() if full else [],
+                 "lightshow": self.lightshow.status(),
+                 "update": self.updater.status}
+        if full:                                  # monitoring pages never learn that an extension runs
+            host = getattr(self, "extensions", None)
+            hello["extensions"] = host.list_entries() if host is not None else []
+        return hello
 
     @staticmethod
     def visible(message: dict, level: str) -> bool:

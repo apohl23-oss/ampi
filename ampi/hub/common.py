@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import re
 import time
@@ -131,3 +133,24 @@ def no_trial(state: PrinterState) -> NotSupported:
     send card, one file at a time – no queue, no AI, no MCP client."""
     return NotSupported(tr("{name}: sending files is a test for now – only you can send, from the send card, one file at "
                            "a time.", name=state.name))
+
+
+STOP_LOCK_WAIT_S = 10.0     # how long stop() waits for a reload in progress before it stops without the lock
+
+
+@contextlib.asynccontextmanager
+async def _held_briefly(lock: asyncio.Lock, timeout: float):
+    """Holds the lock for the block if it can be had within timeout, else runs the block without it: a reload
+    that hangs (a driver whose start never returns) must not keep AMPI from stopping or restarting after an
+    update. Hub._stopping, set before, keeps that reload from starting anything new."""
+    try:
+        await asyncio.wait_for(lock.acquire(), timeout)
+        acquired = True
+    except asyncio.TimeoutError:
+        acquired = False
+        log.warning("stop: a reload is still running after %.0f s; stopping without waiting for it", timeout)
+    try:
+        yield
+    finally:
+        if acquired:
+            lock.release()

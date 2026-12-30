@@ -876,6 +876,26 @@
       "path": "/api/push/devices/{id}/test"
     },
     {
+      "handler": "extension_dispatch",
+      "method": "*",
+      "path": "/api/ext/{key}/{tail}"
+    },
+    {
+      "handler": "extension_dispatch",
+      "method": "*",
+      "path": "/api/ext/{key}"
+    },
+    {
+      "handler": "extension_file",
+      "method": "HEAD",
+      "path": "/ext/{key}/{name}"
+    },
+    {
+      "handler": "extension_file",
+      "method": "GET",
+      "path": "/ext/{key}/{name}"
+    },
+    {
       "handler": "check",
       "method": "HEAD",
       "path": "/api/setup/check"

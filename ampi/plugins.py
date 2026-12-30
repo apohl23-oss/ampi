@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 
 API_VERSION = (1, 1)
 API_VERSION_TEXT = "1.1"
-KINDS = ("printer", "ai", "notify", "tts", "stt", "vision")
+KINDS = ("printer", "ai", "notify", "tts", "stt", "vision", "extension")
 RUNTIMES = ("inprocess", "process")
 # The families ampi/discovery.py names a found device by (its PRIORITY order). A printer block lists the ones it
 # can drive in its manifest's "devices" so the printer search can point at it while it is still switched off.
@@ -51,6 +51,7 @@ RESERVED_FIELD_KEYS: dict[str, tuple[str, ...]] = {
     "tts": (),
     "stt": (),
     "vision": (),
+    "extension": (),
 }
 # Keys a building block may not take, per kind: tts, stt and vision keep a block's settings under its key in their
 # own section (tts.<key>), next to the section's own settings, so a block named like one of those would overwrite it.
@@ -285,6 +286,10 @@ class Manifest:
             raise PluginError("field 'devices' must list each family once")
         if raw_devices and kind != "printer":
             raise PluginError("field 'devices' is only for printer building blocks")
+        if kind == "extension" and fields:
+            raise PluginError("field 'fields' is not allowed for an extension")
+        if kind == "extension" and raw_devices:
+            raise PluginError("field 'devices' is not allowed for an extension")
         raw_runtime = data.get("runtime", ["inprocess"])
         if raw_runtime is None:
             raw_runtime = ["inprocess"]
@@ -292,6 +297,8 @@ class Manifest:
                 or not all(isinstance(item, str) and item in RUNTIMES for item in raw_runtime)
                 or len(set(raw_runtime)) != len(raw_runtime)):
             raise PluginError(f"field 'runtime' must list {' and/or '.join(repr(r) for r in RUNTIMES)}, each once")
+        if kind == "extension" and tuple(raw_runtime) != ("inprocess",):
+            raise PluginError("field 'runtime' of an extension must be ['inprocess']")
         return cls(id=plugin_id, kind=kind, key=key, name=name, version=version, api=api, entry=entry,
                    description=description, author=author, homepage=homepage,
                    permissions=tuple(permissions), fields=tuple(fields), builtin=builtin,
@@ -485,12 +492,14 @@ class Registry:
         self._owners: dict[tuple[str, str], Plugin] | None = None    # set by configure(); None before
 
     def register_builtin(self, manifest: Manifest) -> None:
-        """AMPI's own drivers: always listed and on unless the user turns one off."""
+        """AMPI's own blocks: always listed and on unless the user turns one off -- except extensions,
+        which start switched off even before the first configure() (ADR 0011)."""
         existing = self._plugins.get(manifest.id)
         if existing is not None and existing.source != "builtin":
             log.warning("built-in plugin %s replaces the %s plugin at %s", manifest.id, existing.source,
                         existing.location)
-        self._plugins[manifest.id] = Plugin(manifest=manifest, source="builtin", enabled=True)
+        self._plugins[manifest.id] = Plugin(manifest=manifest, source="builtin",
+                                            enabled=manifest.kind != "extension")
         self._manifest_errors.pop(manifest.id, None)
 
     def plugins(self, kind: str | None = None) -> list[Plugin]:
@@ -571,7 +580,8 @@ class Registry:
         for plugin in self.plugins():
             manifest = plugin.manifest
             choice = settings.get(manifest.id)
-            enabled = plugin.source == "builtin"
+            # Built-ins start on, except extensions: an extension without a stored choice counts as off (ADR 0011).
+            enabled = plugin.source == "builtin" and manifest.kind != "extension"
             if isinstance(choice, dict) and isinstance(choice.get("enabled"), bool):
                 enabled = choice["enabled"]
             plugin.enabled = enabled

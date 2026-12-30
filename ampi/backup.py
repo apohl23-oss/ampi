@@ -40,6 +40,7 @@ from typing import Any
 
 from . import __version__
 from .config import mask_secrets, restore_secrets
+from .extensions import BUILTIN_KEYS
 from .i18n import tr
 from .storage import write_json
 
@@ -52,7 +53,8 @@ PREFIX = "data/"
 CONFIG = "config.json"
 DATABASE = "ampi.db"
 FILES = (CONFIG, DATABASE, "maintenance.json", "colour-catalogue.json")
-FOLDERS = ("queue", "bilder", "lightshow", "plugins", "camera-references")   # queue, event images, music, own blocks, camera references
+# queue, event images, music, own blocks, camera references, extension data
+FOLDERS = ("queue", "bilder", "lightshow", "plugins", "camera-references", "extensions")
 SECRET_FOLDERS = ("auth/chatgpt", "auth/webpush")       # only in a backup with secrets
 SKIP_PARTS = {"__pycache__"}
 SKIP_SUFFIXES = (".tmp", ".lock", ".pyc")
@@ -99,6 +101,8 @@ def _members(folder: Path, secrets: bool) -> list[str]:
             continue
         for path in sorted(base.rglob("*")):
             rel = path.relative_to(folder).as_posix()
+            if not secrets and top == "extensions" and rel.split("/")[1] not in BUILTIN_KEYS:
+                continue          # without secrets only reviewed built-in extension folders go in (ADR 0011)
             if (path.is_file() and not path.is_symlink() and not SKIP_PARTS & set(rel.split("/"))
                     and not rel.endswith(SKIP_SUFFIXES)):
                 out.append(rel)
@@ -123,6 +127,78 @@ def _snapshot(source: Path, target: Path) -> dict[str, int]:
         return counts
     finally:
         dst.close()
+        src.close()
+
+
+def _ext_name_kept(name: str) -> bool:
+    """An ext_ name of a built-in extension: its tables hold no secrets and may travel without secrets."""
+    return any(name.startswith(f"ext_{key}_") for key in BUILTIN_KEYS)
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _scrub_extension_tables(db_path: Path) -> None:
+    """Drops every ext_* table/index of a non-built-in extension from a database copy. A backup without
+    secrets must not carry them: a folder/package extension's tables may hold secrets (design rule of
+    2026-12-30). VACUUM rewrites the file, so dropped rows do not linger in free pages."""
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("PRAGMA secure_delete=ON")
+        rows = conn.execute("SELECT type, name FROM sqlite_master").fetchall()
+        for kind, name in rows:
+            if kind == "table" and name.startswith("ext_") and not _ext_name_kept(name):
+                conn.execute(f"DROP TABLE IF EXISTS {_quote(name)}")
+        for kind, name in rows:      # indexes on other tables that survived with an ext_ name
+            if kind == "index" and name.startswith("ext_") and not _ext_name_kept(name):
+                conn.execute(f"DROP INDEX IF EXISTS {_quote(name)}")
+        conn.commit()
+        conn.execute("VACUUM")
+    finally:
+        conn.close()
+
+
+def _keep_extension_tables(current_db: Path, new_db: Path) -> None:
+    """A restore without secrets keeps the system's own ext_* tables of non-built-in extensions: copy them
+    from the current database over the restored one (which a scrubbed backup does not carry), like
+    SECRET_FOLDERS are kept. Anything the backup itself brought for them is replaced by the local copy."""
+    if not Path(current_db).is_file():
+        return
+    src = sqlite3.connect(current_db)
+    conn = sqlite3.connect(new_db)
+    try:
+        schemas = {row[0]: row[1] for row in src.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL")
+            if row[0].startswith("ext_") and not row[0].startswith("sqlite_") and not _ext_name_kept(row[0])}
+        if not schemas:
+            return
+        for name, sql in schemas.items():
+            conn.execute(f"DROP TABLE IF EXISTS {_quote(name)}")
+            conn.execute(sql)
+            rows = src.execute(f"SELECT * FROM {_quote(name)}")
+            columns = len(rows.description)
+            marks = ", ".join("?" * columns)
+            while chunk := rows.fetchmany(1000):
+                conn.executemany(f"INSERT INTO {_quote(name)} VALUES ({marks})", chunk)
+        for tbl, name, sql in src.execute(
+                "SELECT tbl_name, name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"):
+            if tbl in schemas:
+                conn.execute(f"DROP INDEX IF EXISTS {_quote(name)}")
+                conn.execute(sql)
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'").fetchone() \
+                and src.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                                "AND name = 'sqlite_sequence'").fetchone():
+            for name in schemas:
+                conn.execute("DELETE FROM sqlite_sequence WHERE name = ?", (name,))
+                seq = src.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (name,)).fetchone()
+                if seq is not None:
+                    conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (name, seq[0]))
+        conn.commit()
+    except sqlite3.Error as exc:      # fail the restore before anything is swapped, not after it
+        raise ValueError(tr("The extension tables of this system could not be kept over the restore.")) from exc
+    finally:
+        conn.close()
         src.close()
 
 
@@ -167,8 +243,19 @@ def create(folder: Path, target: Path, *, secrets: bool = True, reason: str = "m
                         except sqlite3.OperationalError:
                             raise                        # busy or locked: a copy now would not be consistent
                         except sqlite3.DatabaseError:    # damaged: kept as it is – a restore needs that the most
+                            if not secrets:             # fail closed: an unscubbed copy could carry secrets
+                                raise ValueError(tr("A backup without secrets was not written: the database "
+                                                      "copy could not be made safe.")) from None
                             warnings.append("ampi.db is damaged and was copied as it is")
                             source = folder / DATABASE
+                        else:
+                            if not secrets:
+                                try:
+                                    _scrub_extension_tables(source)
+                                except sqlite3.Error as exc:
+                                    raise ValueError(tr(
+                                        "A backup without secrets was not written: the database copy "
+                                        "could not be made safe.")) from exc
                     elif rel == CONFIG:
                         raw = (folder / CONFIG).read_bytes()
                         try:
@@ -225,6 +312,8 @@ def _allowed(rel: str, secrets: bool) -> bool:
         return False
     if rel in FILES:
         return True
+    if not secrets and rel.startswith("extensions/"):
+        return len(parts) > 1 and parts[1] in BUILTIN_KEYS
     tops = FOLDERS + (SECRET_FOLDERS if secrets else ())
     return any(rel.startswith(top + "/") for top in tops)
 
@@ -365,9 +454,17 @@ def restore(folder: Path, archive: Path) -> dict[str, Any]:
             _check_database(new / DATABASE)
         if not manifest["secrets"] and (new / CONFIG).is_file():
             _keep_secrets(new / CONFIG, folder / CONFIG)
+        if not manifest["secrets"] and (new / DATABASE).is_file():
+            _keep_extension_tables(folder / DATABASE, new / DATABASE)
         saved = auto_backup(folder, "restore")
         try:
-            _swap(folder, new, old, list(FILES + FOLDERS + (SECRET_FOLDERS if manifest["secrets"] else ())))
+            items = list(FILES + FOLDERS + (SECRET_FOLDERS if manifest["secrets"] else ()))
+            if not manifest["secrets"] and "extensions" in items:
+                # a restore without secrets replaces only the built-in extension folders and keeps the
+                # folders of folder/package extensions on this system, like SECRET_FOLDERS (ADR 0011)
+                at = items.index("extensions")
+                items[at:at + 1] = [f"extensions/{key}" for key in BUILTIN_KEYS]
+            _swap(folder, new, old, items)
         except HalfRestored as exc:
             keep = True                      # old/ holds what could not go back: it must not be deleted
             raise HalfRestored(tr(

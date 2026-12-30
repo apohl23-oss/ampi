@@ -9,10 +9,11 @@ import importlib
 import re
 from pathlib import Path
 
-SPEC = (Path(__file__).resolve().parent.parent / "packaging" / "ampi.spec").read_text(encoding="utf-8")
+SPEC_PATH = Path(__file__).resolve().parent.parent / "packaging" / "ampi.spec"
+SPEC = SPEC_PATH.read_text(encoding="utf-8")
 
 # The modules that register built-in blocks when imported (each calls register_builtin for its blocks)
-REGISTERING = ("ampi.printers", "ampi.llm", "ampi.vision", "ampi.voice", "ampi.webhooks")
+REGISTERING = ("ampi.printers", "ampi.llm", "ampi.vision", "ampi.voice", "ampi.webhooks", "ampi.extensions")
 
 
 def _hidden_imports() -> tuple[set[str], set[str]]:
@@ -44,6 +45,14 @@ def test_every_built_in_building_block_is_in_the_installers():
     missing = sorted(m for m in builtin
                      if m not in modules and not any(m == p or m.startswith(p + ".") for p in packages))
     assert not missing, f"built-in building blocks missing from packaging/ampi.spec hiddenimports: {missing}"
+
+
+def test_the_built_in_extensions_are_in_the_installers():
+    assert "ampi.extensions.terminal" in _hidden_imports()[1]
+    assert '"ampi" / "extensions"' in SPEC and 'glob("*/web/*")' in SPEC      # ampi/extensions/*/web/* as data
+    assert "p.parent.relative_to(ROOT)" in SPEC     # a file's dest is its folder, not the file path itself
+    pyproject = (SPEC_PATH.parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"extensions/*/web/*"' in pyproject
 
 
 def test_the_collected_packages_exist():

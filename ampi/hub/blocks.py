@@ -21,6 +21,9 @@ class _BlocksMixin:
             plugins.REGISTRY.discover(self.data_dir / "plugins")
         except Exception as exc:            # a broken plugin folder may never break AMPI
             log.warning("Looking for building blocks failed: %s", exc)
+        host = getattr(self, "extensions", None)     # a rescan may retry a failed extension start (ADR 0011)
+        if host is not None:
+            host.forget_failures()
 
     def plugins_overview(self) -> dict:
         """What Settings shows under "Building blocks": the plugin API of this AMPI, the folder where the
@@ -43,7 +46,9 @@ class _BlocksMixin:
         if enabled is not None:
             current["enabled"] = bool(enabled)
         if runtime is not None:
-            if plugin.source == "builtin" or runtime not in plugin.manifest.runtime:
+            # extensions always run in AMPI's process, so no runtime choice exists for them (ADR 0011)
+            if (plugin.manifest.kind == "extension" or plugin.source == "builtin"
+                    or runtime not in plugin.manifest.runtime):
                 name = tr_marked(plugin.manifest.name) if plugin.source == "builtin" else plugin.manifest.name
                 raise ValueError(tr("The building block “{name}” cannot run there.", name=name))
             current["runtime"] = runtime
@@ -54,8 +59,10 @@ class _BlocksMixin:
 
     async def rescan_plugins(self) -> dict:
         """Looks for building blocks again: the plugin folder and the installed packages. Nothing is imported,
-        so this stays safe with a plugin a user just copied in."""
-        self._discover_plugins()
+        so this stays safe with a plugin a user just copied in. The discovery itself runs inside the
+        reload transaction (see reload_printers): mutating the live registry while another reload holds
+        the lock would let that reload read a half-configured registry."""
+        self._ext_rescan_pending = True
         await self._plugins_changed()
         return self.plugins_overview()
 

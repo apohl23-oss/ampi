@@ -49,7 +49,7 @@ ampi = "ampi.__main__:main"
 include = ["ampi*"]
 
 [tool.setuptools.package-data]
-ampi = ["web/*", "web/i18n/*", "locales/*"]
+ampi = ["web/*", "web/i18n/*", "locales/*", "extensions/*/web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

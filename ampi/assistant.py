@@ -384,6 +384,8 @@ class Assistant:
         self._found: list[dict] = []        # the last find_printers result, with the values the model never sees
         self._usb: dict = {}                # ... and the USB devices of that search
         self._found_at = 0.0                # when it was searched (a model in a loop must not flood the network)
+        self._cards: list[dict] = []        # extension cards of the current answer (ADR 0011)
+        self._ext_tools: dict = {}          # extension tools snapshotted when the turn started
         self.reachable: bool | None = None   # last check of the active providers (None = not checked yet)
 
     @property
@@ -522,8 +524,30 @@ class Assistant:
         fill the model's context. Keys are English; readable values follow the current language."""
         return assistant_tools.cap_tool_result(await self._run_tool(name, args))
 
+    async def _run_tool_ext(self, name: str, args: dict) -> dict:
+        """Runs a tool of the turn's snapshot. An extension switched off mid-turn has no handler called."""
+        record, tool = self._ext_tools[name]
+        host = getattr(self.hub, "extensions", None)
+        if host is None or host.get(record.key) is not record:
+            return {"error": tr("The extension '{key}' is not running.", key=record.key)}
+        try:
+            result = tool.handler(args)
+            if hasattr(result, "__await__"):
+                result = await result
+        except Exception as exc:
+            return {"error": str(exc)}
+        if isinstance(result, dict) and "card" in result:
+            result = dict(result)
+            cards = getattr(self, "_cards", None)      # instances from before cards existed have none
+            if cards is None:
+                cards = self._cards = []
+            cards.append({"key": record.key, "card": result.pop("card")})
+        return result if isinstance(result, dict) else {"result": result}
+
     async def _run_tool(self, name: str, args: dict) -> dict:
         """Runs a tool call of the model. Keys are English; readable values follow the current language."""
+        if name in getattr(self, "_ext_tools", {}):
+            return await self._run_tool_ext(name, args)
         try:
             if name == "get_queue" and not str(args.get("printer") or "").strip():
                 return queue_entries(self.hub)
@@ -737,7 +761,11 @@ class Assistant:
             raise AIError(tr("No AI provider is active. Set one up under Settings → AI."))
         self._turn = uuid.uuid4().hex[:8]
         system = self.system_prompt()
-        tools = TOOLS if self.settings.get("use_tools", True) else None
+        host = getattr(self.hub, "extensions", None)      # snapshot the extension tools for this turn
+        self._ext_tools = host.snapshot() if host is not None else {}
+        ext_tools = [{"name": tool.name, "description": tool.description, "parameters": tool.parameters}
+                     for _record, tool in self._ext_tools.values()]
+        tools = (TOOLS + ext_tools) if self.settings.get("use_tools", True) else None
         errors = []
         for provider_id in ids:   # order = fallback chain, e.g. local first, cloud as a backup
             name = next(p["name"] for p in self.settings["providers"] if p["id"] == provider_id)
@@ -746,6 +774,7 @@ class Assistant:
             self._choices = None
             self._setups = []
             self._issue = None
+            self._cards = []
             try:
                 provider = self.provider(provider_id)
                 reply = await provider.chat(system, self.history[-12:], text, tools, self.run_tool)
@@ -764,7 +793,11 @@ class Assistant:
                 answer["setup"] = self._setups
             if self._issue:
                 answer["issue"] = self._issue
+            if self._cards:
+                answer["cards"] = list(self._cards)
+            self._ext_tools = {}       # the turn is over: its snapshot must not dispatch in a later turn
             return answer
+        self._ext_tools = {}
         raise AIError(" | ".join(errors))
 
     async def analyze(self, prompt: str, text: str, image: Image | None = None,

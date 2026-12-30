@@ -63,7 +63,7 @@ def make_plugin(folder: Path, name: str, kind: str, key: str | None = None) -> P
 
 
 def test_the_kinds_are_the_contract():
-    assert KINDS == ("printer", "ai", "notify", "tts", "stt", "vision")
+    assert KINDS == ("printer", "ai", "notify", "tts", "stt", "vision", "extension")
 
 
 def test_the_reserved_keys_are_the_contract():
@@ -75,6 +75,7 @@ def test_the_reserved_keys_are_the_contract():
         "tts": (),
         "stt": (),
         "vision": (),
+        "extension": (),
     }
     assert SECRET_FIELD_KEYS == ("access_code", "api_key", "password", "secret")
     assert set(SECRET_FIELD_KEYS) <= config.SECRET_KEYS
@@ -120,6 +121,10 @@ def test_fields_are_allowed_for_every_kind():
         data = manifest_data(id=f"{kind}.beispiel", kind=kind, key=key,
                              fields=[{"key": "model", "label": "Modell"},
                                      {"key": "nozzle_mm", "label": "Düse", "type": "num", "default": 0.4}])
+        if kind == "extension":        # an extension has no fields in this stage (ADR 0011)
+            with pytest.raises(PluginError):
+                Manifest.from_dict(data)
+            continue
         manifest = Manifest.from_dict(data)
         assert manifest.kind == kind
         assert [item.key for item in manifest.fields] == ["model", "nozzle_mm"]
@@ -326,9 +331,10 @@ def test_a_switch_or_a_rescan_resets_the_ai_and_tells_the_browsers(tmp_path, reg
             await hub.rescan_plugins()
         await asyncio.sleep(0)                                # the AI check runs as a task of its own
         assert hub.assistant._providers == {}
-        assert [message["type"] for message in sent] == ["printers", "client"]   # printers first, then the client
-        assert sent[1] == {"type": "client", "client": hub.client_config()}
-        assert sent[1]["client"]["tts_provider"] == "openai"
+        assert [message["type"] for message in sent] == ["printers", "extensions", "client"]
+        assert sent[1] == {"type": "extensions", "extensions": []}   # after the printers, before the client
+        assert sent[2] == {"type": "client", "client": hub.client_config()}
+        assert sent[2]["client"]["tts_provider"] == "openai"
         assert probes == [True]
         await hub.stop()
 

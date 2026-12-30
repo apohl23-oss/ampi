@@ -15,6 +15,8 @@ ICONS = ROOT / "packaging" / "icons"
 datas = [
     (str(ROOT / "ampi" / "web"), "ampi/web"),
     (str(ROOT / "ampi" / "locales"), "ampi/locales"),
+    # the web folders of the built-in extensions (ampi/extensions/*/web/*, ADR 0011)
+    *[(str(p), str(p.parent.relative_to(ROOT))) for p in (ROOT / "ampi" / "extensions").glob("*/web/*") if p.is_file()],
 ]
 
 a = Analysis(
@@ -28,7 +30,8 @@ a = Analysis(
     # that every built-in block is covered.
     hiddenimports=["ampi.installer", "paho.mqtt.client", *collect_submodules("ampi.plugin_process"),
                    *collect_submodules("ampi.printers"), *collect_submodules("ampi.llm"),
-                   "ampi.vision", "ampi.voice_providers", "ampi.notify_formats"],
+                   "ampi.vision", "ampi.voice_providers", "ampi.notify_formats",
+                   "ampi.extensions.terminal"],   # entry module of the built-in terminal extension
     excludes=["tkinter", "pytest"],
     noarchive=False,
 )

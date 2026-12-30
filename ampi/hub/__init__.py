@@ -17,13 +17,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import AsyncIterator
 
-from .. import backup, camera_advisor, costs, fixes, gcode_check, i18n, local_camera, openai_oauth, plugin_process, plugins, policy
+from .. import backup, camera_advisor, costs, extensions, fixes, gcode_check, i18n, local_camera, openai_oauth, \
+    plugin_process, plugins, policy
 from ..assistant import Assistant
 from ..calibrations import CalibrationLog
 from ..camera import CameraFeeds
 from ..colorimetry import ColourCatalogue
 from ..config import MAX_LOCK_REASON, Config
 from ..db import Database
+from ..extensions.host import ExtensionHost
 from ..gcode_check import HEAD_KINDS, analyze, summary_for_ai
 from ..i18n import N_, tr, tr_marked
 from ..lightshow import LightShow
@@ -54,6 +56,8 @@ from ..webhooks import Webhooks
 from ..webpush import WebPush
 
 from .common import (
+    STOP_LOCK_WAIT_S,
+    _held_briefly,
     log,
     MOTION_ACTIONS, UNSAFE_OBJECT_ID, QUIET_ACTIONS,
     JOB_EVENTS, END_EVENTS, CAUGHT_UP,
@@ -125,6 +129,7 @@ class Hub(_QueueMixin, _PrintCostsMixin, _FilesMixin, _EventsMixin, _BlocksMixin
         self.updater = Updater(self)
         self.maintenance = Maintenance(data_dir / "maintenance.json")
         self.assistant = Assistant(self)
+        self.extensions = ExtensionHost(self)      # the running extensions (ADR 0011); created with the hub
         self.setup_jobs = Installer(self.broadcast)    # what the setup assistant installs, one job at a time
         self.pending: dict[str, PendingAction] = {}
         self.setting_undo: dict[str, dict] = {}   # settings the assistant changed, undoable for UNDO_S
@@ -141,37 +146,65 @@ class Hub(_QueueMixin, _PrintCostsMixin, _FilesMixin, _EventsMixin, _BlocksMixin
         # check of the print tells the model, so tree supports are not taken for spaghetti
         self._print_context: OrderedDict[tuple[str, str], dict] = OrderedDict()
         self._stop_epoch = 0          # counts emergency stops: a print being sent while one happens does not start
+        self._stopping = False        # stop() has begun: a reload still holding the lock starts nothing new
+        self._ext_rescan_pending = False   # a rescan waits inside the lock: discovery runs in the transaction
 
     # --- Lifecycle ----------------------------------------------------
     async def start(self) -> None:
         plugin_process.HOSTS.configure(data_dir=self.data_dir, hub=self)
-        self._discover_plugins()
+        self._ext_rescan_pending = True          # discovered inside the first transaction, under the lock
         await self.reload_printers()
         self._tasks.append(asyncio.create_task(self._ticker(), name="ampi-ticker"))
 
     async def stop(self) -> None:
-        self.cancel_chatgpt_login()             # the callback listener of a pending sign-in closes with AMPI
-        if self.setup_jobs.task is not None:    # an installer AMPI started ends with it
-            self.setup_jobs.task.cancel()
-        try:                                    # a running light show sets the lights back while the drivers still run
-            await asyncio.wait_for(self.lightshow.stop(), 3)
-        except Exception:
-            log.debug("light show: not stopped in time", exc_info=True)
-        for task in self._tasks:
-            task.cancel()
-        await self.cameras.stop()               # the feeds use the drivers, so they end before them
-        for driver in list(self.drivers.values()):
-            await driver.stop()
-        self.drivers.clear()
-        await local_camera.stop_all()           # the capture programs of cameras on this computer
-        await plugin_process.HOSTS.stop_all()       # building blocks in their own process end with AMPI
+        self._stopping = True        # a reload holding the lock must not start drivers/extensions any more
+        async with _held_briefly(self._reload_lock, STOP_LOCK_WAIT_S):   # serialised with a reload in progress
+            self.cancel_chatgpt_login()         # the callback listener of a pending sign-in closes with AMPI
+            if self.setup_jobs.task is not None:    # an installer AMPI started ends with it
+                self.setup_jobs.task.cancel()
+            try:                                # a running light show sets the lights back while drivers run
+                await asyncio.wait_for(self.lightshow.stop(), 3)
+            except Exception:
+                log.debug("light show: not stopped in time", exc_info=True)
+            for task in self._tasks:
+                task.cancel()
+            extensions_host = getattr(self, "extensions", None)
+            if extensions_host is not None:
+                await extensions_host.stop_all()    # extensions use the drivers, so they end before them
+            await self.cameras.stop()           # the feeds use the drivers, so they end before them
+            for driver in list(self.drivers.values()):
+                await driver.stop()
+            self.drivers.clear()
+            await local_camera.stop_all()       # the capture programs of cameras on this computer
+            await plugin_process.HOSTS.stop_all()   # building blocks in their own process end with AMPI
 
     async def reload_printers(self) -> None:
         """Brings the drivers in line with the settings. One reload at a time: the loops below wait for drivers
-        to stop, and a second reload in between would find printers gone that its own list still holds."""
+        to stop, and a second reload in between would find printers gone that its own list still holds.
+
+        This is the one serialised transaction of ADR 0011, under _reload_lock: configure the registry, stop
+        the extensions switched off / vanished / changed, reload the drivers, start the switched-on ones,
+        then send the extension list."""
         async with self._reload_lock:
-            await self._reload_printers()
-            await self.cameras.restart()        # a replaced driver: its live camera connects again, viewers stay
+            if getattr(self, "_ext_rescan_pending", False):
+                self._ext_rescan_pending = False
+                self._discover_plugins()        # discovery mutates the registry: only inside the transaction
+            plugins.REGISTRY.configure(self.config.get("plugins"))
+            host = getattr(self, "extensions", None)
+            stopped = await host.stop_unwanted() if host is not None else []
+            if getattr(self, "_stopping", False):
+                return                          # shutdown began: start nothing any more
+            if host is not None and stopped:
+                await host.send_list()          # removals reach the pages before a changed extension restarts
+            try:
+                await self._reload_printers()
+                await self.cameras.restart()    # a replaced driver: its live camera connects again, viewers stay
+            finally:
+                # even when a driver failed to start, the extensions switched on now start and the
+                # pages get the list -- the error then still propagates to the caller as before
+                if host is not None and not getattr(self, "_stopping", False):
+                    await host.start_new()
+                    await host.send_list()
 
     async def _reload_printers(self) -> None:
         plugins.REGISTRY.configure(self.config.get("plugins"))    # which printer types exist right now
@@ -184,19 +217,28 @@ class Hub(_QueueMixin, _PrintCostsMixin, _FilesMixin, _EventsMixin, _BlocksMixin
             # and when its block was found anew or moved between processes (a block in its own process: a new class)
             if (pcfg is None or self.drivers[pid].cfg != pcfg or self._block_reasons.get(pid) != reason
                     or self._block_classes.get(pid) is not driver_class(pcfg)):
-                await self.drivers.pop(pid).stop()
+                old_driver = self.drivers.pop(pid)
+                host = getattr(self, "extensions", None)
+                if host is not None:
+                    await host.driver_removed(pid, old_driver)   # extensions let go before the driver stops
+                await old_driver.stop()
                 self.states.pop(pid, None)
                 self.monitor.forget(pid)
                 self._block_reasons.pop(pid, None)
                 self._block_classes.pop(pid, None)
         for pid, pcfg in wanted.items():
             if pid not in self.drivers:
+                if getattr(self, "_stopping", False):
+                    break                       # shutdown: do not start drivers any more
                 driver = create_driver(copy.deepcopy(pcfg), self._on_state)
                 self.drivers[pid] = driver
                 self.states[pid] = driver.state
                 self._block_reasons[pid] = unavailable_reason(pcfg)
                 self._block_classes[pid] = driver_class(pcfg)
                 await driver.start()
+                host = getattr(self, "extensions", None)
+                if host is not None:
+                    await host.driver_added(pid, driver)         # extensions meet the new driver
         for pid, state in self.states.items():
             info = camera_advisor.reference_info(self.data_dir, pid)
             if info and isinstance(info.get("saved_at"), (int, float)):
