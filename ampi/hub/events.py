@@ -159,7 +159,7 @@ class _EventsMixin:
                 entry = self.queue.printing(event.printer_id)
                 if entry is not None and (not entry["job"] or not event.job or entry["job"] == event.job):
                     event.queue = self._queue_info(entry, entry["done"] + 1)
-            # Counted before anything below waits (the announcement takes seconds): meanwhile the queue's tick would
+            # Counted before anything below waits (a camera picture, a reaction): meanwhile the queue's tick would
             # see a ready printer without a job and stop the queue as if the copy had never shown up
             queued = self._queue_count(event)
         if event.kind in IMAGE_EVENTS and not event.image and not event.catch_up:    # no picture of the past
@@ -181,7 +181,10 @@ class _EventsMixin:
                     job, share, slots, skipped, None if finished else state.layer, heads))
         await self.broadcast({"type": "event", "event": record})
         if self.should_announce(event):
-            await self.say(event.text, severity=event.severity)
+            # Spoken in a task of its own: a voice on another computer takes seconds per line, and a print added
+            # over the REST API answered only once its line was spoken (five orders at once waited for each other).
+            # The order stays: the task takes the voice lock in say() before any task started after it does.
+            asyncio.get_running_loop().create_task(self.say(event.text, severity=event.severity))
         if event.kind == "print_finished" and event.job:
             asyncio.get_running_loop().create_task(self._delete_own_upload(event.printer_id, event.job))
         if event.kind in END_EVENTS:

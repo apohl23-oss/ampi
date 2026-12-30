@@ -318,6 +318,34 @@ def test_the_queue_counts_a_copy_before_its_end_is_announced(tmp_path, monkeypat
         assert seen == ["queue_added", "queue_started", "queue_failed"]
         assert entry["note"] == [e["text"] for e in events if e["kind"] == "print_cancelled"][0]
 
+
+def test_adding_to_the_queue_does_not_wait_for_its_announcement(tmp_path, monkeypatch):
+    # A voice on another computer takes seconds per line: a print added over the REST API answered only once its
+    # line was spoken, and five orders from n8n at once waited for each other (2026-12-30). The lines keep their order.
+    spoken: list[str] = []
+    voice_free = None
+
+    async def slow_voice(tts, text):
+        await voice_free.wait()
+        spoken.append(text)
+        return None
+    monkeypatch.setattr("ampi.hub.events.synthesize", slow_voice)
+
+    async def scenario(hub, printer):
+        nonlocal voice_free
+        voice_free = asyncio.Event()
+        hub.config.data["tts"]["provider"] = "ssh"
+        hub.config.data["announce"]["events"]["queue_added"] = True
+        for name in ("a.gcode", "b.gcode"):
+            await asyncio.wait_for(hub.enqueue("p1", name, GCODE), 2)    # answered while the voice is busy
+        assert spoken == []
+        voice_free.set()
+        await settle()
+        return [e["text"] for e in hub.events if e["kind"] == "queue_added"]
+    added = with_hub(tmp_path, scenario)
+    assert len(added) == 2 and spoken == added
+
+
 def test_queue_over_the_web(tmp_path):
     async def scenario(hub, printer):
         hub.config.data["server"].update(access_token="full-token", read_token="read-token")
