@@ -446,8 +446,9 @@ slot's filament, such as the Snapmaker U1, only in the library.
 Model series in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (also H2D Pro), H2S, H2C and H3C. The series sets the
 build volume for the G-code check and the temperature limits for preheating. The H2 generation and the tool changers
 H3C and P3C report temperatures in a newer format, which AMPI reads; on H2D and H2C both nozzles appear separately
-(right and left). These newer models are implemented after Bambu Studio and ha-bambulab without an own device –
-reports are welcome.
+(right and left), on H3C and P3C the mounted head, each head's own external spool and the humidity of every drying
+zone of the built-in AMS. These newer models are implemented after Bambu Studio and ha-bambulab without an own
+device and checked against testers' reports of a P3C and an H3C – more reports are welcome.
 
 ### FlashForge Creator 5 / 5 Pro
 

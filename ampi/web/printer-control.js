@@ -659,8 +659,15 @@ const activeNozzle = (s) => {
 };
 function slotTag(f) {
   if (f.slot === "ext") return "Ext";
+  const head = /^ext-(\d+)$/.exec(f.slot);          // a SwapTek head's own spool: virtual slot 256 − head
+  if (head) return `Ext${256 - Number(head[1])}`;
   const ams = /^(\d+)-(\d+)$/.exec(f.slot);
-  if (ams) return `${String.fromCharCode(64 + Number(ams[1]))}${ams[2]}`;   // AMS 1 slot 2 → A2
+  if (ams) {
+    const unit = Number(ams[1]);
+    if (unit > 128) return `HT${unit - 128}`;        // AMS HT "129-1" → HT1
+    // AMS 1 slot 2 → A2; the built-in AMS of a tool changer ("33-8") is one unit, its slot number is enough
+    return unit <= 26 ? `${String.fromCharCode(64 + unit)}${ams[2]}` : ams[2];
+  }
   return /^\d+$/.test(f.slot) ? String(Number(f.slot) + 1) : f.label;
 }
 
@@ -724,7 +731,9 @@ function filamentStrip(s) {
   return h("div", { class: "fil-strip", id: "dev-filaments" }, s.filaments.map((f) => {
     const [material, ...rest] = (f.material || "").split(" ");
     const empty = f.present === false || !f.material;
-    return h(pick ? "button" : "div", { class: "fil-tile" + (empty ? " empty" : "") + (s.active_tool && f.label === s.active_tool ? " active" : ""),
+    // the active head's tile: a head of its own (U1) or the tray that feeds it (Bambu tool changers, two nozzles)
+    const feeding = s.active_tool && (f.label === s.active_tool || (f.loaded && f.head === s.active_tool));
+    return h(pick ? "button" : "div", { class: "fil-tile" + (empty ? " empty" : "") + (feeding ? " active" : ""),
       title: [f.label, f.vendor, f.material].filter(Boolean).join(" · "),
       type: pick ? "button" : null, onclick: pick ? () => slotDialog(s, f) : null },
       h("small", {}, slotTag(f)),

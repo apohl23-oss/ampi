@@ -76,7 +76,8 @@ class SpoolWatch:
         changed = asked = False
         now = self.clock()
         for f in state.filaments:
-            if f.slot == "ext" or f.present is None:
+            # External spools report no spool going out or in: the Bambu one ("ext") and a SwapTek head's ("ext-247")
+            if f.slot == "ext" or f.slot.startswith("ext-") or f.present is None:
                 continue
             key = (state.id, f.slot)
             seen = self.slots.get(key)

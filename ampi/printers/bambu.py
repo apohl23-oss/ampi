@@ -61,6 +61,13 @@ JOG_FEED = {"x": 3000, "y": 3000, "z": 900}
 # Sending a print (FTPS upload, then print.project_file as Bambu Studio and ha-bambulab send it in LAN mode)
 SDCARD_URL_MODELS = ("x1", "p1", "a1")      # take file:///sdcard/…; newer models (P2S, H2 …) take ftp:///…
 NO_SEND_MODELS = ("h3", "p3")               # tool changers: ams_mapping also needs the nozzle, not built yet
+# SwapTek tool changers (H3C with 9 heads, P3C with 7), as a tester's H3C reported while printing (firmware
+# 01.01.03.44) and a P3C after a print: device.nozzle.info lists every head by position (addr_id 0 = head 1) with
+# id 16 + position while it is parked and id 0 while it sits on the extruder; head n has its own external spool as
+# virtual slot 256 − n in vir_slot (head 9 printed from 247); the built-in AMS measures humidity per drying zone
+# (zone_info). The top-level nozzle fields do not follow the mounted head (nozzle_temper 35, target 0 while it
+# printed at 220 °C); device.extruder.info does.
+SWAPTEK_MODELS = ("h3", "p3")
 START_ACK_S = 15.0
 # Storage AMPI may list and delete in: where sent files and Bambu Studio's prints land, and the timelapse videos.
 # Never logger, recorder, model, image or ipcam (the printer's own), never subfolders.
@@ -510,23 +517,40 @@ def nozzle_range(tray: dict) -> tuple[int | None, int | None]:
 def ams_climate(units: list) -> list[dict]:
     """The humidity in each AMS that measures it. humidity_raw is the relative humidity in percent (the classic AMS,
     AMS 2 Pro and AMS HT send it); the AMS lite has no sensor and reports 0 % at 0.0 °C. The 1–5 level in "humidity"
-    is left out: sources disagree on which end is dry. dry_time is the drying time left, in minutes."""
+    is left out: sources disagree on which end is dry. dry_time is the drying time left, in minutes. The built-in AMS
+    of the SwapTek tool changers (H3C, P3C) has no unit value but one per drying zone (zone_info, with its slots):
+    one entry per zone then, labelled with the zone's slots when there are several."""
     out = []
     for unit in units:
         if not isinstance(unit, dict):
             continue
-        pct, temp = _num(unit.get("humidity_raw")), _num(unit.get("temp"))
-        pct = int(pct) if pct is not None and 0 < pct <= 100 else None
-        temp = round(temp, 1) if temp is not None and 0 < temp < 120 else None
-        if pct is None:
-            continue
         unit_id = int(_num(unit.get("id"), 0) or 0)
-        dry = _num(unit.get("dry_time"))
         label = (tr("AMS HT {unit}", unit=unit_id - 127) if unit_id >= 128
                  else tr("Built-in AMS") if unit_id >= 32 else tr("AMS {unit}", unit=unit_id + 1))
-        out.append({"id": str(unit_id), "label": label, "humidity_pct": pct, "temp_c": temp,
-                    "dry_min": int(dry) if dry and dry > 0 else 0})
+        zones = [z for z in unit.get("zone_info") or [] if isinstance(z, dict)]
+        if _num(unit.get("humidity_raw")) is not None or not zones:
+            entry = _climate(unit, str(unit_id), label)
+            out += [entry] if entry else []
+            continue
+        for zone in zones:
+            slots = ", ".join(str(int(s) + 1) for s in zone.get("zone_slots") or [] if _num(s) is not None)
+            zone_id = int(_num(zone.get("zone_id"), 0) or 0)
+            entry = (_climate(zone, str(unit_id), label) if len(zones) == 1 else
+                     _climate(zone, f"{unit_id}-{zone_id}", tr("{ams} · slots {slots}", ams=label, slots=slots)))
+            out += [entry] if entry else []
     return out
+
+
+def _climate(source: dict, ident: str, label: str) -> dict | None:
+    """One ams_climate entry from an AMS unit or a drying zone; None without a humidity reading."""
+    pct, temp = _num(source.get("humidity_raw")), _num(source.get("temp"))
+    pct = int(pct) if pct is not None and 0 < pct <= 100 else None
+    temp = round(temp, 1) if temp is not None and 0 < temp < 120 else None
+    if pct is None:
+        return None
+    dry = _num(source.get("dry_time"))
+    return {"id": ident, "label": label, "humidity_pct": pct, "temp_c": temp,
+            "dry_min": int(dry) if dry and dry > 0 else 0}
 
 
 def _tray_label(unit_id: int, tray_id: int) -> str:
@@ -562,6 +586,41 @@ def _loaded_trays(store: dict, extruders: list[dict], heaters: list[Heater]) -> 
     elif now < 16:
         feeds[(now >> 2, now & 3)] = ""
     return feeds
+
+
+def _mounted_head(device: dict) -> str:
+    """The head on a SwapTek tool changer's extruder (see SWAPTEK_MODELS); "" while every head is parked."""
+    for item in (device.get("nozzle") or {}).get("info") or []:
+        position = _num(item.get("addr_id")) if isinstance(item, dict) else None
+        if position is not None and _num(item.get("id")) == 0:
+            return tr("Head {n}", n=int(position) + 1)
+    return ""
+
+
+def _head_spools(slots: list, feeds: dict, active: str) -> list[Filament]:
+    """The external spools of a SwapTek tool changer's heads (vir_slot, see SWAPTEK_MODELS) that name a material.
+    Their slot ids ("ext-247") are none tray_number knows, so AMPI shows them but never sends them to the printer:
+    how ams_filament_setting addresses a virtual slot is not measured yet."""
+    out = []
+    for spool in slots:
+        if not isinstance(spool, dict) or not spool.get("tray_type"):
+            continue
+        ident = int(_num(spool.get("id"), 0) or 0)
+        if not 0 < 256 - ident <= 16:
+            continue
+        # the mounted head's feed: AMS id << 8 | tray, so 247 → (247, tray); 254/255 count as "ext" there
+        head = feeds.get("ext") if ident in (EXTERNAL_TRAY, NO_TRAY) else next(
+            (label for key, label in feeds.items() if isinstance(key, tuple) and key[0] == ident), None)
+        remain = _num(spool.get("remain"))
+        low, high = nozzle_range(spool)
+        out.append(Filament(
+            slot=f"ext-{ident}", label=tr("Head {n} · external spool", n=256 - ident),
+            material=str(spool["tray_type"]), color=_color(spool.get("tray_color")),
+            vendor=str(spool.get("tray_sub_brands") or ""), present=True,
+            remaining=int(remain) if remain is not None and remain >= 0 else None,
+            loaded=head is not None, head=active if head == "" else head or "", rfid=_tray_rfid(spool),
+            nozzle_min=low, nozzle_max=high, **_tray_colors(spool)))
+    return out
 
 
 def map_report(state: PrinterState, store: dict, model: str, now: float | None = None, texts=None) -> None:
@@ -610,6 +669,9 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     extruders = sorted((e for e in (device.get("extruder") or {}).get("info") or [] if isinstance(e, dict)),
                        key=lambda e: int(_num(e.get("id"), 0) or 0))
     heaters = []
+    swaptek = model.startswith(SWAPTEK_MODELS)
+    if swaptek:
+        state.active_tool = _mounted_head(device)
     if len(extruders) > 1:
         # Two nozzles (H2D, H2C): the top-level nozzle fields only show the active one
         for e in extruders:
@@ -619,6 +681,9 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
                 heaters.append(Heater(ident[0], tr_marked(ident[1]), "nozzle", actual, target))
         active = (int(_num((device.get("extruder") or {}).get("state"), 0) or 0) >> 4) & 0xF
         state.active_tool = tr_marked(NOZZLES[active][1]) if active in NOZZLES else ""
+    elif swaptek and extruders and _num(extruders[0].get("temp")) is not None:
+        actual, target = _packed(extruders[0].get("temp"))   # the mounted head, see SWAPTEK_MODELS
+        heaters.append(Heater("nozzle", tr("Nozzle"), "nozzle", actual, target))
     elif "nozzle_temper" in store:
         heaters.append(Heater("nozzle", tr("Nozzle"), "nozzle", _num(store.get("nozzle_temper")),
                               _num(store.get("nozzle_target_temper"))))
@@ -655,6 +720,8 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
             material = str(tray.get("tray_type") or "")
             remain = _num(tray.get("remain"))
             head = feeds.get((unit_id, tray_id))
+            if swaptek and head == "":
+                head = state.active_tool
             low, high = nozzle_range(tray) if material else (None, None)
             filaments.append(Filament(
                 slot=f"{unit_id + 1}-{tray_id + 1}", label=_tray_label(unit_id, tray_id), material=material,
@@ -670,6 +737,8 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
                                   color=_color(external.get("tray_color")), present=True,
                                   loaded=head is not None, head=head or "", nozzle_min=low, nozzle_max=high,
                                   **_tray_colors(external)))
+    if swaptek and not external.get("tray_type"):
+        filaments += _head_spools(store.get("vir_slot") or [], feeds, state.active_tool)
     state.filaments = filaments
     state.ams = ams_climate((store.get("ams") or {}).get("ams") or [])
 

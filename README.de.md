@@ -472,8 +472,10 @@ Bibliothek.
 Modellreihen in AMPI: P1, A1, A1 mini, X1, P2S, P3C, H2D (auch H2D Pro), H2S, H2C und H3C. Die Reihe bestimmt den
 Bauraum für die G-Code-Prüfung und die Temperaturgrenzen beim Vorheizen. Die H2-Generation und die Werkzeugwechsler
 H3C und P3C melden Temperaturen in einem neueren Format, das AMPI ausliest; bei H2D und H2C erscheinen beide Düsen
-einzeln (rechts und links). Diese neueren Modelle sind nach Bambu Studio und ha-bambulab umgesetzt, ohne eigenes
-Gerät – Berichte sind willkommen.
+einzeln (rechts und links), bei H3C und P3C der eingesetzte Kopf, die eigene externe Spule jedes Kopfs und die
+Feuchte jeder Trocknungszone des eingebauten AMS. Diese neueren Modelle sind nach Bambu Studio und ha-bambulab
+umgesetzt, ohne eigenes Gerät, und an Testerberichten eines P3C und eines H3C geprüft – weitere Berichte sind
+willkommen.
 
 ### FlashForge Creator 5 / 5 Pro
 
