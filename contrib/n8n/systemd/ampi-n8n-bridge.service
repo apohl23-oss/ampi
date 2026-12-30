@@ -1,0 +1,12 @@
+[Unit]
+Description=AMPI n8n example: bridge between n8n and this computer (model, slicer, AMPI)
+After=network-online.target
+
+[Service]
+# A Python with Pillow, for example AMPI's own virtual environment. Adjust the paths to where you put contrib/n8n.
+ExecStart=%h/ampi/.venv/bin/python -B %h/ampi-n8n/bridge.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

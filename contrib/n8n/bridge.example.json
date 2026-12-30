@@ -1,0 +1,13 @@
+{
+  "bind_host": "127.0.0.1",
+  "bind_port": 18870,
+  "allowed_client_network": "127.0.0.0/8",
+  "token": "change-me: a long random string, the same as in the n8n credential \"AMPI-Brücke (Modell, Slicer)\"",
+  "ampi_url": "http://127.0.0.1:8770",
+  "ollama_url": "http://127.0.0.1:11434",
+  "model": "qwen3.5:4b",
+  "models": [
+    "qwen3.5:4b"
+  ],
+  "jobs_dir": "~/ampi-n8n/jobs"
+}

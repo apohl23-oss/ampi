@@ -957,6 +957,9 @@ Under **Settings → Webhooks** AMPI sends events to other services: important e
 
 Events of a print also carry its `job` id, those of a queued print a `queue` object (see *Print queue*).
 
+[`contrib/n8n`](contrib/n8n/README.md) shows a complete example: an n8n workflow that reads order mails with a
+local model, slices the part, queues it in AMPI and mails the customer when the webhook reports start and end.
+
 ### MCP server for AI clients
 
 AMPI offers its printers to AI clients such as Claude Code or Claude Desktop as an MCP server at `/mcp`. They can

@@ -1,0 +1,221 @@
+"""Slices an STL for one printer profile: Bambu printers with the Bambu Studio command line (a .gcode.3mf), the
+Snapmaker U1 with Snapmaker Orca's U1 profiles sliced by OrcaSlicer (a plain .gcode, filament 1 = head 1; AMPI maps it
+to the chosen head). All Flatpak.
+
+Snapmaker Orca's own command line (2.4.0 Flatpak) crashed on the test machine while it loaded a process preset, so
+OrcaSlicer 2.5.5 slices with Snapmaker Orca's flattened presets. Their start G-code asks one setting OrcaSlicer does not have,
+chamber_cooling_mode (the U1's air purifier): the branch for strong cooling is put in, as the U1 files Snapmaker Orca
+wrote for PLA have it.
+
+System presets inherit from each other by name; the command line wants complete files, so the chain is resolved
+here and the flattened presets are written next to the job."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import zipfile
+from pathlib import Path
+
+import metadata
+
+SYSTEM = Path.home() / ".var/app/com.bambulab.BambuStudio/config/BambuStudio/system/BBL"
+APP = "com.bambulab.BambuStudio"
+ORCA_APP = "io.github.Snapmaker.Snapmaker_Orca"       # source of the U1 presets
+ORCA_SLICER = "com.orcaslicer.OrcaSlicer"             # slices with them
+
+
+def _orca_system() -> Path:
+    where = subprocess.run(["flatpak", "info", "--show-location", ORCA_APP], capture_output=True, text=True,
+                           check=True).stdout.strip()
+    return Path(where) / "files/share/Snapmaker_Orca/profiles/Snapmaker"
+
+
+_SYSTEMS: dict[str, Path] = {}
+
+
+def system_for(printer: str) -> Path:
+    if PRINTERS[printer].get("slicer") != "orca":
+        return SYSTEM
+    if "orca" not in _SYSTEMS:
+        _SYSTEMS["orca"] = _orca_system()
+    return _SYSTEMS["orca"]
+
+# Edit these two tables for your printers. Printer id in AMPI -> machine and process preset (the names of the
+# slicer's system presets). Only printers listed here are sliced for.
+PRINTERS = {
+    "x1c": {"machine": "Bambu Lab X1 Carbon 0.6 nozzle", "process": "0.24mm Standard @BBL X1C 0.6 nozzle"},
+    "a1-mini-1": {"machine": "Bambu Lab A1 mini 0.4 nozzle", "process": "0.20mm Standard @BBL A1M"},
+    "u1": {"machine": "Snapmaker U1 (0.4 nozzle)", "process": "0.20mm Standard @Snapmaker U1 (0.4 nozzle)",
+           "slicer": "orca"},
+}
+# Filament preset per printer and spool type (vendor and material as AMPI reports them).
+FILAMENTS = {
+    "x1c": {"bambu pla matte": "Bambu PLA Matte @BBL X1C 0.6 nozzle", "pla": "Generic PLA",
+            "petg": "Generic PETG"},
+    "a1-mini-1": {"pla": "Generic PLA @BBL A1M"},
+    "u1": {"pla silk": "Generic PLA Silk @U1 base", "pla": "Snapmaker PLA Basic @U1", "petg": "Generic PETG @U1 base"},
+}
+
+
+def _find(kind: str, name: str, system: Path = SYSTEM) -> Path:
+    path = system / kind / f"{name}.json"
+    if not path.exists():
+        raise FileNotFoundError(f"{kind} preset not found: {name}")
+    return path
+
+
+def resolve(kind: str, name: str, system: Path = SYSTEM) -> dict:
+    data = json.loads(_find(kind, name, system).read_text(encoding="utf-8"))
+    parent = data.get("inherits")
+    if parent:
+        merged = resolve(kind, parent, system)
+        merged.update(data)
+        data = merged
+    data.pop("inherits", None)
+    return data
+
+
+def filament_preset(printer: str, spool_name: str, material: str) -> str:
+    table = FILAMENTS[printer]
+    system = system_for(printer)
+    name = " ".join((spool_name or "").lower().split())
+    for key, preset in table.items():
+        if key in name and _exists("filament", preset, system):
+            return preset
+    for candidate in (table.get(material.lower()), f"Generic {material.upper()}"):
+        if candidate and _exists("filament", candidate, system):
+            return candidate
+    raise ValueError(f"no filament preset for {material} on {printer}")
+
+
+def _exists(kind: str, name: str, system: Path = SYSTEM) -> bool:
+    return (system / kind / f"{name}.json").exists()
+
+
+BED_TYPE = "Textured PEI Plate"   # the plate in the printers (Bambu Studio: last used bed type 4)
+
+
+def slice_stl(stl: Path, printer: str, filament: str, out_dir: Path, colour: str = "", timeout: int = 600) -> dict:
+    if printer not in PRINTERS:
+        raise ValueError(f"no slicer profile for printer {printer}")
+    if PRINTERS[printer].get("slicer") == "orca":
+        return slice_orca(stl, printer, filament, out_dir, colour=colour, timeout=timeout)
+    stl, out_dir = stl.resolve(), out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    presets = PRINTERS[printer]
+    machine = resolve("machine", presets["machine"])
+    process = resolve("process", presets["process"])
+    fil = resolve("filament", filament)
+    process["curr_bed_type"] = BED_TYPE
+    if colour:
+        fil["filament_colour"] = [colour]
+    files = {}
+    for key, data in (("machine", machine), ("process", process), ("filament", fil)):
+        data["from"] = "system"
+        path = out_dir / f"{key}.json"
+        path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        files[key] = path
+    target = out_dir / (stl.stem + ".gcode.3mf")
+    cmd = ["flatpak", "run", "--command=bambu-studio", APP,
+           "--slice", "0", "--allow-newer-file",
+           "--load-settings", f"{files['machine']};{files['process']}",
+           "--load-filaments", str(files["filament"]),
+           "--outputdir", str(out_dir), "--export-3mf", target.name, str(stl)]
+    env = dict(os.environ)
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, cwd=out_dir)
+    (out_dir / "slicer.log").write_text(run.stdout + "\n--- stderr ---\n" + run.stderr, encoding="utf-8")
+    if run.returncode != 0 or not target.exists():
+        raise RuntimeError(f"slicer failed ({run.returncode}): {(run.stderr or run.stdout)[-600:]}")
+    fixed = metadata.complete(target, stl=stl, model=metadata.model_id(SYSTEM, machine),
+                              load_time=float(machine.get("machine_load_filament_time") or 0),
+                              colour=colour or (fil.get("filament_colour") or [""])[0])
+    return {"file": str(target), "size": target.stat().st_size, "completed": fixed, **stats(target)}
+
+
+def slice_orca(stl: Path, printer: str, filament: str, out_dir: Path, colour: str = "", timeout: int = 600) -> dict:
+    """Snapmaker Orca for the U1: the presets flattened next to the job, the STL arranged on the plate, one plain
+    G-code named after the STL. The file prints with filament 1 (head 1); AMPI's map table moves it to the head the
+    order needs."""
+    stl, out_dir = stl.resolve(), out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    system = system_for(printer)
+    presets = PRINTERS[printer]
+    files = {}
+    for key, kind, name in (("machine", "machine", presets["machine"]), ("process", "process", presets["process"]),
+                            ("filament", "filament", filament)):
+        data = resolve(kind, name, system)
+        data["from"] = "User"
+        data["instantiation"] = "true"
+        if key == "filament" and colour:
+            data["filament_colour"] = [colour]
+        if key == "machine":
+            data["machine_start_gcode"] = _purifier_branch(data["machine_start_gcode"])
+        path = out_dir / f"{key}.json"
+        path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        files[key] = path
+    before = set(out_dir.glob("*.gcode"))
+    cmd = ["flatpak", "run", ORCA_SLICER, "--slice", "0", "--arrange", "1",
+           "--load-settings", f"{files['machine']};{files['process']}",
+           "--load-filaments", str(files["filament"]),
+           "--outputdir", str(out_dir), str(stl)]
+    run = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=dict(os.environ), cwd=out_dir)
+    (out_dir / "slicer.log").write_text(run.stdout + "\n--- stderr ---\n" + run.stderr, encoding="utf-8")
+    made = sorted(set(out_dir.glob("*.gcode")) - before, key=lambda p: p.stat().st_mtime)
+    if run.returncode != 0 or not made:
+        raise RuntimeError(f"slicer failed ({run.returncode}): {(run.stderr or run.stdout)[-600:]}")
+    target = out_dir / (stl.stem + ".gcode")
+    made[-1].replace(target)
+    return {"file": str(target), "size": target.stat().st_size, "completed": {}, **gcode_stats(target)}
+
+
+def _purifier_branch(gcode):
+    """Puts the strong-cooling branch of the {if chamber_cooling_mode==...} block in its place."""
+    text = gcode[0] if isinstance(gcode, list) else gcode
+    block = re.search(r"\{if chamber_cooling_mode==0\}.*?\{elsif chamber_cooling_mode==2\}(.*?)\{else\}.*?\{endif\}",
+                      text, re.S)
+    if block:
+        text = text[:block.start()] + block.group(1) + text[block.end():]
+    if "chamber_cooling_mode" in text:
+        raise RuntimeError("the U1 start G-code asks chamber_cooling_mode in a way this script does not know")
+    return [text] if isinstance(gcode, list) else text
+
+
+def gcode_stats(path: Path) -> dict:
+    """Print time and filament from the slicer's comments at the end of a plain G-code file."""
+    with path.open("rb") as fh:
+        fh.seek(max(0, path.stat().st_size - 60000))
+        tail = fh.read().decode("utf-8", "replace")
+    with path.open("rb") as fh:
+        head = fh.read(60000).decode("utf-8", "replace")
+    text = head + tail
+    result = {"print_minutes": None, "filament_g": None, "has_gcode": True}
+    m = re.search(r"estimated printing time[^=:]*[=:]\s*((?:\d+d\s*)?(?:\d+h\s*)?(?:\d+m\s*)?(?:\d+s)?)", text)
+    if m:
+        parts = dict((unit, int(num)) for num, unit in re.findall(r"(\d+)([dhms])", m.group(1)))
+        seconds = parts.get("d", 0) * 86400 + parts.get("h", 0) * 3600 + parts.get("m", 0) * 60 + parts.get("s", 0)
+        result["print_minutes"] = round(seconds / 60)
+    g = re.search(r"total filament (?:used|weight) \[g\]\s*[=:]\s*([\d.]+)", text) or \
+        re.search(r"filament used \[g\]\s*[=:]\s*([\d.]+)", text)
+    if g:
+        result["filament_g"] = round(float(g.group(1)), 1)
+    return result
+
+
+def stats(path: Path) -> dict:
+    """Print time and filament from the sliced 3MF (Metadata/slice_info.config)."""
+    result = {"print_minutes": None, "filament_g": None}
+    with zipfile.ZipFile(path) as zf:
+        names = zf.namelist()
+        if "Metadata/slice_info.config" in names:
+            text = zf.read("Metadata/slice_info.config").decode("utf-8", "replace")
+            m = re.search(r'key="prediction" value="([\d.]+)"', text)
+            if m:
+                result["print_minutes"] = round(float(m.group(1)) / 60)
+            g = re.search(r'key="weight" value="([\d.]+)"', text)
+            if g:
+                result["filament_g"] = round(float(g.group(1)), 1)
+        result["has_gcode"] = any(n.endswith(".gcode") for n in names)
+    return result

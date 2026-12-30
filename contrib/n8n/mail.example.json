@@ -1,0 +1,9 @@
+{
+  "hosts": [
+    "127.0.0.1"
+  ],
+  "port": 2525,
+  "folder": "~/ampi-n8n/mail",
+  "order_address": "bestellung@druckerei.example",
+  "webhook": "http://127.0.0.1:5678/webhook/ampi-bestellung"
+}

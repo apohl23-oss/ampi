@@ -1,0 +1,12 @@
+[Unit]
+Description=AMPI n8n example: local mail inbox for order mails
+After=network-online.target
+
+[Service]
+# The standard library is enough here. Adjust the paths to where you put contrib/n8n.
+ExecStart=/usr/bin/python3 -B %h/ampi-n8n/mailinbox.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

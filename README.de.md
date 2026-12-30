@@ -1013,6 +1013,10 @@ oder alle.
 Ereignisse eines Drucks tragen zusätzlich seine `job`-ID, die eines eingereihten Drucks ein `queue`-Objekt (siehe
 *Warteschlange*).
 
+[`contrib/n8n`](contrib/n8n/README.de.md) zeigt ein vollständiges Beispiel: einen n8n-Workflow, der Bestell-Mails
+mit einem lokalen Modell liest, das Teil slicen lässt, es in AMPIs Warteschlange stellt und der Kundin schreibt,
+wenn der Webhook Start und Ende meldet.
+
 ### MCP-Server für KI-Clients
 
 AMPI bietet seine Drucker KI-Clients wie Claude Code oder Claude Desktop als MCP-Server unter `/mcp` an. Sie können
