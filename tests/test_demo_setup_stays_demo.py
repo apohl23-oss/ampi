@@ -78,7 +78,7 @@ def test_the_demo_octoprint_driver_prints_g_code_and_leaves_the_heaters_alone():
         await driver.resume()
         assert driver.state.status == "printing"
         await driver.cancel()
-        assert driver.state.status == "standby" and driver.state.progress is None
+        assert driver.state.status == "cancelled" and driver.state.progress is None
         for call in (driver.set_temperature("tool0", 200), driver.set_fan("fan", 1.0), driver.heaters_off()):
             with pytest.raises(NotSupported):
                 await call

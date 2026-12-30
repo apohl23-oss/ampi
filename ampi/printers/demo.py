@@ -20,7 +20,7 @@ from pathlib import Path
 from ..gcode_check import model_info
 from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Calibration, Heater, PrintObject
-from .bambu import SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report, start_trays
+from .bambu import CANCEL_ERRORS, SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report, start_trays
 from .bambu_files import PlateObjects, read_plate
 from .base import (GCODE_ONLY, EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, build_plates,
                    calibration_label, calibration_rows_value, check_speed, check_target, plate_label)
@@ -248,6 +248,7 @@ class DemoPrinter(PrinterDriver):
         self.model_s = self.total_s
         self.sent: dict[str, bytes] = {}      # files AMPI sent: they print in SENT_JOB_S, then finish, and download
         self.short = self.finished = False    # the running print is one AMPI sent / it has finished
+        self.cancelled = False                # the last print was cancelled: shown until the next one starts
         # A sent print on a demo Bambu printer: the trays its start chose and the plate it prints – what a real one's
         # report and print file tell print_usage. The plate is read from the sent file once, when the hub asks.
         self.sent_trays: dict[int, str] = {}
@@ -391,7 +392,8 @@ class DemoPrinter(PrinterDriver):
 
     def _moonraker(self) -> None:
         progress = self._progress()
-        state = "paused" if self.active and self.paused else "printing" if self.active else "standby"
+        state = ("paused" if self.active and self.paused else "printing" if self.active
+                 else "cancelled" if self.cancelled else "standby")    # Klipper keeps "cancelled" until the next print
         u1 = self.model == "u1"
         heads = {f"extruder{'' if i == 0 else i}": self._target(f"extruder{'' if i == 0 else i}",
                                                                  (245 if i == 1 else 0) if u1 else 250)
@@ -399,7 +401,7 @@ class DemoPrinter(PrinterDriver):
         status = {
             "webhooks": {"state": "shutdown" if self.halted else "ready",
                          "state_message": "Emergency stop" if self.halted else ""},
-            "print_stats": {"state": state, "filename": self.filename if self.active else "",
+            "print_stats": {"state": state, "filename": self.filename if self.active or self.cancelled else "",
                             "print_duration": progress * self.total_s, "filament_used": progress * 41000,
                             "message": "", "info": {"current_layer": int(progress * 240), "total_layer": 240}},
             "display_status": {"progress": progress}, "virtual_sdcard": {"progress": progress},
@@ -473,14 +475,16 @@ class DemoPrinter(PrinterDriver):
     def _bambu(self) -> None:
         progress = self._progress()
         gcode_state = ("PAUSE" if self.active and self.paused else "RUNNING" if self.active
-                       else "FINISH" if self.finished else "IDLE")
+                       else "FINISH" if self.finished else "FAILED" if self.cancelled else "IDLE")
         nozzle = self._target("nozzle", 220)
         bed = self._target("bed", 60)
         self._swap()
         runout = self.scenario == "alert" and self.active and self.paused       # until somebody resumes the print
         store = {
-            "gcode_state": gcode_state, "print_error": RUNOUT_ERROR if runout else 0,
-            "subtask_name": self.filename if self.active or self.finished else "",
+            # A cancel is FAILED with Bambu's cancel code, as the X1C and the A1 mini report it (bambu.CANCEL_ERRORS)
+            "gcode_state": gcode_state,
+            "print_error": RUNOUT_ERROR if runout else CANCEL_ERRORS[0] if self.cancelled else 0,
+            "subtask_name": self.filename if self.active or self.finished or self.cancelled else "",
             "mc_percent": 100 if self.finished else round(progress * 100),
             "mc_remaining_time": 0 if self.finished else round((1 - progress) * self.total_s / 60),
             "gcode_start_time": str(int(time.time() - progress * self.total_s)),
@@ -550,7 +554,7 @@ class DemoPrinter(PrinterDriver):
         self.publish()
 
     async def cancel(self) -> None:
-        self.active, self.paused, self.finished = False, False, False
+        self.active, self.paused, self.finished, self.cancelled = False, False, False, True
         self.skipped.clear()
         self.refresh()
         self.publish()
@@ -565,7 +569,7 @@ class DemoPrinter(PrinterDriver):
     async def firmware_restart(self) -> None:
         if self.model not in KLIPPER_MODELS:
             await super().firmware_restart()
-        self.halted = False
+        self.halted = self.cancelled = False       # Klipper's restart starts print_stats afresh
         self._changed()
 
     async def snapshot(self) -> tuple[bytes, str] | None:
@@ -756,7 +760,7 @@ class DemoPrinter(PrinterDriver):
                           plate: int | None = None, flow_cali: bool = False) -> None:
         if self.state.status in ACTIVE:
             raise PrinterError(tr("The printer is already printing."))
-        self.filename, self.active, self.paused, self.finished = filename, True, False, False
+        self.filename, self.active, self.paused, self.finished, self.cancelled = filename, True, False, False, False
         self.progress0, self.started, self.scenario = 0.0, time.time(), "printing"
         self.short = filename in self.sent
         self.total_s = SENT_JOB_S * SPEED if self.short else self.model_s
@@ -899,7 +903,8 @@ class DemoMarlinPrinter(PrinterDriver):
 
     async def cancel(self) -> None:
         self._printing = self._paused = False
-        self.state.status, self.state.filename, self.state.progress = "standby", "", None
+        # Like the real driver after its confirming M27: "cancelled" until the next print, the file name cleared
+        self.state.status, self.state.filename, self.state.progress = "cancelled", "", None
         self._set_temps()
         self.publish()
 
@@ -993,7 +998,7 @@ class DemoOctoPrintPrinter(PrinterDriver):
 
     async def cancel(self) -> None:
         self._printing = self._paused = False
-        self.state.status, self.state.filename, self.state.progress = "standby", "", None
+        self.state.status, self.state.filename, self.state.progress = "cancelled", "", None
         self.state.elapsed_s = self.state.remaining_s = None
         self.publish()
 
