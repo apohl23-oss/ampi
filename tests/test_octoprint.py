@@ -196,7 +196,7 @@ def test_state_mapping_flags_table():
     state = state_from(pausing, job_payload("Pausing"))
     assert (state.status, state.message) == ("busy", "Pausing")
     cancelling = printer_payload(text="Cancelling", operational=True, cancelling=True)
-    assert state_from(cancelling, job_payload()).status == "busy"
+    assert state_from(cancelling, job_payload()).status == "unknown"       # neither an end nor a start
     error = printer_payload(text="Printer halted", operational=True, error=True)
     state = state_from(error, job_payload(error="boom"))
     assert (state.status, state.error) == ("error", "Printer halted")

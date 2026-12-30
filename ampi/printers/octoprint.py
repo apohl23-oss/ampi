@@ -46,12 +46,17 @@ def _time(value) -> float | None:
     return number if number is not None and number >= 0 else None
 
 
+# AMPI's accepted cancel counts for the end of the print within this time (OctoPrint ends a cancel in seconds)
+CANCEL_WINDOW_S = 120.0
+
+
 # --- Pure mapping: payloads -> PrinterState (unit-testable without HTTP) -------------------------
 
 def map_status(printer: dict, job: dict, previous: str = "") -> tuple[str, str, str]:
     """(status, message, error) from /api/printer's state.flags, per the documented precedence.
 
-    flags closedOrError/error -> error; cancelling/pausing -> busy; printing -> printing; paused -> paused;
+    flags closedOrError/error -> error; cancelling -> unknown (neither an end nor a start: the monitor compares the
+    next known status with the last one, as for Marlin, B15); pausing -> busy; printing -> printing; paused -> paused;
     operational but not ready (heating, homing, ...) -> busy; operational and ready -> standby. When the
     flags carry no usable answer the job's state string is the fallback, and a string AMPI does not know
     becomes busy with the text kept verbatim -- never a status outside model.STATUSES.
@@ -64,7 +69,7 @@ def map_status(printer: dict, job: dict, previous: str = "") -> tuple[str, str, 
         if flags.get("closedOrError") or flags.get("error"):
             return "error", text or job_error, text or job_error
         if flags.get("cancelling"):
-            return "busy", text, ""
+            return "unknown", text, ""
         if flags.get("paused"):
             return "paused", "", ""
         if flags.get("pausing"):
@@ -77,7 +82,7 @@ def map_status(printer: dict, job: dict, previous: str = "") -> tuple[str, str, 
         # never keep the previous status forever -- only then to busy
     word = str(job.get("state") or "") if isinstance(job, dict) else ""
     known = {"Printing": "printing", "Paused": "paused", "Operational": "standby",
-             "Cancelling": "busy", "Pausing": "busy", "Error": "error", "Offline": "error"}
+             "Cancelling": "unknown", "Pausing": "busy", "Error": "error", "Offline": "error"}
     if word in known:
         return known[word], text or job_error, (text or job_error) if known[word] == "error" else ""
     return "busy", word or text, ""
@@ -109,11 +114,16 @@ def _job_file(job: dict) -> dict:
 
 
 def apply_state(state: PrinterState, printer: dict, job: dict, *, previous_status: str = "",
-                had_job: bool = False, not_operational: bool = False) -> None:
+                had_job: bool = False, not_operational: bool = False, cancel_requested: bool = False) -> None:
     """Fills a PrinterState from one /api/printer + /api/job pair. Pure: no I/O, no publishing.
 
     not_operational: /api/printer answered 409 (printer not operational): keep the previous status for
     this poll (busy when no job is running), with the not-operational message.
+    cancel_requested: AMPI sent a cancel that OctoPrint accepted, and its end has not been reported yet.
+
+    OctoPrint's API has no cancelled state: after a cancel it is operational and ready, as after a finished
+    print. The ready state of a job is therefore cancelled (for one poll) after cancelling, after a pause (a
+    paused print cannot finish) or after AMPI's own cancel, and complete only after printing.
     """
     status, message, error = map_status(printer, job, previous_status)
     file = _job_file(job)
@@ -122,6 +132,8 @@ def apply_state(state: PrinterState, printer: dict, job: dict, *, previous_statu
         if status != "busy" and previous_status not in ACTIVE and not file:
             status = "busy"
         message, error = tr("The printer is not operational."), ""
+    elif status == "standby" and had_job and (cancel_requested or previous_status in ("unknown", "paused")):
+        status = "cancelled"          # one publish cycle, like complete below
     elif status == "standby" and previous_status == "printing" and had_job:
         status = "complete"           # one publish cycle, then the next poll reports standby again
     state.status = status
@@ -294,6 +306,7 @@ class OctoPrintPrinter(PrinterDriver):
         self._version: dict = {}
         self._last: tuple[dict, dict] | None = None
         self._had_job = False
+        self._cancel_sent_at: float | None = None     # when OctoPrint accepted AMPI's cancel (monotonic)
         self._published: dict | None = None
         self._published_at = 0.0
 
@@ -367,7 +380,7 @@ class OctoPrintPrinter(PrinterDriver):
         try:
             while True:
                 await self._poll_once()
-                interval = 2.0 if self.state.status in ACTIVE else 5.0
+                interval = 2.0 if self.state.status in (*ACTIVE, "unknown") else 5.0
                 await asyncio.sleep(interval)
         except _AuthFailed:
             self.set_offline(tr_marked(AUTH_TEXT))
@@ -385,15 +398,18 @@ class OctoPrintPrinter(PrinterDriver):
         printer = printer or {}
         self._last = (printer, job)
         previous = self.state.status
+        cancel = self._cancel_sent_at is not None and time.monotonic() - self._cancel_sent_at < CANCEL_WINDOW_S
         apply_state(self.state, printer, job, previous_status=previous, had_job=self._had_job,
-                    not_operational=not_operational)
+                    not_operational=not_operational, cancel_requested=cancel)
+        if self.state.status == "cancelled" or not cancel:
+            self._cancel_sent_at = None          # reported (or too old to belong to this print)
         file = _job_file(job)
         progress = job.get("progress") if isinstance(job.get("progress"), dict) else {}
         # OctoPrint 2.0.3 reports file.name == null while printing (E2E), so latch job activity from
         # the mapped ACTIVE status / previous status / completion / job state, not the filename alone.
-        self._had_job = bool(self.state.status in ACTIVE or previous in ACTIVE or file.get("name")
+        self._had_job = bool(self.state.status in (*ACTIVE, "unknown") or previous in ACTIVE or file.get("name")
                              or file.get("display") or _num(progress.get("completion")) is not None
-                             or str(job.get("state") or "") in ("Printing", "Paused", "Pausing"))
+                             or str(job.get("state") or "") in ("Printing", "Paused", "Pausing", "Cancelling"))
         self.state.online = True
         snapshot = dataclasses.asdict(self.state)
         snapshot.pop("updated", None)
@@ -403,8 +419,8 @@ class OctoPrintPrinter(PrinterDriver):
             self.publish()
 
     def refresh(self) -> None:
-        if self.state.status == "complete":
-            return      # the complete report is one publish cycle; a refresh must not cancel it
+        if self.state.status in ("complete", "cancelled"):
+            return      # the end report is one publish cycle; a refresh must not undo it
         if self._last:
             printer, job = self._last
             apply_state(self.state, printer, job, previous_status=self.state.status, had_job=self._had_job)
@@ -474,6 +490,7 @@ class OctoPrintPrinter(PrinterDriver):
 
     async def cancel(self) -> None:
         await self._job_command({"command": "cancel"}, tr("cancel"))
+        self._cancel_sent_at = time.monotonic()  # its end is a cancel even if the cancelling flag goes unseen
 
     async def set_temperature(self, heater_id: str, target: float) -> None:
         raise NotSupported(tr("This printer's heaters cannot be set from AMPI."))
