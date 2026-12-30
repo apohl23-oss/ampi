@@ -24,9 +24,10 @@ from ..model import (ACTIVE, SPEED_MODES, Alert, Calibration, Fan, Filament, Hea
                      speed_level_for)
 from ..speech import farbname
 from .bambu import SLOT_COLORS
+from .base import (CALIBRATION_READY, GCODE_ONLY, PrinterDriver, PrinterError, TerminalInfo, TerminalReply,
+                   calibration_label, check_speed, check_target, url_frames)
 from .moonraker_sensors import CHAMBER_WORDS, _is_chamber, _pretty, can_move, free_sensors, mcu_summaries
-from .base import (CALIBRATION_READY, GCODE_ONLY, PrinterDriver, PrinterError, calibration_label, check_speed,
-                   check_target, url_frames)
+from .moonraker_terminal import MoonrakerTerminal
 
 log = logging.getLogger(__name__)
 
@@ -915,6 +916,7 @@ class MoonrakerPrinter(PrinterDriver):
         self._totals: dict | None = None              # Moonraker's job history totals (/server/history/totals)
         self._totals_task: asyncio.Task | None = None
         self._job_state = ""                          # print_stats.state of the last report, to see a print end
+        self._term = MoonrakerTerminal(self)        # manual terminal: shared ownership lock, attribution, store
 
     @property
     def _headers(self) -> dict:
@@ -978,6 +980,7 @@ class MoonrakerPrinter(PrinterDriver):
         while True:
             await self._wait_klippy_ready()
             objects = (await self._request("GET", "/printer/objects/list"))["result"]["objects"]
+            self._term.set_macros_from_objects(objects)   # gcode_macro names for the terminal (ADR 0010 S1)
             await self._read_machine(objects)
             await self._load_totals()
             await self._detect_camera()
@@ -1076,6 +1079,7 @@ class MoonrakerPrinter(PrinterDriver):
         session = await self._ensure_session()
         async with session.ws_connect(self.ws_url, headers=self._headers, heartbeat=30) as ws:
             self._ws = ws
+            self._term.clear_quarantine()           # a reconnect is a new generation (D7)
             try:
                 return await self._listen(ws, objects)
             finally:
@@ -1112,10 +1116,7 @@ class MoonrakerPrinter(PrinterDriver):
                     _merge(self._status.setdefault(obj, {}), values)
                 self._apply()
             elif method == "notify_gcode_response":
-                if self._flow_run is not None:        # what FLOW_CALIBRATE says decides its result
-                    lines = self._flow_run["lines"]
-                    lines.extend(str(line) for line in data.get("params") or [])
-                    del lines[:-FLOW_LINES]
+                self._term.on_gcode_response(data.get("params") or [])   # window owner or unattributed (D6)
             elif method == "notify_proc_stat_update":      # Moonraker sends it every second, unasked
                 host = host_summary((data.get("params") or [None])[0])
                 if host_changed(self.state.host, host):
@@ -1288,6 +1289,8 @@ class MoonrakerPrinter(PrinterDriver):
         if not self._flow_offered():
             return await super().calibrate(kind, target, plate)
         name = self.state.name
+        if self._term.manual_running:
+            raise PrinterError(tr("{name}: a calibration is running already.", name=name))   # existing catalogued text (no new tr in this step)
         if kind != "flow_dynamics":
             raise PrinterError(tr("{name} offers no such calibration. Offered: {offered}", name=name,
                                   offered=calibration_label("flow_dynamics")))
@@ -1487,8 +1490,32 @@ class MoonrakerPrinter(PrinterDriver):
     # --- Commands -----------------------------------------------------
     async def gcode(self, script: str, timeout: float = GCODE_TIMEOUT_S) -> None:
         # Moonraker answers only when the G-code has finished, so the limit has to cover its run time.
-        await self._request("POST", "/printer/gcode/script", params={"script": script},
-                            timeout=aiohttp.ClientTimeout(total=timeout))
+        # Every internal caller takes the shared ownership lock (D6), so its responses are attributed
+        # to it and never mix with a manual terminal command's.
+        async with self._term.owned("flow" if self._flow_run is not None else "internal"):
+            for script_line in str(script).splitlines():
+                if script_line.strip():
+                    self._terminal_emit("sent", script_line.strip(), "ampi-poll")
+            await self._request("POST", "/printer/gcode/script", params={"script": script},
+                                timeout=aiohttp.ClientTimeout(total=timeout))
+
+    # --- Manual G-code terminal (ADR 0010 section 3; logic in moonraker_terminal.py) -------------------
+    def terminal_info(self) -> TerminalInfo | None:
+        return self._term.info()
+
+    async def send_terminal(self, line: str, *, command_id: str, timeout: float | None = None,
+                            recheck=None) -> TerminalReply:
+        return await self._term.send(line, command_id=command_id, timeout=timeout, recheck=recheck)
+
+    @property
+    def terminal_quarantined(self) -> bool:
+        return self._term.quarantined
+
+    def terminal_commands(self) -> frozenset[str] | None:
+        return self._term.commands()
+
+    async def terminal_macros(self, max_age_s: float = 60.0) -> frozenset[str] | None:
+        return await self._term.macros(max_age_s)
 
     async def pause(self) -> None:
         await self._print_control("pause")
