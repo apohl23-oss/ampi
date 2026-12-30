@@ -1,0 +1,34 @@
+name: CI retry
+
+# GitHub cancels a queued job that no hosted runner takes within about 15 minutes (macOS above all). Such a job ran
+# no step and says nothing about the code: .github/scripts/ci_retry.py puts exactly those jobs back into the queue,
+# at most three times. A real failure leaves the run red and untouched.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write          # re-run the failed jobs of a CI run
+  checks: read            # read a job's annotations (GitHub's "not acquired by Runner" note)
+  contents: read          # check out the script
+
+concurrency:
+  group: ci-retry-${{ github.event.workflow_run.id }}
+
+jobs:
+  retry:
+    # Red runs of this repository only: a pull request from a fork stays its author's business.
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 180    # three retries, each a pause plus up to 45 minutes
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/ci_retry.py "$RUN_ID"
+        env:
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          GITHUB_TOKEN: ${{ github.token }}
