@@ -56,7 +56,9 @@ def map_status(printer: dict, job: dict, previous: str = "") -> tuple[str, str, 
     """(status, message, error) from /api/printer's state.flags, per the documented precedence.
 
     flags closedOrError/error -> error; cancelling -> unknown (neither an end nor a start: the monitor compares the
-    next known status with the last one, as for Marlin, B15); pausing -> busy; printing -> printing; paused -> paused;
+    next known status with the last one, as for Marlin, B15); pausing -> unknown too (a resume pressed while
+    pausing goes back to printing without a pause, and printing -> busy -> printing would count as a new print);
+    printing -> printing; paused -> paused;
     operational but not ready (heating, homing, ...) -> busy; operational and ready -> standby. When the
     flags carry no usable answer the job's state string is the fallback, and a string AMPI does not know
     becomes busy with the text kept verbatim -- never a status outside model.STATUSES.
@@ -73,7 +75,7 @@ def map_status(printer: dict, job: dict, previous: str = "") -> tuple[str, str, 
         if flags.get("paused"):
             return "paused", "", ""
         if flags.get("pausing"):
-            return "busy", text, ""
+            return "unknown", text, ""
         if flags.get("printing"):
             return "printing", "", ""
         if flags.get("operational"):
@@ -82,7 +84,7 @@ def map_status(printer: dict, job: dict, previous: str = "") -> tuple[str, str, 
         # never keep the previous status forever -- only then to busy
     word = str(job.get("state") or "") if isinstance(job, dict) else ""
     known = {"Printing": "printing", "Paused": "paused", "Operational": "standby",
-             "Cancelling": "unknown", "Pausing": "busy", "Error": "error", "Offline": "error"}
+             "Cancelling": "unknown", "Pausing": "unknown", "Error": "error", "Offline": "error"}
     if word in known:
         return known[word], text or job_error, (text or job_error) if known[word] == "error" else ""
     return "busy", word or text, ""

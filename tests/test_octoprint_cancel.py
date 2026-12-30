@@ -20,14 +20,16 @@ from tests.test_octoprint import FakeOctoPrint, job_payload, printer_payload, wi
 PRINTING = printer_payload(text="Printing", operational=True, printing=True)
 CANCELLING = printer_payload(text="Cancelling", operational=True, cancelling=True)
 PAUSED = printer_payload(text="Paused", operational=True, paused=True)
+# OctoPrint sets the printing flag while pausing too (PRINTING_STATES in its serial connector)
+PAUSING = printer_payload(text="Pausing", operational=True, printing=True, pausing=True)
 READY = printer_payload(operational=True, ready=True)
 
 
 def test_cancelling_is_neither_an_end_nor_a_start():
     assert map_status(CANCELLING, job_payload("Cancelling")) == ("unknown", "Cancelling", "")
     assert map_status({}, job_payload("Cancelling"))[0] == "unknown"       # flags missing: the job's word
-    # pausing stays busy: printing -> busy -> paused is still a pause
-    assert map_status(printer_payload(text="Pausing", operational=True, pausing=True), job_payload("Pausing"))[0] == "busy"
+    # pausing too: a resume pressed while pausing goes back to printing without a pause
+    assert map_status(PAUSING, job_payload("Pausing")) == ("unknown", "Pausing", "")
 
 
 def test_ready_after_cancelling_is_cancelled_for_one_poll():
@@ -100,8 +102,9 @@ def test_a_refused_cancel_marks_nothing():
 COUNTER = itertools.count()
 
 
-def job_result(tmp_path, steps):
-    """Feeds (printer, job) pairs through apply_state and the hub as the driver's poll does; the job's result."""
+def recorded_jobs(tmp_path, steps):
+    """Feeds (printer, job) pairs through apply_state and the hub as the driver's poll does; the jobs it
+    recorded, newest first."""
     async def scenario():
         hub = Hub(tmp_path / f"hub-{next(COUNTER)}")
         state = PrinterState(id="octo", name="OctoPi", kind="octoprint")
@@ -114,8 +117,12 @@ def job_result(tmp_path, steps):
             had_job = state.status in ("printing", "paused", "unknown") or previous in ("printing", "paused")
             hub._on_state(state)
             await asyncio.sleep(0.05)
-        return hub.db.recent_jobs()[0]["result"]
+        return hub.db.recent_jobs()
     return asyncio.run(scenario())
+
+
+def job_result(tmp_path, steps):
+    return recorded_jobs(tmp_path, steps)[0]["result"]
 
 
 def test_the_hub_books_a_seen_cancel_as_cancelled_and_a_finish_as_finished(tmp_path):
@@ -126,3 +133,15 @@ def test_the_hub_books_a_seen_cancel_as_cancelled_and_a_finish_as_finished(tmp_p
     assert job_result(tmp_path, [idle, printing, (PAUSED, job_payload("Paused", 42.0)),
                                  (READY, job_payload("Operational", 42.0)), idle]) == "abgebrochen"
     assert job_result(tmp_path, [idle, printing, (READY, job_payload("Operational", 100.0)), idle]) == "fertig"
+
+
+def test_a_resume_pressed_while_pausing_is_not_a_new_print(tmp_path):
+    idle = (READY, job_payload("Operational", 0.0))
+    printing = (PRINTING, job_payload("Printing", 42.0))
+    pausing = (PAUSING, job_payload("Pausing", 42.0))
+    finished = (READY, job_payload("Operational", 100.0))
+    jobs = recorded_jobs(tmp_path, [idle, printing, pausing, printing, finished, idle])
+    assert [job["result"] for job in jobs] == ["fertig"]          # one print, and it finished
+    jobs = recorded_jobs(tmp_path, [idle, printing, pausing, (PAUSED, job_payload("Paused", 42.0)), printing,
+                                    finished, idle])
+    assert [job["result"] for job in jobs] == ["fertig"]          # a real pause on the way changes nothing

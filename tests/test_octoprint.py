@@ -194,7 +194,7 @@ def test_state_mapping_flags_table():
     assert state_from(paused, job_payload("Paused")).status == "paused"
     pausing = printer_payload(text="Pausing", operational=True, pausing=True)
     state = state_from(pausing, job_payload("Pausing"))
-    assert (state.status, state.message) == ("busy", "Pausing")
+    assert (state.status, state.message) == ("unknown", "Pausing")      # neither a start nor an end
     cancelling = printer_payload(text="Cancelling", operational=True, cancelling=True)
     assert state_from(cancelling, job_payload()).status == "unknown"       # neither an end nor a start
     error = printer_payload(text="Printer halted", operational=True, error=True)
@@ -582,7 +582,7 @@ def test_camera_key_never_to_same_hostname_different_port():
 
 def test_pausing_wins_over_printing_flags():
     payload = printer_payload(text="Pausing", operational=True, printing=True, pausing=True, paused=False)
-    assert map_status(payload, job_payload("Pausing")) == ("busy", "Pausing", "")
+    assert map_status(payload, job_payload("Pausing")) == ("unknown", "Pausing", "")
     paused = printer_payload(operational=True, printing=True, pausing=True, paused=True)
     assert map_status(paused, job_payload("Paused"))[0] == "paused"
 
