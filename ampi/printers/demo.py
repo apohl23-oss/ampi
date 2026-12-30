@@ -25,6 +25,7 @@ from . import bambu_liveview
 from .bambu_files import PlateObjects, read_plate
 from .base import (GCODE_ONLY, EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, build_plates,
                    calibration_label, calibration_rows_value, check_speed, check_target, plate_label)
+from .demo_terminal import DemoTerminalMixin
 from .moonraker import (GATE_SLOT, build_state, check_mmu_slot, mmu_slot_options, mmu_slot_script,
                         mmu_slot_suggestion, mmu_slots, mmu_tools, skip_lock)
 
@@ -210,8 +211,12 @@ DEMO_NOZZLE = {"PLA": {"nozzle_temp_min": "190", "nozzle_temp_max": "230"},
                "ABS": {"nozzle_temp_min": "240", "nozzle_temp_max": "270"}}
 
 
-class DemoPrinter(PrinterDriver):
+class DemoPrinter(DemoTerminalMixin, PrinterDriver):
     kind = "demo"
+
+    def _demo_terminal_family(self) -> str:
+        # The Klipper models are simulated through Moonraker; the Bambu models answer Marlin-style
+        return "klipper" if self.model in KLIPPER_MODELS else "marlin"
 
     def __init__(self, cfg: dict, on_update):
         super().__init__(cfg, on_update)
@@ -822,7 +827,7 @@ class DemoPrinter(PrinterDriver):
         return self._plate[1]
 
 
-class DemoMarlinPrinter(PrinterDriver):
+class DemoMarlinPrinter(DemoTerminalMixin, PrinterDriver):
     """The demo Marlin printer over USB (ADR 0007 stage 1): offline until Connect, then an SD list and a print
     that runs. No serial port is ever opened; Connect and Disconnect only change the simulated state."""
 
@@ -841,6 +846,9 @@ class DemoMarlinPrinter(PrinterDriver):
         self._printing = False
         self._paused = False
         self._started = 0.0
+
+    def _demo_terminal_family(self) -> str:
+        return "marlin"       # DemoMarlinPrinter imitates a Marlin board over USB (its kind)
 
     def start_check_mode(self, filename: str = "") -> str:
         return "unchecked"       # like a real Marlin SD card: AMPI cannot read the file back to check it
