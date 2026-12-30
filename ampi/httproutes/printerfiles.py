@@ -112,7 +112,7 @@ async def printer_report(request: web.Request) -> web.Response:
     except Exception as exc:
         raise PrinterError(tr("The report could not be created: {error}", error=exc)) from exc
     return web.Response(text=diagnose.dumps(report), content_type="application/json",
-                        headers={"Content-Disposition": f'attachment; filename="{diagnose.file_name(report)}"',
+                        headers={"Content-Disposition": f'attachment; filename="{diagnose.download_name(report)}"',
                                  "Cache-Control": "no-store"})
 
 

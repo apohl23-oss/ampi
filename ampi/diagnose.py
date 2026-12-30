@@ -17,8 +17,9 @@ import ssl
 import sys
 import time
 import uuid
+from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import aiohttp
 
@@ -143,8 +144,10 @@ def finish(report: dict, secrets: list[str]) -> dict:
 
 
 def _header(kind: str, model: str, name: str) -> dict:
-    return {"ampi_diagnose": FORMAT, "ampi_version": __version__, "created": dt.date.today().isoformat(),
-            "kind": kind, "model": model, "printer": name}
+    # created: the date (read by older tools); created_at: local time to the second with its offset, for the file name
+    now = dt.datetime.now().astimezone().replace(microsecond=0)
+    return {"ampi_diagnose": FORMAT, "ampi_version": __version__, "created": now.date().isoformat(),
+            "created_at": now.isoformat(), "kind": kind, "model": model, "printer": name}
 
 
 # --- Moonraker --------------------------------------------------------
@@ -391,9 +394,30 @@ async def _report_for(cfg: dict, driver=None) -> dict:
     raise ValueError(f"Reports are not available for printers of type {kind!r}.")
 
 
-def file_name(report: dict) -> str:
+def file_name(report: dict, taken: Callable[[str], bool] | None = None) -> str:
+    """ampi-report-<kind>-<model>-<date>_<HH-MM-SS>.json (a report without created_at: the date only); with taken,
+    -2, -3 … is added until the name is free, so two printers of one model never overwrite each other."""
     slug = re.sub(r"[^a-z0-9]+", "-", f"{report['kind']}-{report.get('model') or 'printer'}".lower()).strip("-")
-    return f"ampi-report-{slug}-{report['created']}.json"
+    stamp = str(report["created"])
+    clock = re.match(r"\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})", str(report.get("created_at") or ""))
+    if clock:
+        stamp += "_" + "-".join(clock.groups())
+    base = name = f"ampi-report-{slug}-{stamp}"
+    counter = 1
+    while taken is not None and taken(f"{name}.json"):
+        counter += 1
+        name = f"{base}-{counter}"
+    return f"{name}.json"
+
+
+_ISSUED: deque[str] = deque(maxlen=64)       # names handed to downloads lately (two clicks in one second)
+
+
+def download_name(report: dict) -> str:
+    """The file name of a downloaded report: unique among the recent downloads of this AMPI."""
+    name = file_name(report, _ISSUED.__contains__)
+    _ISSUED.append(name)
+    return name
 
 
 def dumps(report: dict) -> str:
@@ -408,7 +432,7 @@ async def run_cli(configs: list[dict], out: Path) -> list[tuple[str, str]]:
         started = time.monotonic()
         try:
             report = await report_for(cfg)
-            path = out / file_name(report)
+            path = out / file_name(report, lambda name: (out / name).exists())
             path.write_text(dumps(report), encoding="utf-8")
             results.append((cfg.get("name", "?"), f"{path} ({time.monotonic() - started:.1f} s)"))
         except Exception as exc:  # report every printer, even if one fails
