@@ -188,6 +188,7 @@ ERROR_SEEN = "ERROR_SEEN"
 HALTED = "HALTED"
 SYNC_WAIT = "SYNC_WAIT"           # after an EP M524: expected M118 marker not seen yet
 SYNC_GOT = "SYNC_GOT"             # expected marker seen, waiting for its ok
+DRAIN = "DRAIN"                   # command done, but extra oks (M999/M108/Resend) are still owed to nobody
 
 
 @dataclass(frozen=True)
@@ -227,6 +228,13 @@ class ReplyStateMachine:
         self._last_busy: float | None = None
         self._allow_long: bool = True
         self._expected_marker: str | None = None
+        # Per-pending terminal overrides (step 5): None means "use the machine default"
+        # for this pending command only; they never leak into the next begin().
+        self._eff_inactivity: float | None = None
+        self._eff_absolute: float | None = None
+        self._eff_long_cap: float | None = None
+        self._extra_oks_after: int = 0      # extra oks still owed after the pending command completes
+        self._drain_oks_left: int = 0
 
     @property
     def state(self) -> str:
@@ -248,13 +256,34 @@ class ReplyStateMachine:
     def expected_marker(self) -> str | None:
         return self._expected_marker
 
+    @property
+    def draining(self) -> bool:
+        """True while extra oks are still owed (DRAIN) or a marker resync is running: no writer may start."""
+        return self._state in (DRAIN, SYNC_WAIT, SYNC_GOT)
+
+    @property
+    def drain_oks_left(self) -> int:
+        return self._drain_oks_left
+
+    def _clear_overrides(self) -> None:
+        self._eff_inactivity = self._eff_absolute = self._eff_long_cap = None
+        self._extra_oks_after = 0
+        self._drain_oks_left = 0
+
     def busy_recent(self, now: float) -> bool:
         return (self._pending is not None and self._last_busy is not None
                 and now - self._last_busy <= self.inactivity_timeout_s)
 
-    def begin(self, command: str, now: float = 0.0, control: bool = False, allow_long: bool = True) -> None:
+    def begin(self, command: str, now: float = 0.0, control: bool = False, allow_long: bool = True,
+              inactivity_timeout_s: float | None = None, absolute_deadline_s: float | None = None,
+              long_cap_s: float | None = None, expect_extra_ok: bool | int = False) -> None:
         """Take the single ordinary slot. Raises RuntimeError unless IDLE: one command at a time, no pipelining.
-        A new command never inherits the previous one's keep-alive (DECISIONS-A correction 2)."""
+        A new command never inherits the previous one's keep-alive (DECISIONS-A correction 2).
+        The optional overrides apply to THIS pending command only (terminal long/silent rows,
+        ADR 0010 step 5): None keeps the machine default. ``expect_extra_ok`` (bool or count)
+        says the firmware will send that many further oks after this command's own ok
+        (M999 double-ok, a Resend triple); the machine then drains in DRAIN instead of IDLE
+        so a late duplicate can never complete the next command (D1/X38)."""
         if self._state != IDLE or self._pending is not None:
             raise RuntimeError(f"ordinary slot is busy in state {self._state}")
         self._state, self._pending, self._error = WAIT_OK, command, None
@@ -262,13 +291,53 @@ class ReplyStateMachine:
         self._control = control
         self._last_busy = None
         self._allow_long = allow_long
+        self._eff_inactivity = float(inactivity_timeout_s) if inactivity_timeout_s is not None else None
+        self._eff_absolute = float(absolute_deadline_s) if absolute_deadline_s is not None else None
+        self._eff_long_cap = float(long_cap_s) if long_cap_s is not None else None
+        self._extra_oks_after = int(expect_extra_ok) if expect_extra_ok else 0
+        self._drain_oks_left = 0
+
+    def queue_extra_ok(self, count: int = 1, now: float = 0.0) -> None:
+        """Owe ``count`` more oks after the pending command (the M108-while-waiting case: the
+        M0's ok comes first, M108's own ok second). In DRAIN it simply extends the drain."""
+        if count <= 0:
+            return
+        if self._state == DRAIN:
+            self._drain_oks_left += count
+            self._last_activity = now
+        elif self._pending is not None:
+            self._extra_oks_after += count
+        elif self._state == IDLE:
+            # No pending command owns the next ok (M108 breaking a firmware-side wait,
+            # e.g. an SD prompt): enter DRAIN directly so the coming oks are accounted
+            # for instead of completing whatever command starts next.
+            self._state = DRAIN
+            self._drain_oks_left = count
+            self._started = self._last_activity = now
+
+    def abort_pending(self, now: float = 0.0) -> FeedResult:
+        """Drop the pending command unresolved-by-the-firmware (a pre-write recheck refused it):
+        back to IDLE, nothing was written, so no ok is owed. Resolves once as aborted."""
+        result = self._resolve("aborted", "aborted before write", IDLE)
+        self._clear_overrides()
+        return result
 
     def _resolve(self, outcome: str, error: str | None, state: str, line: ParsedLine | None = None,
-                 resets: bool = False) -> FeedResult:
+                 resets: bool = False, keep_deadline_from: float | None = None) -> FeedResult:
         done, self._pending, self._error = self._pending, None, None
-        self._started = self._last_activity = None
+        self._started = keep_deadline_from
+        self._last_activity = keep_deadline_from
         self._state = state
         return FeedResult(outcome, state, done, error, resets, line)
+
+    def _complete(self, error: str | None, line: ParsedLine, now: float) -> FeedResult:
+        """Resolve the pending command on its ok; if extra oks are owed, enter DRAIN (keeping
+        this pending's deadlines for the drain window) instead of plain IDLE."""
+        if self._extra_oks_after > 0:
+            self._drain_oks_left, self._extra_oks_after = self._extra_oks_after, 0
+            return self._resolve("completed", error, DRAIN, line, keep_deadline_from=now)
+        self._clear_overrides()
+        return self._resolve("completed", error, IDLE, line)
 
     def enter_sync(self, now: float = 0.0) -> FeedResult:
         """Enter the resync barrier after an emergency-parser M524 was written. A pending ordinary command is
@@ -277,6 +346,7 @@ class ReplyStateMachine:
         if self._state == HALTED:
             raise RuntimeError("cannot enter sync in HALTED")
         result = self._resolve("superseded", None, SYNC_WAIT)
+        self._clear_overrides()
         self._started = self._last_activity = now
         self._last_busy = None
         self._expected_marker = None
@@ -296,6 +366,7 @@ class ReplyStateMachine:
         if self._state == HALTED:
             return FeedResult("drained", HALTED, line=parsed)
         if parsed.kind == HALT or (parsed.error is not None and parsed.error.fatal):
+            self._clear_overrides()
             return self._resolve("halted", parsed.error.message if parsed.error else parsed.raw, HALTED, parsed)
         if parsed.kind == BUSY:
             # ADR 0007: only the exact "processing" and "paused for user" keep-alives reset inactivity.
@@ -317,15 +388,28 @@ class ReplyStateMachine:
                 return FeedResult("sync_marker_seen", SYNC_GOT, line=parsed)
             return FeedResult("ignored", self._state, line=parsed)
         if parsed.kind == OK:
+            if self._state == DRAIN:
+                self._drain_oks_left -= 1
+                self._last_activity = now
+                if self._drain_oks_left > 0:
+                    return FeedResult("drained", DRAIN, line=parsed)
+                self._clear_overrides()
+                self._started = self._last_activity = None
+                self._state = IDLE
+                return FeedResult("drained", IDLE, line=parsed)
             if self._state == SYNC_WAIT:
                 return FeedResult("sync_discard_ok", SYNC_WAIT, line=parsed)
             if self._state == SYNC_GOT:
                 self._expected_marker = None
+                self._clear_overrides()
                 return self._resolve("synced", None, IDLE, parsed)
             if self._state == IDLE:
                 return FeedResult("noise_ok", IDLE, line=parsed)
-            error, state = (self._error, IDLE) if self._state == ERROR_SEEN else (None, IDLE)
-            return self._resolve("completed", error, state, parsed)
+            error = self._error if self._state == ERROR_SEEN else None
+            return self._complete(error, parsed, now)
+        if self._state == DRAIN:
+            self._last_activity = now
+            return FeedResult("drained", DRAIN, line=parsed)
         if self._state in (SYNC_WAIT, SYNC_GOT):
             # Error lines here belong to commands dropped by the abort's queue clear; never ERROR_SEEN.
             return FeedResult("ignored", self._state, None,
@@ -345,33 +429,47 @@ class ReplyStateMachine:
 
     def check_deadline(self, now: float) -> FeedResult | None:
         """None while in time. On expiry the pending command resolves once as not confirmed and the machine halts
-        (the driver closes the port and marks offline; a late ok then owns nothing)."""
+        (the driver closes the port and marks offline; a late ok then owns nothing). Per-pending terminal
+        overrides replace the machine defaults for this command only. In DRAIN the effective inactivity
+        window bounds the wait for the owed oks: where no marker/ok proves the count, the caller
+        prefers close/reconnect over guessing (D1)."""
         if self._started is None:
+            return None
+        inactivity = self._eff_inactivity if self._eff_inactivity is not None else self.inactivity_timeout_s
+        absolute = self._eff_absolute if self._eff_absolute is not None else self.absolute_deadline_s
+        long_cap = self._eff_long_cap if self._eff_long_cap is not None else self.long_command_cap_s
+        if self._state == DRAIN:
+            if self._last_activity is not None and now - self._last_activity > inactivity:
+                self._clear_overrides()
+                return self._resolve("deadline", "drain timed out (lost reply)", HALTED)
             return None
         if self._pending is None and self._state not in (SYNC_WAIT, SYNC_GOT):
             return None
         reasons = []
-        if self._last_activity is not None and now - self._last_activity > self.inactivity_timeout_s:
+        if self._last_activity is not None and now - self._last_activity > inactivity:
             reasons.append("inactivity timeout (lost reply)")
         # Stage B: control commands have no 15 s state-machine deadline any more (the 15 s is the
         # caller's budget in the driver); they follow the ordinary rule.
         if self._state in (SYNC_WAIT, SYNC_GOT):
-            deadline = self._started + self.long_command_cap_s
+            deadline = self._started + long_cap
         elif self._allow_long and self._last_busy is not None and self._state == WAIT_OK:
-            deadline = self._started + self.long_command_cap_s
+            deadline = self._started + long_cap
         else:
-            deadline = self._started + self.absolute_deadline_s
+            deadline = self._started + absolute
         if now > deadline:
             reasons.append("deadline exceeded (lost reply)")
         if not reasons:
             return None
+        self._clear_overrides()
         return self._resolve("deadline", reasons[0], HALTED)
 
     def emergency_halt(self) -> FeedResult:
         """M112 was written: atomically halt, aborting any pending command (never 'confirmed')."""
+        self._clear_overrides()
         return self._resolve("aborted", "aborted by emergency stop", HALTED)
 
     def halt(self, reason: str) -> FeedResult:
+        self._clear_overrides()
         return self._resolve("halted", reason, HALTED)
 
     def reset(self) -> None:

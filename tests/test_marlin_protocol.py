@@ -415,6 +415,78 @@ def test_only_exact_busy_kinds_reset_inactivity():
 
 
 
+def test_per_pending_deadline_override_applies_to_one_pending_only():
+    sm = mp.ReplyStateMachine()
+    sm.begin("G4 P60000", now=0.0, inactivity_timeout_s=90.0, absolute_deadline_s=90.0, long_cap_s=90.0)
+    assert sm.check_deadline(10.1) is None            # silent 1.x dwell: no false inactivity kill
+    assert sm.check_deadline(90.1).outcome == "deadline"
+    sm2 = mp.ReplyStateMachine()
+    sm2.begin("G4 P60000", now=0.0, absolute_deadline_s=90.0)
+    assert sm2.check_deadline(61.0).outcome == "deadline"     # default inactivity still applies
+    sm3 = mp.ReplyStateMachine()
+    sm3.begin("M105", now=0.0, inactivity_timeout_s=90.0, absolute_deadline_s=90.0)
+    sm3.feed("ok", now=1.0)
+    sm3.begin("M105", now=2.0)
+    assert sm3.check_deadline(12.1).outcome == "deadline"     # overrides never leak to the next pending
+
+
+def test_long_cap_override_carries_keepalive_command_only_to_its_cap():
+    sm = mp.ReplyStateMachine()
+    sm.begin("G28", now=0.0, long_cap_s=30.0)
+    for t in range(5, 30, 5):
+        sm.feed("echo:busy: processing", now=float(t))
+    assert sm.check_deadline(29.0) is None
+    assert sm.check_deadline(30.1).outcome == "deadline"
+
+
+def test_extra_ok_drain_after_synthetic_double_ok_blocks_the_slot():
+    sm = mp.ReplyStateMachine()
+    sm.begin("M999", now=0.0, expect_extra_ok=True)
+    done = sm.feed("ok", now=1.0)
+    assert done.outcome == "completed" and done.completed_command == "M999" and sm.state == mp.DRAIN
+    with pytest.raises(RuntimeError):
+        sm.begin("M105", now=1.0)                     # a poll must not slip between the two oks (D1/X38)
+    sm.feed("Resend: 1", now=1.0)
+    late = sm.feed("ok", now=1.0)
+    assert late.outcome == "drained" and sm.state == mp.IDLE
+    sm.begin("M105", now=2.0)
+    assert sm.feed("ok", now=2.0).completed_command == "M105"   # the duplicate never completes M105
+
+
+def test_queue_extra_ok_for_priority_m108_and_drain_deadline():
+    sm = mp.ReplyStateMachine()
+    sm.begin("M0", now=0.0, absolute_deadline_s=3600.0)
+    sm.queue_extra_ok(1)
+    assert sm.feed("ok", now=5.0).completed_command == "M0" and sm.state == mp.DRAIN
+    sm.feed("ok", now=5.0)
+    assert sm.state == mp.IDLE
+    sm.begin("M999", now=10.0, expect_extra_ok=1, inactivity_timeout_s=7.0)
+    sm.feed("ok", now=11.0)
+    assert sm.check_deadline(18.1).outcome == "deadline" and sm.state == mp.HALTED
+
+
+def test_queue_extra_ok_in_idle_enters_drain_directly():
+    # M108 breaking a firmware-side wait owns no pending command; the owed oks must
+    # still be accounted for instead of completing the next command.
+    sm = mp.ReplyStateMachine()
+    sm.queue_extra_ok(2, now=5.0)
+    assert sm.state == mp.DRAIN and sm.drain_oks_left == 2
+    with pytest.raises(RuntimeError):
+        sm.begin("M105", now=5.0)
+    assert sm.feed("ok", now=5.0).outcome == "drained" and sm.state == mp.DRAIN
+    assert sm.feed("ok", now=5.0).outcome == "drained" and sm.state == mp.IDLE
+    sm.queue_extra_ok(1, now=10.0)
+    assert sm.check_deadline(20.1).outcome == "deadline" and sm.state == mp.HALTED
+
+
+def test_abort_pending_returns_to_idle_without_owing_an_ok():
+    sm = mp.ReplyStateMachine()
+    sm.begin("M500", now=0.0, inactivity_timeout_s=90.0)
+    result = sm.abort_pending()
+    assert result.outcome == "aborted" and result.completed_command == "M500" and sm.state == mp.IDLE
+    assert sm.feed("ok").outcome == "noise_ok"
+
+
 def test_resync_marker_lines_contain_no_letter_n():
     # Old Marlin (1.0.x) treats a capital N anywhere as a line number; the marker must avoid it.
     for generation in (0, 1, 12):
