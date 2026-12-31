@@ -123,6 +123,10 @@ def validate(line: str, info=None) -> str:
     text = line or ""
     if not text.strip() or "\n" in text or "\r" in text:
         return "terminal.invalid_line"
+    if not text.split(";", 1)[0].strip():
+        # Pure comment: Marlin sends no ok for it (bench catalogue), so a line that
+        # is empty after comment stripping must never be written expecting one.
+        return "terminal.invalid_line"
     if any(ord(c) < 0x20 or ord(c) > 0x7E for c in text):
         return "terminal.invalid_line"
     if _LINE_NUMBER.match(text.strip()):

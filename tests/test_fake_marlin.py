@@ -939,3 +939,42 @@ def test_ep_m524_no_later_ok_for_m524_itself():
     fake.advance(10)
     out = lines(fake)
     assert out.count("ok P15 B3") == 1                # only the host dwell's own ok; never one for M524
+
+
+def test_fake_stopped_state_bench_shapes():
+    fake = FakeMarlin(firmware_1x=True, mintemp_fixed=True)
+    fake.trigger_old_mintemp_block()
+    lines(fake)   # drain the block
+    assert ask(fake, "G4 P2000") == []          # dwell pending, no ok yet
+    fake.advance(2.0)
+    assert lines(fake) == ["ok"]               # non-move runs normally while stopped
+    out = ask(fake, "G0 F100")
+    assert out[0].startswith("Printer stopped due to errors.") and not out[0].startswith("Error:")
+    assert out[1] == "ok"                      # unprefixed refusal line + ok
+    assert ask(fake, "M108") == ["ok"]         # ok only
+    assert ask(fake, "M112") == ["ok"]         # ok only, no halt
+    assert not fake.halted
+    out = ask(fake, "M0 S3")
+    assert out == []
+    fake.advance(3.0)
+    assert lines(fake) == ["ok"]               # M0 S3 ok after its time-out
+
+
+def test_fake_halt_during_dwell_still_sends_pending_ok():
+    fake = FakeMarlin(firmware_1x=True, mintemp_fixed=True)
+    ask(fake, "G4 P3000")
+    fake.advance(1.0)
+    fake.trigger_old_mintemp_block()           # halt fires while the dwell runs
+    lines(fake)                                # drain the block lines
+    fake.advance(2.0)
+    assert lines(fake) == ["ok"]               # the G4's own ok at its normal end
+
+
+def test_fake_m999_flushes_rest_of_the_write():
+    fake = FakeMarlin()
+    fake.write("M999\nG4 P5000\n")          # one write, board idle (bench)
+    out = lines(fake)
+    assert out[0] == "Resend: 1" and out.count("ok P15 B3") == 2
+    assert "G4 P5000" not in fake.received  # flushed with the receive buffer
+    fake.advance(6.0)
+    assert lines(fake) == []                # no dwell ok follows: the G4 never ran

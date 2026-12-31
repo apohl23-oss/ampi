@@ -411,6 +411,7 @@ def test_old_block_late_ok_never_completes_the_recovery_read():
         await until(lambda: task.done(), "halted task")
         assert (await task).outcome == "halted"
         assert driver._sm.state == mp.IDLE
+        await advance_both(fake, clock, 65.0)   # board-side G4 ends (its ok is IDLE noise now)
         read = await driver.send_terminal("M105", command_id="read-late")
         assert read.outcome == "ok" and any("T:" in ln for ln in read.lines)
         await driver.close()
@@ -551,7 +552,7 @@ def test_quarantined_driver_still_attempts_exact_m112():
     asyncio.run(scenario())
 
 
-def test_stopped_no_parser_m112_is_attempted_and_times_out_honestly():
+def test_stopped_no_parser_m112_is_attempted_and_answers_ok_unconfirmed():
     async def scenario():
         fake = FakeMarlin(firmware_1x=True, mintemp_fixed=True)
         clock = FakeClock()
@@ -561,9 +562,9 @@ def test_stopped_no_parser_m112_is_attempted_and_times_out_honestly():
         task = asyncio.create_task(driver.send_terminal("M112", command_id="emg-stop"))
         await until(lambda: "M112" in fake.received, "M112 attempted")
         assert "M112" in fake.received   # attempted despite the stopped state (b-N4)
-        await advance_both(fake, clock, 15.0)   # stopped firmware drops it: no ok
         reply = await task
-        assert (reply.outcome, reply.error) == ("timeout", "terminal.timeout")
+        # Bench: stopped 1.0 answers M112 with ok only; the halt stays unconfirmed.
+        assert (reply.outcome, reply.error) == ("not_confirmed", "safety.emergency_unconfirmed")
         await driver.close()
     asyncio.run(scenario())
 
@@ -925,3 +926,143 @@ def test_lost_drain_ok_times_out_despite_autoreports():
         await driver.close()
     asyncio.run(scenario())
 
+
+
+def test_driver_writes_nothing_after_m999_until_both_oks_drained():
+    async def scenario():
+        driver, fake, clock = await _connected()
+        task = asyncio.create_task(driver.send_terminal("M999", command_id="flush"))
+        await until(lambda: driver._sm.state == mp.DRAIN, "M999 drain")
+        # Between M999 and its second ok the driver wrote nothing else.
+        assert fake.received[-1] == "M999"
+        busy = await driver.send_terminal("M105", command_id="during-flush")
+        assert busy.outcome == "busy" and fake.received[-1] == "M999"
+        await until(lambda: task.done(), "M999 done")
+        assert (await task).outcome == "ok"
+        follow = await driver.send_terminal("M105", command_id="after-flush")
+        assert follow.outcome == "ok" and fake.received[-1] == "M105"
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_unprefixed_stopped_line_during_g1_halts_and_recovers():
+    async def scenario():
+        fake = FakeMarlin(firmware_1x=True, mintemp_fixed=True)
+        clock = FakeClock()
+        driver, fake, clock = await _connected(fake, clock)
+        fake._old_stopped = True   # board already stopped; AMPI saw no greeting block
+        assert not driver.terminal_stopped
+        task = asyncio.create_task(driver.send_terminal("G1 X10 F1000", command_id="move"))
+        await until(lambda: task.done(), "G1 halted")
+        reply = await task
+        assert reply.outcome == "halted" and driver.terminal_stopped
+        read = await driver.send_terminal("M105", command_id="read-after")
+        # The G1's own ok follows the refusal line; the stopped drain takes it, so M105 gets its own report.
+        assert read.outcome == "ok" and any("T:" in line for line in read.lines), read.lines
+        rec = asyncio.create_task(driver.send_terminal("M999", command_id="rec-unprefixed"))
+        await advance_both(fake, clock, 3.0)
+        assert (await rec).outcome == "ok"
+        await until(lambda: not driver.terminal_stopped, "stopped cleared by M999")
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_stopped_phrase_inside_echo_or_listing_does_not_halt():
+    async def scenario():
+        driver, fake, clock = await _connected()
+        task = asyncio.create_task(driver.send_terminal("G4 P60000", command_id="dwell-phrase"))
+        await until(lambda: driver._pending is not None, "G4 pending")
+        fake._emit("echo:Printer stopped due to errors happened")
+        fake._emit("SOMEFILE.GCO Printer stopped due to errors")
+        await until(lambda: any(e.text.startswith("SOMEFILE.GCO")
+                                for e in driver.terminal_sink.recent(50)), "phrase lines seen")
+        assert not task.done() and not driver.terminal_stopped
+        await advance_both(fake, clock, 65.0)
+        assert (await task).outcome == "ok" and not driver.terminal_stopped
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_classify_stopped_line_is_start_anchored():
+    bare = "Printer stopped due to errors. Fix the error and use M999 to restart."
+    assert mp.classify_line(bare).kind == mp.HALT
+    assert mp.classify_line("Error:" + bare).kind == mp.HALT
+    assert mp.classify_line("echo:" + bare).kind == mp.ECHO
+    assert mp.classify_line("SOMEFILE.GCO " + bare).kind != mp.HALT
+    assert mp.is_stopped_line(bare) and mp.is_stopped_line("Error: " + bare)
+    assert not mp.is_stopped_line("echo:" + bare)
+
+
+def test_m0_timeout_ok_clears_shown_prompt_without_prompt_end():
+    async def scenario():
+        driver, fake, clock = await _connected()
+        task = asyncio.create_task(driver.send_terminal("M0 S3", command_id="m0timeout"))
+        await until(lambda: driver.terminal_waiting, "prompt shown")
+        await advance_both(fake, clock, 4.0)   # time-out ok arrives, no prompt_end (bench)
+        assert (await task).outcome == "ok"
+        await until(lambda: not driver.terminal_waiting, "shown prompt cleared by ok")
+        follow = await driver.send_terminal("M105", command_id="after-m0")
+        assert follow.outcome == "ok" and any("T:" in ln for ln in follow.lines)
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_comment_only_lines_never_reach_the_board():
+    async def scenario():
+        driver, fake, clock = await _connected()
+        before = list(fake.received)
+        for line in (";", "   ; note", ";note"):
+            reply = await driver.send_terminal(line, command_id="comment")
+            assert (reply.outcome, reply.error) == ("error", "terminal.invalid_line"), line
+        assert fake.received[len(before):] == []
+        # A real command with a trailing comment still goes out normally.
+        reply = await driver.send_terminal("M105 ; room temp", command_id="realcomment")
+        assert reply.outcome == "ok"
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_stopped_drain_expiry_without_ok_faults_and_quarantines():
+    async def scenario():
+        fake = FakeMarlin(firmware_1x=True, mintemp_fixed=True)
+        clock = FakeClock()
+        driver, fake, clock = await _connected(fake, clock)
+        task = asyncio.create_task(driver.send_terminal("G4 P60000", command_id="dwell-expire"))
+        await until(lambda: driver._pending is not None, "G4 pending")
+        fake.trigger_old_mintemp_block()
+        await until(lambda: driver._pending is None and driver._sm.state == mp.DRAIN,
+                    "pending resolved halted, drain owns the late ok")
+        assert driver.terminal_stopped   # halt reported at once (D1)
+        fake.drop_next_ok()              # the G4's end ok never arrives
+        await advance_both(fake, clock, 95.0)   # past the command's own 90 s row
+        reply = await task
+        assert (reply.outcome, reply.error) == ("timeout", "terminal.timeout")
+        assert driver._faulted and not driver._connected and driver.terminal_quarantined
+        again = await driver.send_terminal("M105", command_id="after-expiry")
+        assert (again.outcome, again.error) == ("busy", "terminal.quarantined")
+        await driver.close()
+    asyncio.run(scenario())
+
+
+def test_stopped_drain_normal_path_recovers_with_port_open():
+    async def scenario():
+        fake = FakeMarlin(firmware_1x=True, mintemp_fixed=True)
+        clock = FakeClock()
+        driver, fake, clock = await _connected(fake, clock)
+        task = asyncio.create_task(driver.send_terminal("G4 P3000", command_id="dwell-normal"))
+        await until(lambda: driver._pending is not None, "G4 pending")
+        fake.trigger_old_mintemp_block()
+        await until(lambda: driver._pending is None and driver._sm.state == mp.DRAIN,
+                    "halt reported, slot owned by the drain")
+        assert driver.terminal_stopped and driver._connected and driver._port is not None
+        await advance_both(fake, clock, 4.0)   # G4's ok at its normal end drains
+        assert (await task).outcome == "halted"
+        assert driver._connected and driver._port is not None   # port stays open (D1/D2)
+        read = await driver.send_terminal("M105", command_id="read-normal")
+        assert read.outcome == "ok"
+        rec = asyncio.create_task(driver.send_terminal("M999", command_id="rec-normal"))
+        await advance_both(fake, clock, 3.0)
+        assert (await rec).outcome == "ok"
+        await until(lambda: not driver.terminal_stopped, "M999 cleared stopped")
+        await driver.close()
+    asyncio.run(scenario())

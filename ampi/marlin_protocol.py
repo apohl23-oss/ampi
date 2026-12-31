@@ -41,6 +41,7 @@ ERR_WARNING = "warning"
 
 _THERMAL_WORDS = ("heating failed", "thermal runaway", "maxtemp", "mintemp")
 _HALT_PHRASE = "printer halted. kill() called!"
+_STOPPED_PHRASE = "printer stopped due to errors"
 # Marlin's kill-screen line names one heater and the reason as the whole line ("echo:E0 HEATING FAILED").
 _KILL_SCREEN_ECHO = re.compile(r"^echo:\s*\S{1,12}\s+(?:err:\s*)?(?:heating failed|thermal runaway|maxtemp|mintemp)\b"
                                r"[\s!.]*$")
@@ -54,6 +55,17 @@ def _may_name_a_thermal_stop(low: str) -> bool:
     MINTEMP triggered !" continuation and the kill-screen echo. Data lines never do: M360's Config:...MaxTemp,
     a file named MAXTEMP~1.GCO in M20, M117/M118 text or an M503 report."""
     return low.startswith("error:") or low.startswith(":") or bool(_KILL_SCREEN_ECHO.match(low))
+
+
+def is_stopped_line(line: str) -> bool:
+    """True only when Marlin 1.0's stopped sentence starts the line, optionally after "Error:". A stopped board
+    answers G0-G3 with the sentence and no prefix, then ok (bench 2026-12-31). Anchored like the thermal words:
+    the sentence inside an echo: text, an M117/M118 message or an M20 file name must never halt."""
+    low = (line or "").strip().lower()
+    if low.startswith("error:"):
+        low = low[len("error:"):].lstrip()
+    return low.startswith(_STOPPED_PHRASE)
+
 
 _TEMP_TOKEN = re.compile(r"\b(T\d*|B):\s*(-?\d+(?:\.\d+)?)\s*(?:/\s*(-?\d+(?:\.\d+)?))?")
 _OK_COUNTS = re.compile(r"\bP(\d+)\b.*\bB(\d+)\b")
@@ -157,6 +169,11 @@ def classify_line(line: str) -> ParsedLine:
         return ParsedLine(ACTION, raw, action=verb)
     if low.startswith("prompt_") or low.startswith("prompt:") or low.startswith("echo:prompt"):
         return ParsedLine(PROMPT, raw, prompt=raw)
+    if is_stopped_line(raw):
+        # Old-form stopped line (prefixed block line or the bare G0-G3 refusal). The driver
+        # intercepts it into the stopped state while connected; reached here (e.g.
+        # during greeting) it is the fatal-halt shape like the rest of the block.
+        return ParsedLine(HALT, raw, error=ErrorInfo(ERR_HALT, raw, True))
     error = classify_error(raw)
     if _HALT_PHRASE in low:
         return ParsedLine(HALT, raw, error=error)

@@ -56,8 +56,12 @@ M999 answers ``Resend: 1`` plus two oks; ``firmware_1x=True`` models the
 Marlin 1.0 Creality board (no Cap: lines, plain ok, no busy keep-alive,
 M112 answers ok only, any capital N is a line-number error with a Resend
 triple); ``trigger_old_mintemp_block()`` emits the old-form MINTEMP
-stopped block, after which only reads and M999 answer until M999 (which
-re-emits the block unless ``mintemp_fixed`` is set). M108 breaking a
+stopped block. While stopped the board does NOT drop commands (bench
+2026-12-31): non-move commands run normally with one ok each, G0-G3 are
+refused with the unprefixed stopped line plus ok, M108/M112 answer ok
+only, and M999 answers Resend + two oks (then the block again unless
+``mintemp_fixed`` is set). A command already running when the halt fires
+still sends its ok at its normal end (bench). M108 breaking a
 heat-wait keeps its single-ok ASSUMPTION above. On a 1.x fake the
 behavioural caps are empty (no emergency parser, no prompt support, no
 SD caps) and M155/M524/M108 answer ok without effect (bench); a 1.x
@@ -321,7 +325,8 @@ class FakeMarlin:
         self.mintemp_fixed = bool(mintemp_fixed)  # True: an M999 in the old stopped state recovers for good
         self.silent_heat = bool(silent_heat)      # True: heat waits emit no T:/W: lines at all
         self.m999_error = bool(m999_error)        # True: M999 answers unknown-command error + two oks
-        self._old_stopped = False              # old-form MINTEMP block active: reads + M999 only
+        self._old_stopped = False              # old-form MINTEMP block active (bench 2026-12-31 shapes)
+        self._flush_rx = False                 # M999 just flushed the receive buffer (bench)
         self._sd_abort_pending = False         # EP M524 flagged at receive, abort runs at the executing command's end
         self.received: list[str] = []    # every complete host line, in order (F9)
 
@@ -385,6 +390,12 @@ class FakeMarlin:
             line, _, rest = self._rx.partition(b"\n")
             self._rx = bytearray(rest)
             self._receive(line.decode("ascii", "replace").rstrip("\r"))
+            if self._flush_rx:
+                # M999 flushed the firmware receive buffer (bench): the rest of
+                # this write never reaches the command loop.
+                self._flush_rx = False
+                self._rx = bytearray()
+                break
         return len(raw)
 
     def _raise_read_error(self) -> None:
@@ -531,6 +542,7 @@ class FakeMarlin:
         and print state like a reboot; port open/connected state is kept."""
         self._halted = False
         self._old_stopped = False
+        self._flush_rx = False
         self._pending = None
         self._busy_at = None
         self._sd_abort_pending = False
@@ -596,6 +608,7 @@ class FakeMarlin:
 
     def begin_firmware_wait(self) -> None:
         """Test control: a firmware-side M0-style wait begins (prompt shown, two oks on M108)."""
+        self._emit("//action:prompt_end")
         self._emit("//action:prompt_begin Continue?")
         self._emit("//action:prompt_button Continue")
         self._emit("//action:prompt_show")
@@ -669,23 +682,11 @@ class FakeMarlin:
         self.received.append(line)
         if self._halted:
             return  # dropped, never queued: a halted printer stays silent
-        if self._old_stopped:
-            # Marlin 1.0 stopped state: reads keep working, M999 recovers (bench);
-            # everything else is dropped without an answer.
-            body = line.split(";", 1)[0].strip()
-            match = _WORD.match(body)
-            is_m999 = bool(match and match.group(1).upper() == "M" and float(match.group(2)) == 999.0)
-            if is_m999:
-                if self.mintemp_fixed:
-                    self._old_stopped = False
-                    self._execute_m(999, {}, "", body)
-                else:
-                    self._execute_m(999, {}, "", body)   # answers, then the block returns (cause not fixed)
-                return
-            if not self._is_read_line(line):
-                return
-            self._process(line)
-            return
+        # Old-form stopped state (Marlin 1.0, bench 2026-12-31): the board does NOT
+        # drop commands. Non-move commands run normally with one ok each (G4, M0 S<n>),
+        # M108/M112 answer ok only (via the 1.x paths below), G0-G3 are refused
+        # in _execute_g with the unprefixed stopped line + ok, M999 recovers in
+        # _execute_m. So there is no special receive branch here any more.
         # Emergency parsing exists only with Cap:EMERGENCY_PARSER:1; without
         # it M112/M108/M410 are ordinary (here: unknown) commands, so a
         # driver test can prove it never relies on them (review N1).
@@ -962,6 +963,13 @@ class FakeMarlin:
             self._emit(self._ok())
 
     def _execute_g(self, code, params, body) -> None:
+        if self._old_stopped and code in (0, 1, 2, 3):
+            # Marlin 1.0 stopped: moves are refused with the UNPREFIXED stopped line
+            # plus ok (bench 2026-12-31), wherever the G-code executes from.
+            self._emit("Printer stopped due to errors. Fix the error and use M999 to "
+                       "restart. (Temperature is reset. Set it after restarting)")
+            self._emit(self._ok())
+            return
         if code not in KNOWN_G:
             self._emit(f'echo:Unknown command: "{body.split()[0]}"')
         elif code in (0, 1):
@@ -1011,20 +1019,28 @@ class FakeMarlin:
                 self._emit(self._ok())
                 self._emit(self._ok())
                 return
+            self._flush_rx = True   # bench: bytes after M999 in the same write are lost
             self._emit("Resend: 1")
             self._emit(self._ok())
             self._emit(self._ok())
-            if self._old_stopped and not self.mintemp_fixed:
+            if self._old_stopped and self.mintemp_fixed:
+                self._old_stopped = False   # cause fixed: a drained M999 recovers for good
+            elif self._old_stopped and not self.mintemp_fixed:
                 for line in OLD_MINTEMP_BLOCK:
                     self._emit(line)
             return
         if code in (0, 1):
-            # M0/M1: wait for M108 (prompt on 2.1 when capped); no ok until released.
+            # M0/M1: wait for M108 (prompt on 2.1 when capped); with an S<n> time-out
+            # the wait ends by itself with its own ok and NO prompt_end (bench
+            # 2026-12-31, 2.1 capture and 1.0 M0 S3). Every new prompt starts with
+            # prompt_end, closing any earlier one.
             if self.cap("PROMPT_SUPPORT") is True and not self.firmware_1x:
+                self._emit("//action:prompt_end")
                 self._emit(f"//action:prompt_begin {rest.strip()}")
                 self._emit("//action:prompt_button Continue")
                 self._emit("//action:prompt_show")
-            self._start_pending("wait", float("inf"))
+            timeout_s = params.get("S", 0.0)
+            self._start_pending("wait", self._now + timeout_s if timeout_s and timeout_s > 0 else float("inf"))
             return
         if code == 43 and re.search(r"(?<![A-Za-z])W(?![A-Za-z0-9])", rest):
             self._emit("PIN: 0")

@@ -1076,7 +1076,7 @@ class MarlinPrinter(PrinterDriver):
         low = line.strip().lower()
         return bool(re.fullmatch(r"error:\s*0", low)
                     or "switched off. mintemp triggered" in low
-                    or "printer stopped due to errors" in low)
+                    or mp.is_stopped_line(line))   # anchored: bare G0-G3 refusal or the block line
 
     def _handle_line(self, line: str) -> None:
         pending = self._pending
@@ -1107,7 +1107,7 @@ class MarlinPrinter(PrinterDriver):
                     self._old_block_truncated = True
             else:
                 self._old_block_truncated = True
-            if "printer stopped due to errors" in line.lower():
+            if mp.is_stopped_line(line):
                 self._terminal_stopped_flag = True
                 reason = mh.classify(self._old_block)
                 self.state.error = _clean(reason.raw or line, 200)
@@ -1188,6 +1188,10 @@ class MarlinPrinter(PrinterDriver):
             return
         if result.outcome in ("completed", "halted"):
             if result.outcome == "completed" and pending is not None:
+                if mterm.command_token(pending.command) in ("M0", "M1"):
+                    # The wait that showed the prompt ended with this ok: a time-out
+                    # M0 sends NO prompt_end (bench 2026-12-31), so clear it here.
+                    self._prompt_shown = False
                 if result.state == mp.DRAIN:
                     self._drain_command = pending.command
                     self._drain_success = not result.error

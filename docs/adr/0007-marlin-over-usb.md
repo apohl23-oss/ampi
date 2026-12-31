@@ -79,7 +79,10 @@ checksums and no resend transaction exist in stage 1.
   enters `HALTED`. The thermal words count only in error-shaped lines (`Error:`, Marlin 1.0's `: Extruder switched
   off. MINTEMP triggered !`, the kill-screen `echo:E0 HEATING FAILED`), never in data such as M360's
   `Config:Extr.1:MaxTemp:275` or a file named `MAXTEMP~1.GCO`. `Error:Fan speed E<n>` is a warning: idle, Marlin
-  only switches that heater off and carries on; printing hot, it calls kill() and the halt line follows. In stage 1
+  only switches that heater off and carries on; printing hot, it calls kill() and the halt line follows. Marlin 1.0
+  in the old-form stopped state refuses G0-G3 with the stopped sentence WITHOUT the `Error:` prefix (bench
+  2026-12-31); it counts as the old-form halt only at the start of the line (optionally after `Error:`), never
+  inside `echo:`/M117/M20 data. In stage 1
   `ok` is the only way an ordinary command completes normally; there is no automatic resend.
 - **Deadlines: a lost reply is a disconnect.** Every in-flight ordinary command has an inactivity timeout (10 s)
   and an absolute deadline (60 s). Only `echo:busy: processing` / `echo:busy: paused for user` reset inactivity
