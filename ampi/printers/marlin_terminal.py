@@ -28,6 +28,7 @@ TERMINAL_KEYS = (
     "terminal.invalid_line",
     "terminal.command_error",
     "terminal.halted",
+    "terminal.emergency_not_sent",   # exact M112 refused while the slot was busy: nothing written
 )
 
 _TOKEN = re.compile(r"^([GM])(\d+(?:\.\d+)?)\b(.*)$", re.IGNORECASE)
@@ -94,10 +95,14 @@ def deadline_overrides(line: str, keepalive: bool | None = None,
         row = max(60.0, dwell + 30.0)
         return {"inactivity_timeout_s": row, "absolute_deadline_s": row, "long_cap_s": row}
     if token in HEAT_WAIT_TOKENS or token == "M303":
-        return {"inactivity_timeout_s": DEFAULT_ROW[0], "absolute_deadline_s": 1800.0,
+        # Silent-heat row (review a#7/b#9): a heat wait can be silent for >10 s on a
+        # caps-less 1.x board, so unless busy/W: keep-alive is proven the inactivity
+        # window must be the generous silent one, bounded by the 1800 s caps.
+        inactivity = DEFAULT_ROW[0] if keepalive is True else 1800.0
+        return {"inactivity_timeout_s": inactivity, "absolute_deadline_s": 1800.0,
                 "long_cap_s": 1800.0}
     if token in LONG_TOKENS:
-        row = DEFAULT_ROW if keepalive is True else SILENT_LONG_ROW
+        row = (10.0, 600.0, 1200.0) if keepalive is True else SILENT_LONG_ROW
         return {"inactivity_timeout_s": row[0], "absolute_deadline_s": row[1], "long_cap_s": row[2]}
     return {"inactivity_timeout_s": DEFAULT_ROW[0], "absolute_deadline_s": DEFAULT_ROW[1],
             "long_cap_s": DEFAULT_ROW[2]}
@@ -151,20 +156,47 @@ async def send_terminal(driver, line: str, *, command_id: str, timeout: float | 
         driver._terminal_busy = False
 
 
+class _Refused(Exception):
+    """Pre-write recheck/stopped refusal raised inside the priority mid callback."""
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
 def _priority_m108(driver, command_id: str, recheck, started: float) -> TerminalReply:
-    if recheck is not None:
-        key = recheck()
-        if key:
-            return TerminalReply("aborted", [], key, time.monotonic() - started)
+    # Owed oks: an AMPI-owned M0/M1/M43 W owns the first ok, M108 owes the second.
+    # With no pending owner (firmware-side prompt) BOTH oks are unowned: owe two.
+    pending = getattr(driver, "_pending", None)
+    owned = pending is not None and is_waiting_token(pending.command)
+    owed = 1 if owned else 2
+    queued = False
     def _mid() -> None:
-        driver._sm.queue_extra_ok(1, driver._clock.now())
+        # Runs under the write lock, immediately before the write (contract rule b):
+        # hub recheck and the stopped-state defence are fresh HERE, not before the lock.
+        nonlocal queued
+        if recheck is not None:
+            key = recheck()
+            if key:
+                raise _Refused(key)
+        if getattr(driver, "terminal_stopped", False):
+            raise _Refused("terminal.stopped_state")
+        driver._sm.queue_extra_ok(owed, driver._clock.now())
+        queued = True
     try:
         status = driver._priority_write(b"M108\r\n", mid=_mid)
-    except Exception:
+    except _Refused as refused:
+        return TerminalReply("aborted", [], refused.key, time.monotonic() - started)
+    except Exception as exc:
+        if queued:
+            # Uncertain emission: the oks may still come. Fault the link instead of
+            # retracting ownership and letting a poll own the second ok (b-N2).
+            driver._uncertain_priority_write(exc)
         return TerminalReply("disconnected", [], "terminal.disconnected", time.monotonic() - started)
     if status != "ok":
         return TerminalReply("disconnected", [], "terminal.disconnected", time.monotonic() - started)
     driver._terminal_emit("sent", "M108", "manual", command_id)
+    if hasattr(driver, "_prompt_shown"):
+        driver._prompt_shown = False   # the shown wait was answered by this M108 (b#3)
     return TerminalReply("ok", [], "", time.monotonic() - started)
 
 
@@ -173,35 +205,60 @@ async def _emergency(driver, command_id: str, started: float) -> TerminalReply:
     # write, never a confirmed halt: map to not_confirmed, never ok (X22/D19).
     caps = getattr(driver, "caps", {}) or {}
     if caps.get("EMERGENCY_PARSER") is True:
-        result = await driver.emergency_stop()
+        # Only the Marlin driver uses this module, and its emergency_stop accepts the
+        # emit parameters; no fallback call (a retry could write M112 twice).
+        result = await driver.emergency_stop(source="manual", command_id=command_id)
         if result.outcome == "sent":
             return TerminalReply("not_confirmed", [], "safety.emergency_unconfirmed",
                                  time.monotonic() - started)
+        driver._terminal_quarantined = True
         return TerminalReply("disconnected", [], "terminal.disconnected", time.monotonic() - started)
     # No emergency parser (1.x): the typed line still goes out as an ordinary command and
-    # its ok proves nothing about a halt.
+    # its ok proves nothing about a halt. But if the slot is busy it must answer at once,
+    # never queue behind the very command it should pre-empt (X22 escape).
+    lock = getattr(driver, "_ordinary_lock", None)
+    control_live = getattr(driver, "_control_waiting", False) or (
+        getattr(driver, "_control_task", None) is not None and not driver._control_task.done())
+    sm_busy = getattr(driver, "_sm", None) is not None and driver._sm.state != mp.IDLE
+    if control_live or sm_busy or getattr(driver, "_pending", None) is not None \
+            or (lock is not None and lock.locked()):
+        # Nothing was written: say so honestly instead of claiming unconfirmed-sent.
+        return TerminalReply("busy", [], "terminal.emergency_not_sent",
+                             time.monotonic() - started)
     outcome = await driver._send_ordinary("M112", source="manual", command_id=command_id)
     if outcome.outcome == "ok":
         return TerminalReply("not_confirmed", list(outcome.lines), "safety.emergency_unconfirmed",
                              time.monotonic() - started)
     return _map_outcome(driver, outcome, started)
 async def _send_gated(driver, text: str, command_id: str, timeout, recheck, started: float) -> TerminalReply:
-    if getattr(driver, "terminal_quarantined", False):
-        return TerminalReply("busy", [], "terminal.quarantined", time.monotonic() - started)
     info = driver.terminal_info() if hasattr(driver, "terminal_info") else None
     bad = validate(text, info)
     if bad:
         return TerminalReply("error", [], bad, time.monotonic() - started)
     if text == "M112":
+        # Exact emergency line is always attempted (ADR 0010), quarantined or not.
         return await _emergency(driver, command_id, started)
+    if getattr(driver, "terminal_quarantined", False):
+        return TerminalReply("busy", [], "terminal.quarantined", time.monotonic() - started)
     if text == "M108" and driver.terminal_waiting:
         return _priority_m108(driver, command_id, recheck, started)
     if driver._sm.state != mp.IDLE or driver._pending is not None:
+        return TerminalReply("busy", [], "terminal.busy", time.monotonic() - started)
+    # A waiting/live control sequence owns the slot (D5): refuse at once instead of
+    # queueing unboundedly on the ordinary lock past the caller's timeout.
+    control_task = getattr(driver, "_control_task", None)
+    if getattr(driver, "_control_waiting", False) or (control_task is not None and not control_task.done()):
+        return TerminalReply("busy", [], "terminal.busy", time.monotonic() - started)
+    lock = getattr(driver, "_ordinary_lock", None)
+    if lock is not None and lock.locked():
         return TerminalReply("busy", [], "terminal.busy", time.monotonic() - started)
     stopped_now = lambda: bool(getattr(driver, "terminal_stopped", False))  # noqa: E731
     def _before_write() -> str:
         # Called by the driver after it holds the slot, right before writing (rule b):
         # the hub recheck and the stopped-state defence both run here.
+        task = getattr(driver, "_control_task", None)
+        if getattr(driver, "_control_waiting", False) or (task is not None and not task.done()):
+            return "terminal.busy"  # a control queued while we waited for the slot goes first
         if recheck is not None:
             key = recheck()
             if key:

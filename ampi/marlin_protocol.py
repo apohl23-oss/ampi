@@ -315,6 +315,20 @@ class ReplyStateMachine:
             self._drain_oks_left = count
             self._started = self._last_activity = now
 
+    def enter_stopped_drain(self, now: float = 0.0) -> FeedResult:
+        """Resolve a WRITTEN pending command halted by the old-form stopped block and
+        keep ownership of its possibly-late ok: enter DRAIN owing that ok PLUS every
+        extra ok already queued for this command (an M999's second ok, an owned
+        M0's M108 ok) instead of the pre-write abort (which assumes nothing was
+        written). The pending's own deadline overrides keep bounding the drain."""
+        owed = 1 + self._extra_oks_after
+        if self._state == DRAIN:
+            owed += self._drain_oks_left
+        result = self._resolve("halted", "stopped by old-form halt block", DRAIN, keep_deadline_from=now)
+        self._drain_oks_left = owed
+        self._extra_oks_after = 0
+        return result
+
     def abort_pending(self, now: float = 0.0) -> FeedResult:
         """Drop the pending command unresolved-by-the-firmware (a pre-write recheck refused it):
         back to IDLE, nothing was written, so no ok is owed. Resolves once as aborted."""
@@ -408,7 +422,9 @@ class ReplyStateMachine:
             error = self._error if self._state == ERROR_SEEN else None
             return self._complete(error, parsed, now)
         if self._state == DRAIN:
-            self._last_activity = now
+            # Unrelated traffic (T:/echo:/OTHER) must NOT refresh the drain clock:
+            # only the owed ok may (above). Otherwise a lost duplicate ok would
+            # never time out while autoreports keep arriving (D1/X38, review a#2/b#1).
             return FeedResult("drained", DRAIN, line=parsed)
         if self._state in (SYNC_WAIT, SYNC_GOT):
             # Error lines here belong to commands dropped by the abort's queue clear; never ERROR_SEEN.

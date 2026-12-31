@@ -58,7 +58,11 @@ M112 answers ok only, any capital N is a line-number error with a Resend
 triple); ``trigger_old_mintemp_block()`` emits the old-form MINTEMP
 stopped block, after which only reads and M999 answer until M999 (which
 re-emits the block unless ``mintemp_fixed`` is set). M108 breaking a
-heat-wait keeps its single-ok ASSUMPTION above.
+heat-wait keeps its single-ok ASSUMPTION above. On a 1.x fake the
+behavioural caps are empty (no emergency parser, no prompt support, no
+SD caps) and M155/M524/M108 answer ok without effect (bench); a 1.x
+M108 does NOT break an M0 wait in this fake (queued) - whether real 1.0
+firmware releases it is bench-only (review a#10/b#4).
 
 Line endings on the wire are CRLF, as a real Marlin board sends them.
 
@@ -247,7 +251,8 @@ class FakeMarlin:
                  bed_ambient=None, advanced_ok=True, port="FAKE", baudrate=115200,
                  caps=None, m524_supported=True, block_readline=False,
                  read_error=None, m20_hook=None, sd_report_idle=False, heat_busy=True,
-                 sd_abort_gcode="G28XY", firmware_1x=False, mintemp_fixed=False):
+                 sd_abort_gcode="G28XY", firmware_1x=False, mintemp_fixed=False,
+                 silent_heat=False, m999_error=False):
         if files is None:
             files = [("EXAMPLE1.GCO", 12345), ("EXAMPLE2.GCO", 6789)]
         if isinstance(files, dict):
@@ -264,6 +269,8 @@ class FakeMarlin:
                 self.caps.pop(_name, None)
             else:
                 self.caps[_name] = bool(_value)
+        if firmware_1x:
+            self.caps = {}   # 1.x behavioural caps: advertised and real caps are both empty (b#4)
         self.m524_supported = bool(m524_supported)
         self.m20_hook = m20_hook
         self._block_readline = bool(block_readline)
@@ -285,6 +292,7 @@ class FakeMarlin:
         self._connected = True
         self._halted = False
         self._drop_ok = False
+        self._drop_ok_skip = None   # oks to let through before dropping one (drop_second_ok)
         self._corrupt = False
         self._emitting_halt = False
 
@@ -311,6 +319,8 @@ class FakeMarlin:
         self.sd_abort_gcode = sd_abort_gcode   # EVENT_GCODE_SD_ABORT lines on an EP M524 abort; None for none
         self.firmware_1x = bool(firmware_1x)   # Marlin 1.0 board shape (ADR 0010 step 6)
         self.mintemp_fixed = bool(mintemp_fixed)  # True: an M999 in the old stopped state recovers for good
+        self.silent_heat = bool(silent_heat)      # True: heat waits emit no T:/W: lines at all
+        self.m999_error = bool(m999_error)        # True: M999 answers unknown-command error + two oks
         self._old_stopped = False              # old-form MINTEMP block active: reads + M999 only
         self._sd_abort_pending = False         # EP M524 flagged at receive, abort runs at the executing command's end
         self.received: list[str] = []    # every complete host line, in order (F9)
@@ -455,6 +465,10 @@ class FakeMarlin:
         """Fault: swallow the next ok line (the lines before it still arrive)."""
         self._drop_ok = True
 
+    def drop_second_ok(self) -> None:
+        """Fault: let the next ok through, swallow the one after (a lost drain ok)."""
+        self._drop_ok_skip = 1
+
     def corrupt_next_reply(self) -> None:
         """Fault: flip one byte of the next emitted line."""
         self._corrupt = True
@@ -551,9 +565,16 @@ class FakeMarlin:
     def _emit(self, line: str) -> None:
         if self._halted and not self._emitting_halt:
             return  # a halted printer is silent; only the kill lines themselves pass
-        if self._drop_ok and (line == "ok" or line.startswith("ok ")):
-            self._drop_ok = False
-            return
+        if line == "ok" or line.startswith("ok "):
+            if self._drop_ok_skip is not None:
+                if self._drop_ok_skip > 0:
+                    self._drop_ok_skip -= 1
+                else:
+                    self._drop_ok_skip = None
+                    return
+            elif self._drop_ok:
+                self._drop_ok = False
+                return
         text = line
         if self._corrupt and text:
             self._corrupt = False
@@ -572,6 +593,13 @@ class FakeMarlin:
     def waiting(self) -> bool:
         """True while an M0/M1/M43 W wait is open (M108 releases it with two oks)."""
         return self._pending is not None and self._pending.get("kind") == "wait"
+
+    def begin_firmware_wait(self) -> None:
+        """Test control: a firmware-side M0-style wait begins (prompt shown, two oks on M108)."""
+        self._emit("//action:prompt_begin Continue?")
+        self._emit("//action:prompt_button Continue")
+        self._emit("//action:prompt_show")
+        self._start_pending("wait", float("inf"))
 
     def trigger_old_mintemp_block(self) -> None:
         """Test control: emit the Marlin 1.0 old-form MINTEMP stopped block now."""
@@ -888,7 +916,7 @@ class FakeMarlin:
     def _start_pending(self, kind: str, end: float, heater=None, host: bool = True, heat: bool = False) -> None:
         self._pending = {"kind": kind, "end": end, "heater": heater, "host": host, "heat": heat}
         self._busy_at = self._now + self.busy_interval_s if self.busy_interval_s > 0 else None
-        self._next_heat_report = self._now + 1.0 if heat else None
+        self._next_heat_report = self._now + 1.0 if heat and not self.silent_heat else None
 
     def begin_sd_dwell(self, seconds: float) -> None:
         """Test control: the SD file executes a dwell of `seconds` now (F4).
@@ -978,6 +1006,11 @@ class FakeMarlin:
             # Bench, both boards: Resend: 1 then TWO oks; the second must never
             # complete the next command. In the old stopped state with the cause
             # unfixed the MINTEMP block follows again (bench).
+            if self.m999_error:
+                self._emit('echo:Unknown command: "M999"')
+                self._emit(self._ok())
+                self._emit(self._ok())
+                return
             self._emit("Resend: 1")
             self._emit(self._ok())
             self._emit(self._ok())
@@ -1007,11 +1040,15 @@ class FakeMarlin:
                 self._emit(f'echo:Unknown command: "{body.split()[0]}"')
                 self._emit(self._ok())
             return
+        if code == 108 and self.firmware_1x:
+            self._emit(self._ok())   # Marlin 1.0: M108 ok without effect (bench b#4)
+            return
         if code in (108, 410) and self.cap("EMERGENCY_PARSER") is not True:
             self._emit(f'echo:Unknown command: "{body.split()[0]}"')
             self._emit(self._ok())
             return
-        if code in (20, 21, 23, 24, 25, 27, 524) and self.cap("SDCARD") is not True:
+        if (code in (20, 21, 23, 24, 25, 27, 524) and self.cap("SDCARD") is not True
+                and not (self.firmware_1x and code == 524)):
             # ASSUMPTION (synthetic, not bench-captured): without SDSUPPORT
             # (Cap:SDCARD not 1) the SD codes answer like other unknown
             # commands in this fake, using its existing unknown shape.
@@ -1058,9 +1095,10 @@ class FakeMarlin:
         elif code == 110:
             self._last_line = int(params.get("N", 0))
         elif code == 155:
-            seconds = params.get("S", 0.0)
-            self._autoreport_s = seconds if seconds and seconds > 0 else 0.0
-            self._next_autoreport = self._now + seconds if seconds and seconds > 0 else None
+            if not self.firmware_1x:   # Marlin 1.0: M155 ok without effect (bench b#4)
+                seconds = params.get("S", 0.0)
+                self._autoreport_s = seconds if seconds and seconds > 0 else 0.0
+                self._next_autoreport = self._now + seconds if seconds and seconds > 0 else None
         elif code in (104, 109):
             if "S" in params:
                 self._set_target("hotend", params["S"])
@@ -1129,7 +1167,9 @@ class FakeMarlin:
             if self._selected is not None and self._sd_present:
                 self._paused = True
         elif code == 524:
-            if not self.m524_supported:
+            if self.firmware_1x:
+                pass   # Marlin 1.0: M524 ok without effect, no abort (bench b#4)
+            elif not self.m524_supported:
                 # ASSUMPTION (synthetic): older firmware without M524
                 # answers with this fake's unknown-command shape plus ok,
                 # and the print keeps running (ADR-0007 honest report).
