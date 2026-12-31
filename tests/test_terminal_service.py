@@ -5,6 +5,7 @@ real ExtensionHost. Fake drivers only; no printer is involved."""
 
 import asyncio
 import time
+from collections import deque
 
 import pytest
 
@@ -225,7 +226,7 @@ def test_refuse_printing_confirm_and_stored_settings_tracking(tmp_path):
 
 
 def test_batch_state_flip_aborts_rest_without_history_rows(tmp_path):
-    """Review A/B: the recheck-aborted second line never reached the wire, so it gets no history row."""
+    """The recheck-aborted second line never reached the wire, so it gets no history row."""
     _hub, service, driver = make_service(tmp_path)
 
     def flip(line):
@@ -252,7 +253,7 @@ def test_batch_state_flip_aborts_rest_without_history_rows(tmp_path):
 
 
 def test_concurrent_client_gets_immediate_busy_and_m112_escapes(tmp_path):
-    """Review B#10: the second client is refused at once (no command id, no history); the exact
+    """The second client is refused at once (no command id, no history); the exact
     single-line M112 keeps its escape past the gate but still loses at the driver's own gate."""
     _hub, service, driver = make_service(tmp_path)
 
@@ -281,7 +282,7 @@ def test_concurrent_client_gets_immediate_busy_and_m112_escapes(tmp_path):
 
 
 def test_cancelled_before_first_step_ends_disconnected_without_history(tmp_path):
-    """Review B#1: a send task cancelled before it ever runs still finalises its command as
+    """A send task cancelled before it ever runs still finalises its command as
     disconnected, and invents no sent-history row for a line that never reached the wire."""
     _hub, service, driver = make_service(tmp_path)
 
@@ -306,7 +307,7 @@ def test_cancelled_before_first_step_ends_disconnected_without_history(tmp_path)
 
 
 def test_driver_replaced_mid_batch_disconnects_without_invented_history(tmp_path):
-    """Review B#1: line 1 was written (manual sent entry) so its disconnected row is real history;
+    """Line 1 was written (manual sent entry) so its disconnected row is real history;
     line 2 never reached the wire and gets no row."""
     _hub, service, driver = make_service(tmp_path)
     replacement = Fake({"id": "p1", "name": "New"}, lambda state: None)
@@ -337,7 +338,7 @@ def test_driver_replaced_mid_batch_disconnects_without_invented_history(tmp_path
 
 
 def test_quarantine_survives_a_sink_install(tmp_path):
-    """Review B#9: installing a sink never clears a driver's quarantine; only the driver clears it."""
+    """Installing a sink never clears a driver's quarantine; only the driver clears it."""
     _hub, service, driver = make_service(tmp_path)
     driver._quarantined = True
 
@@ -358,7 +359,7 @@ def test_quarantine_survives_a_sink_install(tmp_path):
 
 
 def test_rate_limit_counts_per_line_with_m112_exemption(tmp_path):
-    """Review A: ten sends a minute per client, counted per line -- a 6-line blob twice overflows."""
+    """Ten sends a minute per client, counted per line -- a 6-line blob twice overflows."""
     _hub, service, driver = make_service(tmp_path)
     blob = "\n".join(["M105", "M114", "M119", "M105", "M114", "M119"])
 
@@ -381,7 +382,7 @@ def test_rate_limit_counts_per_line_with_m112_exemption(tmp_path):
 
 
 def test_demo_force_allow_exact_classes_only_and_normalised(tmp_path):
-    """Review A/B#2: subclasses get no force-allow; refuse-always lines stay refused even for the
+    """Subclasses get no force-allow; refuse-always lines stay refused even for the
     exact demo classes; forced lines are the classifier's normalised lines, never raw blob text."""
     from ampi.printers.demo import DemoMarlinPrinter, DemoPrinter
 
@@ -439,7 +440,7 @@ def test_demo_force_allow_exact_classes_only_and_normalised(tmp_path):
 
 
 def test_m108_policy_mapping_uses_a_real_move_risk_action(tmp_path):
-    """Review A: M108/M876 map to answer_prompt (MOVE risk in policy.py), so stale/locked data holds
+    """M108/M876 map to answer_prompt (MOVE risk in policy.py), so stale/locked data holds
     a waiting-job line back; with fresh data and a truly waiting firmware it goes."""
     _hub, service, driver = make_service(tmp_path)
 
@@ -514,7 +515,7 @@ def test_ext_messages_carry_key_terminal_and_never_reach_monitoring(tmp_path):
 
 
 def test_history_write_failure_never_strands_the_batch(tmp_path):
-    """Review B#8: a failing history write is logged, but every record settles and every outcome queues."""
+    """A failing history write is logged, but every record settles and every outcome queues."""
     _hub, service, driver = make_service(tmp_path)
 
     def boom(*args, **kwargs):
@@ -539,7 +540,7 @@ def test_history_write_failure_never_strands_the_batch(tmp_path):
 
 
 def test_macro_refresh_failure_keeps_last_list_and_logs(tmp_path):
-    """Review B#11: a failed macro refresh keeps the cached list and writes a system entry."""
+    """A failed macro refresh keeps the cached list and writes a system entry."""
     _hub, service, driver = make_service(tmp_path)
     driver.state.kind = "klipper"
     service._caps_cache["p1"] = (frozenset({"M105"}), frozenset({"MYMACRO"}))
@@ -561,7 +562,7 @@ def test_macro_refresh_failure_keeps_last_list_and_logs(tmp_path):
 
 
 def test_driver_returning_none_is_an_error_not_ok(tmp_path):
-    """Review A minor: a driver returning None from send_terminal is an error, never ok, no history."""
+    """A driver returning None from send_terminal is an error, never ok, no history."""
     _hub, service, driver = make_service(tmp_path)
     driver.reply_none = True
 
@@ -600,7 +601,7 @@ def test_entries_since_filters_ampi_before_the_limit(tmp_path):
 
 
 def test_driver_replacement_clears_caps_and_stored_flags(tmp_path):
-    """Review A minor: a new driver generation does not inherit the old one's macro cache or the
+    """A new driver generation does not inherit the old one's macro cache or the
     stored-settings flag earned on the old device."""
     _hub, service, driver = make_service(tmp_path)
     replacement = Fake({"id": "p1", "name": "New"}, lambda state: None)
@@ -621,7 +622,7 @@ def test_driver_replacement_clears_caps_and_stored_flags(tmp_path):
 
 
 def test_blocked_broadcast_bounds_pending_plus_inflight_and_flushes_in_order(tmp_path):
-    """Review B#6/B#7 + B 8: with a broadcast genuinely in flight (blocked after the swap), pending
+    """With a broadcast genuinely in flight (blocked after the swap), pending
     plus in-flight outcomes and entries stay bounded at 500 with one reserved truncation slot, and
     every emitted batch respects the bound."""
     hub, service, driver = make_service(tmp_path)
@@ -731,7 +732,7 @@ def test_not_supported_driver_reply_is_an_error_without_history(tmp_path):
 
 
 def test_recheck_family_change_aborts_and_raising_waiting_flag_is_guarded(tmp_path):
-    """Review A minor: a kind/family change mid-batch aborts at recheck with terminal.state_changed,
+    """A kind/family change mid-batch aborts at recheck with terminal.state_changed,
     and a terminal_waiting property that raises reads as not waiting instead of escaping into the driver."""
     _hub, service, driver = make_service(tmp_path)
 
@@ -828,9 +829,9 @@ def _start_through_host(hub):
 
 
 def test_pending_send_in_blocked_macros_never_reaches_replaced_driver(tmp_path):
-    """Round 2 / BLOCKING-1: a send suspended in the capability refresh when its driver is replaced
-    must never call the old driver's send (ordinary line and exact M112 alike)."""
-    for blob in ("M105", "M112"):
+    """A send suspended in the capability refresh when its driver is replaced
+    must never call the old driver's send. An exact M112 skips the refresh (see the M112 test below)."""
+    for blob in ("M105",):
         _hub, service, old = make_service(tmp_path)
         new = Fake({"id": "p1", "name": "New"}, lambda state: None)
         old.macros_block = asyncio.Event()
@@ -848,9 +849,9 @@ def test_pending_send_in_blocked_macros_never_reaches_replaced_driver(tmp_path):
                 old.macros_block.set()
                 result = await asyncio.gather(task, return_exceptions=True)
                 outcome = result[0]
-                assert isinstance(outcome, asyncio.CancelledError) or (
-                    isinstance(outcome, dict) and outcome["status"] == "refused"
-                    and outcome["error"] == "terminal.disconnected"), outcome
+                # only the refresh is cancelled, never the caller: it gets a clean refusal
+                assert isinstance(outcome, dict) and outcome["status"] == "refused" \
+                    and outcome["error"] == "terminal.disconnected", outcome
                 assert old.sent == []
                 assert service.history.recent_sents("p1") == []
             finally:
@@ -860,9 +861,9 @@ def test_pending_send_in_blocked_macros_never_reaches_replaced_driver(tmp_path):
 
 
 def test_pending_send_in_blocked_macros_never_reaches_printer_after_host_stop(tmp_path):
-    """Round 2 / BLOCKING-1 via the real host: stop while the refresh is blocked (ordinary + M112),
-    release the fetch, and the old driver is never called."""
-    for blob in ("M105", "M112"):
+    """Through the real host: stop while the refresh is blocked, release the fetch,
+    and the old driver is never called."""
+    for blob in ("M105",):
         hub, _service, old = make_service(tmp_path)
         old.macros_block = asyncio.Event()
         old.macros_started = asyncio.Event()
@@ -879,8 +880,8 @@ def test_pending_send_in_blocked_macros_never_reaches_printer_after_host_stop(tm
             old.macros_block.set()
             result = await asyncio.gather(task, return_exceptions=True)
             outcome = result[0]
-            assert isinstance(outcome, asyncio.CancelledError) or (
-                isinstance(outcome, dict) and outcome["status"] == "refused"), outcome
+            assert isinstance(outcome, dict) and outcome["status"] == "refused" \
+                and outcome["error"] == "terminal.disconnected", outcome
             assert old.sent == []
             assert old.terminal_sink is None
 
@@ -888,7 +889,7 @@ def test_pending_send_in_blocked_macros_never_reaches_printer_after_host_stop(tm
 
 
 def test_exactly_one_flush_loop_after_host_start(tmp_path):
-    """Round 2 / MAJOR-1: a normal host start (sink install queues the start entry) must not spawn a
+    """A normal host start (sink install queues the start entry) must not spawn a
     second flush loop beside the one _ensure_flush already created."""
     hub, _service, _driver = make_service(tmp_path)
 
@@ -905,7 +906,7 @@ def test_exactly_one_flush_loop_after_host_start(tmp_path):
 
 
 def test_escape_ordering_m112_first_then_m105_busy_and_reverse(tmp_path):
-    """Round 2 / MAJOR-2: an escape on a free gate takes the gate (a following ordinary send is
+    """An escape on a free gate takes the gate (a following ordinary send is
     busy); an escape over an occupied gate still proceeds (and loses at the driver's own gate)."""
     _hub, service, driver = make_service(tmp_path)
 
@@ -936,7 +937,7 @@ def test_escape_ordering_m112_first_then_m105_busy_and_reverse(tmp_path):
 
 
 def test_ten_m112_while_one_blocked_coalesce_to_one_task_and_record(tmp_path):
-    """Round 2 / B 4: at most one escape in flight per printer; repeated exact M112 coalesces onto
+    """At most one escape in flight per printer; repeated exact M112 coalesces onto
     the in-flight command id -- one task, one record, one write."""
     _hub, service, driver = make_service(tmp_path)
 
@@ -963,7 +964,7 @@ def test_ten_m112_while_one_blocked_coalesce_to_one_task_and_record(tmp_path):
 
 
 def test_old_generation_refresh_never_writes_caps_cache(tmp_path):
-    """Round 2 / B 3: a blocked refresh of the old driver finishing after replacement must not
+    """A blocked refresh of the old driver finishing after replacement must not
     repopulate the caps cache (its macros must not influence the new driver's verdict)."""
     _hub, service, old = make_service(tmp_path)
     old.state.kind = "klipper"
@@ -995,7 +996,7 @@ def test_old_generation_refresh_never_writes_caps_cache(tmp_path):
 
 
 def test_demo_reclassification_rejects_classifier_bad_characters(tmp_path):
-    """Round 2 / B 5: the demo force path splits on CR/LF only and rejects what the classifier
+    """The demo force path splits on CR/LF only and rejects what the classifier
     rejects -- vertical tab and U+2028 must refuse even for an exact demo class."""
     from ampi.printers.demo import DemoPrinter
 
@@ -1030,7 +1031,7 @@ def test_demo_reclassification_rejects_classifier_bad_characters(tmp_path):
 
 
 def test_stop_through_host_is_bounded_when_driver_swallows_cancellation(tmp_path):
-    """Round 2 / B 6: a driver task that suppresses cancellation must not hang switch-off; stop
+    """A driver task that suppresses cancellation must not hang switch-off; stop
     returns within the host budget, sinks are removed and records are settled."""
     hub, _service, driver = make_service(tmp_path)
     driver.stuck = True
@@ -1056,7 +1057,7 @@ def test_stop_through_host_is_bounded_when_driver_swallows_cancellation(tmp_path
 
 
 def test_late_driver_removed_keeps_replacement_caps_and_stored(tmp_path):
-    """Round 2 / MINOR-2: a late duplicate removal of the old generation must not wipe the
+    """A late duplicate removal of the old generation must not wipe the
     replacement's caps cache or stored-settings flag."""
     _hub, service, old = make_service(tmp_path)
     new = Fake({"id": "p1", "name": "New"}, lambda state: None)
@@ -1079,7 +1080,7 @@ def test_late_driver_removed_keeps_replacement_caps_and_stored(tmp_path):
 
 
 def test_written_evidence_only_for_known_ids_and_always_discarded(tmp_path):
-    """Round 2 / MINOR-3: manual sent entries for unknown command ids are not recorded, and
+    """Manual sent entries for unknown command ids are not recorded, and
     _finish_record's early-return path still discards wire evidence."""
     _hub, service, driver = make_service(tmp_path)
 
@@ -1101,7 +1102,7 @@ def test_written_evidence_only_for_known_ids_and_always_discarded(tmp_path):
 
 
 def test_never_started_task_finalises_without_any_hook(tmp_path):
-    """Round 2 / B 7: cancelling the registered send task before its first step -- with no
+    """Cancelling the registered send task before its first step -- with no
     driver_removed/stop hook involved -- ends it disconnected, writes no history, releases the gate.
     This isolates the done-callback path from synchronous removal finalisation."""
     _hub, service, driver = make_service(tmp_path)
@@ -1118,6 +1119,95 @@ def test_never_started_task_finalises_without_any_hook(tmp_path):
             assert record["state"] == "done" and record["outcome"] == "disconnected"
             assert driver.sent == [] and service.history.recent_sents("p1") == []
             assert "p1" not in service._gate
+        finally:
+            await service.stop()
+
+    run(scenario())
+
+
+def test_exact_m112_never_waits_for_a_blocked_macro_refresh(tmp_path):
+    """An emergency stop must not wait for the macro list (a stale list means an HTTP fetch of up to the
+    driver's time-out). It is accepted and written while the refresh hangs; a second M112 coalesces onto
+    its recorded command. Replaced while it waits for the driver slot, it never writes to the old driver."""
+    _hub, service, old = make_service(tmp_path)
+    old.macros_block, old.macros_started = asyncio.Event(), asyncio.Event()     # never released
+    old.bypass_recheck_m112 = True
+
+    async def scenario():
+        await service.start()
+        try:
+            first = await asyncio.wait_for(service.send_terminal("p1", "M112"), timeout=5)
+            assert first["status"] == "accepted"
+            await asyncio.wait_for(wait_done(service), timeout=5)
+            assert old.sent == ["M112"] and not old.macros_started.is_set()
+            assert service.terminal_command("p1", first["command_ids"][0])["outcome"] == "ok"
+
+            old.block, old.started = asyncio.Event(), asyncio.Event()
+            second = await service.send_terminal("p1", "M112", client="c2")
+            await asyncio.wait_for(old.started.wait(), timeout=5)
+            third = await service.send_terminal("p1", "M112", client="c3")
+            assert third.get("coalesced") and third["command_id"] == second["command_id"]
+            new = Fake({"id": "p1", "name": "New"}, lambda state: None)
+            _hub.drivers["p1"] = new
+            await service.driver_removed("p1", old)
+            await service.driver_added("p1", new)
+            old.block.set()
+            await asyncio.wait_for(wait_done(service), timeout=5)
+            assert old.sent == ["M112"] and new.sent == []
+            record = service.terminal_command("p1", second["command_id"])
+            assert record["outcome"] == "disconnected", record
+        finally:
+            await service.stop()
+
+    run(scenario())
+
+
+def test_rate_window_keeps_no_deque_for_an_idle_client(tmp_path):
+    """Expired stamps leave no per-client deque behind, also when the send
+    that pruned them is rate-limited; an accepted send keeps only its own fresh stamps."""
+    _hub, service, _driver = make_service(tmp_path)
+    blob = "\n".join(["M105"] * 6)
+
+    async def scenario():
+        await service.start()
+        try:
+            assert (await service.send_terminal("p1", blob, client="c1"))["status"] == "accepted"
+            await wait_done(service)
+            assert len(service._rate["c1"]) == 6
+            service._rate["c1"] = deque([time.monotonic() - 120.0] * 6)          # an idle client
+            too_many = "\n".join(["M105"] * 11)
+            limited = await service.send_terminal("p1", too_many, client="c1")
+            assert limited["status"] == "rate_limited" and "c1" not in service._rate
+            service._rate["c1"] = deque([time.monotonic() - 120.0] * 6)
+            assert (await service.send_terminal("p1", blob, client="c1"))["status"] == "accepted"
+            await wait_done(service)
+            assert len(service._rate["c1"]) == 6
+        finally:
+            await service.stop()
+
+    run(scenario())
+
+
+def test_cancelling_the_caller_during_the_refresh_still_cancels_the_caller(tmp_path):
+    """The refresh task is the caller's child: cancelling the caller (a client gone away) cancels both
+    and propagates; the gate and the pending entry are released, and nothing reaches the driver."""
+    _hub, service, driver = make_service(tmp_path)
+    driver.macros_block, driver.macros_started = asyncio.Event(), asyncio.Event()
+
+    async def scenario():
+        await service.start()
+        try:
+            task = asyncio.create_task(service.send_terminal("p1", "M105"))
+            await asyncio.wait_for(driver.macros_started.wait(), timeout=5)
+            task.cancel()
+            result = await asyncio.gather(task, return_exceptions=True)
+            assert isinstance(result[0], asyncio.CancelledError), result
+            assert "p1" not in service._gate and not service._pending_sends
+            assert driver.sent == []
+            driver.macros_block.set()
+            assert (await service.send_terminal("p1", "M105"))["status"] == "accepted"
+            await wait_done(service)
+            assert driver.sent == ["M105"]
         finally:
             await service.stop()
 

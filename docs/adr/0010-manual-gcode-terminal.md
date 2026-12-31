@@ -263,7 +263,8 @@ reply or busy line on.
   `PID_CALIBRATE`. A time-out leads to quarantine.
 - An exact `M112` or `EMERGENCY_STOP` uses the driver's emergency stop and reports "sent, not confirmed".
 - The macro list comes from `/printer/objects/list` at connect. It is fetched again when it is older than 60 s at send
-  time, so a macro defined after connecting is still classified as unknown.
+  time, so a macro defined after connecting is still classified as unknown. An exact `M112` never waits for this
+  refresh: it uses the emergency stop, which no macro can replace.
 
 **RepRapFirmware** (`ampi/printers/reprap_terminal.py`, postponed):
 

@@ -170,8 +170,9 @@ class TerminalService:
 
     def _end_pending_sends(self, pid: str | None = None, driver: Any = None) -> None:
         """End sends that have not created their task yet (still in the capability refresh): cancel
-        their handler tasks so no record or driver call can appear after removal/stop. The generation
-        re-check after the refresh is the second line of defence for a task that suppresses it."""
+        their refresh tasks -- never the callers, which then return a clean refusal -- so no record or
+        driver call can appear after removal/stop. The generation re-check after the refresh is the
+        second line of defence for a refresh that suppresses the cancellation."""
         current = asyncio.current_task()
         for entry in list(self._pending_sends.values()):
             if pid is not None and entry["pid"] != pid:
@@ -616,7 +617,10 @@ class TerminalService:
         if escape_kind and inflight_escape:
             # at most one escape in flight per printer: a repeated exact M112 coalesces onto it,
             # a repeated M108/M876 (or any escape over a different escape) answers busy
-            if escape_kind == "M112" and inflight_escape["kind"] == "M112":
+            # only onto a recorded command: a placeholder whose send is still deciding may never get
+            # one, and an accepted id must always resolve
+            if (escape_kind == "M112" and inflight_escape["kind"] == "M112"
+                    and inflight_escape["command_id"] in self._commands):
                 cid = inflight_escape["command_id"]
                 return {"status": "accepted", "command_ids": [cid], "command_id": cid,
                         "verdict": preliminary, "coalesced": True}
@@ -637,12 +641,28 @@ class TerminalService:
             self._escape_inflight[pid] = {"kind": escape_kind, "command_id": escape_cid,
                                           "token": gate_token}
         pending_token = str(uuid.uuid4())
-        self._pending_sends[pending_token] = {"pid": pid, "driver": driver,
-                                              "task": asyncio.current_task()}
+        pending_entry = {"pid": pid, "driver": driver, "task": None}
+        self._pending_sends[pending_token] = pending_entry
 
         accepted = False
         try:
-            family, state, stale, locked, caps = await self._context(pid, driver)
+            if escape_kind == "M112":
+                # An emergency stop never waits for the macro refresh (up to the driver's HTTP time-out
+                # when the list is stale and the host is slow): an exact M112 does not depend on macros.
+                family, state, stale, locked, caps = self._sync_context(pid, driver)
+            else:
+                # The refresh runs in its own task: stop and driver removal cancel only the refresh, never
+                # the caller (a route handler or any longer-lived task), which then gets a clean refusal.
+                refresh = self._create_task(self._context(pid, driver))
+                pending_entry["task"] = refresh
+                try:
+                    family, state, stale, locked, caps = await refresh
+                except asyncio.CancelledError:
+                    current = asyncio.current_task()
+                    if not refresh.cancelled() or (current is not None and current.cancelling()):
+                        raise                           # the caller itself was cancelled
+                    verdict = _refused_verdict("unknown", "terminal.disconnected")
+                    return {"status": "refused", "verdict": verdict, "error": "terminal.disconnected"}
             if self._stopping or self._drivers.get(pid) is not driver:
                 verdict = _refused_verdict("unknown", "terminal.disconnected")
                 return {"status": "refused", "verdict": verdict, "error": "terminal.disconnected"}
@@ -690,17 +710,18 @@ class TerminalService:
                 return {"status": "done", "command_ids": [], "verdict": verdict, "outcomes": {}}
             exact_emergency = len(lines) == 1 and lines[0].strip().upper() == "M112"
             if not exact_emergency:
-                stamps = self._rate.setdefault(client or "", deque())
+                key = client or ""
                 now = time.monotonic()
+                stamps = self._rate.get(key)
                 while stamps and now - stamps[0] > _RATE_WINDOW_S:
                     stamps.popleft()
-                if not stamps:
-                    self._rate.pop(client or "", None)     # no empty deques kept per client
-                    stamps = self._rate[client or ""] = deque()
-                if len(stamps) + len(lines) > _RATE_LIMIT:      # per line, not per blob
+                if stamps is not None and not stamps:
+                    del self._rate[key]                     # no empty deques kept per client
+                    stamps = None
+                if (len(stamps) if stamps else 0) + len(lines) > _RATE_LIMIT:   # per line, not per blob
                     self._note_refused(pid, "terminal.rate_limited")
                     return {"status": "rate_limited", "verdict": verdict, "error": "terminal.rate_limited"}
-                stamps.extend([now] * len(lines))
+                self._rate.setdefault(key, deque()).extend([now] * len(lines))
             if self._stopping or self._drivers.get(pid) is not driver:
                 verdict = _refused_verdict("unknown", "terminal.disconnected")
                 return {"status": "refused", "verdict": verdict, "error": "terminal.disconnected"}
