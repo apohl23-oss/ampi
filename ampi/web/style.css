@@ -309,6 +309,7 @@ input[type="color"] { width: 44px; height: 34px; padding: 3px; cursor: pointer; 
 .camera { width: 100%; border-radius: var(--radius-sm); background: #000; aspect-ratio: 16 / 9; object-fit: contain; border: 1px solid var(--line); }
 .light-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; font-size: 13px; color: var(--muted); }
 .light-bar .ico { width: 18px; height: 18px; }
+.camera-views-slot:empty { display: none; }
 .camera-box { position: relative; }
 .camera-box .camera { display: block; }
 .camera-box[role="button"] { cursor: zoom-in; }

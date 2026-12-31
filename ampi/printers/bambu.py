@@ -37,7 +37,7 @@ from ..object_use import ObjectUse
 from ..printer_files import stream_blocking
 from ..proc import no_window, reap
 from ..speech import farbname
-from . import bambu_cali, bambu_files, bambu_hms
+from . import bambu_cali, bambu_files, bambu_hms, bambu_liveview
 from .base import (CALIBRATION_READY, NotSupported, PrinterDriver, PrinterError, calibration_label, check_speed,
                    check_target, split_jpegs, url_frames)
 
@@ -766,6 +766,7 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     lights = {str(item.get("node")): str(item.get("mode")) for item in store.get("lights_report") or []
               if isinstance(item, dict)}
     state.light = lights["chamber_light"] in ("on", "flashing") if "chamber_light" in lights else None
+    state.camera_views, state.camera_view = bambu_liveview.views(store)
     state.model = model
     volume, _open = model_info(model)
     state.build_volume = list(volume) if volume else None
@@ -1886,6 +1887,19 @@ class BambuPrinter(PrinterDriver):
                                   "led_node": "chamber_light", "led_mode": "on" if on else "off",
                                   "led_on_time": 500, "led_off_time": 500, "loop_times": 0, "interval_time": 0}})
 
+    async def select_camera(self, view: str) -> None:
+        """Shows another of the printer's cameras in its live view (H3C: main and bird's-eye camera), as Bambu
+        Studio's camera button does. No control of the printer, so control may be off: the camera is only looked at.
+        The printer's next report says which camera it shows (Bambu Studio reads no answer to the request either)."""
+        self._publish(bambu_liveview.switch_request(self.state.camera_views, view, str(next(self._seq))))
+
+    async def second_stream(self) -> bool | None:
+        """For the report of a printer with two cameras: whether /streaming/live/2 delivers an image, so that AMPI
+        could show both cameras at once. None when there is nothing to check (one camera, no RTSPS camera)."""
+        if len(self.state.camera_views) < 2 or self._camera_mode != "rtsp":
+            return None
+        return await bambu_liveview.stream_delivers(self._ffmpeg or "ffmpeg", self._rtsp_url(2))
+
     async def snapshot(self) -> tuple[bytes, str] | None:
         if self._camera_mode == "url":
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
@@ -1931,9 +1945,9 @@ class BambuPrinter(PrinterDriver):
             raise PrinterError(tr("The camera did not deliver a JPEG."))
         return frame
 
-    def _rtsp_url(self) -> str:
+    def _rtsp_url(self, stream: int = 1) -> str:
         """The RTSP address; it holds the access code, so it must never be logged."""
-        return f"rtsps://bblp:{self.cfg['access_code']}@{self.cfg['host']}:322/streaming/live/1"
+        return f"rtsps://bblp:{self.cfg['access_code']}@{self.cfg['host']}:322/streaming/live/{stream}"
 
     def _camera_failed(self, lines) -> None:
         """Keeps and logs (once per new reason) why ffmpeg gave no image, without the access code or address."""

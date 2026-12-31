@@ -21,6 +21,7 @@ from ..gcode_check import model_info
 from ..i18n import tr, tr_marked
 from ..model import ACTIVE, SPEED_MODES, Calibration, Heater, PrintObject
 from .bambu import CANCEL_ERRORS, SLOT_TYPES, STORAGE_FOLDERS, BambuPrinter, map_report, start_trays
+from . import bambu_liveview
 from .bambu_files import PlateObjects, read_plate
 from .base import (GCODE_ONLY, EmergencyStopResult, NotSupported, PrinterDriver, PrinterError, build_plates,
                    calibration_label, calibration_rows_value, check_speed, check_target, plate_label)
@@ -260,6 +261,9 @@ class DemoPrinter(PrinterDriver):
                       ["PETG", "1E5BD8FF", "PETG HF", 100], ["PLA", "C9A13BFF", "PLA Silk", 15]]
         self.tags = demo_tags(self.state.id)
         self.external = ["PLA" if self.scenario == "alert" else "TPU", "2E8B57FF"]
+        # With "cameras": 2 in its settings a Bambu demo printer has two cameras like an H3C (bambu_liveview): the id
+        # of the one its live view shows
+        self.camera_id = bambu_liveview.VIEW_IDS["main"]
         # The demo Happy Hare unit's gates: material and colour of slots 0–3, and their temperatures
         self.gates = {"gate_material": ["PLA", "PETG", "PLA", ""], "gate_color": ["dc291e", "1e5bd8", "f5f5f5", ""],
                       "gate_temperature": [210, 240, 210, 200]}
@@ -514,6 +518,8 @@ class DemoPrinter(PrinterDriver):
         store["s_obj"] = sorted(int(i) for i in self.skipped)        # what the printer reports as left out
         if self.model == "a1mini":      # newer firmware reports its usage hours; the demo X1C stands for older firmware,
             store["printer"] = {"print_time": 412}        # its hours are entered (DEMO_PRINTERS)
+        if self.cfg.get("cameras") == 2 and self.cfg.get("camera", True) is not False:
+            store["ipcam"] = {"support_liveview_cams": list(bambu_liveview.CAMERA_IDS), "current_liveview": self.camera_id}
         self.raw = ("bambu", store)
         map_report(self.state, store, self.model, texts=self._texts)
         self.state.objects = [PrintObject(id=ident, name=name, center=[cx, cy], polygon=poly, skipped=ident in self.skipped)
@@ -587,6 +593,13 @@ class DemoPrinter(PrinterDriver):
             rects.append((180, 236 - height, 120, height, (61, 139, 253)))          # the part
         head_x = 240 + round(70 * math.sin(time.time() / 2)) if self.active and not self.paused else 240
         head_y = (226 - height) if self.active else 120
+        if self.state.camera_view == "birdseye":     # the second camera looks down on the bed: plate, part, head
+            side = round(60 * progress)
+            rects = rects[:1] + [(140, 35, 200, 200, (90, 95, 104))]
+            if side:
+                rects.append((240 - side // 2, 135 - side // 2, side, side, (61, 139, 253)))
+            rects.append((head_x - 15, 120, 30, 30, (154, 160, 168)))
+            return demo_png(rects), "image/png"
         rects += [(head_x - 18, head_y - 36, 36, 30, (154, 160, 168)), (head_x - 5, head_y - 6, 10, 6, (212, 173, 82))]
         return demo_png(rects), "image/png"
 
@@ -634,6 +647,10 @@ class DemoPrinter(PrinterDriver):
 
     async def set_light(self, on: bool) -> None:
         self.light = on
+        self._changed()
+
+    async def select_camera(self, view: str) -> None:
+        self.camera_id = bambu_liveview.switch_request(self.state.camera_views, view, "0")["camera"]["camera_id"]
         self._changed()
 
     def status(self) -> dict:

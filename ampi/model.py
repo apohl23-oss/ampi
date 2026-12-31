@@ -167,6 +167,10 @@ class PrinterState:
     camera: bool = False
     camera_note: str = ""             # why there is no camera image although the printer has a camera
     camera_reference_at: float | None = None   # when a passed camera placement check saved its reference image
+    # A printer with two cameras whose live view shows one at a time (Bambu H3C): the ones it can show ("main",
+    # "birdseye") and the one it shows ("" unknown); empty for a printer with one camera
+    camera_views: list[str] = field(default_factory=list)
+    camera_view: str = ""
     can_list_files: bool = True
     can_upload: bool = False          # AMPI can send a checked file to the printer (and start it there)
     upload_note: str = ""             # why it cannot, when sending is switched off on purpose; during a trial: what to watch

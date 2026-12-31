@@ -150,4 +150,5 @@ function updatePrinter(s) {
   if (old) old.replaceWith(buildCard(s));
   else renderCards();
   if (S.tab === "control" && currentControlId() === s.id) updateControl(s);
+  syncCameraViews(s);
 }

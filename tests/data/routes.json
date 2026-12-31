@@ -536,6 +536,11 @@
       "path": "/api/printers/{pid}/stream"
     },
     {
+      "handler": "camera_view",
+      "method": "POST",
+      "path": "/api/printers/{pid}/camera-view"
+    },
+    {
       "handler": "printer_report",
       "method": "HEAD",
       "path": "/api/printers/{pid}/report"

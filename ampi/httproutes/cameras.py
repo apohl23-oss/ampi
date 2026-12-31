@@ -47,6 +47,26 @@ async def printer_snapshot(request: web.Request) -> web.Response:
     return web.Response(body=body, content_type=content_type.split(";")[0], headers=headers)
 
 
+async def camera_view(request: web.Request) -> web.Response:
+    """Shows another camera of a printer with two (POST /api/printers/{pid}/camera-view, {"view": "birdseye"}).
+    Looking is no control of the printer: it works with control switched off, and only a read-only token is
+    refused (by the access check, as every POST)."""
+    hub = request.app[HUB]
+    pid = request.match_info["pid"]
+    driver = hub.drivers.get(pid)
+    if driver is None or pid not in hub.states:
+        return web.json_response({"error": tr("Printer unknown or disabled.")}, status=404)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    view = body.get("view") if isinstance(body, dict) else None
+    if not isinstance(view, str) or not view:
+        raise ValueError(tr("Send “view”: the camera to show."))
+    await driver.select_camera(view)
+    return web.json_response({"ok": True, "view": view})
+
+
 STREAM_BOUNDARY = "ampiframe"
 
 
@@ -134,6 +154,7 @@ def add_stream_routes(app: web.Application) -> None:
     r = app.router
     r.add_get("/api/printers/{pid}/snapshot", printer_snapshot)
     r.add_get("/api/printers/{pid}/stream", printer_stream)
+    r.add_post("/api/printers/{pid}/camera-view", camera_view)
 
 
 def add_image_routes(app: web.Application) -> None:

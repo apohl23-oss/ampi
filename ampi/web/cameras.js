@@ -127,7 +127,7 @@ function openCamera(pid) {
     h("div", { class: "card-head" }, h("h2", {}, lamp(s.status), h("span", {}, s.name)),
       h("button", { class: "ghost close", type: "button", "aria-label": t("Close"), onclick: () => d.close() }, "×")),
     cameraFor(pid, "big"),
-    h("div", { class: "row camera-actions" }, lightBar(s),
+    h("div", { class: "row camera-actions" }, lightBar(s), cameraViewBar(s),
       h("button", { class: "plain", type: "button", onclick: () => { d.close(); openControl(pid); } }, t("Open in Control"))),
     cameraCheckBox(s));
   bigLive.pid = pid;
@@ -136,6 +136,57 @@ function openCamera(pid) {
   d.showModal();
   startBigLive();
 }
+// A printer with two cameras whose live view shows one at a time (Bambu H3C): a switch between them, like Bambu
+// Studio's camera button. Looking is no control: it works with control switched off; a read-only token cannot switch.
+// The pressed camera shows at once and the printer's next report confirms it; one that does not within 15 s falls
+// back to what the printer reports.
+const CAMERA_VIEW_LABELS = () => ({ main: t("Main camera"), birdseye: t("Bird's-eye camera") });
+const CAMERA_VIEW_WAIT_MS = 15000;
+const cameraViewAsked = {};   // printer id → { view, at }: the camera asked for, until the printer reports it
+function cameraViewButtons(s) {
+  const views = s.online ? s.camera_views || [] : [];
+  if (views.length < 2) return null;
+  const asked = cameraViewAsked[s.id];
+  if (asked && (asked.view === s.camera_view || Date.now() - asked.at > CAMERA_VIEW_WAIT_MS)) delete cameraViewAsked[s.id];
+  const shown = (cameraViewAsked[s.id] || {}).view || s.camera_view;
+  const labels = CAMERA_VIEW_LABELS();
+  const pick = async (view) => {
+    if (view === shown) return;
+    const ask = { view, at: Date.now() };       // only this pick may undo itself: a newer one may have followed
+    cameraViewAsked[s.id] = ask;
+    const sync = () => syncCameraViews(S.states[s.id] || s);
+    sync();
+    setTimeout(() => { if (cameraViewAsked[s.id] === ask) sync(); }, CAMERA_VIEW_WAIT_MS + 100);
+    try {
+      await api(`/api/printers/${encodeURIComponent(s.id)}/camera-view`, { method: "POST", body: { view } });
+      [1500, 4000].forEach((ms) => setTimeout(() => refreshPrinterCams(s.id), ms));
+      // A stream the switch broke comes back sooner than after the usual 30 s
+      setTimeout(() => { if (bigLive.pid === s.id && !bigLive.live && $("#camera-dialog").open) startBigLive(); }, 5000);
+    } catch (err) {
+      if (cameraViewAsked[s.id] !== ask) return;
+      delete cameraViewAsked[s.id];
+      sync();
+      toast(err.message, "warn");
+    }
+  };
+  return h("div", { class: "seg camera-views", role: "group", "aria-label": t("Camera") },
+    views.map((view) => h("button", { type: "button", "aria-pressed": String(view === shown),
+      disabled: S.access === "read", onclick: () => pick(view) }, labels[view] || view)));
+}
+// The switch's place in the large view and beside the controls: it stays while there is nothing to switch (printer
+// offline), so the switch comes back with the printer
+function cameraViewBar(s) {
+  const slot = h("span", { class: "camera-views-slot" }, cameraViewButtons(s));
+  slot.dataset.cameraPrinter = s.id;
+  return slot;
+}
+// Every camera switch of one printer on the page follows its state (large view and control view)
+function syncCameraViews(s) {
+  document.querySelectorAll(".camera-views-slot").forEach((slot) => {
+    if (slot.dataset.cameraPrinter === s.id) slot.replaceChildren(...[cameraViewButtons(s)].filter(Boolean));
+  });
+}
+
 // A hidden page must not keep the camera connection (phones, tablets); visible again: live on
 document.addEventListener("visibilitychange", () => {
   if (!bigLive.key) return;

@@ -228,7 +228,7 @@ function renderControl() {
       h("a", { class: "button ghost", href: REPORT_URL, target: "_blank", rel: "noopener" }, t("Open a printer report")))) : null;
 
   // The camera stays in view beside (on a phone: above) the controls, so the printer is never out of sight
-  const cam = s.camera && s.online ? h("aside", { class: "control-cam" }, cameraFor(id, "ctl"), lightBar(s), cameraCheckBox(s)) : null;
+  const cam = s.camera && s.online ? h("aside", { class: "control-cam" }, cameraFor(id, "ctl"), lightBar(s), cameraViewBar(s), cameraCheckBox(s)) : null;
   // replaceChildren() would insert null as the text "null", so filter first
   box.replaceChildren(h("div", { class: "control-layout" + (cam ? " with-cam" : "") }, cam, h("div", { class: "control-main" }, ...[
     S.access === "read" ? h("div", { class: "notice control-note" }, t("Signed in with the monitoring token: you can watch, but not control."))

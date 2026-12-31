@@ -127,7 +127,10 @@ def replay(report: dict) -> PrinterState:
         build_state(state, report["status"], binding=fan_binding(report.get("settings") or {}))
         state.model = report.get("model", "")
     elif report["kind"] == "bambu":
-        map_report(state, report["report"], report.get("model") or "p1")
+        store = report["report"]
+        if isinstance(report.get("camera"), dict):          # the report keeps the camera block apart (CAMERA_KEYS)
+            store = {**store, "ipcam": report["camera"]}
+        map_report(state, store, report.get("model") or "p1")
     elif report["kind"] == "flashforge":
         map_detail(state, report["detail"], report.get("model") or "creator5")
     elif report["kind"] == "reprap":
@@ -200,8 +203,10 @@ async def capture_moonraker(cfg: dict) -> dict:
 
 # --- Bambu Lab --------------------------------------------------------
 # The camera settings of a Bambu printer's "ipcam" block that say nothing about the network; rtsp_url holds the
-# printer's address, so only whether LAN liveview is on is kept of it.
-CAMERA_KEYS = ("ipcam_dev", "ipcam_record", "timelapse", "resolution", "tutk_server", "mode_bits")
+# printer's address, so only whether LAN liveview is on is kept of it. support_liveview_cams and current_liveview:
+# a printer with two cameras (bambu_liveview).
+CAMERA_KEYS = ("ipcam_dev", "ipcam_record", "timelapse", "resolution", "tutk_server", "mode_bits",
+               "support_liveview_cams", "current_liveview")
 
 
 def bambu_camera(store: dict) -> dict:
@@ -359,7 +364,14 @@ async def report_for(cfg: dict, driver=None) -> dict:
     if driver is not None and getattr(driver, "kind", "") == "unavailable":
         raise NotSupported(driver.reason)
     report = await _report_for(cfg, driver)
-    extra = sanitize({"runtime": runtime(driver)}, secrets_of(cfg))
+    info = runtime(driver)
+    second = getattr(driver, "second_stream", None)
+    if second is not None and "camera" in info:
+        # Two cameras: whether the printer streams the second one on its own path – then both could show at once
+        delivered = await second()
+        if delivered is not None:
+            info["camera"]["second_stream"] = delivered
+    extra = sanitize({"runtime": info}, secrets_of(cfg))
     expected = report.pop("expected", None)
     report.update(extra)
     if expected is not None:
