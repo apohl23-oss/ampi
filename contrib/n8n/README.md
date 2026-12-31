@@ -2,6 +2,9 @@
 
 *Deutsch: [README.de.md](README.de.md)*
 
+▶ **[Video: this example in a real run](https://youtu.be/VFsuDoOS_LI)** – one order mail with five items, four printers,
+printed 31 minutes later (1½ min) · [German version](https://youtu.be/il0qHSPaf4o)
+
 An [n8n](https://n8n.io) workflow that turns an order mail into a print, end to end and without the cloud:
 
 1. An order mail comes in, with one item or several ("3 name tags AMPI in purple, 2 ANNA in red, 1 LEA in gold TPU").

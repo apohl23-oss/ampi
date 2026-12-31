@@ -2,6 +2,9 @@
 
 *English: [README.md](README.md)*
 
+▶ **[Video: dieses Beispiel in einem echten Lauf](https://youtu.be/il0qHSPaf4o)** – eine Bestell-Mail mit fünf
+Positionen, vier Drucker, 31 Minuten später gedruckt (1½ Min.) · [englische Fassung](https://youtu.be/VFsuDoOS_LI)
+
 Ein [n8n](https://n8n.io)-Workflow, der aus einer Bestell-Mail einen Druck macht, durchgehend und ohne Cloud:
 
 1. Eine Bestell-Mail kommt herein, mit einer Position oder mehreren („3 Namensschilder AMPI in Lila, 2 ANNA in Rot,

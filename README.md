@@ -15,6 +15,7 @@ and can be installed as an app on iPhone, iPad and Android. English and German, 
 <p align="center">
   <a href="https://youtu.be/oLNlVH4oe10"><img src="docs/images/video-014-en.jpg" alt="Watch what is new in AMPI 0.14 and how to set it up on YouTube" width="720"></a><br>
   <sub><b><a href="https://youtu.be/oLNlVH4oe10">▶ AMPI 0.14: what's new &amp; setup – Marlin over USB, OctoPrint, PrusaLink, cameras, touch kiosk (7 min)</a></b> · <a href="https://youtu.be/AeyfjxqMCLA">German version</a></sub><br>
+  <sub><b><a href="https://youtu.be/VFsuDoOS_LI">▶ Order by email → printed 31 minutes later: n8n and AMPI on four printers (1½ min)</a></b> · <a href="https://youtu.be/il0qHSPaf4o">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/KBVh2iVfN08">▶ Install &amp; set up AMPI 0.7.3 (9 min)</a></b> · <a href="https://youtu.be/EmdoMfAEJuw">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/UW2Cul22lc8">▶ Filament library: add spools, weigh the rest, know your print costs (3 min)</a></b> · <a href="https://youtu.be/MsozBH2BYew">German version</a></sub><br>
   <sub><b><a href="https://youtu.be/X2BAPu5THcc">▶ AMPI watches over your printers: camera, spools, spaghetti alarm (1 min)</a></b> · <a href="https://youtu.be/yNwjJXP6W90">German version</a></sub><br>
@@ -960,6 +961,7 @@ Events of a print also carry its `job` id, those of a queued print a `queue` obj
 
 [`contrib/n8n`](contrib/n8n/README.md) shows a complete example: an n8n workflow that reads order mails with a
 local model, slices the part, queues it in AMPI and mails the customer when the webhook reports start and end.
+[Video of a real run](https://youtu.be/VFsuDoOS_LI): one mail with five items, four printers, printed 31 minutes later.
 
 ### MCP server for AI clients
 

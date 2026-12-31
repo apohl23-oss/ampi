@@ -15,6 +15,7 @@ PC, auf dem Tablet und auf dem Handy und lässt sich auf iPhone, iPad und Androi
 <p align="center">
   <a href="https://youtu.be/AeyfjxqMCLA"><img src="docs/images/video-014-de.jpg" alt="Was ist neu in AMPI 0.14 und wie richtest du es ein – Video auf YouTube ansehen" width="720"></a><br>
   <sub><b><a href="https://youtu.be/AeyfjxqMCLA">▶ AMPI 0.14: Was ist neu &amp; Einrichtung – Marlin über USB, OctoPrint, PrusaLink, Kameras, Touch-Kiosk (7 Min.)</a></b> · <a href="https://youtu.be/oLNlVH4oe10">englische Fassung</a></sub><br>
+  <sub><b><a href="https://youtu.be/il0qHSPaf4o">▶ Bestellung per Mail → 31 Minuten später gedruckt: n8n und AMPI an vier Druckern (1½ Min.)</a></b> · <a href="https://youtu.be/VFsuDoOS_LI">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/EmdoMfAEJuw">▶ AMPI 0.7.3 installieren &amp; einrichten (10 Min.)</a></b> · <a href="https://youtu.be/KBVh2iVfN08">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/MsozBH2BYew">▶ Filament-Bibliothek: Spulen anlegen, Rest wiegen, Druckkosten kennen (3 Min.)</a></b> · <a href="https://youtu.be/UW2Cul22lc8">englische Fassung</a></sub><br>
   <sub><b><a href="https://youtu.be/yNwjJXP6W90">▶ AMPI wacht über deine Drucker: Kamera, Spulen, Spaghetti-Alarm (1 Min.)</a></b> · <a href="https://youtu.be/X2BAPu5THcc">englische Fassung</a></sub><br>
@@ -1017,7 +1018,8 @@ Ereignisse eines Drucks tragen zusätzlich seine `job`-ID, die eines eingereihte
 
 [`contrib/n8n`](contrib/n8n/README.de.md) zeigt ein vollständiges Beispiel: einen n8n-Workflow, der Bestell-Mails
 mit einem lokalen Modell liest, das Teil slicen lässt, es in AMPIs Warteschlange stellt und der Kundin schreibt,
-wenn der Webhook Start und Ende meldet.
+wenn der Webhook Start und Ende meldet. [Video eines echten Laufs](https://youtu.be/il0qHSPaf4o): eine Mail mit fünf
+Positionen, vier Drucker, 31 Minuten später gedruckt.
 
 ### MCP-Server für KI-Clients
 
