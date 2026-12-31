@@ -155,14 +155,6 @@
    [
     "part",
     true
-   ],
-   [
-    "aux",
-    true
-   ],
-   [
-    "chamber",
-    true
    ]
   ],
   "filaments": [

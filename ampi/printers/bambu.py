@@ -47,6 +47,9 @@ JPEG_CAMERA_MODELS = ("p1", "a1")          # camera image via TLS socket on port
 _frame_clock = time.monotonic               # when a camera image arrived (tests replace it)
 CHAMBER_MODELS = ("x1", "h2", "p2", "h3", "p3")    # models with a real chamber sensor
 FAN_CODES = {"part": "P1", "aux": "P2", "chamber": "P3"}
+# The A1 and A1 mini have neither an aux nor a chamber fan, yet their firmware reports big_fan1_speed and
+# big_fan2_speed ("0") like the other models (a tester's A1 mini, firmware 01.09.00.00)
+NO_AUX_FAN_MODELS = ("a1",)
 # Maximum nozzle and bed temperature per model series (Bambu spec sheets, wiki and Bambu Studio's printer
 # files; X1 at 220–240 V). Most specific first, because "a1mini" also starts with "a1".
 HEATER_LIMITS = (("a1mini", 300.0, 80.0), ("a1", 300.0, 100.0), ("p1", 300.0, 100.0), ("p3c", 300.0, 110.0),
@@ -703,10 +706,11 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
     state.heaters = heaters
 
     fans = []
+    only_part_fan = model.startswith(NO_AUX_FAN_MODELS)
     for key, fan_id, label in (("cooling_fan_speed", "part", tr("Part fan")),
                                ("big_fan1_speed", "aux", tr("Aux fan")),
                                ("big_fan2_speed", "chamber", tr("Chamber fan"))):
-        if key in store:
+        if key in store and not (only_part_fan and fan_id != "part"):
             raw = _num(store.get(key), 0.0) or 0.0
             fans.append(Fan(fan_id, label, round(raw / 15.0, 2)))
     state.fans = fans
