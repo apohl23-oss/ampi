@@ -37,9 +37,23 @@ ERR_UNKNOWN_COMMAND = "unknown_command"
 ERR_THERMAL = "thermal"
 ERR_HALT = "halt"
 ERR_FATAL = "fatal"
+ERR_WARNING = "warning"
 
 _THERMAL_WORDS = ("heating failed", "thermal runaway", "maxtemp", "mintemp")
 _HALT_PHRASE = "printer halted. kill() called!"
+# Marlin's kill-screen line names one heater and the reason as the whole line ("echo:E0 HEATING FAILED").
+_KILL_SCREEN_ECHO = re.compile(r"^echo:\s*\S{1,12}\s+(?:err:\s*)?(?:heating failed|thermal runaway|maxtemp|mintemp)\b"
+                               r"[\s!.]*$")
+# Marlin's fan tachometer check: when idle it only switches that hotend's heater off and carries on; while
+# printing hot it calls kill(), which sends the halt line (fancheck.cpp report_speed_error).
+_WARNING_PREFIXES = ("error:fan speed",)
+
+
+def _may_name_a_thermal_stop(low: str) -> bool:
+    """Only error-shaped lines can report a thermal stop: an Error: line, Marlin 1.0's ": Extruder switched off.
+    MINTEMP triggered !" continuation and the kill-screen echo. Data lines never do: M360's Config:...MaxTemp,
+    a file named MAXTEMP~1.GCO in M20, M117/M118 text or an M503 report."""
+    return low.startswith("error:") or low.startswith(":") or bool(_KILL_SCREEN_ECHO.match(low))
 
 _TEMP_TOKEN = re.compile(r"\b(T\d*|B):\s*(-?\d+(?:\.\d+)?)\s*(?:/\s*(-?\d+(?:\.\d+)?))?")
 _OK_COUNTS = re.compile(r"\bP(\d+)\b.*\bB(\d+)\b")
@@ -112,8 +126,9 @@ def parse_m105(line: str) -> Temperatures | None:
 def classify_error(line: str) -> ErrorInfo | None:
     """Classify an error-shaped line, or None for a line that is no error.
 
-    Benign per-line: ``Unknown command`` (as ``Error:`` or ``echo:``). Fatal: the halt line, the thermal lines
-    (heating failed / thermal runaway / MAXTEMP / MINTEMP) and every other unmatched ``Error:``.
+    Benign per-line: ``Unknown command`` (as ``Error:`` or ``echo:``). A warning, which never halts and never fails
+    the pending command: ``Error:Fan speed E<n>``. Fatal: the halt line, the thermal lines (heating failed / thermal
+    runaway / MAXTEMP / MINTEMP, only in error-shaped lines) and every other unmatched ``Error:``.
     """
     text = (line or "").strip()
     low = text.lower()
@@ -121,7 +136,9 @@ def classify_error(line: str) -> ErrorInfo | None:
         return ErrorInfo(ERR_HALT, text, True)
     if "unknown command" in low and (low.startswith("error:") or low.startswith("echo:")):
         return ErrorInfo(ERR_UNKNOWN_COMMAND, text, False)
-    if any(word in low for word in _THERMAL_WORDS):
+    if low.startswith(_WARNING_PREFIXES):
+        return ErrorInfo(ERR_WARNING, text, False)
+    if _may_name_a_thermal_stop(low) and any(word in low for word in _THERMAL_WORDS):
         return ErrorInfo(ERR_THERMAL, text, True)
     if low.startswith("error:"):
         return ErrorInfo(ERR_FATAL, text, True)
@@ -313,6 +330,9 @@ class ReplyStateMachine:
             # Error lines here belong to commands dropped by the abort's queue clear; never ERROR_SEEN.
             return FeedResult("ignored", self._state, None,
                               parsed.error.message if parsed.error else None, False, parsed)
+        if parsed.error is not None and parsed.error.kind == ERR_WARNING:
+            # Unsolicited (fan tachometer): it belongs to no command, so the pending one keeps its own result.
+            return FeedResult("ignored", self._state, None, parsed.error.message, False, parsed)
         if parsed.error is not None:                       # benign per-line error (Unknown command)
             if self._pending is not None:
                 self._state, self._error = ERROR_SEEN, parsed.error.message

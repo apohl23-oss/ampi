@@ -79,12 +79,46 @@ def test_informational_lines_never_complete_a_command():
 
 @pytest.mark.parametrize("line", ["Printer halted. kill() called!", "Error:Heating failed",
                                   "Error:Thermal runaway", "Error:MAXTEMP triggered", "Error:MINTEMP triggered",
-                                  "Error:something unmatched"])
+                                  "Error:something unmatched", ": Extruder switched off. MINTEMP triggered !",
+                                  "echo:E0 HEATING FAILED"])
 def test_fatal_and_thermal_errors_halt_at_once(line):
     sm = _machine()
     result = sm.feed(line)
     assert result.outcome == "halted" and sm.state == mp.HALTED and result.completed_command == "M105"
     assert sm.feed("ok").outcome == "drained"                          # a late ok owns nothing in HALTED
+
+
+# Bench catalogue of 2026-12-31 (two Marlin 2.1 boards, report commands only): data lines that carry a thermal word.
+@pytest.mark.parametrize("line", [
+    "Config:Extr.1:MaxTemp:275",                                       # M360
+    "MAXTEMP~1.GCO 120",                                               # M20
+    "MAXTEMP~1.GCO 120 0x28210800 maxtemp-probe.gcode",                # M20 L T
+    "echo:mintemp check passed",                                       # M118 E1 text
+    "  M301 P22.20 I1.08 D114.00 ; heating failed last time",          # a report line with a host's comment
+])
+def test_data_lines_with_a_thermal_word_never_halt(line):
+    assert mp.classify_error(line) is None
+    sm = _machine()
+    assert sm.feed(line).outcome == "ignored" and sm.state == mp.WAIT_OK
+    done = sm.feed("ok")
+    assert done.outcome == "completed" and done.completed_command == "M105" and done.error is None
+
+
+def test_fan_speed_error_is_a_warning_that_neither_halts_nor_fails_the_command():
+    # Marlin's fan tachometer check (fancheck.cpp): idle it only switches that hotend's heater off and carries on.
+    info = mp.classify_error("Error:Fan speed E0")
+    assert info is not None and info.kind == mp.ERR_WARNING and not info.fatal
+    sm = _machine()
+    assert sm.feed("Error:Fan speed E0").outcome == "ignored" and sm.state == mp.WAIT_OK
+    assert sm.feed("//action:notification Fan speed fault").outcome == "ignored"
+    done = sm.feed("ok T:25.00 /0.00 B:25.00 /0.00 @:0 B@:0")
+    assert done.outcome == "completed" and done.completed_command == "M105" and done.error is None
+    idle = mp.ReplyStateMachine()
+    assert idle.feed("Error:Fan speed E0").outcome == "ignored" and idle.state == mp.IDLE
+    # Printing hot, Marlin calls kill() after the same line: the halt line still stops at once.
+    hot = _machine()
+    hot.feed("Error:Fan speed E0")
+    assert hot.feed("Error:Printer halted. kill() called!").outcome == "halted" and hot.state == mp.HALTED
 
 
 def test_only_busy_resets_inactivity_and_plain_t_never_does():

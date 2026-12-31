@@ -223,3 +223,20 @@ def test_driver_same_kind_second_line_adds_the_heater():
         assert "affected: Nozzle" in driver.state.message
         await driver.close()
     asyncio.run(scenario())
+
+
+def test_driver_stays_online_on_an_idle_fan_speed_error_and_a_maxtemp_data_line():
+    """Bench catalogue 2026-12-31: idle, Marlin carries on after Error:Fan speed; M360 names MaxTemp as data only."""
+    async def scenario():
+        fake = FakeMarlin()
+        clock = FakeClock()
+        driver = make_driver(fake, clock=clock)
+        assert await connect(driver, clock)
+        await quiesce(driver, stop_poller=True)
+        for line in ("Error:Fan speed E0", "//action:notification Fan speed fault", "Config:Extr.1:MaxTemp:275"):
+            driver._handle_line(line)
+        assert driver._sm.state != "HALTED"
+        assert driver.state.online and driver.state.status != "error"
+        assert driver._display_text == "Fan speed fault"
+        await driver.close()
+    asyncio.run(scenario())
