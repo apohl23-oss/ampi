@@ -51,7 +51,9 @@ class Host:
         self._out = out
         self._out_lock = threading.Lock()
         self._next = 0
+        self._next_lock = threading.Lock()
         self._pending: dict[str, asyncio.Future] = {}
+        self._pending_sync: dict[str, dict] = {}
         self._tasks: set[asyncio.Task] = set()
 
     # --- Sending ---------------------------------------------------------------------------------------------------
@@ -64,11 +66,15 @@ class Host:
     def notify(self, method: str, params: Any = None) -> None:
         self.send(p.notification(method, params))
 
+    def _next_message_id(self) -> str:
+        with self._next_lock:                 # request() runs on the loop, request_sync may run on any thread
+            self._next += 1
+            return f"b{self._next}"
+
     async def request(self, method: str, params: Any = None, timeout: float | None = None) -> Any:
         """Asks AMPI (publish is a notification; this is for run_tool, vision.ask_image …). HostApiError when AMPI
         says no."""
-        self._next += 1
-        message_id = f"b{self._next}"
+        message_id = self._next_message_id()
         future = self.loop.create_future()
         self._pending[message_id] = future
         try:
@@ -76,6 +82,33 @@ class Host:
             reply = await asyncio.wait_for(future, timeout)
         finally:
             self._pending.pop(message_id, None)
+        if "error" in reply:
+            error = reply.get("error") or {}
+            raise HostApiError(str(error.get("message") or "AMPI refused the request"))
+        return p.decode(reply.get("result"))
+
+    def _deliver_sync(self, message: dict) -> bool:
+        """Hands a reply to a request_sync waiter (called from the reader thread)."""
+        box = self._pending_sync.get(str(message.get("id")))
+        if box is None:
+            return False
+        box["reply"] = message
+        box["event"].set()
+        return True
+
+    def request_sync(self, method: str, params: Any = None, timeout: float | None = None) -> Any:
+        """A blocking form of request() for callbacks a driver calls synchronously (the terminal recheck):
+        the reply is picked up by the reader thread, so waiting here does not need this loop to run."""
+        message_id = self._next_message_id()
+        box: dict = {"event": threading.Event(), "reply": None}
+        self._pending_sync[message_id] = box
+        try:
+            self.send(p.request(message_id, method, p.encode(params)))
+            if not box["event"].wait(timeout):
+                raise HostApiError("AMPI did not answer in time")
+        finally:
+            self._pending_sync.pop(message_id, None)
+        reply = box["reply"] or {}
         if "error" in reply:
             error = reply.get("error") or {}
             raise HostApiError(str(error.get("message") or "AMPI refused the request"))
@@ -150,6 +183,10 @@ class Host:
             return await self.adapter.call(params)
         if method == "close":
             return await self.adapter.close(params)
+        if method == "terminal_sink" and hasattr(self.adapter, "terminal_sink"):
+            return self.adapter.terminal_sink(params)            # type: ignore[attr-defined]
+        if method == "terminal_cancel" and hasattr(self.adapter, "terminal_cancel"):
+            return self.adapter.terminal_cancel(params)          # type: ignore[attr-defined]
         raise p.RpcError(p.METHOD_NOT_FOUND, f"unknown method {method!r}")
 
     def init(self, params: dict) -> dict:
@@ -192,7 +229,7 @@ class Host:
         return {"api": API_VERSION_TEXT, "containment": containment}
 
 
-def _read_lines(stream, loop: asyncio.AbstractEventLoop, inbox: asyncio.Queue) -> None:
+def _read_lines(stream, loop: asyncio.AbstractEventLoop, inbox: asyncio.Queue, host: "Host | None" = None) -> None:
     """The protocol's stdin, line by line, in a thread: a pipe from AMPI cannot be read by every event loop
     (Windows), and a line may be up to 8 MiB."""
     def put(item) -> bool:
@@ -213,6 +250,13 @@ def _read_lines(stream, loop: asyncio.AbstractEventLoop, inbox: asyncio.Queue) -
         if len(line) >= p.LINE_LIMIT and not line.endswith(b"\n"):
             put(p.ProtocolError(f"a line longer than {p.MAX_MESSAGE} bytes"))
             return
+        if host is not None and b'"id":"b' in line:
+            try:
+                message = p.loads(line)
+            except p.ProtocolError:
+                message = None
+            if message is not None and p.is_response(message) and host._deliver_sync(message):
+                continue
         if not put(line):
             return
 
@@ -235,7 +279,7 @@ def main(plugin_id: str) -> int:
         root = logging.getLogger()
         root.handlers[:] = [_LogForward(host)]
         root.setLevel(logging.INFO)
-        threading.Thread(target=_read_lines, args=(proto_in, loop, inbox), daemon=True,
+        threading.Thread(target=_read_lines, args=(proto_in, loop, inbox, host), daemon=True,
                          name="ampi-plugin-host-reader").start()
         await host.run()
 
