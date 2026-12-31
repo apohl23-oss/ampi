@@ -43,6 +43,12 @@ class TerminalExtension:
         if self.service is not None:
             await self.service.driver_removed(printer_id, driver)
 
+    def routes(self):
+        """The terminal HTTP API below /api/ext/terminal/ (routes.py)."""
+        from .routes import routes as terminal_routes
+
+        return terminal_routes(self)
+
     def page(self) -> None:
         """No tab yet: the terminal page arrives with its own step."""
         return None

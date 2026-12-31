@@ -29,8 +29,8 @@ from ...printers.demo import DemoMarlinPrinter, DemoPrinter
 from .history import TerminalSentHistory
 from .log import TerminalLog, _refused_reason
 from .quick import quick_buttons_for_family
-from .safety import (CONTINUES_WAITING_JOB, LOCKED_OR_STALE, Caps, Verdict, _bad_char, classify,
-                     classify_line, family_of, terminal_state)
+from .safety import (CONTINUES_WAITING_JOB, LOCKED_OR_STALE, MAX_BLOB_CHARS, Caps, Verdict, _bad_char,
+                     classify, classify_line, family_of, terminal_state)
 
 log = logging.getLogger("ampi.hub")      # the hub's extensions log under the hub's name (ADR 0009)
 
@@ -490,7 +490,7 @@ class TerminalService:
         # split on vertical tab / Unicode separators that the classifier refuses as bad input
         raw_lines = (re.split(r"\r\n|\r|\n", blob) if isinstance(blob, str)
                      else [str(item) for item in (blob or [])])
-        if len(raw_lines) > 200 or sum(len(item) for item in raw_lines) > 16384:
+        if len(raw_lines) > 200 or sum(len(item) for item in raw_lines) > MAX_BLOB_CHARS:
             return None
         permissive = self._permissive_caps(caps)
         lines: list[str] = []
@@ -564,6 +564,17 @@ class TerminalService:
             return None
         return {"state": record["state"], "outcome": record["outcome"],
                 "lines": list(record["lines"]), "error": record["error"]}
+
+    async def await_command(self, pid: str, command_id: str, timeout: float = 30.0) -> dict | None:
+        """Wait (bounded) for one command record to reach done; return the record or None on timeout."""
+        deadline = time.monotonic() + max(float(timeout), 0.0)
+        while True:
+            record = self.terminal_command(pid, command_id)
+            if record is not None and record.get("state") == "done":
+                return record
+            if time.monotonic() >= deadline:
+                return record if record is not None and record.get("state") == "done" else None
+            await asyncio.sleep(0.05)
 
     def terminal_entries(self, pid: str, since_seq: int = 0, include_ampi: bool = True,
                          limit: int = 200) -> dict:

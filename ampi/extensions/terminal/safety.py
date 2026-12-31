@@ -34,6 +34,8 @@ LOCKED_OR_STALE = "safety.locked_or_stale"
 OFFLINE = "safety.offline"
 OK = "safety.ok"
 
+MAX_BLOB_CHARS = 16384   # the most characters one classified blob may carry (safety.paste_too_large)
+
 FAMILIES = ("marlin", "klipper", "reprap")
 _LEVELS = {"allow": 0, "warn": 1, "confirm": 2, "refuse": 3}
 _TEXT_GM = {"M117", "M118"}
@@ -881,7 +883,7 @@ def classify(blob, family, state, caps, *, stale=False, locked=False):
     else:
         raw_lines = [str(item) for item in blob]
         total_chars = sum(len(item) for item in raw_lines)
-    if len(raw_lines) > 200 or total_chars > 16384:
+    if len(raw_lines) > 200 or total_chars > MAX_BLOB_CHARS:
         return _verdict("refuse", "unknown", "safety.paste_too_large", flags={"paste"})
     for raw in raw_lines:
         if len(raw) > caps.max_line_length:
