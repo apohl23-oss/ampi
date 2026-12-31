@@ -57,6 +57,10 @@ HEATER_LIMITS = (("a1mini", 300.0, 80.0), ("a1", 300.0, 100.0), ("p1", 300.0, 10
 NO_TRAY, EXTERNAL_TRAY = 255, 254         # ams.tray_now: nothing loaded / the external spool
 # Dual-nozzle printers (H2D, H2C): device.extruder.info[].id 0 is the right (main) nozzle, 1 the left one
 NOZZLES = {0: ("nozzle", N_("Right nozzle")), 1: ("nozzle_left", N_("Left nozzle"))}
+# A printer with two nozzles (H2D, H2C) has an external spool per nozzle and reports them only in print.vir_slot, by
+# Bambu Studio's ids: VIRTUAL_TRAY_MAIN_ID 255 feeds the right nozzle (MAIN_EXTRUDER_ID 0), VIRTUAL_TRAY_DEPUTY_ID
+# 254 the left one (DEPUTY_EXTRUDER_ID 1). A tester's H2C fed its left nozzle from 254 (snow 0xFEFF on extruder 1).
+NOZZLE_SPOOLS = {255: ("ext-r", N_("External spool (right)")), 254: ("ext-l", N_("External spool (left)"))}
 # Jog as the slicer's device tab does it: soft endstops on, relative move, previous mode restored
 JOG_GCODE = ("M211 S \nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG91 \nG1 {axis}{distance:.1f} F{feed}\n"
              "M1002 pop_ref_mode\nM211 R\n")
@@ -568,7 +572,8 @@ def _loaded_trays(store: dict, extruders: list[dict], heaters: list[Heater]) -> 
     """Which tray feeds which nozzle: {(ams id, tray id) or "ext": nozzle label ("" with one nozzle)}.
 
     Newer firmware: device.extruder.info[].snow = AMS id << 8 | tray, 0xFFFF none, AMS id 254/255 the external
-    spool. Older firmware: ams.tray_now = AMS id × 4 + tray, AMS HT with its own id, 254 external, 255 none."""
+    spool, which is also kept as ("ext", 254) or ("ext", 255): an H2 has one per nozzle (see NOZZLE_SPOOLS). Older
+    firmware: ams.tray_now = AMS id × 4 + tray, AMS HT with its own id, 254 external, 255 none."""
     feeds: dict = {}
     if extruders:
         labels = {h.id: h.label for h in heaters}
@@ -580,6 +585,8 @@ def _loaded_trays(store: dict, extruders: list[dict], heaters: list[Heater]) -> 
             ident = NOZZLES.get(int(_num(e.get("id"), 0) or 0)) if len(extruders) > 1 else None
             head = labels.get(ident[0], "") if ident else ""
             feeds["ext" if ams_id in (254, 255) else (ams_id, tray_id)] = head
+            if ams_id in (254, 255):
+                feeds[("ext", ams_id)] = head
         return feeds
     now = int(_num((store.get("ams") or {}).get("tray_now"), NO_TRAY) or 0)
     if now == EXTERNAL_TRAY:
@@ -624,6 +631,30 @@ def _head_spools(slots: list, feeds: dict, active: str) -> list[Filament]:
             loaded=head is not None, head=active if head == "" else head or "", rfid=_tray_rfid(spool),
             nozzle_min=low, nozzle_max=high, **_tray_colors(spool)))
     return out
+
+
+def _external_spool(spool: dict, slot: str, label: str, head: str | None) -> Filament:
+    """An external spool that names a material (vt_tray, or an H2's vir_slot entry): no AMS tray, so neither a
+    remaining amount nor a tag. head: the nozzle it feeds ("" with one nozzle), None when it feeds none."""
+    low, high = nozzle_range(spool)
+    return Filament(slot=slot, label=label, material=str(spool["tray_type"]), color=_color(spool.get("tray_color")),
+                    present=True, loaded=head is not None, head=head or "", nozzle_min=low, nozzle_max=high,
+                    **_tray_colors(spool))
+
+
+def _nozzle_spools(slots: list, feeds: dict) -> list[Filament]:
+    """The external spools of a printer with two nozzles (see NOZZLE_SPOOLS) that name a material. Their slot ids
+    ("ext-l", "ext-r") are none tray_number knows, so AMPI shows them but never sends them to the printer, like a
+    SwapTek head's (see _head_spools): how a start or ams_filament_setting addresses them is not measured yet."""
+    out = []
+    for spool in slots:
+        if not isinstance(spool, dict) or not spool.get("tray_type"):
+            continue
+        ident = int(_num(spool.get("id"), 0) or 0)
+        if ident in NOZZLE_SPOOLS:
+            slot, label = NOZZLE_SPOOLS[ident]
+            out.append(_external_spool(spool, slot, tr_marked(label), feeds.get(("ext", ident))))
+    return sorted(out, key=lambda f: f.slot)            # left before right, whatever order the printer lists
 
 
 def map_report(state: PrinterState, store: dict, model: str, now: float | None = None, texts=None) -> None:
@@ -735,14 +766,11 @@ def map_report(state: PrinterState, store: dict, model: str, now: float | None =
                 nozzle_min=low, nozzle_max=high, **_tray_colors(tray)))
     external = store.get("vt_tray") or {}
     if external.get("tray_type"):
-        head = feeds.get("ext")
-        low, high = nozzle_range(external)
-        filaments.append(Filament(slot="ext", label=tr("External spool"), material=str(external["tray_type"]),
-                                  color=_color(external.get("tray_color")), present=True,
-                                  loaded=head is not None, head=head or "", nozzle_min=low, nozzle_max=high,
-                                  **_tray_colors(external)))
-    if swaptek and not external.get("tray_type"):
+        filaments.append(_external_spool(external, "ext", tr("External spool"), feeds.get("ext")))
+    elif swaptek:
         filaments += _head_spools(store.get("vir_slot") or [], feeds, state.active_tool)
+    elif len(extruders) > 1:
+        filaments += _nozzle_spools(store.get("vir_slot") or [], feeds)
     state.filaments = filaments
     state.ams = ams_climate((store.get("ams") or {}).get("ams") or [])
 

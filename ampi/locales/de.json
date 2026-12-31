@@ -312,6 +312,8 @@
   "{module} reports HMS {code}": "{module} meldet HMS {code}",
   "AMS {unit} · {slot}": "AMS {unit} · {slot}",
   "External spool": "Externe Spule",
+  "External spool (left)": "Externe Spule (links)",
+  "External spool (right)": "Externe Spule (rechts)",
   "Print error {code}": "Druckfehler {code}",
   "Error code {code}": "Fehlercode {code}",
   "IP address": "IP-Adresse",

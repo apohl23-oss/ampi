@@ -64,6 +64,8 @@ MODEL_NAMES = {"a1mini": "Bambu Lab A1 mini", "a1": "Bambu Lab A1", "p1": "Bambu
 # one head per filament, no purging between colors (H3C/P3C: SwapTek tool changer)
 TOOL_CHANGERS = ("u1", "creator5", "creator5pro", "h3c", "p3c")
 KLIPPER_KINDS = ("moonraker", "flashforge")            # FlashForge runs Klipper behind its own interface
+# Slots AMPI shows but cannot start a print from: the external spools of a Bambu H2 (bambu.NOZZLE_SPOOLS)
+DISPLAY_ONLY_SLOTS = ("ext-l", "ext-r")
 HEAD_KINDS = ("moonraker", "flashforge", "reprap")      # one heater per print head, filament per head
 RRF_FLAVORS = ("reprapfirmware", "reprap")
 BAMBU_ONLY = ("M620", "M621", "M1002", "G29.2", "M622", "M623")
@@ -166,8 +168,10 @@ def set_distance(a: list[str], b: list[str]) -> float | None:
 def propose_slots(filaments: list[dict], tools: list[dict]) -> dict[str, str]:
     """The slot for each filament where the start chooses it (Bambu AMS), as Bambu Studio proposes it: a loaded one of
     the same material whose colour is nearest – its own colours and those of the library spool in it –, a different
-    slot for each filament where there is one. {filament index: slot id}; filaments without such a slot are left out."""
-    trays = [f for f in filaments if f.get("present")]
+    slot for each filament where there is one. {filament index: slot id}; filaments without such a slot are left out.
+    An H2's external spools ("ext-l", "ext-r"), which AMPI only shows, are never proposed: a start cannot address them
+    (bambu.filament_mapping refuses them)."""
+    trays = [f for f in filaments if f.get("present") and f.get("slot") not in DISPLAY_ONLY_SLOTS]
     taken: set[str] = set()
     proposal: dict[str, str] = {}
     for tool in tools:

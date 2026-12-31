@@ -13,7 +13,7 @@ import re
 from dataclasses import asdict
 
 from .. import plugins
-from ..gcode_check import analyze, summary_for_ai
+from ..gcode_check import DISPLAY_ONLY_SLOTS, analyze, summary_for_ai
 from ..i18n import tr
 from ..printers import NotSupported, PrinterDriver, PrinterError
 from ..spools import spool_material
@@ -130,7 +130,8 @@ class _FilesMixin:
         s, kind = driver.state, driver.check_kind()             # a demo printer is checked like the one it plays
         slots = None
         if kind == "bambu":
-            slots = len([f for f in s.filaments if f.slot != "ext"]) or 1
+            # the external spool ("ext") and an H2's ("ext-l", "ext-r"), which a start cannot use, are no AMS room
+            slots = len([f for f in s.filaments if f.slot != "ext" and f.slot not in DISPLAY_ONLY_SLOTS]) or 1
         target = {"name": s.name, "kind": kind, "model": s.model, "volume": s.build_volume,
                   "nozzles": len(s.heaters_of("nozzle")), "nozzle_diameter": s.nozzle_diameter, "slots": slots,
                   "filaments": [asdict(f) for f in s.filaments]}

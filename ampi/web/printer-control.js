@@ -659,6 +659,7 @@ const activeNozzle = (s) => {
 };
 function slotTag(f) {
   if (f.slot === "ext") return "Ext";
+  if (f.slot === "ext-l" || f.slot === "ext-r") return f.slot === "ext-l" ? "ExtL" : "ExtR"; // an H2's per nozzle
   const head = /^ext-(\d+)$/.exec(f.slot);          // a SwapTek head's own spool: virtual slot 256 − head
   if (head) return `Ext${256 - Number(head[1])}`;
   const ams = /^(\d+)-(\d+)$/.exec(f.slot);
