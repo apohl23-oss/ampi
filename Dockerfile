@@ -1,5 +1,5 @@
 # AMPI as a container, e.g. on a Synology NAS (Container Manager) or any Docker host
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 # openssh-client: optional voice chain over SSH; ffmpeg: camera images of Bambu X1/H2/P2 via RTSPS
 RUN apt-get update \
