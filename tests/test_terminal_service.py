@@ -1,5 +1,5 @@
 """Terminal service (ADR 0010 section 4, ported from the hub mixin with both reviews applied):
-the chokepoint, per-line recheck, per-line rate limit, demo-only force-allow, bounded 100 ms ext
+the chokepoint, per-line recheck, per-line rate limit, demo printers under the same rules, bounded 100 ms ext
 batches, sent history only for lines that reached the wire, and the extension lifecycle through the
 real ExtensionHost. Fake drivers only; no printer is involved."""
 
@@ -381,12 +381,13 @@ def test_rate_limit_counts_per_line_with_m112_exemption(tmp_path):
     run(scenario())
 
 
-def test_demo_force_allow_exact_classes_only_and_normalised(tmp_path):
-    """Subclasses get no force-allow; refuse-always lines stay refused even for the
-    exact demo classes; forced lines are the classifier's normalised lines, never raw blob text."""
+def test_demo_printers_follow_the_real_rules(tmp_path):
+    """Demo printers are classified like every other printer (owner decision of 2027-01-01): a refused line
+    never reaches the simulated driver, a confirm line waits for the confirmation, an allowed line goes
+    through normalised; only the replies are simulated, and only sent lines enter the history."""
     from ampi.printers.demo import DemoMarlinPrinter, DemoPrinter
 
-    def instrument(demo):
+    def instrument(demo, status):
         demo.sent = []
 
         async def fake_send(line, *, command_id, timeout=None, recheck=None):
@@ -402,37 +403,34 @@ def test_demo_force_allow_exact_classes_only_and_normalised(tmp_path):
         demo.send_terminal = fake_send
         demo.state.kind = "marlin"
         demo.state.online = True
-        demo.state.status = "printing"                          # heat would normally refuse
+        demo.state.status = status
         demo.state.updated = time.time()
         return demo
 
     _hub, service, _driver = make_service(tmp_path)
-
-    class SubDemo(DemoPrinter):
-        pass
-
-    sub = instrument(SubDemo({"id": "sub", "name": "Sub"}, lambda state: None))
-    exact = instrument(DemoPrinter({"id": "demo", "name": "Demo"}, lambda state: None))
-    _hub.drivers["sub"] = sub
-    _hub.states["sub"] = sub.state
-    _hub.drivers["demo"] = exact
-    _hub.states["demo"] = exact.state
+    printing = instrument(DemoPrinter({"id": "demo", "name": "Demo"}, lambda state: None), "printing")
+    idle = instrument(DemoMarlinPrinter({"id": "demo-marlin", "name": "Marlin"}, lambda state: None), "standby")
+    for pid, demo in (("demo", printing), ("demo-marlin", idle)):
+        _hub.drivers[pid] = demo
+        _hub.states[pid] = demo.state
 
     async def scenario():
         await service.start()
         try:
-            assert (await service.send_terminal("sub", "M104 S200"))["status"] == "refused"
-            assert sub.sent == []
-            forced = await service.send_terminal("demo", "m104 s200 ; hot")
-            assert forced["status"] == "accepted"
-            await wait_done(service, "demo")
-            assert exact.sent == ["M104 s200"]                   # normalised, comment stripped
-            for blob in ('RUN_SHELL_COMMAND ECHO hi', 'M587 S"secret" P"password"', "M28"):
+            for blob in ("M104 S200", "G28", "M500", "RUN_SHELL_COMMAND ECHO hi", 'M587 S"secret" P"password"',
+                         "M28"):
                 refused = await service.send_terminal("demo", blob)
                 assert refused["status"] == "refused", blob
-            assert exact.sent == ["M104 s200"]
-            lines = [r["line"] for r in service.history.recent_sents("demo")]
-            assert lines == ["M104 s200"]                        # no raw credential/shell text stored
+            assert printing.sent == []                          # nothing refused reaches the simulated driver
+            assert (await service.send_terminal("demo", "m115 ; firmware"))["status"] == "accepted"
+            await wait_done(service, "demo")
+            assert printing.sent == ["M115"]                    # normalised, comment stripped
+            assert (await service.send_terminal("demo-marlin", "M500"))["status"] == "needs_confirm"
+            assert idle.sent == []
+            assert (await service.send_terminal("demo-marlin", "M500", confirm=True))["status"] == "accepted"
+            await wait_done(service, "demo-marlin")
+            assert idle.sent == ["M500"]
+            assert [r["line"] for r in service.history.recent_sents("demo")] == ["M115"]
         finally:
             await service.stop()
 

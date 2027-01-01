@@ -25,13 +25,12 @@ from typing import Any
 
 from ... import policy
 from ...printers.base import NotSupported, TerminalReply
-from ...printers.demo import DemoMarlinPrinter, DemoPrinter
 from .history import TerminalSentHistory
 from .log import TerminalLog, _refused_reason
 from .quick import quick_buttons_for_family
 from .texts import REASON_TEXTS, reason_text
-from .safety import (CONTINUES_WAITING_JOB, LOCKED_OR_STALE, MAX_BLOB_CHARS, Caps, Verdict, _bad_char,
-                     classify, classify_line, family_of, terminal_state)
+from .safety import (CONTINUES_WAITING_JOB, LOCKED_OR_STALE, Caps, Verdict, classify, classify_line, family_of,
+                     terminal_state)
 
 log = logging.getLogger("ampi.hub")      # the hub's extensions log under the hub's name (ADR 0009)
 
@@ -63,8 +62,6 @@ _POLICY_ACTION = {
     "sd_file": ("start_print", {}),
     "unknown": ("run_macro", {}),
 }
-
-_DEMO_TYPES = (DemoPrinter, DemoMarlinPrinter)
 
 
 def _token(line: str) -> str:
@@ -120,12 +117,6 @@ def _escape_kind(lines, driver: Any) -> str | None:
     if token in ("M108", "M876") and _waiting(driver):
         return token
     return None
-
-
-def _is_exact_demo(driver: Any) -> bool:
-    """Force-allow belongs only to the two built-in demo classes themselves (ADR 0010 section 1):
-    an exact type check, never ``isinstance`` (no subclasses) and never a ``simulated`` claim."""
-    return type(driver) in _DEMO_TYPES
 
 
 class TerminalService:
@@ -502,33 +493,6 @@ class TerminalService:
         except Exception:
             return False
 
-    def _permissive_caps(self, caps: Caps) -> Caps:
-        """Caps for the demo force path: the transport limits stay, every state-dependent input goes."""
-        return Caps(emergency_parser=caps.emergency_parser,
-                    marlin_1x_line_number=caps.marlin_1x_line_number,
-                    max_line_length=caps.max_line_length)
-
-    def _demo_lines(self, blob: Any, family: str, caps: Caps) -> tuple[str, ...] | None:
-        """Validated normalised lines for the exact-demo force path, or None when any line is refused
-        even in a permissive context (shell, credentials, card-write and invalid lines stay refused --
-        raw blob text is never reconstructed or sent)."""
-        # split exactly as the classifier does (CR, LF, CRLF only) -- str.splitlines() would also
-        # split on vertical tab / Unicode separators that the classifier refuses as bad input
-        raw_lines = (re.split(r"\r\n|\r|\n", blob) if isinstance(blob, str)
-                     else [str(item) for item in (blob or [])])
-        if len(raw_lines) > 200 or sum(len(item) for item in raw_lines) > MAX_BLOB_CHARS:
-            return None
-        permissive = self._permissive_caps(caps)
-        lines: list[str] = []
-        for raw in raw_lines:
-            if _bad_char(raw):
-                return None                      # the same input validation as the main classifier
-            verdict = classify_line(raw, family, "idle", permissive)
-            if verdict.level == "refuse":
-                return None
-            lines.extend(verdict.normalised_lines)
-        return tuple(lines)
-
     def _note_system(self, pid: str, text: str) -> None:
         entry = self._log(pid).append_system(text, time=time.time())
         self._queue_entry(pid, entry.to_dict())
@@ -705,13 +669,10 @@ class TerminalService:
             if self._stopping or self._drivers.get(pid) is not driver:
                 verdict = _refused_verdict("unknown", "terminal.disconnected")
                 return {"status": "refused", "verdict": verdict, "error": "terminal.disconnected"}
+            # Demo printers are classified like every other printer (owner decision of 2027-01-01): only their
+            # replies are simulated, the rules and the confirmations are the real ones.
             verdict = classify(blob, family, state, caps, stale=stale, locked=locked)
-            demo_force = _is_exact_demo(driver)
             lines = verdict.normalised_lines
-            if demo_force and verdict.level == "refuse":
-                demo_lines = self._demo_lines(blob, family, caps)
-                if demo_lines:
-                    lines = demo_lines
             if escape_tokenless and not _escape_kind(lines, driver):
                 if pid in self._gate:
                     self._note_refused(pid, "terminal.busy")
@@ -732,7 +693,7 @@ class TerminalService:
                 self._policy_refuses(pid, driver,
                                      classify_line(ln, family, state, caps, stale=stale, locked=locked), ln)
                 for ln in lines) if lines else self._policy_refuses(pid, driver, verdict)
-            if not demo_force and (verdict.level == "refuse" or policy_refused):
+            if verdict.level == "refuse" or policy_refused:
                 reason = LOCKED_OR_STALE if (policy_refused and verdict.level != "refuse") else verdict.reason_key
                 refused = verdict
                 if reason != verdict.reason_key:
@@ -740,10 +701,7 @@ class TerminalService:
                                       verdict.suggested_lines, verdict.flags)
                 self._note_refused(pid, reason)
                 return {"status": "refused", "verdict": refused, "error": reason}
-            if demo_force and verdict.level == "refuse" and not lines:
-                self._note_refused(pid, verdict.reason_key)
-                return {"status": "refused", "verdict": verdict, "error": verdict.reason_key}
-            if not demo_force and verdict.level == "confirm" and not confirm:
+            if verdict.level == "confirm" and not confirm:
                 return {"status": "needs_confirm", "verdict": verdict}
             if not lines:
                 return {"status": "done", "command_ids": [], "verdict": verdict, "outcomes": {}}
@@ -790,8 +748,7 @@ class TerminalService:
                  family: str, blob_state: str) -> str:
         """The closure handed to the driver: called after it holds its slot, right before it writes.
         A non-empty key aborts (the driver writes nothing); "" lets the line through. The fresh family
-        must match the blob-time one, guarded reads never raise into the driver, and the exact-demo
-        force path honours the same permissive classification at recheck time as at send time."""
+        must match the blob-time one, and guarded reads never raise into the driver."""
         if self._stopping or self._drivers.get(pid) is not driver:
             return "terminal.disconnected"
         if _safe_flag(driver, "terminal_quarantined"):
@@ -801,10 +758,7 @@ class TerminalService:
             return "terminal.state_changed"
         if _token(line) in ("M108", "M876") and not _waiting(driver):
             return CONTINUES_WAITING_JOB
-        if _is_exact_demo(driver):
-            fresh = classify_line(line, family, "idle", self._permissive_caps(caps))
-            return fresh.reason_key if fresh.level == "refuse" else ""
-        fresh_line = classify_line(line, family, state, caps, stale=stale, locked=locked)
+        fresh_line =classify_line(line, family, state, caps, stale=stale, locked=locked)
         if _LEVELS.get(fresh_line.level, 3) > _LEVELS.get(baseline.level, 0):
             return fresh_line.reason_key
         if state != blob_state:

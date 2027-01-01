@@ -66,6 +66,8 @@ From the firmware documentation:
 - The settings backup (`M503` saved as text) is in 0.16.0; replaying it is not.
 - The terminal is an extension that starts switched off, with one switch for all of AMPI (ADR 0011). It is meant
   mostly for older printers.
+- Demo printers follow the same rules and confirmations as real ones; only their replies are simulated (2027-01-01,
+  after the demo walk-through showed `G28` accepted on a printing demo printer while the badge said "refused").
 
 ## Decision
 
@@ -128,10 +130,12 @@ replacement. While no sink is installed, `_terminal_emit()` returns at once and 
 extension write **keys, never prose**, into error fields and system entries (`safety.…` from the classifier,
 `terminal.…` for driver and service conditions); the route module and the page translate them.
 
-Demo drivers offer a simulated terminal: canned replies, no change of the demo state, entries marked simulated. Only
-the two built-in demo classes may skip the safety rules, and only in-process; a plugin driver that merely claims to
-be simulated is classified like any other printer. Plugin drivers are always classified by the family their `kind`
-maps to, whatever their descriptor says.
+Demo drivers offer a simulated terminal: canned replies, no change of the demo state, a descriptor marked simulated.
+They are classified like every other printer (owner decision of 2027-01-01): the same refusals and confirmations, so
+the demo shows what a real printer would get. The printing Klipper demos show the refusals; the demo Marlin printer is
+idle after Connect and shows motion, settings and their confirmations. Only the two built-in demo classes count as
+demo drivers for the family lookup; a plugin driver that merely claims to be simulated gets nothing from the claim.
+Plugin drivers are always classified by the family their `kind` maps to, whatever their descriptor says.
 
 Across the plugin-process boundary (ADR 0003) the terminal is one more command plus a trait: the descriptor is
 fetched by RPC when the page asks for it, a block without a terminal still publishes as before, and a long command
@@ -291,7 +295,7 @@ reply or busy line on.
   3. Apply the rate limit of 10 sends per minute per client; an exact `M112` is exempt.
   4. Send the normalised lines one by one, each classified again right before its write.
 
-  The demo bypass applies only to the two built-in demo classes.
+  There is no bypass: demo printers go through the same four steps.
 - **Sent history** (`history.py`): SQLite table `ext_terminal_sents` (time, printer, command id, line, outcome),
   created through the extension context, 500 rows per printer, written when a line finished. Refused lines are never
   written. Replies and polls are not stored.
