@@ -1679,7 +1679,10 @@ def test_connect_sends_m155_m27s3_m27_in_order_and_returns_before_they_are_answe
         clock = FakeClock()
         driver = make_driver(fake, clock=clock)
         assert await connect(driver, clock)          # returns although the seed is unanswered
-        assert "M155 S2" in fake.received and fake._held == ["M155 S2"]
+        # The seed runs in a task of its own that connect() only starts: wait until its first command arrived
+        # (asserting at once lost a race on a slow macOS runner, the fake had only seen M115 by then).
+        assert await wait_until(lambda: "M155 S2" in fake.received)
+        assert fake._held == ["M155 S2"]
         assert "M27 S3" not in fake.received and "M27" not in fake.received[2:]
         fake.release_seed()
         for _ in range(100):
