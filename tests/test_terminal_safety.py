@@ -374,6 +374,31 @@ def test_x34_klipper_macro_shadowing():
     assert (verdict.level, verdict.klass, verdict.reason_key) == ("refuse", "unknown", "safety.macro_shadowed")
 
 
+@pytest.mark.parametrize("blob,state,level,klass", [
+    ("BED_MESH_OUTPUT", "printing", "allow", "read"),
+    ("BED_MESH_OUTPUT PGP=1", "paused", "allow", "read"),
+    ("BED_MESH_MAP", "printing", "allow", "read"),
+    ("QUAD_GANTRY_LEVEL", "idle", "warn", "probe_level"),
+    ("QUAD_GANTRY_LEVEL RETRIES=5", "printing", "refuse", "probe_level"),
+    ("Z_TILT_ADJUST", "idle", "warn", "probe_level"),
+    ("SCREWS_TILT_CALCULATE", "paused", "refuse", "probe_level"),
+    ("BED_MESH_CLEAR", "idle", "warn", "ram_write"),
+    ("BED_MESH_CLEAR", "printing", "refuse", "ram_write"),
+])
+def test_klipper_mesh_reports_and_gantry_levelling_are_known(blob, state, level, klass):
+    verdict = classify(blob, "klipper", state, Caps())
+    assert (verdict.level, verdict.klass) == (level, klass)
+
+
+def test_klipper_levelling_words_stay_unknown_as_macros_and_elsewhere():
+    # A macro of the same name runs its own body: a read word that a macro shadows is refused while printing
+    shadowed = classify("BED_MESH_OUTPUT", "klipper", "printing", Caps(klipper_macros=frozenset({"BED_MESH_OUTPUT"})))
+    assert (shadowed.level, shadowed.klass, shadowed.reason_key) == ("refuse", "unknown", "safety.macro_shadowed")
+    for family in ("marlin", "reprap"):
+        assert classify("QUAD_GANTRY_LEVEL", family, "idle", Caps()).klass == "unknown"
+        assert classify("BED_MESH_OUTPUT", family, "printing", Caps()).level == "refuse"
+
+
 def test_x38_m999_sets_expect_extra_ok_flag():
     verdict = classify("M999", "marlin", "idle", Caps())
     assert "expect_extra_ok" in verdict.flags

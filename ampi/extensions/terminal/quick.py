@@ -105,14 +105,14 @@ QUICK_BUTTONS = {
         )),
         QuickGroup(GROUP_SETTINGS, (
             _b("terminal.quick.save_config", "SAVE_CONFIG", "persistent_write"),
-            _b("terminal.quick.mesh_profile", "BED_MESH_OUTPUT", "unknown"),
+            _b("terminal.quick.mesh_profile", "BED_MESH_OUTPUT", "read"),
             _b("terminal.quick.probe_accuracy", "PROBE_ACCURACY", "probe_level"),
             _b("terminal.quick.pid_tune", "PID_CALIBRATE", "heat", True),
         )),
         QuickGroup(GROUP_LEVELLING, (
             _b("terminal.quick.home", "G28", "motion", True),
             _b("terminal.quick.level", "G29", "probe_level"),
-            _b("terminal.quick.gantry_level", "QUAD_GANTRY_LEVEL", "unknown"),
+            _b("terminal.quick.gantry_level", "QUAD_GANTRY_LEVEL", "probe_level"),
         )),
         QuickGroup(GROUP_FANS, (
             _b("terminal.quick.fan_on", "M106 S255", "live_tune", True),

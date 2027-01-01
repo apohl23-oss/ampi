@@ -206,6 +206,14 @@ def _token_class(token, family, params, caps):
         return ("probe_level", None, None)
     if token in ("QUERY_PROBE", "QUERY_ENDSTOPS", "GET_POSITION", "STATUS", "HELP"):
         return ("read", None, None)
+    # Klipper's own mesh reports and gantry/tilt levelling; a macro of the same name is still unknown (shadowing
+    # runs before this table), and other families never had these words
+    if family == "klipper" and token in ("BED_MESH_OUTPUT", "BED_MESH_MAP"):
+        return ("read", None, None)
+    if family == "klipper" and token in ("QUAD_GANTRY_LEVEL", "Z_TILT_ADJUST", "SCREWS_TILT_CALCULATE"):
+        return ("probe_level", None, None)
+    if family == "klipper" and token == "BED_MESH_CLEAR":
+        return ("ram_write", None, None)
     if token == "Z_OFFSET_APPLY_PROBE":
         return ("ram_write", None, None)
     if token == "SET_GCODE_OFFSET":
