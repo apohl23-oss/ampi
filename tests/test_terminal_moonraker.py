@@ -503,6 +503,21 @@ def test_an_internal_gcode_is_refused_while_quarantined():
     asyncio.run(scenario())
 
 
+def test_a_terminal_line_is_busy_while_a_calibration_flow_runs():
+    driver = make_driver()
+    driver._flow_run = {"kind": "flow_dynamics", "target": "extruder"}
+
+    async def scenario():
+        reply = await driver.send_terminal("M105", command_id="during-flow")
+        assert (reply.outcome, reply.error) == ("busy", "terminal.busy")
+        assert driver.scripts == [] and received(driver) == []
+        driver._flow_run = None                 # the flow ended: the next line goes through
+        assert (await driver.send_terminal("M105", command_id="after-flow")).outcome == "ok"
+        assert driver.scripts == ["M105"]
+
+    asyncio.run(scenario())
+
+
 def test_calibrate_is_refused_while_quarantined():
     driver = make_driver()
     driver._term._quarantined = True
