@@ -44,6 +44,12 @@ REASON_TEXTS: dict[str, str] = {
     'safety.heat_printing': N_('Heating is not allowed while printing.'),
     'safety.heat_stopped': N_('Heating is not allowed in the stopped state.'),
     'safety.homing_disables_leveling': N_('Homing disables the current bed leveling until it is switched on again.'),
+    'safety.klipper_restart':
+        N_('This restarts Klipper: the printer is not ready for a few seconds, and a running print would end.'),
+    'safety.klipper_save_config':
+        N_(
+            'SAVE_CONFIG writes the settings into printer.cfg and restarts Klipper: the printer is not ready '
+            'for a few seconds, and a running print would end.'),
     'safety.line_number': N_('Line numbers are not sent to the printer; please remove the number.'),
     'safety.line_too_long': N_('This line is longer than the connection allows.'),
     'safety.live_tune_halted': N_('Live tuning needs caution in the halted state; the firmware may refuse it.'),

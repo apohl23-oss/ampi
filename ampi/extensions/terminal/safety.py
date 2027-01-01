@@ -149,6 +149,7 @@ _EXTRA_REASON_KEYS = (
     "safety.m502_ram_only", "safety.m999_restart", "safety.macro_file", "safety.system_file",
     "safety.simulation", "safety.homing_disables_leveling", "safety.g29_stores_settings",
     "safety.unbalanced_quote", "safety.paste_too_large", "safety.emulation_change",
+    "safety.klipper_save_config", "safety.klipper_restart",
 )
 _KLASSES = ("read", "live_tune", "heat", "ram_write", "persistent_write", "motion", "probe_level",
             "sd_file", "firmware_restart", "emergency", "unknown", "shell_command", "credentials_refused")
@@ -795,6 +796,13 @@ def _classify_one(line, family, eff_state, caps, stale, locked):
             level = "confirm"
         else:
             level, reason = "warn", "safety.g29_stores_settings"
+    # Where Klipper's SAVE_CONFIG and restarts may run (idle, halted), the confirmation says what they do: both
+    # restart Klipper, which would end a print (a macro of the same name keeps its own reason)
+    if family == "klipper" and eff_state in ("idle", "halted") and not (shadow and not exact_emergency):
+        if token == "SAVE_CONFIG":
+            reason = "safety.klipper_save_config"
+        elif token in ("FIRMWARE_RESTART", "RESTART"):
+            reason = "safety.klipper_restart"
     if token in ("M280", "M401", "M402", "M410") and eff_state == "idle":
         level = "warn"
     if token in ("M30", "M928") and eff_state == "idle":

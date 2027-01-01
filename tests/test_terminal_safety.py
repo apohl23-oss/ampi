@@ -399,6 +399,26 @@ def test_klipper_levelling_words_stay_unknown_as_macros_and_elsewhere():
         assert classify("BED_MESH_OUTPUT", family, "printing", Caps()).level == "refuse"
 
 
+@pytest.mark.parametrize("blob,state,level,reason", [
+    ("SAVE_CONFIG", "idle", "confirm", "safety.klipper_save_config"),
+    ("SAVE_CONFIG", "halted", "confirm", "safety.klipper_save_config"),
+    ("SAVE_CONFIG", "printing", "refuse", "safety.persistent_write_printing"),
+    ("FIRMWARE_RESTART", "idle", "confirm", "safety.klipper_restart"),
+    ("FIRMWARE_RESTART", "halted", "warn", "safety.klipper_restart"),
+    ("RESTART", "idle", "confirm", "safety.klipper_restart"),
+    ("FIRMWARE_RESTART", "paused", "refuse", "safety.firmware_restart_paused"),
+])
+def test_klipper_save_config_and_restart_say_they_restart_klipper(blob, state, level, reason):
+    verdict = classify(blob, "klipper", state, Caps())
+    assert (verdict.level, verdict.reason_key) == (level, reason)
+
+
+def test_klipper_restart_reason_leaves_macros_and_other_families_alone():
+    shadowed = classify("SAVE_CONFIG", "klipper", "idle", Caps(klipper_macros=frozenset({"SAVE_CONFIG"})))
+    assert shadowed.reason_key == "safety.macro_shadowed"
+    assert classify("M500", "marlin", "idle", Caps()).reason_key == "safety.persistent_write_idle"
+
+
 def test_x38_m999_sets_expect_extra_ok_flag():
     verdict = classify("M999", "marlin", "idle", Caps())
     assert "expect_extra_ok" in verdict.flags

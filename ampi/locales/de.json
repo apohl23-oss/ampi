@@ -1443,6 +1443,8 @@
   "Saving settings persistently needs caution while idle.": "Das dauerhafte Speichern von Einstellungen erfordert Vorsicht im Leerlauf.",
   "Saving settings persistently is not allowed while paused.": "Das dauerhafte Speichern von Einstellungen ist im pausierten Zustand nicht erlaubt.",
   "Saving settings persistently is not allowed while printing.": "Das dauerhafte Speichern von Einstellungen ist während des Druckens nicht erlaubt.",
+  "This restarts Klipper: the printer is not ready for a few seconds, and a running print would end.": "Das startet Klipper neu: Der Drucker ist einige Sekunden nicht bereit, und ein laufender Druck würde enden.",
+  "SAVE_CONFIG writes the settings into printer.cfg and restarts Klipper: the printer is not ready for a few seconds, and a running print would end.": "SAVE_CONFIG schreibt die Einstellungen in die printer.cfg und startet Klipper neu: Der Drucker ist einige Sekunden nicht bereit, und ein laufender Druck würde enden.",
   "Saving settings persistently is not allowed in the stopped state.": "Das dauerhafte Speichern von Einstellungen ist im gestoppten Zustand nicht erlaubt.",
   "Probing or levelling needs caution in the halted state; the firmware may refuse it.": "Messen oder Nivellieren erfordert im angehaltenen Zustand Vorsicht; die Firmware kann ihn ablehnen.",
   "Probing or levelling needs caution while idle.": "Messen oder Nivellieren erfordert Vorsicht im Leerlauf.",
