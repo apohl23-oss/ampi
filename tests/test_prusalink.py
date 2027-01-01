@@ -149,9 +149,16 @@ def with_printer(fake, scenario, **cfg):
     return asyncio.run(main())
 
 
-async def run_briefly(printer, seconds=0.3):
+async def run_briefly(printer, seconds=0.3, settle=10.0):
+    """Runs the driver for `seconds`, and then on until its first poll is done (it sets `online` last) or `run()`
+    gave up, at most `settle` seconds in all: on a slow CI runner the digest handshake, the version query and the
+    storage and camera checks can take longer than 0.3 s, and a cut-off connect left `_can_put` unset."""
     task = asyncio.create_task(printer.run())
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + settle
     await asyncio.sleep(seconds)
+    while not (task.done() or printer.state.online) and loop.time() < deadline:
+        await asyncio.sleep(0.02)
     task.cancel()
     try:
         await task
