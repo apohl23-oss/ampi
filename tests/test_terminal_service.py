@@ -10,6 +10,7 @@ from collections import deque
 import pytest
 
 from ampi.extensions.host import ExtensionContext
+from ampi.extensions.terminal import service as terminal_service
 from ampi.extensions.terminal.service import TERMINAL_KEYS, TerminalService
 from ampi.hub import Hub
 from ampi.hub.common import MONITOR_MESSAGES
@@ -512,8 +513,10 @@ def test_ext_messages_carry_key_terminal_and_never_reach_monitoring(tmp_path):
     assert [e["text"] for e in data["entries"] if e["direction"] != "system"] == ["M105", "ok"]
 
 
-def test_history_write_failure_never_strands_the_batch(tmp_path):
+def test_history_write_failure_never_strands_the_batch(tmp_path, monkeypatch):
     """A failing history write is logged, but every record settles and every outcome queues."""
+    # The queue is read below: no 100 ms flush may send it off first (a slow Windows runner took longer than that).
+    monkeypatch.setattr(terminal_service, "_BATCH_FLUSH_S", 3600)
     _hub, service, driver = make_service(tmp_path)
 
     def boom(*args, **kwargs):
