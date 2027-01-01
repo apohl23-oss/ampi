@@ -354,7 +354,13 @@ def inspect(archive: Path) -> dict[str, Any]:
         files, secrets = manifest["files"], manifest["secrets"]
         if len(files) > MAX_FILES:
             raise _bad(tr("it holds too many files."))
-        infos = {i.filename: i for i in zf.infolist() if not i.is_dir()}
+        # A zip writer on Windows may store member names with "\\" separators; AMPI's manifest always names
+        # files with "/", so member names are compared in that form on every system (zipfile only translates
+        # them on Windows itself).
+        raw = [i for i in zf.infolist() if not i.filename.endswith(('/', '\\'))]
+        infos = {i.filename.replace('\\', '/'): i for i in raw}
+        if len(infos) != len(raw):
+            raise _bad(tr("its contents do not match its list of files."))
         names = set(infos) - {MANIFEST}
         if names != {PREFIX + rel for rel in files}:
             raise _bad(tr("its contents do not match its list of files."))
@@ -375,10 +381,33 @@ def inspect(archive: Path) -> dict[str, Any]:
     return manifest
 
 
+def _member_name(zf: zipfile.ZipFile, rel: str) -> str:
+    """The stored member name of rel, whichever separator the writer of the archive used. The mapping is
+    built once per opened archive (a backup may hold tens of thousands of members). A member that is missing
+    or collides with another under normalization is refused here as well, so a direct caller of _blocks/_copy
+    is safe without a preceding inspect() (inspect() itself checks the same conditions for a whole archive)."""
+    names = getattr(zf, '_ampi_member_names', None)
+    if names is None:
+        names = {}
+        for info in zf.infolist():
+            key = info.filename.replace('\\', '/')
+            if key in names and names[key] != info.filename:
+                raise _bad(tr("its contents do not match its list of files."))
+            names[key] = info.filename
+        try:
+            zf._ampi_member_names = names        # type: ignore[attr-defined]
+        except AttributeError:
+            pass                                 # a ZipFile that takes no attribute: rebuild next time
+    try:
+        return names[PREFIX + rel]
+    except KeyError:
+        raise _bad(tr("its contents do not match its list of files.")) from None
+
+
 def _blocks(zf: zipfile.ZipFile, rel: str):
     """The bytes of one file of the backup; a damaged archive (bad header, bad data, wrong CRC) says so in words."""
     try:
-        with zf.open(PREFIX + rel) as src:
+        with zf.open(_member_name(zf, rel)) as src:
             while block := src.read(CHUNK):
                 yield block
     except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError, RuntimeError):
