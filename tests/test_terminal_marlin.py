@@ -931,14 +931,22 @@ def test_lost_drain_ok_times_out_despite_autoreports():
 def test_driver_writes_nothing_after_m999_until_both_oks_drained():
     async def scenario():
         driver, fake, clock = await _connected()
+        # The board side stays silent and the test feeds M999's answer line by line: a fast fake sent all of it
+        # before a 10 ms poll could see the drain between the two oks, and the test timed out on fast hosts
+        orig_write = _swallow_write(fake, b"M999")
         task = asyncio.create_task(driver.send_terminal("M999", command_id="flush"))
-        await until(lambda: driver._sm.state == mp.DRAIN, "M999 drain")
+        await until(lambda: driver._pending is not None, "M999 pending")
+        driver._handle_line("Resend: 1")
+        driver._handle_line("ok")
+        assert driver._sm.state == mp.DRAIN and not task.done()
         # Between M999 and its second ok the driver wrote nothing else.
         assert fake.received[-1] == "M999"
         busy = await driver.send_terminal("M105", command_id="during-flush")
         assert busy.outcome == "busy" and fake.received[-1] == "M999"
+        driver._handle_line("ok")
         await until(lambda: task.done(), "M999 done")
-        assert (await task).outcome == "ok"
+        assert (await task).outcome == "ok" and driver._sm.state == mp.IDLE
+        fake.write = orig_write
         follow = await driver.send_terminal("M105", command_id="after-flush")
         assert follow.outcome == "ok" and fake.received[-1] == "M105"
         await driver.close()
