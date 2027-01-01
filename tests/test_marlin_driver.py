@@ -395,20 +395,19 @@ def test_connect_m115_caps_build_volume_and_polls_temperatures_and_position():
         assert driver.state.can_emergency_stop is True
         # Stage A: with Cap:AUTOREPORT_TEMP the seed sends M155 S2 and temps arrive as
         # autoreports (no M105 poll); M114 is still polled while idle.
-        await settle(6)
-        assert driver._temp_autoreport_on and "M155 S2" in fake.received
+        # Both waits are for what is checked, not a fixed settle: the driver reads the fake port in a thread of
+        # its own, and on a loaded Windows runner the autoreport was not parsed after 60 ms.
+        assert await wait_until(lambda: driver._temp_autoreport_on and "M155 S2" in fake.received)
         assert "M105" not in fake.received
         fake.advance(2.0)                       # one M155 interval on the fake clock
-        await settle(6)
-        assert driver.state.heaters
-        hot = next(h for h in driver.state.heaters if h.kind == "nozzle")
-        assert hot.actual == pytest.approx(25.0)
+        nozzle = lambda: next((h for h in driver.state.heaters if h.kind == "nozzle"), None)
+        assert await wait_until(lambda: nozzle() is not None and nozzle().actual == pytest.approx(25.0))
         # The idle M114 poll (5 s on the driver clock) owns running it; give it turns.
         for _ in range(10):
             if driver.state.position is not None:
                 break
             await clock.advance(5.0)
-            await settle(4)
+            await wait_until(lambda: driver.state.position is not None, seconds=1.0)
         assert driver.state.position == [0.0, 0.0, 0.0]
         await driver.close()
 
