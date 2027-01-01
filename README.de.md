@@ -704,8 +704,9 @@ Druckerauswahl sagt, warum.
   Karte und Dateien, Firmware-Neustart, Not-Aus oder unbekannt) und prüft sie gegen den Zustand des Druckers. Eine
   Markierung zeigt das Urteil schon beim Tippen.
   - *Leerlauf:* Abfragen, Bewegung und Live-Anpassungen gehen raus. Heizen, Messen und RAM-Einstellungen gehen mit
-    einem Hinweis raus. Gespeicherte Einstellungen (`M500`, `SAVE_CONFIG`), ein Firmware-Neustart und Befehle, die
-    AMPI nicht kennt, fragen erst nach.
+    einem Hinweis raus. Gespeicherte Einstellungen (bei Marlin `M500`, bei Klipper `SAVE_CONFIG`), ein Firmware-Neustart und
+    Befehle, die AMPI nicht kennt, fragen erst nach; bei Klipper sagt die Frage, dass `SAVE_CONFIG` und ein Neustart
+    Klipper neu starten.
   - *Druck läuft oder pausiert:* Nur Abfragen, Live-Anpassungen (Lüfter, Vorschub, Fluss, Displaytext,
     Z-Babysteps bis 1 mm), `M108`/`M876` für einen Druck, der auf dich wartet, und `M112` gehen durch. Mehrere Zeilen
     auf einmal werden abgelehnt.
@@ -715,8 +716,8 @@ Druckerauswahl sagt, warum.
     Bewegung zurück ([Sicherheitsregeln und Druckersperre](#sicherheitsregeln-und-druckersperre)).
 - **Unmittelbar bevor der Drucker eine Zeile bekommt,** prüft AMPI sie noch einmal mit dem Zustand dieses Augenblicks.
   Ein Wettlauf bleibt, und die Seite sagt das: ein Druck, der genau in diesem Augenblick von außen startet.
-- **Ein Befehl nach dem anderen** je Drucker und höchstens 10 Sendungen pro Minute je Client; ein genaues `M112` wird
-  nie zurückgehalten. Der Not-Aus-Knopf des Reiters stoppt nur den gewählten Drucker und sagt, was `M112` auf seiner
+- **Ein Befehl nach dem anderen** je Drucker und höchstens 10 Sendungen pro Minute je Client; ein genaues `M112` überspringt
+  diese Warteschlange und diese Grenze. Der Not-Aus-Knopf des Reiters stoppt nur den gewählten Drucker und sagt, was `M112` auf seiner
   Firmware bewirkt (Marlin 1.0 etwa antwortet `ok` und hält nicht an).
 - **Schnellknöpfe** in vier Gruppen (Status, Einstellungen, Ausrichten und Sonde, Lüfter/Vorschub/Fluss), ein
   **Verlauf** mit ↑/↓ und ein Kästchen, das AMPIs eigene Abfragen ausblendet. Enter sendet, Umschalt+Enter fügt eine

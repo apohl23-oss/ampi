@@ -40,7 +40,8 @@ FAMILIES = ("marlin", "klipper", "reprap")
 _LEVELS = {"allow": 0, "warn": 1, "confirm": 2, "refuse": 3}
 _TEXT_GM = {"M117", "M118"}
 _LONG_RUNNING = {"G28", "G29", "G30", "G32", "G4", "M48", "M109", "M190", "M303", "M600",
-                 "BED_MESH_CALIBRATE", "PROBE_CALIBRATE", "PID_CALIBRATE"}
+                 "BED_MESH_CALIBRATE", "PROBE_CALIBRATE", "PID_CALIBRATE", "QUAD_GANTRY_LEVEL",
+                 "Z_TILT_ADJUST", "SCREWS_TILT_CALCULATE"}
 _GM_RE = re.compile(r"^([A-Za-z])(\d+)(\.\d+)?(.*)$", re.S)
 _WORD_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_]*)(.*)$", re.S)
 _SPACED_RE = re.compile(r"^[A-Za-z]\s+\d")

@@ -62,7 +62,7 @@ _TIMEOUTS = (
     (frozenset({"G28"}), 300.0),
     (frozenset({"G29", "G30", "BED_MESH_CALIBRATE", "BED_MESH_PROFILE",
                 "PROBE", "PROBE_ACCURACY", "DELTA_CALIBRATE", "QUAD_GANTRY_LEVEL",
-                "Z_TILT_ADJUST", "G32", "QGL", "MANUAL_STEPPER"}), 600.0),
+                "Z_TILT_ADJUST", "SCREWS_TILT_CALCULATE", "G32", "QGL", "MANUAL_STEPPER"}), 600.0),
 )
 _COMMAND = re.compile(r"^\s*([A-Za-z]+)(\d*)")
 _EMERGENCY = ("M112", "EMERGENCY_STOP")

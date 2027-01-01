@@ -114,6 +114,9 @@ def test_the_send_timeout_table():
     assert command_timeout("G28 X") == 300
     assert command_timeout("BED_MESH_CALIBRATE") == 600
     assert command_timeout("G29") == 600
+    # SCREWS_TILT_CALCULATE waits while the user turns the screws: the levelling time-out, not the default
+    assert command_timeout("SCREWS_TILT_CALCULATE") == 600
+    assert command_timeout("Z_TILT_ADJUST") == command_timeout("QUAD_GANTRY_LEVEL") == 600
     assert command_timeout("M109 S200") == 1200
     assert command_timeout("M190 S60") == 1200
     assert command_timeout("PID_CALIBRATE HEATER=extruder") == 1800

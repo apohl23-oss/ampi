@@ -25,6 +25,7 @@ from typing import Any
 
 from ... import policy
 from ...printers.base import NotSupported, TerminalReply
+from ...printers.demo_terminal import DemoTerminalMixin
 from .history import TerminalSentHistory
 from .log import TerminalLog, _refused_reason
 from .quick import quick_buttons_for_family
@@ -86,8 +87,12 @@ def _translated_entry(entry: dict) -> dict:
     return item
 
 
-def _simulated_demo(info: Any) -> bool:
-    """A descriptor of a built-in demo driver: marked simulated and on the demo transport."""
+def _simulated_demo(driver: Any, info: Any) -> bool:
+    """A built-in demo driver with its simulated descriptor on the demo transport. The driver's class decides,
+    not the kind or the descriptor it reports: a plugin printer that calls itself "demo" stays an unknown family
+    (owner decision: plugin printers stay locked)."""
+    if not isinstance(driver, DemoTerminalMixin):
+        return False
     try:
         return info is not None and info.simulated is True and info.transport == "demo"
     except Exception:
@@ -414,7 +419,7 @@ class TerminalService:
             info = driver.terminal_info()
         except Exception:
             info = None
-        if family == "unknown" and kind.strip().lower() == "demo" and _simulated_demo(info):
+        if family == "unknown" and kind.strip().lower() == "demo" and _simulated_demo(driver, info):
             # The built-in demo drivers all share the kind "demo", which names no family; their simulated
             # descriptor says which firmware they imitate. Only a simulated, demo-transport descriptor counts.
             family = family_of(getattr(info, "family", "") or "")

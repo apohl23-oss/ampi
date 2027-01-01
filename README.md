@@ -661,7 +661,8 @@ says why.
   motion, settings in RAM, stored settings, probing and levelling, card and files, firmware restart, emergency stop or
   unknown) and checks it against the printer's state. A badge shows the verdict while you type.
   - *Idle:* reads, motion and live tuning are sent. Heating, probing and RAM settings are sent with a caution. Stored
-    settings (`M500`, `SAVE_CONFIG`), a firmware restart and commands AMPI does not know ask first.
+    settings (Marlin's `M500`, Klipper's `SAVE_CONFIG`), a firmware restart and commands AMPI does not know ask
+    first; on Klipper the question says that `SAVE_CONFIG` and a restart restart Klipper.
   - *Printing or paused:* only reads, live tuning (fans, feed rate, flow, display text, Z babysteps up to 1 mm),
     `M108`/`M876` for a print that waits for you and `M112` pass. Several lines at once are refused.
   - *Always refused:* `RUN_SHELL_COMMAND`, RepRapFirmware's `M587` (Wi-Fi passwords) and `M28` (writing a file to the
@@ -670,7 +671,7 @@ says why.
     ([Safety rules and printer lock](#safety-rules-and-printer-lock)).
 - **Right before the printer gets a line,** AMPI checks it again with the state of that moment. One race is left, and
   the page says so: a print started from outside in that very moment.
-- **One command at a time** per printer and at most 10 sends a minute per client; an exact `M112` is never held back.
+- **One command at a time** per printer and at most 10 sends a minute per client; an exact `M112` skips that queue and that limit.
   The tab's emergency stop button stops only the chosen printer and tells what `M112` does on its firmware (Marlin 1.0,
   for example, answers `ok` and does not halt).
 - **Quick buttons** in four groups (status, settings, levelling and probe, fans/feed/flow), a **history** with ↑/↓ and

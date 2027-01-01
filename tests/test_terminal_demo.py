@@ -145,3 +145,10 @@ def test_only_a_simulated_demo_descriptor_names_the_family(tmp_path):
         driver.state.kind = kind
         driver._info = info(simulated, transport)
         assert service.terminal_descriptor("p1")["family"] == "unknown", (kind, simulated, transport)
+    # A driver that is not a built-in demo (a plugin printer, say) gains nothing by calling itself "demo"
+    # with a simulated demo-transport descriptor: it stays an unknown family, and its lines are refused
+    _hub, service, driver = make_service(tmp_path / "impostor")
+    driver.state.kind = "demo"
+    driver._info = info(True, "demo")
+    assert service.terminal_descriptor("p1")["family"] == "unknown"
+    assert service.classify_terminal("p1", "M105").reason_key == "safety.unknown_family"

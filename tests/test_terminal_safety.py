@@ -390,6 +390,11 @@ def test_klipper_mesh_reports_and_gantry_levelling_are_known(blob, state, level,
     assert (verdict.level, verdict.klass) == (level, klass)
 
 
+@pytest.mark.parametrize("blob", ["QUAD_GANTRY_LEVEL", "Z_TILT_ADJUST", "SCREWS_TILT_CALCULATE"])
+def test_klipper_levelling_words_are_long_running(blob):
+    assert "long_running" in classify(blob, "klipper", "idle", Caps()).flags
+
+
 def test_klipper_levelling_words_stay_unknown_as_macros_and_elsewhere():
     # A macro of the same name runs its own body: a read word that a macro shadows is refused while printing
     shadowed = classify("BED_MESH_OUTPUT", "klipper", "printing", Caps(klipper_macros=frozenset({"BED_MESH_OUTPUT"})))
