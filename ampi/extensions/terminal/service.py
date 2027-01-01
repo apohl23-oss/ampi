@@ -391,7 +391,8 @@ class TerminalService:
                     pending["inflight_entries"], pending["entries"] = pending["entries"], []
                     pending["inflight_outcomes"], pending["outcomes"] = pending["outcomes"], OrderedDict()
                     pending["trunc_notified"] = False        # the note flag belongs to the swapped-out batch
-                    data = {"kind": "terminal", "printer_id": pid,
+                    ring = self._logs.get(pid)
+                    data = {"kind": "terminal", "printer_id": pid, "epoch": ring.epoch if ring is not None else "",
                             "entries": [_translated_entry(e) for e in pending["inflight_entries"]],
                             "outcomes": dict(pending["inflight_outcomes"])}
                     try:
@@ -607,7 +608,8 @@ class TerminalService:
         """Ring-log entries plus the sent-history dropdown lines: {entries, next_seq, history}."""
         ring = self._logs.get(pid)
         if ring is None:
-            return {"entries": [], "next_seq": int(since_seq or 0), "history": self.history.recent_lines(pid, 50)}
+            return {"entries": [], "next_seq": int(since_seq or 0), "epoch": "",
+                    "history": self.history.recent_lines(pid, 50)}
         if since_seq:
             picked = [e for e in ring.since(int(since_seq), limit=ring.capacity)
                       if include_ampi or e.source not in ("ampi-poll", "autoreport")][:max(int(limit), 0)]
@@ -615,7 +617,7 @@ class TerminalService:
             picked = ring.recent(limit=max(int(limit), 0), include_ampi=include_ampi)
         held = ring.entries
         next_seq = picked[-1].seq if picked else (held[-1].seq if held else int(since_seq or 0))
-        return {"entries": [e.to_dict() for e in picked], "next_seq": next_seq,
+        return {"entries": [e.to_dict() for e in picked], "next_seq": next_seq, "epoch": ring.epoch,
                 "history": self.history.recent_lines(pid, 50)}
 
     # --- sending: the chokepoint ----------------------------------------------------------------------

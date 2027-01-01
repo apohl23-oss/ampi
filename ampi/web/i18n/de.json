@@ -1764,5 +1764,6 @@
   "unattributed": "nicht zugeordnet",
   "{name}: emergency stop (M112) now?": "{name}: Not-Halt (M112) jetzt auslösen?",
   "{n} new lines": "{n} neue Zeilen",
-  "The command failed.": "Der Befehl ist fehlgeschlagen."
+  "The command failed.": "Der Befehl ist fehlgeschlagen.",
+  "AMPI was restarted; the terminal log starts anew.": "AMPI wurde neu gestartet; das Terminal-Protokoll beginnt von vorn."
 }

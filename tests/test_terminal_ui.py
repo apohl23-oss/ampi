@@ -194,7 +194,7 @@ function computeReply(url, method, bodyObj) {
     const since = Number((url.match(/since_seq=(\d+)/) || [])[1] || 0);
     const source = pid === "p3" ? entriesByPid.p3 : serverEntries;
     const entries = source.filter((e) => e.seq > since);
-    return reply(200, { entries, next_seq: entries.length ? entries[entries.length - 1].seq : since, history: ["M105", "M115"] });
+    return reply(200, { entries, next_seq: entries.length ? entries[entries.length - 1].seq : since, epoch: entriesEpoch[pid] || "", history: ["M105", "M115"] });
   }
   return reply(404, { error: "unknown fake route: " + url });
 }
@@ -245,6 +245,7 @@ sandbox.api = async (path, opts) => {
 sandbox.confirmBox = async (text, yes) => { calls.confirm.push({ text, yes }); return confirmAnswers.length ? confirmAnswers.shift() : true; };
 sandbox.toast = (text, level) => { calls.toast.push({ text, level }); };
 entriesByPid.p1 = serverEntries;
+const entriesEpoch = { p1: "epoch-one", p3: "epoch-three" };
 let registrations = [];
 sandbox.AMPI_EXT = { register: (key, hooks) => registrations.push({ key, hooks }) };
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), sandbox, { filename: "terminal.js" });
@@ -530,6 +531,24 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assert(log.textContent.includes("QUARANTINE-SENTENCE"), "live system entry shows translated text");
   assert(!log.textContent.includes("terminal.quarantined"), "live system entry does not show the raw key");
 
+  // server restart: the new log has a new epoch and its seqs start at 1 again —
+  // the page must show the new lines instead of dropping them as duplicates
+  entriesEpoch.p1 = "epoch-two";
+  serverEntries.length = 0;
+  serverEntries.push(
+    { seq: 1, time: 2, direction: "system", text: "terminal.not_recorded", text_translated: "NOT-RECORDED-NEW", source: "system", command_id: "" },
+    { seq: 2, time: 2, direction: "sent", text: "M105-NEW", source: "manual", command_id: "new1" },
+    { seq: 3, time: 2, direction: "received", text: "ok NEW", source: "manual", command_id: "new1" });
+  hooks.message({ kind: "terminal", printer_id: "p1", epoch: "epoch-two", entries: [
+    { seq: 2, time: 2, direction: "sent", text: "M105-NEW", source: "manual", command_id: "new1" },
+    { seq: 3, time: 2, direction: "received", text: "ok NEW", source: "manual", command_id: "new1" }], outcomes: {} });
+  await tick();
+  assert(log.textContent.includes("M105-NEW"), "post-restart sent line shown");
+  assert(log.textContent.includes("ok NEW"), "post-restart reply shown");
+  assert(log.textContent.includes("NOT-RECORDED-NEW"), "post-restart backfill shown");
+  assert(log.textContent.includes("AMPI was restarted"), "restart note shown");
+  assert(!log.textContent.includes("LIVE99") && !log.textContent.includes("QUARANTINE-SENTENCE"), "old log cleared on epoch switch");
+
   // ... and in a stopped/offline printer state (present, disabled, chip says Stopped)
   const savedState = { ...SCORE.states.p1 };
   Object.assign(SCORE.states.p1, { status: "stopped", online: false, can_emergency_stop: false });
@@ -604,3 +623,55 @@ def test_live_system_entries_carry_translated_text():
 def test_seen_seq_is_pruned_with_the_log_cap():
     js = JS.read_text(encoding="utf-8")
     assert "seenSeq.delete" in js
+
+
+def test_log_epoch_is_unique_per_instance():
+    from ampi.extensions.terminal.log import TerminalLog
+
+    one, two = TerminalLog(), TerminalLog()
+    assert one.epoch and len(one.epoch) == 16
+    assert one.epoch != two.epoch
+
+
+def test_entries_route_and_live_batch_carry_the_log_epoch(tmp_path):
+    from tests.test_terminal_api import BASE, FULL, _activate, _hub
+
+    async def scenario():
+        hub, driver = _hub(tmp_path)
+        messages = []
+
+        async def capture(message):
+            messages.append(message)
+
+        hub.broadcast = capture
+        try:
+            async with TestClient(TestServer(create_app(hub))) as client:
+                await _activate(hub, driver)
+                service = hub.extensions.get("terminal").instance.service
+                resp = await client.get(BASE + "?since_seq=0", headers=FULL)
+                assert resp.status == 200
+                epoch_before = (await resp.json())["epoch"]
+                assert epoch_before and epoch_before == service._logs["p1"].epoch
+                resp = await client.post(BASE, headers=FULL, json={"line": "M105"})
+                assert resp.status == 202
+                cid = (await resp.json())["command_id"]
+                for _ in range(200):
+                    done = await (await client.get(f"{BASE}/commands/{cid}", headers=FULL)).json()
+                    if done["state"] == "done":
+                        break
+                    await asyncio.sleep(0.02)
+                await asyncio.sleep(0.35)  # one 100 ms flush
+                batches = [m["data"] for m in messages if m.get("type") == "ext" and m.get("key") == "terminal"]
+                assert batches and all(b["epoch"] == epoch_before for b in batches)
+                # extension restart: a fresh service builds fresh logs with a fresh epoch
+                await hub.set_plugin("extension.terminal", enabled=False)
+                await hub.set_plugin("extension.terminal", enabled=True)
+                await _activate(hub, driver)  # register the fake driver with the fresh service
+                resp = await client.get(BASE + "?since_seq=0", headers=FULL)
+                body = await resp.json()
+                assert body["epoch"] and body["epoch"] != epoch_before
+                assert body["entries"] and body["entries"][0]["seq"] == 1
+        finally:
+            plugins.REGISTRY.configure({})
+
+    asyncio.run(scenario())

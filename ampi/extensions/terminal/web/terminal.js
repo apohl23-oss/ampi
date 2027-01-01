@@ -100,6 +100,7 @@
   let loadGen = 0; // bumped per loadPrinter: stale continuations check it and stop
   let buffering = false; // live entries wait here until this printer's backfill landed
   let liveBuffer = [];
+  let logEpoch = ""; // epoch of the selected printer's log as last seen ("" = none seen yet)
   const listenerOff = [];
   const listen = (el, type, fn) => {
     el.addEventListener(type, fn);
@@ -257,6 +258,36 @@
     return entry.source !== "ampi-poll" && entry.source !== "autoreport";
   }
 
+  function applyEpoch(epoch) {
+    if (!epoch) return false;
+    if (logEpoch && epoch !== logEpoch) {
+      lastSeq = 0;
+      seenSeq = new Set();
+      storedEntries = [];
+      unseen = 0;
+      if (els.log) els.log.replaceChildren(rowFor({ direction: "system", text: t("AMPI was restarted; the terminal log starts anew."), source: "system" }));
+      if (els.newBadge) els.newBadge.hidden = true;
+      logEpoch = epoch;
+      showStatus(t("AMPI was restarted; the terminal log starts anew."));
+      return true;
+    }
+    logEpoch = epoch;
+    return false;
+  }
+
+  async function flushLiveBuffer(gen, pid) {
+    if (!liveBuffer.length) return true;
+    const buffered = liveBuffer;
+    liveBuffer = [];
+    buffered.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    if (buffered[0] && typeof buffered[0].seq === "number" && buffered[0].seq > lastSeq + 1) {
+      await fetchEntries(lastSeq, gen);
+      if (disposed || gen !== loadGen || pid !== selectedPid) return false;
+    }
+    appendEntries(buffered);
+    return true;
+  }
+
   function appendEntries(list) {
     if (disposed || !Array.isArray(list) || !list.length || !els.log) return;
     const wasBottom = atBottom;
@@ -294,6 +325,7 @@
       const q = new URLSearchParams({ since_seq: String(from), limit: "500", include_ampi: String(!hideAmps()) });
       const r = await req(`${base(pid)}?${q.toString()}`);
       if (disposed || gen !== loadGen || pid !== selectedPid || r.status !== 200) return;
+      applyEpoch(r.body.epoch);
       const entries = r.body.entries || [];
       appendEntries(entries);
       if (entries.length < 500) return;
@@ -635,6 +667,7 @@
     historyLines = [];
     histReset();
     liveBuffer = [];
+    logEpoch = "";
     buffering = !!pid;
     for (const rec of pending.values()) if (rec.pollTimer) clearLater(rec.pollTimer);
     pending = new Map();
@@ -655,16 +688,7 @@
     await loadHistory(pid, gen);
     if (disposed || gen !== loadGen || pid !== selectedPid) return;
     buffering = false;
-    if (liveBuffer.length) {
-      const buffered = liveBuffer;
-      liveBuffer = [];
-      buffered.sort((a, b) => (a.seq || 0) - (b.seq || 0));
-      if (buffered[0] && typeof buffered[0].seq === "number" && buffered[0].seq > lastSeq + 1) {
-        await fetchEntries(lastSeq, gen);
-        if (disposed || gen !== loadGen || pid !== selectedPid) return;
-      }
-      appendEntries(buffered);
-    }
+    if (!(await flushLiveBuffer(gen, pid))) return;
     renderQuick(descriptors[pid]);
     updateControls();
     if (els.log && atBottom) scrollToBottom();
@@ -824,7 +848,15 @@
     if (!pid || pid !== selectedPid) return;
     const gen = loadGen;
     const entries = Array.isArray(data.entries) ? data.entries : [];
-    if (buffering && entries.length) liveBuffer.push(...entries);
+    if (data.epoch && logEpoch && data.epoch !== logEpoch) {
+      applyEpoch(data.epoch);
+      buffering = true;
+      liveBuffer.push(...entries);
+      await fetchEntries(0, gen);
+      if (disposed || gen !== loadGen || pid !== selectedPid) return;
+      buffering = false;
+      if (!(await flushLiveBuffer(gen, pid))) return;
+    } else if (buffering && entries.length) liveBuffer.push(...entries);
     else {
       if (entries.length && typeof entries[0].seq === "number" && entries[0].seq > lastSeq + 1) {
         await fetchEntries(lastSeq, gen);

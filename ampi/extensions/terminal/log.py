@@ -23,6 +23,7 @@ thread.
 from __future__ import annotations
 
 import re
+import secrets
 import unicodedata
 from collections import deque
 from dataclasses import dataclass
@@ -117,6 +118,9 @@ class TerminalLog:
     def __init__(self, capacity: int = DEFAULT_CAPACITY):
         if capacity < 1:
             raise ValueError("capacity must be at least 1")
+        #: Identity of this log instance: a restart builds a new log whose seqs start at 1
+        #: again, so the page tells the logs apart by epoch, not by seq alone.
+        self.epoch = secrets.token_hex(8)
         self.capacity = capacity
         self._entries: deque[TerminalEntry] = deque(maxlen=capacity)
         self._seq = 0

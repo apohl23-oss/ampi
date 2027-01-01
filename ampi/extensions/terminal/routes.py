@@ -353,6 +353,7 @@ class TerminalRoutes:
             out_entries.append(item)
         return web.json_response({"entries": out_entries,
                                   "next_seq": payload.get("next_seq", since_seq),
+                                  "epoch": payload.get("epoch", ""),
                                   "history": payload.get("history") or []})
 
     async def history(self, request: web.Request, pid: str, **_params):
