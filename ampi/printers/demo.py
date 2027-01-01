@@ -215,8 +215,20 @@ class DemoPrinter(DemoTerminalMixin, PrinterDriver):
     kind = "demo"
 
     def _demo_terminal_family(self) -> str:
-        # The Klipper models are simulated through Moonraker; the Bambu models answer Marlin-style
-        return "klipper" if self.model in KLIPPER_MODELS else "marlin"
+        return "klipper"      # only the Klipper models have a terminal (terminal_info below)
+
+    def terminal_info(self):
+        # ADR 0010: Bambu Lab printers get no terminal (no reply channel per command), so the demo's Bambu
+        # models have none either; the Klipper models are simulated through Moonraker and keep theirs.
+        if self.model not in KLIPPER_MODELS:
+            return None
+        return super().terminal_info()
+
+    async def send_terminal(self, line, *, command_id, timeout=None, recheck=None):
+        if self.model not in KLIPPER_MODELS:
+            return await PrinterDriver.send_terminal(self, line, command_id=command_id, timeout=timeout,
+                                                     recheck=recheck)
+        return await super().send_terminal(line, command_id=command_id, timeout=timeout, recheck=recheck)
 
     def __init__(self, cfg: dict, on_update):
         super().__init__(cfg, on_update)

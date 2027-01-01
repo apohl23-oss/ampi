@@ -115,6 +115,21 @@ def test_the_service_gives_a_demo_printer_the_family_it_imitates(tmp_path):
     assert service.classify_terminal("demo-u1", "M105").klass == "read"
 
 
+def test_the_demo_bambu_models_have_no_terminal_like_the_real_ones(tmp_path):
+    """ADR 0010: Bambu Lab printers get no terminal; the demo must not show one the real printer lacks."""
+    import pytest
+
+    from ampi.printers.base import NotSupported
+    from tests.test_terminal_service import make_service
+
+    driver = DemoPrinter({"id": "demo-x1c", "name": "Demo X1C", "type": "demo", "model": "x1"}, lambda s: None)
+    assert driver.terminal_info() is None
+    with pytest.raises(NotSupported):
+        send(driver, "M105")
+    _hub, service, _driver = make_service(tmp_path, pid="demo-x1c", driver=driver)
+    assert service.terminal_descriptor("demo-x1c")["available"] is False
+
+
 def test_only_a_simulated_demo_descriptor_names_the_family(tmp_path):
     """A non-demo kind, a descriptor not marked simulated, or another transport keeps the family unknown."""
     from ampi.printers.base import TerminalInfo
