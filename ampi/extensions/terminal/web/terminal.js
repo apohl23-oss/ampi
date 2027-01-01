@@ -851,6 +851,7 @@
     if (data.epoch && logEpoch && data.epoch !== logEpoch) {
       applyEpoch(data.epoch);
       buffering = true;
+      liveBuffer = []; // rows buffered under the old epoch are obsolete, seqs restart
       liveBuffer.push(...entries);
       await fetchEntries(0, gen);
       if (disposed || gen !== loadGen || pid !== selectedPid) return;
