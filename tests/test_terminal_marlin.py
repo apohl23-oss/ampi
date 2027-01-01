@@ -45,6 +45,17 @@ async def until(predicate, desc="condition", timeout=10.0):
     raise AssertionError(f"timed out after {timeout}s waiting for {desc}")
 
 
+async def advance_past_lost_reply(fake, clock, task, started, desc, seconds=15.0):
+    """Move both clocks past a lost reply's 10 s window once `started()` says the window runs, then wait (bounded)
+    for the send to end. The window counts from the last line read, and the driver checks it only when the fake
+    clock moves: a fixed 15 s that began before the reader had handed those lines over (a loaded runner) ended
+    inside the window, nothing moved the clock again, and the test hung until the job's time limit (GitHub
+    windows-latest, Python 3.11)."""
+    await until(started, desc)
+    await advance_both(fake, clock, seconds)
+    await until(task.done, "the send to time out")
+
+
 def _swallow_write(fake, needle: bytes):
     """Wrap fake.write so lines containing `needle` are recorded but never delivered
     to the fake board (the driver-side exchange can then be driven line by line)."""
@@ -153,7 +164,11 @@ def test_long_g28_no_caps_silent_row_and_g4_dwell():
         # G4 S3 on the silent 1.x board completes despite >10 s fake silence would kill defaults:
         # here the dwell itself is 3 s; the row gives it 60 s.
         task = asyncio.create_task(driver.send_terminal("G4 S3", command_id="g4"))
+        # The fake's dwell counts from the moment G4 reaches it: move the clocks only then (a send that began
+        # late wrote G4 after a fixed 4 s had passed, and the fake never answered: the test hung).
+        await until(lambda: "G4 S3" in fake.received, "G4 written")
         await advance_both(fake, clock, 4.0)
+        await until(task.done, "G4 ok")
         reply = await task
         assert reply.outcome == "ok"
         await driver.close()
@@ -225,7 +240,7 @@ def test_lost_reply_quarantines_and_closes_port():
         driver, fake, clock = await _connected()
         fake.drop_next_ok()
         task = asyncio.create_task(driver.send_terminal("M105", command_id="lost"))
-        await advance_both(fake, clock, 15.0)
+        await advance_past_lost_reply(fake, clock, task, lambda: driver._pending is not None, "M105 written")
         reply = await task
         assert (reply.outcome, reply.error) == ("timeout", "terminal.timeout")
         assert driver.terminal_quarantined
@@ -919,7 +934,9 @@ def test_lost_drain_ok_times_out_despite_autoreports():
                     "M155 ok consumed")
         fake.drop_second_ok()
         task = asyncio.create_task(driver.send_terminal("M999", command_id="m999lost"))
-        await advance_both(fake, clock, 15.0)
+        # M999 answers "Resend: 1" and an ok; the drain then waits for the second ok, which is lost.
+        await advance_past_lost_reply(fake, clock, task, lambda: driver._sm.state == mp.DRAIN,
+                                      "M999 answered, its second ok owed")
         reply = await task
         assert (reply.outcome, reply.error) == ("timeout", "terminal.timeout")
         assert driver.terminal_quarantined
