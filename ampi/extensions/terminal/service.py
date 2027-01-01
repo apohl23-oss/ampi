@@ -89,6 +89,14 @@ def _translated_entry(entry: dict) -> dict:
     return item
 
 
+def _simulated_demo(info: Any) -> bool:
+    """A descriptor of a built-in demo driver: marked simulated and on the demo transport."""
+    try:
+        return info is not None and info.simulated is True and info.transport == "demo"
+    except Exception:
+        return False
+
+
 def _safe_flag(driver: Any, name: str) -> bool:
     """A guarded driver flag read: a raising property reads as False, never escapes into a driver call."""
     try:
@@ -414,6 +422,10 @@ class TerminalService:
             info = driver.terminal_info()
         except Exception:
             info = None
+        if family == "unknown" and kind.strip().lower() == "demo" and _simulated_demo(info):
+            # The built-in demo drivers all share the kind "demo", which names no family; their simulated
+            # descriptor says which firmware they imitate. Only a simulated, demo-transport descriptor counts.
+            family = family_of(getattr(info, "family", "") or "")
         if _safe_flag(driver, "terminal_stopped"):
             term_state = "stopped"
         else:

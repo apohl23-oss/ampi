@@ -102,3 +102,31 @@ def test_recheck_abort_writes_nothing_and_frees_the_slot():
     assert reply.outcome == "aborted" and reply.error == "safety.read_printing" and reply.lines == []
     assert driver.terminal_sink.entries == []
     assert send(driver, "M105").outcome == "ok"     # the slot is free again after an abort
+
+
+def test_the_service_gives_a_demo_printer_the_family_it_imitates(tmp_path):
+    """The demo drivers share the kind "demo"; through the service the Klipper demo must classify as
+    Klipper, or every line on the demo U1 would be refused as an unknown family."""
+    from tests.test_terminal_service import make_service
+
+    _hub, service, _driver = make_service(tmp_path, pid="demo-u1", driver=klipper_demo())
+    descriptor = service.terminal_descriptor("demo-u1")
+    assert descriptor["available"] and descriptor["family"] == "klipper"
+    assert service.classify_terminal("demo-u1", "M105").klass == "read"
+
+
+def test_only_a_simulated_demo_descriptor_names_the_family(tmp_path):
+    """A non-demo kind, a descriptor not marked simulated, or another transport keeps the family unknown."""
+    from ampi.printers.base import TerminalInfo
+    from tests.test_terminal_service import make_service
+
+    def info(simulated, transport):
+        return TerminalInfo(family="klipper", transport=transport, keepalive=None, emergency_parser=True,
+                            marlin_1x_line_number=None, multi_line=False, max_line_length=200,
+                            max_reply_lines=100, simulated=simulated)
+
+    for kind, simulated, transport in (("demo", False, "demo"), ("demo", True, "usb"), ("bambu", True, "demo")):
+        _hub, service, driver = make_service(tmp_path / f"{kind}-{simulated}-{transport}")
+        driver.state.kind = kind
+        driver._info = info(simulated, transport)
+        assert service.terminal_descriptor("p1")["family"] == "unknown", (kind, simulated, transport)
