@@ -1,0 +1,443 @@
+{
+ "ampi_diagnose": 1,
+ "ampi_version": "0.15.3",
+ "created": "2027-01-01",
+ "created_at": "2027-01-01T14:54:12+01:00",
+ "kind": "bambu",
+ "model": "x1",
+ "printer": "Bambu X1C",
+ "software": {
+  "modules": {
+   "ota": "01.12.01.00",
+   "mc": "00.00.33.23",
+   "mc-sub": "00.00.33.23",
+   "th": "00.00.07.15",
+   "ap": "00.00.86.34"
+  }
+ },
+ "control": false,
+ "camera": {
+  "ipcam_dev": "1",
+  "ipcam_record": "enable",
+  "timelapse": "disable",
+  "resolution": "1080p",
+  "tutk_server": "disable",
+  "mode_bits": 2,
+  "liveview": true
+ },
+ "report": {
+  "3D": {
+   "layer_num": 1,
+   "total_layer_num": 30
+  },
+  "ams": {
+   "ams": [],
+   "ams_exist_bits": "0",
+   "ams_exist_bits_raw": "0",
+   "cali_id": 0,
+   "cali_stat": 0,
+   "insert_flag": true,
+   "power_on_flag": true,
+   "tray_exist_bits": "0",
+   "tray_is_bbl_bits": "0",
+   "tray_now": "254",
+   "tray_pre": "254",
+   "tray_read_done_bits": "0",
+   "tray_reading_bits": "0",
+   "tray_tar": "254",
+   "unbind_ams_stat": 0,
+   "version": 5
+  },
+  "ams_rfid_status": 3,
+  "ams_status": 768,
+  "ap_err": 0,
+  "aux": "280100C",
+  "aux_part_fan": true,
+  "batch_id": 0,
+  "bed_target_temper": 55.0,
+  "bed_temper": 55.0,
+  "big_fan1_speed": "0",
+  "big_fan2_speed": "8",
+  "cali_version": 0,
+  "canvas_id": 0,
+  "care": [
+   {
+    "id": "cr",
+    "info": "20631064"
+   },
+   {
+    "id": "ls",
+    "info": "1A00"
+   }
+  ],
+  "cfg": "FFA9B",
+  "command": "push_status",
+  "cooling_fan_speed": "0",
+  "design_id": "<redacted>",
+  "device": {
+   "bed": {
+    "info": {
+     "temp": 3604535
+    },
+    "state": 2
+   },
+   "bed_temp": 3604535,
+   "cam": {
+    "laser": {
+     "cond": 252,
+     "state": 0
+    }
+   },
+   "ctc": {
+    "info": {
+     "temp": 27
+    },
+    "state": 0
+   },
+   "ext_tool": {
+    "calib": 2,
+    "low_prec": true,
+    "mount": 0,
+    "th_temp": 0,
+    "type": ""
+   },
+   "extruder": {
+    "info": [
+     {
+      "filam_bak": [],
+      "hnow": 0,
+      "hpre": 0,
+      "htar": 0,
+      "id": 0,
+      "info": 74,
+      "snow": 65280,
+      "spre": 65280,
+      "star": 65280,
+      "stat": 197376,
+      "temp": 14418140
+     }
+    ],
+    "state": 1
+   },
+   "fan": 410528,
+   "laser": {
+    "power": 0
+   },
+   "nozzle": {
+    "exist": 1,
+    "info": [
+     {
+      "diameter": 0.4,
+      "id": 0,
+      "tm": 0,
+      "type": "HX01",
+      "wear": 0
+     }
+    ],
+    "state": 0
+   },
+   "plate": {
+    "base": 1,
+    "cali2d_id": "",
+    "cur_id": "",
+    "mat": 1,
+    "tar_id": ""
+   },
+   "type": 1
+  },
+  "err": "0",
+  "fail_reason": "0",
+  "fan_gear": 9830400,
+  "file": "print-job.gcode",
+  "force_upgrade": false,
+  "fun": "20011A30F9CFF",
+  "fun2": "1000001000",
+  "gcode_file": "print-job.gcode",
+  "gcode_file_prepare_percent": "100",
+  "gcode_state": "RUNNING",
+  "heatbreak_fan_speed": "15",
+  "hms": [],
+  "home_flag": -1067070017,
+  "hw_switch_state": 1,
+  "info": {
+   "temp": 27
+  },
+  "job": {
+   "cur_stage": {
+    "idx": 0,
+    "state": 2
+   },
+   "stage": [
+    {
+     "clock_in": false,
+     "color": [
+      ""
+     ],
+     "diameter": [
+      0.4000000059604645
+     ],
+     "est_time": 0,
+     "heigh": 0.0,
+     "idx": 0,
+     "platform": "",
+     "print_then": false,
+     "proc_list": [],
+     "tool": [
+      "HX00"
+     ],
+     "type": 2
+    }
+   ]
+  },
+  "job_attr": 17,
+  "job_id": "<redacted>",
+  "layer_num": 1,
+  "lights_report": [
+   {
+    "mode": "on",
+    "node": "chamber_light"
+   },
+   {
+    "mode": "flashing",
+    "node": "work_light"
+   }
+  ],
+  "mapping": [
+   65280
+  ],
+  "mc_action": 0,
+  "mc_err": 0,
+  "mc_percent": 16,
+  "mc_print_error_code": "0",
+  "mc_print_stage": "2",
+  "mc_print_sub_stage": 0,
+  "mc_remaining_time": 40,
+  "mc_stage": 2,
+  "model_id": "<redacted>",
+  "nozzle_diameter": "0.4",
+  "nozzle_target_temper": 220.0,
+  "nozzle_temper": 220.0,
+  "nozzle_type": "HX01",
+  "online": {
+   "ahb": false,
+   "ext": false,
+   "version": 3
+  },
+  "percent": 16,
+  "plate_cnt": 6,
+  "plate_id": 3,
+  "plate_idx": 3,
+  "prepare_per": 100,
+  "print_error": 0,
+  "print_gcode_action": 0,
+  "print_real_action": 0,
+  "print_type": "cloud",
+  "printer": {
+   "print_time": 1645
+  },
+  "profile_id": "<redacted>",
+  "project_id": "<redacted>",
+  "queue": 0,
+  "queue_est": 0,
+  "queue_number": 0,
+  "queue_sts": 0,
+  "queue_total": 0,
+  "remain_time": 40,
+  "s_obj": [],
+  "sdcard": true,
+  "sequence_id": "2021",
+  "spd_lvl": 2,
+  "spd_mag": 100,
+  "stat": "7A180F0",
+  "state": 4,
+  "stg": [
+   54,
+   14,
+   1,
+   8
+  ],
+  "stg_cur": 0,
+  "subtask_id": "<redacted>",
+  "subtask_name": "print-job",
+  "task_id": "<redacted>",
+  "total_layer_num": 30,
+  "upload": {
+   "file_size": 0,
+   "finish_size": 0,
+   "message": "Good",
+   "oss_url": "",
+   "progress": 0,
+   "sequence_id": "0903",
+   "speed": 0,
+   "status": "idle",
+   "task_id": "",
+   "time_remaining": 0,
+   "trouble_id": ""
+  },
+  "ver": "20018",
+  "vir_slot": [
+   {
+    "bed_temp": "0",
+    "bed_temp_type": "0",
+    "cali_idx": -1,
+    "cols": [
+     "161616FF"
+    ],
+    "ctype": 0,
+    "drying_temp": "0",
+    "drying_time": "0",
+    "id": "255",
+    "nozzle_temp_max": "240",
+    "nozzle_temp_min": "190",
+    "remain": 0,
+    "tag_uid": "<redacted>",
+    "total_len": 330000,
+    "tray_color": "161616FF",
+    "tray_diameter": "1.75",
+    "tray_id_name": "",
+    "tray_info_idx": "GFL99",
+    "tray_sub_brands": "",
+    "tray_type": "PLA",
+    "tray_uuid": "<redacted>",
+    "tray_weight": "0",
+    "xcam_info": "000000000000000000000000"
+   }
+  ],
+  "vt_tray": {
+   "bed_temp": "0",
+   "bed_temp_type": "0",
+   "cali_idx": -1,
+   "cols": [
+    "161616FF"
+   ],
+   "ctype": 0,
+   "drying_temp": "0",
+   "drying_time": "0",
+   "id": "255",
+   "nozzle_temp_max": "240",
+   "nozzle_temp_min": "190",
+   "remain": 0,
+   "tag_uid": "<redacted>",
+   "total_len": 330000,
+   "tray_color": "161616FF",
+   "tray_diameter": "1.75",
+   "tray_id_name": "",
+   "tray_info_idx": "GFL99",
+   "tray_sub_brands": "",
+   "tray_type": "PLA",
+   "tray_uuid": "<redacted>",
+   "tray_weight": "0",
+   "xcam_info": "000000000000000000000000"
+  },
+  "xcam": {
+   "allow_skip_parts": false,
+   "buildplate_marker_detector": true,
+   "first_layer_inspector": true,
+   "halt_print_sensitivity": "high",
+   "print_halt": true,
+   "printing_monitor": true,
+   "spaghetti_detector": true
+  },
+  "xcam_status": "32778",
+  "ams_id": 255,
+  "errno": 0,
+  "result": "SUCCESS",
+  "slot_id": 0,
+  "tar_temp": 190,
+  "target": 254,
+  "reason": "SUCCESS",
+  "return_code": "54",
+  "err_code": 0,
+  "param": "M18 E\n",
+  "ams_mapping": [
+   255
+  ],
+  "ams_mapping2": [
+   {
+    "ams_id": 255,
+    "slot_id": 0
+   }
+  ],
+  "auto_bed_leveling": 2,
+  "bed_leveling": true,
+  "bed_temp": 0,
+  "dev_id": "<redacted>",
+  "extrude_cali_flag": 2,
+  "extrude_cali_manual_mode": 0,
+  "flow_cali": true,
+  "job_type": 1,
+  "layer_inspect": true,
+  "md5": "9b059e4b0d5f13331ff89e8613da0dc1",
+  "nozzle_offset_cali": 2,
+  "skip_objects": null,
+  "timelapse": false,
+  "timestamp": 1798810840,
+  "url": "<redacted>",
+  "use_ams": true,
+  "vibration_cali": false,
+  "source": 3072,
+  "message": ""
+ },
+ "runtime": {
+  "system": "linux",
+  "installer": false,
+  "container": true,
+  "ffmpeg": true,
+  "camera": {
+   "shown": true,
+   "note": false,
+   "mode": "rtsp",
+   "liveview": true,
+   "error": ""
+  }
+ },
+ "expected": {
+  "status": "printing",
+  "model": "x1",
+  "heaters": [
+   [
+    "nozzle",
+    "nozzle",
+    true
+   ],
+   [
+    "bed",
+    "bed",
+    true
+   ],
+   [
+    "chamber",
+    "chamber",
+    false
+   ]
+  ],
+  "fans": [
+   [
+    "part",
+    true
+   ],
+   [
+    "aux",
+    true
+   ],
+   [
+    "chamber",
+    true
+   ]
+  ],
+  "filaments": [
+   [
+    "ext",
+    "PLA",
+    "#161616"
+   ]
+  ],
+  "active_head": "",
+  "alerts": [],
+  "detection_flags": 4,
+  "motion": true,
+  "position": false,
+  "speed_level": 2,
+  "light": true
+ }
+}

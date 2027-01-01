@@ -63,6 +63,16 @@ def test_known_details_of_the_maintainers_printers():
     p3c = by_name["bambu-p3c-finished"]
     assert p3c["model"] == "p3c" and p3c["status"] == "complete" and len(p3c["filaments"]) == 7
     assert p3c["alerts"] == ["hms-0300_3300_0001_0001"] and ["chamber", "chamber", False] in p3c["heaters"]
+    # A tester's X1C (firmware 01.12.01.00, no AMS) at layer 1 of a cloud print from the external spool: tray_now 254
+    # is that spool, its vir_slot entry is no second one, the chamber comes from device.ctc, and stg_cur 0 (printing)
+    # names no stage
+    x1c_ext = by_name["bambu-x1c-external-spool"]
+    assert x1c_ext["status"] == "printing" and x1c_ext["filaments"] == [["ext", "PLA", "#161616"]]
+    assert ["chamber", "chamber", False] in x1c_ext["heaters"] and x1c_ext["alerts"] == []
+    x1c_state = diagnose.replay(load(next(p for p in FIXTURES if p.stem == "bambu-x1c-external-spool")))
+    assert x1c_state.progress == 0.16 and x1c_state.remaining_s == 40 * 60
+    assert (x1c_state.layer, x1c_state.total_layers) == (1, 30)
+    assert x1c_state.filaments[0].loaded and x1c_state.message == ""
     # A tester's VzBot 330 on RepRapFirmware 3.4.6: fan 1 follows the hotend (thermostatic.heaters before RRF 3.5),
     # so AMPI must not offer to set it
     vzbot = by_name["reprap-vzbot-rrf346"]
