@@ -387,6 +387,11 @@ Gate oder eine Lane in der Geräteansicht trägt Material und Farbe an der Einhe
 das die Gate-Temperatur behält; `SET_MATERIAL` und `SET_COLOR` bei AFC) – Materialien aus AMPIs Liste, jede Farbe,
 von der Einheit zurückgelesen; nicht, solange Happy Hare abgeschaltet ist oder im Spoolman-Modus `pull` läuft.
 
+Temperatursensoren ohne Heizung (auf einem Toolboard, im Elektronikgehäuse, der des Hosts) erscheinen in der
+Geräteansicht, und ihr eingeklapptes Feld *MCUs* nennt jeden Mikrocontroller mit Firmware-Version, Wachzeit, erneut
+gesendeten und ungültigen Bytes. Ein Drucker mit `kinematics: none`, etwa ein Prüfstand ohne Motoren, bietet keine
+Bewegungsknöpfe an.
+
 Die Kamera des U1 macht erst neue Bilder, wenn sie geweckt wurde (`camera.start_monitor`, siehe
 `Snapmaker/u1-moonraker`, `components/repeater.py`). AMPI weckt sie, solange jemand das Bild ansieht, und legt sie nach
 fünf Minuten ohne Zuschauer wieder schlafen – aber nur, wenn AMPI sie geweckt hat, damit eine offene Snapmaker-App ihr

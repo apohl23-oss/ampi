@@ -363,6 +363,10 @@ the device view to enter its material and colour on the unit (`MMU_GATE_MAP` for
 temperature; `SET_MATERIAL` and `SET_COLOR` for AFC) – materials from AMPI's list, any colour, read back from the
 unit; not offered while Happy Hare is disabled or in Spoolman `pull` mode.
 
+Temperature sensors without a heater (on a toolboard, in the electronics box, the host's own) show in the device
+view, and its folded *MCUs* field lists each microcontroller with its firmware version, awake time, retransmitted
+and invalid bytes. A printer with `kinematics: none`, such as a test bench without motors, offers no motion controls.
+
 The U1 camera only takes new pictures after it has been woken up (`camera.start_monitor`, see
 `Snapmaker/u1-moonraker`, `components/repeater.py`). AMPI wakes it while someone is watching the image, and after five
 minutes without a viewer it puts it back to sleep – but only if AMPI woke it, so an open Snapmaker app keeps its
