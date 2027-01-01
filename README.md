@@ -106,6 +106,10 @@ send, print queues and the filament of an AMS tray.
   Bambu Lab X1 series and A1 mini, heater tuning, bed mesh and bed levelling on RepRapFirmware. AMPI keeps every result
   with its date, a flow calibration with its filament. A question of a RepRapFirmware macro ("Is the plate clear?")
   can be answered in AMPI, and the printer's macros started from there ([compatibility](docs/compatibility.md#calibrations-printer-questions-and-macros)).
+- **Manual G-code terminal** (an extension, off until you switch it on) – type G-code to a Marlin printer over USB or
+  a Klipper printer, with quick buttons, a history and the replies grouped per command. AMPI checks every line against
+  the printer's state first: while it prints only reads and live tuning pass, stored settings ask first, and shell and
+  Wi-Fi password commands never pass ([more](#manual-g-code-terminal)).
 - **Rules with automatic reactions** – temperature limits (default: pause and heaters off), deviation from target,
   heating without a print, a hotend fan that stops turning (Klipper printers with a tachometer such as the
   Snapmaker U1) and humidity in an AMS above a limit.
@@ -527,8 +531,8 @@ on a real printer. If you own one, please send a [printer report](docs/compatibi
 ## Building blocks
 
 AMPI grows in parts. A **building block** (German: *Baustein*) adds a printer type, an AI provider, a
-notification format for webhooks, speech output, speech recognition or an image check, without a new AMPI
-version. AMPI's own parts are listed as building blocks too. Building blocks come from the `plugins` folder in
+notification format for webhooks, speech output, speech recognition, an image check or – as an **extension** – a
+whole tab, without a new AMPI version. AMPI's own parts are listed as building blocks too. Building blocks come from the `plugins` folder in
 your data folder, or from a Python package that declares an entry point in the group `ampi.plugins`. The path of
 the plugin folder is shown in **Settings → Building blocks**. Copy a plugin folder there, press **Search again**
 and switch the building block on. You then choose it where its kind is set up, for example as a printer's type
@@ -539,6 +543,10 @@ that: a crash, a hang or a memory leak then hits only its process, and on Linux 
 data folder with your access codes. Otherwise – and on Windows and macOS, where AMPI cannot contain it – it can
 still read them, so only enable building blocks you trust. A setting whose building block is missing or switched off stays as it is: a printer
 shows why it is unavailable instead of disappearing, and the other kinds say why where you look.
+
+Extensions start switched off too, AMPI's own included and also after an update; so far AMPI brings one, the
+[manual G-code terminal](#manual-g-code-terminal). Switching one on or off takes effect at once, without a restart.
+They run in AMPI's process and appear only on pages with full access ([ADR 0011](docs/adr/0011-extensions.md)).
 
 `contrib/plugins/example-printer` is a commented example driver to copy; like `example-notify` (a notification
 format), `example-chime` (a speech output), `example-question` (an image check) and `example-offline` (an AI
@@ -637,6 +645,47 @@ happen to each printer, then:
 All printers are stopped at the same time; the answer lists each printer's result after at most 20 seconds, and a
 printer that needs longer (RepRapFirmware pauses before it cancels) carries on. A monitoring token cannot trigger
 it. The button works over the network: it replaces no emergency switch on the printer.
+
+## Manual G-code terminal
+
+Older printers often keep settings that only a console reaches. The terminal is AMPI's first extension: it starts
+switched off, also after an update. Switch it on under **Settings → Building blocks → Manual G-code terminal**; the
+**Terminal** tab appears at once, without a restart, and only on pages with full access. Switched off again, the tab,
+its routes and its AI tool are gone.
+
+It works with Marlin printers over USB and with Klipper printers through Moonraker, the Snapmaker U1 included.
+RepRapFirmware, Bambu Lab, FlashForge, OctoPrint and PrusaLink have no terminal in this version; the printer picker
+says why.
+
+- **Every line is checked first**, wherever it comes from. AMPI sorts it into a class (read, live tuning, heating,
+  motion, settings in RAM, stored settings, probing and levelling, card and files, firmware restart, emergency stop or
+  unknown) and checks it against the printer's state. A badge shows the verdict while you type.
+  - *Idle:* reads, motion and live tuning are sent. Heating, probing and RAM settings are sent with a caution. Stored
+    settings (`M500`, `SAVE_CONFIG`), a firmware restart and commands AMPI does not know ask first.
+  - *Printing or paused:* only reads, live tuning (fans, feed rate, flow, display text, Z babysteps up to 1 mm),
+    `M108`/`M876` for a print that waits for you and `M112` pass. Several lines at once are refused.
+  - *Always refused:* `RUN_SHELL_COMMAND`, RepRapFirmware's `M587` (Wi-Fi passwords) and `M28` (writing a file to the
+    card). A refused line is never stored as typed.
+  - The rule book of every other button applies on top: a locked printer or old data hold heating and motion back
+    ([Safety rules and printer lock](#safety-rules-and-printer-lock)).
+- **Right before the printer gets a line,** AMPI checks it again with the state of that moment. One race is left, and
+  the page says so: a print started from outside in that very moment.
+- **One command at a time** per printer and at most 10 sends a minute per client; an exact `M112` is never held back.
+  The tab's emergency stop button stops only the chosen printer and tells what `M112` does on its firmware (Marlin 1.0,
+  for example, answers `ok` and does not halt).
+- **Quick buttons** in four groups (status, settings, levelling and probe, fans/feed/flow), a **history** with ↑/↓ and
+  a checkbox that hides AMPI's own polls. Enter sends, Shift+Enter adds a line.
+- **Marlin:** *Save settings as text* runs `M503` and keeps the reply as a text file with the printer's name and the
+  time; it travels with AMPI's backups. Replaying it is not part of this version. Marlin 1.x reads any capital `N` as a
+  line number, also in the text of `M117`: AMPI refuses such a line and offers a fixed one to check and send.
+- **The assistant** may suggest one command, shown as a card with *Insert into terminal* and *Copy*. It never sends
+  it: you check it and press Send, and the rules above apply to it as to typed text.
+- **Demo:** `ampi serve --demo` has the terminal on the Klipper demo printers and the Marlin demo printer, with the
+  same rules and simulated replies. The Klipper demos print and show the refusals; the Marlin demo is idle after
+  *Connect* and shows motion, stored settings and their confirmation.
+
+The design, the full table of classes and states, and the bench results: [ADR 0010](docs/adr/0010-manual-gcode-terminal.md).
+Which printers are confirmed: [compatibility](docs/compatibility.md#manual-g-code-terminal).
 
 ## Preheating and materials
 

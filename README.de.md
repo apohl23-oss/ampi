@@ -114,6 +114,11 @@ gesendete Dateien, Warteschlangen und das Filament eines AMS-Fachs an.
   RepRapFirmware-Makro nach („Ist die Platte frei?“), antwortest du in AMPI, und die Makros des Druckers startest du
   dort auch
   ([Kompatibilität](docs/compatibility.md#calibrations-printer-questions-and-macros)).
+- **Manuelles G-Code-Terminal** (eine Erweiterung, aus, bis du sie einschaltest) – G-Code direkt an einen
+  Marlin-Drucker über USB oder einen Klipper-Drucker schicken, mit Schnellknöpfen, Verlauf und den Antworten je Befehl
+  gebündelt. AMPI prüft jede Zeile vorher gegen den Zustand des Druckers: Während er druckt, gehen nur Abfragen und
+  Live-Anpassungen durch, dauerhaft gespeicherte Einstellungen fragen erst nach, und Shell- und WLAN-Passwort-Befehle
+  gehen nie durch ([mehr](#manuelles-g-code-terminal)).
 - **Regeln mit automatischer Reaktion** – Temperaturgrenzen (Standard: pausieren und Heizungen aus), Abweichung vom
   Sollwert, Heizung ohne Druck, ein Hotend-Lüfter, der sich nicht mehr dreht (Klipper-Drucker mit Drehzahlmesser wie
   der Snapmaker U1), und zu hohe Luftfeuchte im AMS.
@@ -560,8 +565,8 @@ an einem echten Drucker getestet. Wenn du einen hast, schick bitte eine
 ## Bausteine
 
 AMPI lässt sich in Teilen erweitern. Ein **Baustein** bringt einen Druckertyp, einen KI-Anbieter, ein Format für
-Webhook-Benachrichtigungen, eine Sprachausgabe, eine Spracherkennung oder eine Bildprüfung mit, ohne neue
-AMPI-Version. Was AMPI selbst mitbringt, steht ebenfalls als Baustein in der Liste. Bausteine kommen aus dem
+Webhook-Benachrichtigungen, eine Sprachausgabe, eine Spracherkennung, eine Bildprüfung oder – als **Erweiterung** –
+einen ganzen Reiter mit, ohne neue AMPI-Version. Was AMPI selbst mitbringt, steht ebenfalls als Baustein in der Liste. Bausteine kommen aus dem
 Ordner `plugins` in deinem Datenordner oder aus einem Python-Paket, das einen Entry-Point in der Gruppe
 `ampi.plugins` angibt. Den Pfad des Plugin-Ordners zeigt **Einstellungen → Bausteine**. Kopiere einen
 Plugin-Ordner dorthin, drücke **Erneut suchen** und schalte den Baustein ein. Danach wählst du ihn dort aus, wo
@@ -575,6 +580,11 @@ AMPI ihn nicht eingrenzen kann – kann er sie weiterhin lesen; schalte deshalb 
 vertraust. Fehlt ein Baustein oder ist er ausgeschaltet, bleibt die
 Einstellung stehen: Ein Drucker sagt, warum er nicht verfügbar ist, statt zu verschwinden, und die anderen Arten
 sagen es dort, wo du hinschaust.
+
+Auch Erweiterungen sind zunächst ausgeschaltet, AMPIs eigene eingeschlossen und auch nach einem Update; bisher bringt
+AMPI eine mit, das [manuelle G-Code-Terminal](#manuelles-g-code-terminal). Ein- und Ausschalten wirkt sofort, ohne
+Neustart. Erweiterungen laufen in AMPIs Prozess und erscheinen nur auf Seiten mit vollem Zugriff
+([ADR 0011](docs/adr/0011-extensions.md)).
 
 `contrib/plugins/example-printer` ist ein kommentierter Beispieltreiber zum Kopieren; wie `example-notify` (ein
 Benachrichtigungsformat), `example-chime` (eine Sprachausgabe), `example-question` (eine Bildprüfung) und
@@ -677,6 +687,53 @@ zeigt, was passiert, und dann:
 Alle Drucker werden gleichzeitig gestoppt; die Antwort zeigt nach höchstens 20 Sekunden das Ergebnis je Drucker, und
 ein Drucker, der länger braucht (RepRapFirmware pausiert vor dem Abbruch), macht weiter. Mit dem Beobachtungs-Token
 lässt er sich nicht auslösen. Der Knopf wirkt über das Netzwerk und ersetzt keinen Not-Aus-Schalter am Drucker.
+
+## Manuelles G-Code-Terminal
+
+Ältere Drucker haben oft Einstellungen, an die man nur über eine Konsole kommt. Das Terminal ist AMPIs erste
+Erweiterung: Es ist zunächst ausgeschaltet, auch nach einem Update. Einschalten unter **Einstellungen → Bausteine →
+Manuelles G-Code-Terminal**; der Reiter **Terminal** erscheint sofort, ohne Neustart, und nur auf Seiten mit vollem
+Zugriff. Wieder ausgeschaltet, sind Reiter, Schnittstellen und KI-Werkzeug weg.
+
+Es arbeitet mit Marlin-Druckern über USB und mit Klipper-Druckern über Moonraker, der Snapmaker U1 eingeschlossen.
+RepRapFirmware, Bambu Lab, FlashForge, OctoPrint und PrusaLink haben in dieser Version kein Terminal; die
+Druckerauswahl sagt, warum.
+
+- **Jede Zeile wird vorher geprüft**, egal woher sie kommt. AMPI ordnet sie einer Klasse zu (Abfrage,
+  Live-Anpassung, Heizen, Bewegung, Einstellung im RAM, dauerhaft gespeicherte Einstellung, Messen und Ausrichten,
+  Karte und Dateien, Firmware-Neustart, Not-Aus oder unbekannt) und prüft sie gegen den Zustand des Druckers. Eine
+  Markierung zeigt das Urteil schon beim Tippen.
+  - *Leerlauf:* Abfragen, Bewegung und Live-Anpassungen gehen raus. Heizen, Messen und RAM-Einstellungen gehen mit
+    einem Hinweis raus. Gespeicherte Einstellungen (`M500`, `SAVE_CONFIG`), ein Firmware-Neustart und Befehle, die
+    AMPI nicht kennt, fragen erst nach.
+  - *Druck läuft oder pausiert:* Nur Abfragen, Live-Anpassungen (Lüfter, Vorschub, Fluss, Displaytext,
+    Z-Babysteps bis 1 mm), `M108`/`M876` für einen Druck, der auf dich wartet, und `M112` gehen durch. Mehrere Zeilen
+    auf einmal werden abgelehnt.
+  - *Immer abgelehnt:* `RUN_SHELL_COMMAND`, bei RepRapFirmware `M587` (WLAN-Passwörter) und `M28` (eine Datei über die
+    Konsole auf die Karte schreiben). Eine abgelehnte Zeile wird nie im Wortlaut gespeichert.
+  - Darüber gilt das Regelwerk aller anderen Knöpfe: Ein gesperrter Drucker oder veraltete Daten halten Heizen und
+    Bewegung zurück ([Sicherheitsregeln und Druckersperre](#sicherheitsregeln-und-druckersperre)).
+- **Unmittelbar bevor der Drucker eine Zeile bekommt,** prüft AMPI sie noch einmal mit dem Zustand dieses Augenblicks.
+  Ein Wettlauf bleibt, und die Seite sagt das: ein Druck, der genau in diesem Augenblick von außen startet.
+- **Ein Befehl nach dem anderen** je Drucker und höchstens 10 Sendungen pro Minute je Client; ein genaues `M112` wird
+  nie zurückgehalten. Der Not-Aus-Knopf des Reiters stoppt nur den gewählten Drucker und sagt, was `M112` auf seiner
+  Firmware bewirkt (Marlin 1.0 etwa antwortet `ok` und hält nicht an).
+- **Schnellknöpfe** in vier Gruppen (Status, Einstellungen, Ausrichten und Sonde, Lüfter/Vorschub/Fluss), ein
+  **Verlauf** mit ↑/↓ und ein Kästchen, das AMPIs eigene Abfragen ausblendet. Enter sendet, Umschalt+Enter fügt eine
+  Zeile hinzu.
+- **Marlin:** *Einstellungen als Text speichern* führt `M503` aus und legt die Antwort als Textdatei mit Druckername
+  und Uhrzeit ab; sie wandert mit AMPIs Sicherungen. Zurückspielen gehört nicht zu dieser Version. Marlin 1.x liest
+  jedes große `N` als Zeilennummer, auch im Text von `M117`: AMPI lehnt eine solche Zeile ab und bietet eine
+  berichtigte zum Prüfen und Senden an.
+- **Der Assistent** darf einen Befehl vorschlagen, als Karte mit *Ins Terminal einfügen* und *Kopieren*. Er sendet ihn
+  nie: Du prüfst ihn und drückst auf Senden, und für ihn gelten dieselben Regeln wie für getippten Text.
+- **Demo:** `ampi serve --demo` zeigt das Terminal bei den Klipper-Demodruckern und beim Marlin-Demodrucker, mit
+  denselben Regeln und simulierten Antworten. Die Klipper-Demos drucken und zeigen die Ablehnungen; die Marlin-Demo
+  steht nach *Verbinden* im Leerlauf und zeigt Bewegung, gespeicherte Einstellungen und deren Rückfrage.
+
+Entwurf, vollständige Tabelle der Klassen und Zustände und die Prüfstandsergebnisse:
+[ADR 0010](docs/adr/0010-manual-gcode-terminal.md). Welche Drucker bestätigt sind:
+[Kompatibilität](docs/compatibility.md#manual-g-code-terminal).
 
 ## Vorheizen und Materialien
 

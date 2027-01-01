@@ -139,6 +139,21 @@ OrcaSlicer sends it).
 Each confirmed printer is stored as an anonymised report in [`tests/fixtures/printers`](../tests/fixtures/printers)
 and replayed by the test suite, so a change in AMPI cannot silently break it.
 
+## Manual G-code terminal
+
+An extension that starts switched off ([README](../README.md#manual-g-code-terminal),
+[ADR 0010](adr/0010-manual-gcode-terminal.md)). Every line is checked against the printer's state before it is sent
+and again right before the printer gets it; the rules are the same on every printer family below.
+
+| Printer family | Status |
+|---|---|
+| Marlin over USB (2.x) | 🟡 built after recordings of a Marlin 2.1 board over USB (31 Dec 2026): busy keep-alives, `M0` with `M108` and its two `ok`s, the `M0` time-out, the emergency parser. The test suite replays them; AMPI's terminal has not yet run on a Marlin printer in use. *Save settings as text* (`M503`) included |
+| Marlin over USB (1.x) | 🟡 built after recordings of a stock Creality Ender 3 board with Marlin 1.0.0 (31 Dec 2026): no `Cap:` lines and no busy keep-alive (long commands are silent until their `ok`), any capital `N` taken as a line number (refused with a fix), `M112` answered `ok` without a halt (the page says so), `M999` with `Resend: 1` and two `ok`s, the old-form MINTEMP halt. Replayed by the test suite, not yet run through AMPI's terminal on a printer in use |
+| Klipper / Moonraker, Snapmaker U1 included | 🟡 built after the Moonraker and Klipper documentation: replies from the command's own window, recovery from `gcode_store` after a dropped connection, the printer's macros counted as unknown commands, `SAVE_CONFIG` and `FIRMWARE_RESTART` only when idle and after a confirmation. Not yet confirmed on a printer |
+| RepRapFirmware | ➖ postponed: designed, but built only once a board with RepRapFirmware is on the bench |
+| Bambu Lab, FlashForge, OctoPrint, PrusaLink | ➖ no terminal: Bambu Lab and FlashForge give no reply per command over the network; OctoPrint and PrusaLink are out of scope for this version |
+| Demo printers (`ampi serve --demo`) | ✅ the Klipper demo printers and the Marlin demo printer, with the same rules as real printers and simulated replies |
+
 ## Finding printers, cameras of your own and the assistant helps
 
 New in 0.13, 🟡 implemented and **new, not yet confirmed** on real hardware or cameras unless a row below says
