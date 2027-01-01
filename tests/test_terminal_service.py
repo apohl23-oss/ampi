@@ -689,7 +689,8 @@ def test_extension_lifecycle_through_the_real_host(tmp_path):
     async def scenario():
         await hub.set_plugin("extension.terminal", enabled=True)
         record = hub.extensions.get("terminal")
-        assert record is not None and record.instance.page() is None and len(record.routes) == 8
+        page = record.instance.page()
+        assert record is not None and page is not None and page.tab_id == "terminal" and len(record.routes) == 8
         first_service = record.instance.service
         driver = hub.drivers["u1"]
         assert driver.terminal_sink is not None

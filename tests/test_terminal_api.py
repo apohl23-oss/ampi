@@ -401,7 +401,7 @@ def _literal_keys(path, skip_docstrings=False):
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             keys.update(found.rstrip(".") for found in KEY_RE.findall(node.value))
-    return {k for k in keys if not k.endswith(".py") and k not in ("safety.py", "terminal.py")}
+    return {k for k in keys if not k.endswith((".py", ".js", ".css")) and k not in ("safety.py", "terminal.py")}
 
 
 def _produced_keys():

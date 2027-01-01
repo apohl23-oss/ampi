@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ...i18n import N_, tr_marked
+from ..host import Page
+
 if TYPE_CHECKING:
     from ..host import ExtensionContext
     from .service import TerminalService
@@ -49,6 +52,8 @@ class TerminalExtension:
 
         return terminal_routes(self)
 
-    def page(self) -> None:
-        """No tab yet: the terminal page arrives with its own step."""
-        return None
+    def page(self) -> Page:
+        """The terminal tab: label translated like the built-in manifest name (host.py tr_marked)."""
+        return Page(tab_id="terminal", label=tr_marked(N_("Terminal")),
+                    icon="M4 5h16v14H4zM7 9h7M7 13h10",
+                    scripts=("terminal.js",), styles=("terminal.css",))

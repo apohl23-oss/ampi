@@ -1488,5 +1488,6 @@
   "This settings backup is unknown.": "Diese Einstellungssicherung ist unbekannt.",
   "This terminal command is unknown.": "Dieser Terminalbefehl ist unbekannt.",
   "This text is too large.": "Dieser Text ist zu groß.",
-  "The settings folder is not available for this printer.": "Der Einstellungsordner ist für diesen Drucker nicht verfügbar."
+  "The settings folder is not available for this printer.": "Der Einstellungsordner ist für diesen Drucker nicht verfügbar.",
+  "Terminal": "Terminal"
 }

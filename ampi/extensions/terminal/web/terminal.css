@@ -1,0 +1,77 @@
+/* Terminal page (ADR 0010 section 5): theme variables only, so all nine themes work unchanged. */
+.term-page { display: flex; flex-direction: column; gap: 10px; max-width: 1100px; margin: 0 auto; padding: 4px 2px 16px; }
+.term-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.term-picker-label { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.term-picker { min-height: 44px; max-width: 100%; background: var(--input-bg); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 8px; font: inherit; }
+.term-toolbar-spacer { flex: 1 1 auto; }
+.term-stop { min-height: 44px; padding: 10px 16px; }
+.term-stop-note { flex-basis: 100%; font-size: .85em; }
+.term-picker-note { margin: 0; }
+.term-log-box { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.term-log-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.term-hide-label { display: flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 400; cursor: pointer; }
+.term-hide-label input { width: 22px; height: 22px; }
+.term-log {
+  background: var(--well); color: var(--text); border: 1px solid var(--well-line, var(--line));
+  border-radius: var(--radius); box-shadow: var(--well-shadow);
+  height: min(46vh, 520px); min-height: 180px; overflow-y: auto; padding: 10px 12px;
+  font-family: var(--font-mono); font-size: .9em; line-height: 1.45;
+}
+.term-line { display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+.term-gutter { flex: 0 0 auto; color: var(--accent-2); font-weight: 700; }
+.term-sent .term-gutter { color: var(--accent-2); }
+.term-system .term-gutter { color: var(--warn); }
+.term-dir { flex: 0 0 auto; color: var(--muted); font-size: .8em; text-transform: uppercase; letter-spacing: .04em; }
+.term-text { flex: 1 1 auto; white-space: pre-wrap; }
+.term-meta { flex: 0 0 auto; color: var(--muted); font-size: .78em; }
+.term-src-ampi-poll, .term-src-autoreport { color: var(--muted); font-size: .88em; }
+.term-system .term-text { color: var(--warn); }
+.term-new-badge {
+  position: sticky; bottom: 8px; align-self: center; min-height: 44px; padding: 8px 16px;
+  background: var(--panel); color: var(--text); border: 1px solid var(--accent-2);
+  border-radius: 999px; cursor: pointer; font: inherit;
+}
+.term-status { min-height: 1.2em; color: var(--muted); font-size: .9em; }
+.term-quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.term-quick-group { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 8px 10px 10px; margin: 0; }
+.term-quick-group legend { padding: 0 4px; font-weight: 600; color: var(--text); }
+.term-quick-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.term-quick-btn { min-height: 44px; padding: 8px 10px; display: inline-flex; align-items: center; gap: 6px; }
+.term-mini { font-size: .72em; border: 1px solid var(--line-strong); border-radius: var(--badge-radius); padding: 1px 5px; color: var(--muted); }
+.term-mini-read, .term-mini-live_tune { color: var(--accent-2); }
+.term-mini-persistent_write, .term-mini-firmware_restart { color: var(--warn); }
+.term-mini-shell_command, .term-mini-credentials_refused, .term-mini-heat { color: var(--bad); }
+.term-settings-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.term-settings-btn, .term-download-btn { min-height: 44px; padding: 8px 14px; }
+.term-input-row { display: flex; gap: 8px; align-items: flex-start; }
+.term-input {
+  flex: 1 1 auto; min-width: 0; min-height: 44px; resize: vertical;
+  background: var(--input-bg); color: var(--text); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm); padding: 10px; font-family: var(--font-mono); font-size: 1em; line-height: 1.4;
+}
+.term-input-side { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.term-hist-btn, .term-send { min-height: 44px; min-width: 44px; padding: 8px 14px; }
+.term-badge {
+  display: inline-flex; align-items: center; min-height: 28px; padding: 2px 10px;
+  border: 1px solid var(--line-strong); border-radius: 999px; font-size: .85em; color: var(--muted);
+}
+.term-level-allow { color: var(--ok); border-color: var(--ok); }
+.term-level-warn { color: var(--warn); border-color: var(--warn); }
+.term-level-confirm { color: var(--warn); border-color: var(--warn); font-weight: 700; }
+.term-level-refuse { color: var(--bad); border-color: var(--bad); font-weight: 700; }
+.term-reason-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; }
+.term-reason { flex: 1 1 240px; }
+.term-suggest { min-height: 44px; padding: 8px 14px; }
+.term-card-line { display: block; font-family: var(--font-mono); overflow-wrap: anywhere; background: var(--well); color: var(--readout); border-radius: var(--radius-sm); padding: 8px; margin: 6px 0; }
+.term-card-printer { font-weight: 600; }
+.term-card-explanation { margin: 6px 0 0; }
+@media (max-width: 640px) {
+  .term-page { gap: 8px; }
+  .term-log { height: 40vh; min-height: 160px; }
+  .term-quick { grid-template-columns: 1fr; }
+  .term-input-row { flex-direction: column; }
+  .term-input { width: 100%; box-sizing: border-box; }
+  .term-input-side { width: 100%; }
+  .term-send { flex: 1 1 auto; }
+  .term-toolbar .term-stop { flex: 1 1 auto; }
+}

@@ -29,6 +29,7 @@ from ...printers.demo import DemoMarlinPrinter, DemoPrinter
 from .history import TerminalSentHistory
 from .log import TerminalLog, _refused_reason
 from .quick import quick_buttons_for_family
+from .texts import REASON_TEXTS, reason_text
 from .safety import (CONTINUES_WAITING_JOB, LOCKED_OR_STALE, MAX_BLOB_CHARS, Caps, Verdict, _bad_char,
                      classify, classify_line, family_of, terminal_state)
 
@@ -74,6 +75,18 @@ def _token(line: str) -> str:
 
 def _refused_verdict(klass: str, reason_key: str) -> Verdict:
     return Verdict("refuse", klass, reason_key, (), (), (), frozenset())
+
+
+def _translated_entry(entry: dict) -> dict:
+    """One outgoing log entry: a system note that carries a reason key also carries its
+    translated text, so live batches read like the backfill route's entries do."""
+    item = dict(entry)
+    text = item.get("text") or ""
+    if item.get("direction") == "system" and text in REASON_TEXTS:
+        item["reason_key"] = text
+        item["reason"] = reason_text(text)
+        item["text_translated"] = item["reason"]
+    return item
 
 
 def _safe_flag(driver: Any, name: str) -> bool:
@@ -371,7 +384,7 @@ class TerminalService:
                     pending["inflight_outcomes"], pending["outcomes"] = pending["outcomes"], OrderedDict()
                     pending["trunc_notified"] = False        # the note flag belongs to the swapped-out batch
                     data = {"kind": "terminal", "printer_id": pid,
-                            "entries": list(pending["inflight_entries"]),
+                            "entries": [_translated_entry(e) for e in pending["inflight_entries"]],
                             "outcomes": dict(pending["inflight_outcomes"])}
                     try:
                         await self.ctx.broadcast(data)
@@ -538,6 +551,7 @@ class TerminalService:
             "max_line_length": int(getattr(info, "max_line_length", 0) or 0),
             "multi_line": bool(getattr(info, "multi_line", False)),
             "settings_backup": bool(available and family == "marlin"),
+            "quarantined": bool(driver is not None and _safe_flag(driver, "terminal_quarantined")),
             "quick_buttons": [g.to_dict() for g in quick_buttons_for_family(family)] if available else [],
             "note": "" if available else "terminal.unavailable",
         }
