@@ -73,6 +73,12 @@ def test_uninstall_stops_only_its_own_ampi():
     assert "CurUninstallStepChanged" in code
 
 
+def test_an_update_closes_a_running_ampi_that_has_no_window():
+    """Restart Manager closes an application through its window, and ampiw.exe has none: with the default
+    CloseApplications=yes a silent setup over a running AMPI aborted and rolled back (exit code 5)."""
+    assert _value(section(SCRIPT.read_text(encoding="utf-8"), "Setup"), "CloseApplications") == "force"
+
+
 def test_an_update_replaces_the_bundle_instead_of_copying_over_it():
     """Installing over an older AMPI must not keep files the new version no longer has (an old module, library or
     script of the web UI): the setup empties the bundle folder first, and only that folder, not {app} with the

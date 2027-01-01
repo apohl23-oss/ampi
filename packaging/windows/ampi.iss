@@ -20,6 +20,10 @@ DefaultDirName={localappdata}\Programs\AMPI
 DefaultGroupName=AMPI
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; ampiw.exe has no window, so Restart Manager cannot ask it to close: force ends the AMPI that uses files in {app}
+; (the interactive setup asks first). With the default, a setup started by hand while AMPI ran in the background
+; aborted and rolled back when silent and could not close AMPI when interactive. The updater's AMPI exits first.
+CloseApplications=force
 OutputDir=..\..\dist
 OutputBaseFilename=AMPI-Setup-{#AppVersion}
 SetupIconFile=..\icons\ampi.ico
