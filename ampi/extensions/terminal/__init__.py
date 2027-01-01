@@ -2,8 +2,8 @@
 
 The host creates a new instance on every start. ``start()`` creates the service (``service.py``) with
 its context; ``stop()`` ends it (sinks removed, batch task ended, nothing keeps running while the
-extension is off); the driver hooks forward to the service. Routes and the page arrive in later steps:
-``page()`` stays None and the extension adds no routes yet.
+extension is off); the driver hooks forward to the service. ``routes()`` adds the HTTP API (``routes.py``),
+``page()`` the terminal tab (``web/``) and ``assistant_tools()`` the AI suggestion tool (``suggest.py``).
 """
 
 from __future__ import annotations
@@ -57,3 +57,11 @@ class TerminalExtension:
         return Page(tab_id="terminal", label=tr_marked(N_("Terminal")),
                     icon="M4 5h16v14H4zM7 9h7M7 13h10",
                     scripts=("terminal.js",), styles=("terminal.css",))
+
+    def assistant_tools(self):
+        """The AI suggestion tool while the extension runs (suggest.py); none while it is off."""
+        if self.service is None:
+            return []
+        from .suggest import TerminalSuggester
+
+        return [TerminalSuggester(self).tool()]
