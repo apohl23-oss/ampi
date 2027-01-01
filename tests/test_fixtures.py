@@ -40,7 +40,8 @@ def test_report_is_complete_and_anonymous(path):
     assert report["ampi_diagnose"] == diagnose.FORMAT and report["kind"] in ("moonraker", "bambu", "flashforge", "reprap")
     state = diagnose.replay(report)
     assert state.online and state.status in STATUSES
-    assert any(h.kind == "nozzle" for h in state.heaters) and any(h.kind == "bed" for h in state.heaters)
+    if path.stem != "fly-c8":  # a controller board without extruder/bed (kinematics: none)
+        assert any(h.kind == "nozzle" for h in state.heaters) and any(h.kind == "bed" for h in state.heaters)
     assert diagnose.sanitize(report) == report, "the stored report still contains something the sanitiser removes"
 
 

@@ -781,6 +781,8 @@
     true
    ]
   ],
+  "sensors": [],
+  "mcus": [],
   "fans": [
    [
     "F0",

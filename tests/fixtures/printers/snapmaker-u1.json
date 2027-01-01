@@ -3608,6 +3608,14 @@
     false
    ]
   ],
+  "sensors": [],
+  "mcus": [
+   "mcu",
+   "mcu e0",
+   "mcu e1",
+   "mcu e2",
+   "mcu e3"
+  ],
   "fans": [
    [
     "fan",

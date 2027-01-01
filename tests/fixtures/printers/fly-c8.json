@@ -1,0 +1,229 @@
+{
+ "ampi_diagnose": 1,
+ "ampi_version": "0.2.0",
+ "created": "2027-01-01",
+ "kind": "moonraker",
+ "model": "",
+ "printer": "Fly-C8",
+ "software": {
+  "klipper": "0.12.0",
+  "moonraker": "",
+  "api": ""
+ },
+ "objects": [
+  "gcode",
+  "webhooks",
+  "configfile",
+  "canbus_stats mcu",
+  "mcu",
+  "canbus_stats sht36",
+  "mcu sht36",
+  "mcu host",
+  "gcode_move",
+  "print_stats",
+  "virtual_sdcard",
+  "pause_resume",
+  "display_status",
+  "gcode_macro CANCEL_PRINT",
+  "gcode_macro PAUSE",
+  "gcode_macro RESUME",
+  "gcode_macro SET_PAUSE_NEXT_LAYER",
+  "gcode_macro SET_PAUSE_AT_LAYER",
+  "gcode_macro SET_PRINT_STATS_INFO",
+  "gcode_macro _TOOLHEAD_PARK_PAUSE_CANCEL",
+  "gcode_macro _CLIENT_EXTRUDE",
+  "gcode_macro _CLIENT_RETRACT",
+  "gcode_macro _CLIENT_LINEAR_MOVE",
+  "heaters",
+  "temperature_sensor Fly-C8",
+  "temperature_sensor SHT36",
+  "temperature_host FLY-Pi",
+  "temperature_sensor FLY-Pi",
+  "temperature_sensor Hotend_SHT36_PA3",
+  "temperature_sensor Box_SHT36_PA4",
+  "temperature_sensor Hotend_Hauptboard_PC2",
+  "temperature_sensor Bett_PC5",
+  "temperature_sensor Box_PC3",
+  "toolhead",
+  "idle_timeout",
+  "system_stats",
+  "manual_probe"
+ ],
+ "macros": 10,
+ "status": {
+  "webhooks": {
+   "state": "ready",
+   "state_message": "Printer is ready"
+  },
+  "mcu": {
+   "mcu_version": "v0.12.0-113-g28f06a10",
+   "last_stats": {
+    "mcu_awake": 0.002,
+    "mcu_task_avg": 5e-06,
+    "mcu_task_stddev": 3e-06,
+    "bytes_write": 2118,
+    "bytes_read": 44441,
+    "bytes_retransmit": 0,
+    "bytes_invalid": 0,
+    "send_seq": 311,
+    "receive_seq": 311,
+    "retransmit_seq": 0,
+    "srtt": 0.001,
+    "rttvar": 0.0,
+    "rto": 0.025,
+    "ready_bytes": 0,
+    "upcoming_bytes": 0,
+    "freq": 168005146
+   }
+  },
+  "mcu sht36": {
+   "mcu_version": "v0.12.0-113-g28f06a10",
+   "last_stats": {
+    "mcu_awake": 0.003,
+    "mcu_task_avg": 2.1e-05,
+    "mcu_task_stddev": 1.6e-05,
+    "bytes_write": 2049,
+    "bytes_read": 35462,
+    "bytes_retransmit": 0,
+    "bytes_invalid": 0,
+    "send_seq": 304,
+    "receive_seq": 304,
+    "retransmit_seq": 0,
+    "srtt": 0.001,
+    "rttvar": 0.0,
+    "rto": 0.025,
+    "ready_bytes": 0,
+    "upcoming_bytes": 0,
+    "freq": 48001090,
+    "adj": 47999603
+   }
+  },
+  "mcu host": {
+   "mcu_version": "v1.4.0-g8b2869b1d9",
+   "last_stats": {
+    "mcu_awake": 0.001,
+    "mcu_task_avg": 1e-05,
+    "mcu_task_stddev": 1.2e-05,
+    "bytes_write": 2175,
+    "bytes_read": 9412,
+    "bytes_retransmit": 0,
+    "bytes_invalid": 0,
+    "send_seq": 325,
+    "receive_seq": 325,
+    "retransmit_seq": 0,
+    "srtt": 0.0,
+    "rttvar": 0.0,
+    "rto": 0.025,
+    "ready_bytes": 0,
+    "upcoming_bytes": 0,
+    "freq": 49972642,
+    "adj": 49847629
+   }
+  },
+  "print_stats": {
+   "filename": "",
+   "total_duration": 0.0,
+   "print_duration": 0.0,
+   "filament_used": 0.0,
+   "state": "standby",
+   "message": "",
+   "info": {
+    "total_layer": null,
+    "current_layer": null
+   }
+  },
+  "temperature_sensor Fly-C8": {
+   "temperature": 35.06
+  },
+  "temperature_sensor SHT36": {
+   "temperature": 37.07
+  },
+  "temperature_sensor FLY-Pi": {
+   "temperature": 42.45
+  },
+  "temperature_sensor Hotend_SHT36_PA3": {
+   "temperature": -109.28
+  },
+  "temperature_sensor Box_SHT36_PA4": {
+   "temperature": 28.48
+  },
+  "temperature_sensor Hotend_Hauptboard_PC2": {
+   "temperature": -47.47
+  },
+  "temperature_sensor Bett_PC5": {
+   "temperature": -47.91
+  },
+  "temperature_sensor Box_PC3": {
+   "temperature": -41.42
+  },
+  "toolhead": {
+   "homed_axes": "",
+   "axis_minimum": [
+    0.0,
+    0.0,
+    0.0,
+    0
+   ],
+   "axis_maximum": [
+    0.0,
+    0.0,
+    0.0,
+    0
+   ],
+   "print_time": 0.0,
+   "stalls": 0,
+   "estimated_print_time": 198.9632334047619,
+   "extruder": "",
+   "position": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max_velocity": 200.0,
+   "max_accel": 1000.0,
+   "minimum_cruise_ratio": 0.5,
+   "square_corner_velocity": 5.0,
+   "extra_axes": {}
+  }
+ },
+ "settings": {
+  "printer": {
+   "max_velocity": 200.0,
+   "max_accel": 1000.0,
+   "minimum_cruise_ratio": 0.5,
+   "square_corner_velocity": 5.0,
+   "kinematics": "none"
+  }
+ },
+ "webcams": [],
+ "expected": {
+  "status": "standby",
+  "model": "",
+  "heaters": [],
+  "sensors": [
+   "temperature_sensor Bett_PC5",
+   "temperature_sensor Box_PC3",
+   "temperature_sensor Box_SHT36_PA4",
+   "temperature_sensor FLY-Pi",
+   "temperature_sensor Fly-C8",
+   "temperature_sensor Hotend_Hauptboard_PC2",
+   "temperature_sensor Hotend_SHT36_PA3",
+   "temperature_sensor SHT36"
+  ],
+  "mcus": [
+   "mcu",
+   "mcu host",
+   "mcu sht36"
+  ],
+  "fans": [],
+  "filaments": [],
+  "active_head": "",
+  "alerts": [],
+  "detection_flags": 0,
+  "motion": false,
+  "position": true,
+  "speed_level": null,
+  "light": null
+ }
+}

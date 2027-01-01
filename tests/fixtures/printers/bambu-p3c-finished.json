@@ -1117,6 +1117,8 @@
     false
    ]
   ],
+  "sensors": [],
+  "mcus": [],
   "fans": [
    [
     "part",

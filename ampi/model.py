@@ -55,7 +55,7 @@ def can_heat(state: PrinterState) -> bool:
 class Heater:
     id: str           # driver ID, e.g. "extruder1" or "heater_bed"
     label: str        # display name, e.g. "Head 2"
-    kind: str         # nozzle | bed | chamber
+    kind: str         # nozzle | bed | chamber | sensor
     actual: float | None = None
     target: float | None = None   # None = plain sensor without a target
     settable: bool = True
@@ -204,6 +204,8 @@ class PrinterState:
     # filament extruded right now in mm³/s (0 while not extruding, None if the printer cannot say) and the printer's own
     # computer as Moonraker reports it every second ({"cpu_temp": °C, "mem_free_pct": %}, each may be None)
     bed_mesh: dict | None = None
+    sensors: list[Heater] = field(default_factory=list)   # read-only free temperature sensors (no target, not settable)
+    mcus: list[dict] = field(default_factory=list)        # Klipper MCUs: {"id", "name", "version", "awake_s", "retransmits", "invalid"}
     # Bambu: the humidity in each AMS that has a sensor ([{"id", "label", "humidity_pct", "temp_c", "dry_min"}]);
     # Snapmaker U1: the attached air purifier ({"hours": running time of its filter fan})
     ams: list[dict] = field(default_factory=list)

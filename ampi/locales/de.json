@@ -1357,5 +1357,6 @@
   "The printer reports a filament runout.": "Der Drucker meldet, dass das Filament ausgegangen ist.",
   "The printer reports a failed probe measurement.": "Der Drucker meldet eine fehlgeschlagene Sondenmessung.",
   "The printer asked the host to disconnect.": "Der Drucker hat den Host aufgefordert, die Verbindung zu trennen.",
-  "Fix this before the first print.": "Behebe das vor dem ersten Druck."
+  "Fix this before the first print.": "Behebe das vor dem ersten Druck.",
+  "Fan": "Lüfter"
 }

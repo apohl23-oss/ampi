@@ -538,11 +538,14 @@ const KP_HELP = {
   bed: "The heated bed keeps the first layer stuck to the plate.",
   chamber: "A warm chamber helps materials that warp, such as ABS and ASA.",
 };
-const PANEL = { fine: false, lock: null };
+const PANEL = { fine: false, lock: null, rows: null };
+// Which sensor and MCU rows the panel drew: one that appears or drops out (unplugged thermistor) redraws it
+const panelRows = (s) => [...(s.sensors || []).map((x) => x.id), "|", ...(s.mcus || []).map((m) => m.id)].join("\n");
 const ICONS = {
   nozzle: "M8 3h8v6H8zM6 9h12v5H6zM10 14h4l-1.2 4h-1.6zM12 20.5v.5",
   bed: "M3 17h18v3H3zM8 14c-1.2-1.6 1.2-2.6 0-4.5M12 14c-1.2-1.6 1.2-2.6 0-4.5M16 14c-1.2-1.6 1.2-2.6 0-4.5",
   chamber: "M4 3h16v18H4zM7 6h10v9H7zM8 18h3",
+  sensor: "M10 13.6V5a2 2 0 1 1 4 0v8.6a4.5 4.5 0 1 1-4 0zM12 9v6",
   fan: "M12 10.4a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2zM12 10.4C11 6 13.5 3.5 16 5c1.5 1-1 4-4 5.4M13.4 12.8c4 1.8 4.4 5.4 1.6 6.2-1.8.5-3-3.1-3-6.2M10.6 12.8C7 15.5 3.7 14 4.2 11.2c.3-1.8 4-1.8 6.4.4",
   gauge: "M4 17a8 8 0 1 1 16 0M12 17l4-5M6.5 13l1 .6M12 9v1.2M17.5 13l-1 .6",
   bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
@@ -567,7 +570,7 @@ function sv(tag, attrs = {}, ...kids) {
   return el;
 }
 const icon = (name, cls = "ico") => sv("svg", { viewBox: "0 0 24 24", class: cls, "aria-hidden": "true" }, sv("path", { d: ICONS[name] }));
-const heaterIcon = (x) => icon(x.kind === "bed" ? "bed" : x.kind === "chamber" ? "chamber" : "nozzle");
+const heaterIcon = (x) => icon(x.kind === "sensor" ? "sensor" : x.kind === "bed" ? "bed" : x.kind === "chamber" ? "chamber" : "nozzle");
 
 // Why the head cannot be moved now ("" = it can). withLock false: leaves out the user's lock, which holds back
 // heating, moving and starting but not writing a slot's filament
@@ -747,6 +750,7 @@ function buildPanel(s, act) {
   const ctl = s.can_control !== false && S.access !== "read";
   const lock = motionLock(s);
   PANEL.lock = lock;
+  PANEL.rows = panelRows(s);
   const quiet = (action, params) => act(action, params, "", true)();
   const nozzle = activeNozzle(s);
   const nozzles = s.heaters.filter((x) => x.kind === "nozzle");
@@ -761,6 +765,7 @@ function buildPanel(s, act) {
     h("span", {}, h("small", {}, x.label), h("b", { "data-temp": x.id }, tempText(x))));
   const readouts = h("div", { class: "dev-list" },
     s.heaters.map((x) => (x.settable ? row(heaterIcon(x), x.label, tempText(x), () => keypad(x, act), !ctl, { "data-temp": x.id }) : sensor(x))),
+    (s.sensors || []).map(sensor),
     s.fans.length ? row(icon("fan"), t("Fans"), fanSummary(s), () => fanDialog(s, act), !ctl || !s.fans.some((f) => f.settable), { id: "dev-fans" }) : null,
     s.motion || s.can_speed ? row(icon("gauge"), t("Speed"), speedText(s), () => speedDialog(s, act), !ctl, { id: "dev-speed" }) : null,
     s.z_offset === null || s.z_offset === undefined ? null
@@ -811,6 +816,7 @@ function buildPanel(s, act) {
   return h("div", { class: "card device" },
     h("div", { class: "card-head" }, h("h3", {}, t("Device")), lock && s.motion ? h("span", { class: "chip off", title: lock }, t("Movement locked")) : null),
     h("div", { class: "device-grid" }, readouts, motion, extruder),
+    mcuDetails(s),
     s.filaments.length ? h("div", {}, h("h4", { class: "dev-sub" }, t("Filament")), filamentStrip(s),
       s.can_set_slots && !motionLock(s, false) ? h("small", { class: "muted" },
         s.kind === "bambu" || s.filaments.some((f) => /^(gate\d+|lane:)/.test(f.slot))
@@ -840,6 +846,17 @@ const purifierText = (s) => (s.purifier?.hours === null || s.purifier?.hours ===
 // A fan AMPI cannot set: its speed, and the rpm where it has a tachometer
 const fanInfo = (f) => `${Math.round((f.speed || 0) * 100)} %` + (f.rpm === null || f.rpm === undefined ? ""
   : ` · ${t("{rpm} rpm", { rpm: Math.round(f.rpm).toLocaleString(locale()) })}`);
+const mcuText = (m) => [
+  m.name ? t("MCU {name}", { name: m.name }) : t("MCU"),
+  m.version ? t("version {version}", { version: m.version }) : null,
+  m.awake_s === null || m.awake_s === undefined ? null : t("awake {s} s", { s: fmtDec(m.awake_s, 3) }),
+  m.retransmits === null || m.retransmits === undefined ? null : t("{n} retransmitted", { n: m.retransmits }),
+  m.invalid === null || m.invalid === undefined ? null : t("{n} invalid bytes", { n: m.invalid }),
+].filter(Boolean).join(" · ");
+const mcuDetails = (s) => (s.mcus || []).length
+  ? h("details", { class: "dev-mcus", id: "dev-mcus" }, h("summary", {}, t("MCUs")),
+      s.mcus.map((m) => h("p", { class: "muted small", "data-mcu": m.id }, mcuText(m))))
+  : null;
 const hostText = (s) => {
   const x = s.host || {};
   const parts = [x.cpu_temp === null || x.cpu_temp === undefined ? null : t("CPU {temp} °C", { temp: x.cpu_temp }),
@@ -856,10 +873,11 @@ const totalsText = (s) => (s.totals
     ampi: fmtHours(s.print_hours.recorded_h) }));
 
 function updatePanel(s) {
-  // Values change all the time; the layout only when the lock changes (and no dialog is open)
-  if (motionLock(s) !== PANEL.lock && !$("#panel-dialog").open && $("#control .device")) return renderControl();
+  // Values change all the time; the layout only when the lock or the sensor/MCU rows change (and no dialog is open)
+  if ((motionLock(s) !== PANEL.lock || panelRows(s) !== PANEL.rows) && !$("#panel-dialog").open
+      && $("#control .device")) return renderControl();
   for (const el of document.querySelectorAll("[data-temp]")) {
-    const x = s.heaters.find((y) => y.id === el.dataset.temp);
+    const x = s.heaters.find((y) => y.id === el.dataset.temp) || (s.sensors || []).find((y) => y.id === el.dataset.temp);
     if (x) el.textContent = tempText(x);
   }
   for (const f of s.fans) {
@@ -885,6 +903,10 @@ function updatePanel(s) {
   set("#dev-flow", flowText(s));
   set("#dev-mesh", meshText(s));
   set("#dev-host", hostText(s));
+  for (const el of document.querySelectorAll("[data-mcu]")) {
+    const m = (s.mcus || []).find((y) => y.id === el.dataset.mcu);
+    if (m) el.textContent = mcuText(m);
+  }
   set("#dev-ams", amsText(s));
   set("#dev-purifier", purifierText(s));
   set("#dev-storage", storageText(s));

@@ -24,6 +24,7 @@ from ..model import (ACTIVE, SPEED_MODES, Alert, Calibration, Fan, Filament, Hea
                      speed_level_for)
 from ..speech import farbname
 from .bambu import SLOT_COLORS
+from .moonraker_sensors import CHAMBER_WORDS, _is_chamber, _pretty, can_move, free_sensors, mcu_summaries
 from .base import (CALIBRATION_READY, GCODE_ONLY, PrinterDriver, PrinterError, calibration_label, check_speed,
                    check_target, url_frames)
 
@@ -37,7 +38,7 @@ FIXED_OBJECTS = ("print_stats", "display_status", "virtual_sdcard", "webhooks", 
 # AMPI needs only the extruder's speed of it; the bed mesh only its probed points and profile.
 SUBSCRIBE_FIELDS = {"motion_report": ["live_extruder_velocity"], "bed_mesh": ["profile_name", "probed_matrix"],
                     "purifier": ["power_detected", "inner_fan_work_time"], "filament_detect": ["info"],
-                    "power_loss_check": ["power_loss_flag"]}
+                    "power_loss_check": ["power_loss_flag"], "mcu": ["mcu_version", "last_stats"]}
 
 
 def subscribe_fields(name: str) -> list[str] | None:
@@ -45,6 +46,10 @@ def subscribe_fields(name: str) -> list[str] | None:
     (one per board) also report tick counters that change all the time: only the flag matters."""
     if name.startswith("power_loss_check "):
         name = "power_loss_check"
+    if name == "mcu" or name.startswith("mcu "):
+        name = "mcu"
+    if name.startswith(("temperature_sensor ", "temperature_fan ")):
+        return ["temperature"]
     return SUBSCRIBE_FIELDS.get(name)
 HOST_TEMP_STEP, HOST_MEM_STEP = 2, 5        # host stats are published again only after a change of this size
 
@@ -232,7 +237,7 @@ def detection_flags(status: dict) -> dict[str, bool]:
     if "filament_entangle_detect" in task:
         flags[tr("Tangling")] = bool(task.get("filament_entangle_detect"))
     return flags
-PREFIX_OBJECTS = ("temperature_sensor ", "heater_generic ", "fan_generic ",
+PREFIX_OBJECTS = ("temperature_sensor ", "temperature_fan ", "heater_generic ", "fan_generic ",
                   "filament_switch_sensor ", "filament_motion_sensor ", "heater_fan ",
                   "filament_feed ", "power_loss_check ")
 # Multi-material units: Happy Hare's "mmu" object, and the AFC add-on's "AFC" plus one object per lane (AFC_lane lane1,
@@ -244,7 +249,6 @@ LED_PREFIXES = ("led ", "neopixel ", "dotstar ", "pca9533 ", "pca9632 ")
 _LIGHT_PIN = re.compile(r"(^|_)(light|lights|lamp|led|leds)(_|$)", re.IGNORECASE)
 JOG_FEED = {"x": 6000, "y": 6000, "z": 600}     # mm/min
 EXTRUDE_FEED = 300                               # 5 mm/s
-CHAMBER_WORDS = ("chamber", "cavity", "enclosure", "kammer")
 _EXTRUDER = re.compile(r"^extruder(\d*)$")
 _HEAD_FAN = re.compile(r"^e(\d+)_fan$")
 _HEAD_SENSOR = re.compile(r"^e(\d+)_")
@@ -255,6 +259,7 @@ def select_objects(available: list[str]) -> list[str]:
     chosen = [o for o in FIXED_OBJECTS if o in available]
     chosen += [o for o in available if _EXTRUDER.match(o)]
     chosen += [o for o in available if o.startswith(PREFIX_OBJECTS)]
+    chosen += [o for o in available if o == "mcu" or o.startswith("mcu ")]
     chosen += [o for o in available if o in MMU_OBJECTS or o.startswith(MMU_PREFIXES)]
     chosen += [o for o in available if is_light(o)]
     if "machine_state_manager" in available:      # Snapmaker U1: FLOW_CALIBRATION progress
@@ -350,14 +355,6 @@ def map_objects(exclude: dict) -> list[PrintObject]:
 def extruder_index(name: str) -> int:
     m = _EXTRUDER.match(name)
     return int(m.group(1) or 0) if m else 0
-
-
-def _is_chamber(name: str) -> bool:
-    return any(w in name.lower() for w in CHAMBER_WORDS)
-
-
-def _pretty(name: str) -> str:
-    return name.replace("_", " ").strip().capitalize()
 
 
 def fan_label(fan_id: str, extruders: int) -> str:
@@ -627,7 +624,8 @@ def mmu_slot_script(status: dict, slot: str, material: str, color: str) -> str:
 
 
 def build_state(state: PrinterState, status: dict, meta: dict | None = None,
-                binding: dict[str, str] | None = None, filament_diameter: float | None = None) -> None:
+                binding: dict[str, str] | None = None, filament_diameter: float | None = None,
+                kinematics=None) -> None:
     """Maps the Moonraker object status onto the common model (labels in the current language). binding:
     the part fan of each head, where the active head's fan is the printer's [fan] (see fan_binding())."""
     meta = meta or {}
@@ -685,6 +683,8 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None,
                 heaters.append(Heater(name, tr("Chamber"), "chamber", obj.get("temperature"), None, settable=False))
                 break
     state.heaters = heaters
+    state.sensors = free_sensors(status, {h.id for h in heaters},
+                                 any(h.kind == "chamber" for h in heaters))
 
     active = (status.get("toolhead") or {}).get("extruder") or ""
     state.fans = build_fans(status, extruders, active, binding)
@@ -720,7 +720,7 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None,
 
     toolhead = status.get("toolhead") or {}
     position = toolhead.get("position") or []
-    state.motion = True
+    state.motion = can_move(kinematics)
     state.position = [round(float(v), 2) for v in position[:3]] if len(position) >= 3 else None
     state.homed = str(toolhead.get("homed_axes") or "")
     factor = (status.get("gcode_move") or {}).get("speed_factor")
@@ -744,6 +744,7 @@ def build_state(state: PrinterState, status: dict, meta: dict | None = None,
     state.objects = map_objects(exclude) if isinstance(exclude, dict) and state.status in ACTIVE else []
     state.bed_mesh = mesh_summary(status.get("bed_mesh"))
     state.flow_mm3s = volumetric_flow(status, filament_diameter)
+    state.mcus = mcu_summaries(status)
 
 
 def mesh_summary(obj) -> dict | None:
@@ -990,6 +991,8 @@ class MoonrakerPrinter(PrinterDriver):
         try:
             data = await self._request("GET", "/printer/objects/query?configfile=settings")
             settings = data["result"]["status"]["configfile"]["settings"]
+            # first, so that a malformed value further down cannot lose a present "none"
+            machine["kinematics"] = str((settings.get("printer") or {}).get("kinematics") or "")
             nozzle = (settings.get("extruder") or {}).get("nozzle_diameter")
             machine["nozzle_diameter"] = float(nozzle) if nozzle else None
             filament = (settings.get("extruder") or {}).get("filament_diameter")
@@ -1156,7 +1159,7 @@ class MoonrakerPrinter(PrinterDriver):
             if filename:
                 asyncio.get_running_loop().create_task(self._load_metadata(filename))
         build_state(self.state, self._status, self._meta, self._machine.get("fan_binding"),
-                    self._machine.get("filament_diameter"))
+                    self._machine.get("filament_diameter"), kinematics=self._machine.get("kinematics"))
         # A Klipper multi-material unit (Happy Hare, AFC) has gates or lanes instead of head sensors; the U1's own
         # filament table stays as it is.
         slots = mmu_slots(self._status)

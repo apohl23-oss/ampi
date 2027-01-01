@@ -1649,7 +1649,14 @@
   "Approved": "Bestätigt",
   "Denied": "Abgelehnt",
   "Code": "Code",
-"No screen is asking to sign in.": "Kein Bildschirm bittet um Anmeldung.",
-"No pending request with this code.": "Keine offene Anfrage mit diesem Code.",
-"Sign in the screen at {client}?": "Bildschirm bei {client} anmelden?"
+  "No screen is asking to sign in.": "Kein Bildschirm bittet um Anmeldung.",
+  "No pending request with this code.": "Keine offene Anfrage mit diesem Code.",
+  "Sign in the screen at {client}?": "Bildschirm bei {client} anmelden?",
+  "MCUs": "MCUs",
+  "MCU": "MCU",
+  "MCU {name}": "MCU {name}",
+  "version {version}": "Version {version}",
+  "awake {s} s": "wach {s} s",
+  "{n} retransmitted": "{n} erneut gesendet",
+  "{n} invalid bytes": "{n} ungültige Bytes"
 }

@@ -103,6 +103,8 @@ def summarize(state: PrinterState) -> dict:
         "status": state.status,
         "model": state.model,
         "heaters": [[h.id, h.kind, h.settable] for h in state.heaters],
+        "sensors": [h.id for h in state.sensors],
+        "mcus": [m.get("id", "") for m in state.mcus],
         "fans": [[f.id, f.settable] for f in state.fans],
         "filaments": [[f.slot, f.material, f.color] for f in state.filaments],
         "active_head": active,
@@ -124,7 +126,9 @@ def replay(report: dict) -> PrinterState:
 
     state = PrinterState(id="report", name=report.get("printer", "Printer"), kind=report["kind"])
     if report["kind"] == "moonraker":
-        build_state(state, report["status"], binding=fan_binding(report.get("settings") or {}))
+        printer_sec = (report.get("settings") or {}).get("printer")
+        build_state(state, report["status"], binding=fan_binding(report.get("settings") or {}),
+                    kinematics=printer_sec.get("kinematics") if isinstance(printer_sec, dict) else None)
         state.model = report.get("model", "")
     elif report["kind"] == "bambu":
         store = report["report"]

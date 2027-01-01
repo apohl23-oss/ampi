@@ -138,6 +138,8 @@
     true
    ]
   ],
+  "sensors": [],
+  "mcus": [],
   "fans": [
    [
     "part",
