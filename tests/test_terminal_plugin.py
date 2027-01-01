@@ -425,6 +425,9 @@ def test_sink_installation_is_forwarded_on_and_off(registry, tmp_path, monkeypat
         driver.terminal_sink = lambda *args: entries.append(args)
         await driver.start()
         await until(lambda: any(item[1] == "ready" for item in entries))
+        # "ready" crosses the pipe before the block's first publish: until its traits say the block has pause,
+        # the proxy answers pause() as PrinterDriver does, doing nothing (lost a race on a slow macOS runner).
+        await until(lambda: driver.provides("pause"))
         async def settled():
             while True:
                 count = len(updates)
